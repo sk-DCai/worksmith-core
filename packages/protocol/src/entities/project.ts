@@ -7,6 +7,16 @@ export const projectSchema = z.object({
   name: z.string().min(1),
   /** Absolute, server-resolved workspace root. */
   root: z.string().min(1),
+  /**
+   * Git/remote-linked project — renders the folder-with-globe badge in the
+   * sidebar (design-reference §01 §4: revsmith).
+   */
+  remote: z.boolean().default(false),
+  /**
+   * Hidden behind the "Show more" expander in the sidebar (design-reference
+   * §01 §6). Overflow projects only appear after the user expands the list.
+   */
+  overflow: z.boolean().default(false),
   createdAt: isoTimestampSchema,
   updatedAt: isoTimestampSchema,
 });

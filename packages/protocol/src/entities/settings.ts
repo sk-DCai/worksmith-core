@@ -1,0 +1,98 @@
+import { z } from 'zod';
+
+/**
+ * Settings state for the General page takeover (ARCHITECTURE.md §10, §14;
+ * design-reference §08). Every field is a control on the General page; the
+ * in-memory settings store honors updates within a session.
+ *
+ * Values below default to the exact captured state of the reference app.
+ */
+
+/** Three user-facing permission tiers (ARCHITECTURE.md §10). */
+export const permissionTierSchema = z.enum(['default', 'auto-review', 'full-access']);
+export type PermissionTier = z.infer<typeof permissionTierSchema>;
+
+export const fileOpenDestinationSchema = z.enum(['cursor', 'default-app', 'finder', 'terminal']);
+export type FileOpenDestination = z.infer<typeof fileOpenDestinationSchema>;
+
+export const terminalLocationSchema = z.enum(['bottom', 'right']);
+export type TerminalLocation = z.infer<typeof terminalLocationSchema>;
+
+export const speedSchema = z.enum(['standard', 'fast']);
+export type Speed = z.infer<typeof speedSchema>;
+
+export const sendShortcutSchema = z.enum(['enter', 'mod-enter']);
+export type SendShortcut = z.infer<typeof sendShortcutSchema>;
+
+export const followUpBehaviorSchema = z.enum(['queue', 'steer']);
+export type FollowUpBehavior = z.infer<typeof followUpBehaviorSchema>;
+
+export const turnCompletionNotificationSchema = z.enum(['always', 'only-when-unfocused', 'never']);
+export type TurnCompletionNotification = z.infer<typeof turnCompletionNotificationSchema>;
+
+/** Permissions section (design-reference §08 §3 Section A). */
+export const permissionsSettingsSchema = z.object({
+  /**
+   * Always-on baseline; the toggle renders as disabled/locked-ON pale blue and
+   * cannot be turned off (design-reference §08: Default permissions).
+   */
+  defaultPermissions: z.literal(true).default(true),
+  autoReview: z.boolean().default(true),
+  fullAccess: z.boolean().default(true),
+});
+export type PermissionsSettings = z.infer<typeof permissionsSettingsSchema>;
+
+/** General section (design-reference §08 §3 Section B). */
+export const generalSectionSettingsSchema = z.object({
+  defaultFileOpenDestination: fileOpenDestinationSchema.default('terminal'),
+  language: z.string().default('Auto detect'),
+  showInMenuBar: z.boolean().default(true),
+  bottomPanel: z.boolean().default(true),
+  defaultTerminalLocation: terminalLocationSchema.default('bottom'),
+  preventSleepWhileRunning: z.boolean().default(false),
+  speed: speedSchema.default('standard'),
+});
+export type GeneralSectionSettings = z.infer<typeof generalSectionSettingsSchema>;
+
+/** Composer section (design-reference §08 §3 Section C). */
+export const composerSettingsSchema = z.object({
+  showContextWindowUsage: z.boolean().default(false),
+  sendShortcut: sendShortcutSchema.default('enter'),
+  followUpBehavior: followUpBehaviorSchema.default('queue'),
+});
+export type ComposerSettings = z.infer<typeof composerSettingsSchema>;
+
+/** Popout Window section (design-reference §08 §3 Section D). */
+export const popoutWindowSettingsSchema = z.object({
+  /** Global hotkey string, or null when unset ("Off"). */
+  hotkey: z.string().nullable().default(null),
+  defaultToProjectlessTask: z.boolean().default(false),
+});
+export type PopoutWindowSettings = z.infer<typeof popoutWindowSettingsSchema>;
+
+/** Notifications section (design-reference §08 §3 Section E). */
+export const notificationsSettingsSchema = z.object({
+  turnCompletion: turnCompletionNotificationSchema.default('only-when-unfocused'),
+  enablePermissionNotifications: z.boolean().default(true),
+  enableQuestionNotifications: z.boolean().default(true),
+});
+export type NotificationsSettings = z.infer<typeof notificationsSettingsSchema>;
+
+/** UI theme, separate from the captured General page but needed by the shell. */
+export const themeSchema = z.enum(['light', 'dark']);
+export type Theme = z.infer<typeof themeSchema>;
+
+/** Full settings state honored by the in-memory store within a session. */
+export const settingsSchema = z.object({
+  permissionTier: permissionTierSchema.default('default'),
+  theme: themeSchema.default('light'),
+  permissions: permissionsSettingsSchema.default({}),
+  general: generalSectionSettingsSchema.default({}),
+  composer: composerSettingsSchema.default({}),
+  popoutWindow: popoutWindowSettingsSchema.default({}),
+  notifications: notificationsSettingsSchema.default({}),
+});
+export type Settings = z.infer<typeof settingsSchema>;
+
+/** Canonical default settings — the captured state of the reference app. */
+export const defaultSettings: Settings = settingsSchema.parse({});
