@@ -1,5 +1,5 @@
 {
-  "name": "@openwork/protocol",
+  "name": "@worksmith/protocol",
   "version": "0.0.0",
   "private": true,
   "type": "module",

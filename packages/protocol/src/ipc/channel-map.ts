@@ -9,7 +9,7 @@ import { defineChannel } from './channel.js';
 
 /**
  * The typed IPC channel map — the spine of the process boundary
- * (ARCHITECTURE.md §6). The preload surface (`window.openwork.*`) is
+ * (ARCHITECTURE.md §6). The preload surface (`window.worksmith.*`) is
  * generated from this map, namespaced by process: `shell.*`, `agent.*`,
  * `store.*`.
  *
