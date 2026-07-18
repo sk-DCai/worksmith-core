@@ -1,0 +1,161 @@
+import { type ModelMessage, pruneMessages } from 'ai';
+
+const INITIAL_READ_TOOL_NAMES = new Set([
+  'tool_search',
+  'tool_load',
+  'COMPOSIO_MANAGE_CONNECTIONS',
+  'COMPOSIO_WAIT_FOR_CONNECTIONS',
+  'COMPOSIO_SEARCH_TOOLS',
+  'COMPOSIO_GET_TOOL_SCHEMAS',
+  'COMPOSIO_MULTI_EXECUTE_TOOL',
+  'COMPOSIO_LIST_TRIGGER_TYPES',
+  'COMPOSIO_LIST_TRIGGERS',
+  'COMPOSIO_LIST_ACTIVE_TRIGGERS',
+  'COMPOSIO_CREATE_TRIGGER',
+  'COMPOSIO_ENABLE_TRIGGER',
+  'ls',
+  'glob',
+  'grep',
+  'read',
+  'stat',
+  'preview',
+  'memory_search',
+  'memory_read',
+  'digest_search',
+  'messages_search',
+  'result_read',
+  'load_skill',
+  'skill_file_read',
+  'request_user_approval',
+  'request_user_input',
+  'spawn_subagent',
+]);
+
+const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
+const DEPRECATED_TOOL_NAMES = new Set(['COMPOSIO_CONNECT_APP']);
+const DEFAULT_MAX_MESSAGES = 32;
+const DEFAULT_HEAD_MESSAGES = 4;
+const DEFAULT_TAIL_MESSAGES = 18;
+const DEFAULT_TOOL_RETENTION_MESSAGES = 18;
+
+export function selectTaskActiveToolNames(input: {
+  readonly availableToolNames: readonly string[];
+  readonly stepNumber: number;
+  readonly priorToolNames: readonly string[];
+  readonly loadedToolNames?: readonly string[];
+}): string[] {
+  const prior = new Set(input.priorToolNames);
+  const loaded = new Set(input.loadedToolNames ?? []);
+  return input.availableToolNames.filter((name) => {
+    if (DEPRECATED_TOOL_NAMES.has(name)) return false;
+    if (!INITIAL_READ_TOOL_NAMES.has(name) && !loaded.has(name)) return false;
+    if (REPEAT_HOOK_TOOL_NAMES.has(name) && prior.has(name)) return false;
+    return true;
+  });
+}
+
+export function loadedToolNamesFromSteps(steps: readonly unknown[]): string[] {
+  const loaded = new Set<string>();
+  for (const step of steps) {
+    if (step === null || typeof step !== 'object') continue;
+    const record = step as Record<string, unknown>;
+    const candidates = [record.toolResults, record.toolCalls].filter(Array.isArray);
+    for (const item of candidates.flat()) {
+      if (!isToolLoadItem(item)) continue;
+      collectLoadedToolNames(item, loaded);
+    }
+  }
+  return [...loaded];
+}
+
+function isToolLoadItem(item: unknown): boolean {
+  if (item === null || typeof item !== 'object') return false;
+  const record = item as Record<string, unknown>;
+  const nested =
+    record.toolCall !== null && typeof record.toolCall === 'object'
+      ? (record.toolCall as Record<string, unknown>).toolName
+      : undefined;
+  return (record.toolName ?? nested) === 'tool_load';
+}
+
+function collectLoadedToolNames(value: unknown, loaded: Set<string>, depth = 0): void {
+  if (depth > 5 || value === null || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectLoadedToolNames(item, loaded, depth + 1);
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.name === 'string' && record.name.length > 0) {
+    loaded.add(record.name);
+  }
+  for (const key of ['output', 'result', 'data', 'tools', 'modelVisible', 'descriptors']) {
+    collectLoadedToolNames(record[key], loaded, depth + 1);
+  }
+}
+
+export function prepareStepMessages<T>(
+  messages: readonly T[],
+  options: {
+    readonly maxMessages?: number;
+    readonly headMessages?: number;
+    readonly tailMessages?: number;
+    readonly toolRetentionMessages?: number;
+  } = {}
+): readonly T[] {
+  const maxMessages = options.maxMessages ?? DEFAULT_MAX_MESSAGES;
+  const headMessages = options.headMessages ?? DEFAULT_HEAD_MESSAGES;
+  const tailMessages = options.tailMessages ?? DEFAULT_TAIL_MESSAGES;
+  const retention = options.toolRetentionMessages ?? DEFAULT_TOOL_RETENTION_MESSAGES;
+  if (messages.length <= retention) return messages;
+
+  const pruned = pruneMessages({
+    messages: [...messages] as unknown as ModelMessage[],
+    reasoning: 'before-last-message',
+    toolCalls: `before-last-${retention}-messages`,
+    emptyMessages: 'remove',
+  }) as unknown as readonly T[];
+  if (pruned.length <= maxMessages) return pruned;
+
+  return removeOrphanToolParts([...pruned.slice(0, headMessages), ...pruned.slice(-tailMessages)]);
+}
+
+function removeOrphanToolParts<T>(messages: readonly T[]): readonly T[] {
+  const calls = new Set<string>();
+  const results = new Set<string>();
+  for (const message of messages) {
+    for (const part of getContentParts(message)) {
+      const id = getToolCallId(part);
+      if (part.type === 'tool-call' && id) calls.add(id);
+      if (part.type === 'tool-result' && id) results.add(id);
+    }
+  }
+  const paired = new Set([...calls].filter((id) => results.has(id)));
+  if (paired.size === calls.size && paired.size === results.size) return messages;
+
+  return messages.flatMap((message): readonly T[] => {
+    const parts = getContentParts(message);
+    if (parts.length === 0) return [message];
+    const nextParts = parts.filter((part) => {
+      if (part.type !== 'tool-call' && part.type !== 'tool-result') return true;
+      const id = getToolCallId(part);
+      return id !== null && paired.has(id);
+    });
+    if (nextParts.length === parts.length) return [message];
+    if (nextParts.length === 0) return [];
+    return [{ ...(message as object), content: nextParts } as T];
+  });
+}
+
+function getContentParts(message: unknown): Array<Record<string, unknown>> {
+  if (message === null || typeof message !== 'object') return [];
+  const content = (message as Record<string, unknown>).content;
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (part): part is Record<string, unknown> =>
+      part !== null && typeof part === 'object' && !Array.isArray(part)
+  );
+}
+
+function getToolCallId(part: Record<string, unknown>): string | null {
+  return typeof part.toolCallId === 'string' && part.toolCallId.length > 0 ? part.toolCallId : null;
+}

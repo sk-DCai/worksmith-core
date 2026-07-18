@@ -1,0 +1,228 @@
+import type { UIMessage } from 'ai';
+
+import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
+import type { ArtifactPromotionDecision } from '../artifact-promotion/artifact-promotion-policy.js';
+import type { MemoryItemDraft } from '../memory/memory-store-port.js';
+import { buildIdempotencyKey } from '../projection/timeline-projection.js';
+import { ok, type Result } from '../shared/result.js';
+import { extractArtifactCandidates } from './artifact-candidates.js';
+import { errorMessage, uiMessageId, uiMessageText } from './turn-helpers.js';
+import type {
+  AgentStreamResult,
+  RunAgentTurnError,
+  RunAgentTurnInput,
+  RunAgentTurnPorts,
+  RunAgentTurnResult,
+} from './types.js';
+
+const MEMORY_LINE_RE = /^\s*Remember:\s*(.+?)\s*$/gimu;
+
+export async function finalizeAgentTurn(input: {
+  readonly turn: RunAgentTurnInput;
+  readonly ports: RunAgentTurnPorts;
+  readonly runId: string;
+  readonly modelId: string;
+  readonly stream: AgentStreamResult;
+}): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
+  await recordCost(input);
+  await promoteArtifacts(input);
+  const projectedIds = await projectAssistantMessages(input);
+  await writeMemories(input);
+
+  const suspension = await input.ports.suspension?.getSuspension();
+  if (suspension) {
+    return ok({
+      cancelled: false,
+      suspended: true,
+      suspension,
+      projectedAssistantMessageIds: projectedIds,
+      stepCount: input.stream.steps.length,
+    });
+  }
+  return ok({
+    cancelled: false,
+    projectedAssistantMessageIds: projectedIds,
+    stepCount: input.stream.steps.length,
+  });
+}
+
+async function recordCost(input: FinalizationInput): Promise<void> {
+  try {
+    await input.ports.costMeter.recordModelUsage({
+      agentId: input.turn.agentId,
+      runId: input.runId,
+      modelId: input.modelId,
+      ...(input.stream.totalUsage?.inputTokens !== undefined
+        ? { inputTokens: input.stream.totalUsage.inputTokens }
+        : {}),
+      ...(input.stream.totalUsage?.outputTokens !== undefined
+        ? { outputTokens: input.stream.totalUsage.outputTokens }
+        : {}),
+    });
+  } catch (cause) {
+    input.ports.logger.warn('costMeter.recordModelUsage failed', {
+      runId: input.runId,
+      error: errorMessage(cause),
+    });
+  }
+}
+
+async function promoteArtifacts(input: FinalizationInput): Promise<void> {
+  let sequence = 0;
+  for (const message of assistantMessages(input.stream.uiMessages)) {
+    const text = uiMessageText(message);
+    if (!text.includes('<artifact')) continue;
+    for (const candidate of extractArtifactCandidates(text)) {
+      sequence += 1;
+      const resultRefId = `${input.runId}:artifact:${sequence}`;
+      let decision: ArtifactPromotionDecision;
+      try {
+        decision = input.ports.artifactPromotion.policy.evaluate({
+          resultRefId,
+          mimeType: candidate.mimeType,
+          sizeBytes: candidate.sizeBytes,
+          sourceToolName: 'assistant_artifact_block',
+          isUserFacing: true,
+          explicitPromote: true,
+          agentId: input.turn.agentId,
+          agentRunId: input.runId,
+          conversationId: input.turn.conversationId,
+          ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
+        });
+      } catch (cause) {
+        input.ports.logger.warn('artifact promotion policy failed', {
+          runId: input.runId,
+          error: errorMessage(cause),
+        });
+        continue;
+      }
+      if (decision.kind !== 'promote') continue;
+      const draft: ArtifactDraft = decision.draft ?? {
+        agentId: input.turn.agentId,
+        conversationId: input.turn.conversationId,
+        ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
+        title: candidate.title,
+        summary: '',
+        kind: candidate.kind,
+        mimeType: candidate.mimeType,
+        sizeBytes: candidate.sizeBytes,
+        status: 'draft',
+        sourceTool: 'assistant_artifact_block',
+        provenance: { agentRunId: input.runId, resultRefId },
+      };
+      try {
+        const result = await input.ports.artifactPromotion.promote({
+          draft,
+          agentId: input.turn.agentId,
+          conversationId: input.turn.conversationId,
+          agentRunId: input.runId,
+        });
+        if (!result.ok) {
+          input.ports.logger.warn('artifactPromotion.promote returned err', {
+            runId: input.runId,
+            error: result.error.message,
+          });
+        }
+      } catch (cause) {
+        input.ports.logger.warn('artifactPromotion.promote failed', {
+          runId: input.runId,
+          error: errorMessage(cause),
+        });
+      }
+    }
+  }
+}
+
+async function projectAssistantMessages(input: FinalizationInput): Promise<string[]> {
+  const projected: string[] = [];
+  let sequence = 0;
+  for (const message of assistantMessages(input.stream.uiMessages)) {
+    const messageId = uiMessageId(message);
+    if (!messageId) {
+      input.ports.logger.warn('projection skipped: empty uiMessage.id', {
+        runId: input.runId,
+      });
+      continue;
+    }
+    sequence += 1;
+    const key = buildIdempotencyKey({
+      agentRunId: input.runId,
+      seq: sequence,
+      itemKind: 'message_timeline',
+    });
+    if (!key) continue;
+    try {
+      const result = await input.ports.timelineProjection.writeMessageTimeline(
+        {
+          eventType: 'message.created',
+          agentId: input.turn.agentId,
+          conversationId: input.turn.conversationId,
+          messageId,
+          role: 'assistant',
+          kind: 'chat',
+        },
+        key
+      );
+      if (result.ok) projected.push(messageId);
+      else {
+        input.ports.logger.warn('timelineProjection.writeMessageTimeline returned err', {
+          runId: input.runId,
+          messageId,
+          error: result.error.kind,
+        });
+      }
+    } catch (cause) {
+      input.ports.logger.warn('timeline projection failed', {
+        runId: input.runId,
+        messageId,
+        error: errorMessage(cause),
+      });
+    }
+  }
+  return projected;
+}
+
+async function writeMemories(input: FinalizationInput): Promise<void> {
+  for (const content of memoryCandidates(input.turn.prompt)) {
+    const draft: MemoryItemDraft = {
+      scope: { kind: 'agent', agentId: input.turn.agentId },
+      type: 'context',
+      category: null,
+      content,
+      source: `agent-turn:${input.runId}`,
+      confidence: 0.5,
+      isActive: true,
+      entity: null,
+      sourceConversationId: input.turn.conversationId,
+      pinnedByUser: false,
+      pinnedAt: null,
+      modality: 'fact',
+      writtenBy: 'agent',
+    };
+    try {
+      const result = await input.ports.memoryWrite.upsert({ draft });
+      if (!result.ok) {
+        input.ports.logger.warn('memoryWrite.upsert returned err', {
+          runId: input.runId,
+          error: result.error.message,
+        });
+      }
+    } catch (cause) {
+      input.ports.logger.warn('memoryWrite.upsert failed', {
+        runId: input.runId,
+        error: errorMessage(cause),
+      });
+    }
+  }
+}
+
+function memoryCandidates(prompt: string): string[] {
+  MEMORY_LINE_RE.lastIndex = 0;
+  return [...prompt.matchAll(MEMORY_LINE_RE)].flatMap((match) => (match[1] ? [match[1]] : []));
+}
+
+function assistantMessages(messages: readonly UIMessage[]): UIMessage[] {
+  return messages.filter((message) => message.role === 'assistant');
+}
+
+type FinalizationInput = Parameters<typeof finalizeAgentTurn>[0];

@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+
+import { loadedToolNamesFromSteps, selectTaskActiveToolNames } from '../prepare-task-step.js';
+
+function toolLoadStep(loadedNames: readonly string[]): unknown {
+  return {
+    toolCalls: [{ toolName: 'tool_load', toolCallId: 'call_load_1' }],
+    toolResults: [
+      {
+        toolName: 'tool_load',
+        toolCallId: 'call_load_1',
+        output: {
+          outcome: 'ok',
+          modelVisible: {
+            descriptors: loadedNames.map((name) => ({
+              name,
+              description: `desc for ${name}`,
+              display: { title: name },
+            })),
+            missing: [],
+          },
+          refs: [],
+          durationMs: 1,
+        },
+      },
+    ],
+  };
+}
+
+describe('loadedToolNamesFromSteps', () => {
+  it('extracts loaded tool names from the tool_load result envelope', () => {
+    expect(loadedToolNamesFromSteps([toolLoadStep(['write_file'])])).toEqual(['write_file']);
+  });
+
+  it('does not promote tools from a tool_search result', () => {
+    const searchStep = {
+      toolCalls: [{ toolName: 'tool_search', toolCallId: 'call_search_1' }],
+      toolResults: [
+        {
+          toolName: 'tool_search',
+          output: { matches: [{ name: 'write_file' }] },
+        },
+      ],
+    };
+    expect(loadedToolNamesFromSteps([searchStep])).toEqual([]);
+  });
+
+  it('extracts multiple loaded names from one tool_load result', () => {
+    expect(loadedToolNamesFromSteps([toolLoadStep(['write_file', 'edit_file'])]).sort()).toEqual([
+      'edit_file',
+      'write_file',
+    ]);
+  });
+
+  it('ignores malformed entries', () => {
+    expect(loadedToolNamesFromSteps([null, {}, { toolResults: 'x' }])).toEqual([]);
+  });
+});
+
+describe('selectTaskActiveToolNames', () => {
+  const available = ['tool_search', 'tool_load', 'write_file', 'edit_file'];
+
+  it('excludes a non-initial tool until it has been loaded', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: available,
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toContain('tool_search');
+    expect(active).toContain('tool_load');
+    expect(active).not.toContain('write_file');
+  });
+
+  it('includes a tool once it has been loaded', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: available,
+      stepNumber: 1,
+      priorToolNames: ['tool_search', 'tool_load'],
+      loadedToolNames: loadedToolNamesFromSteps([toolLoadStep(['write_file'])]),
+    });
+    expect(active).toContain('write_file');
+    expect(active).not.toContain('edit_file');
+  });
+});

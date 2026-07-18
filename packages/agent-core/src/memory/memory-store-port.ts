@@ -1,0 +1,82 @@
+// Provenance: ported from revsmith memory/memory-store-port.ts; storage implementation deferred to W4.
+import { z } from 'zod';
+
+import { nonnegativeSafeIntegerSchema } from '../shared/integer-schemas.js';
+import { type MemoryScope, MemoryScopeSchema } from './scope.js';
+
+export const MemoryTypeSchema = z.enum(['fact', 'preference', 'procedure', 'rule', 'context']);
+export type MemoryType = z.infer<typeof MemoryTypeSchema>;
+
+export const MemoryModalitySchema = z.enum([
+  'fact',
+  'decision',
+  'hypothesis',
+  'preference',
+  'question',
+  'opinion',
+]);
+export type MemoryModality = z.infer<typeof MemoryModalitySchema>;
+
+export const MemoryItemSchema = z
+  .object({
+    id: z.string().min(1),
+    scope: MemoryScopeSchema,
+    type: MemoryTypeSchema,
+    category: z.enum(['business', 'preferences', 'people']).nullable(),
+    content: z.string(),
+    source: z.string().nullable(),
+    confidence: z.number().min(0).max(1),
+    isActive: z.boolean(),
+    createdAt: nonnegativeSafeIntegerSchema,
+    updatedAt: nonnegativeSafeIntegerSchema,
+    entity: z.string().nullable(),
+    modality: MemoryModalitySchema,
+    writtenBy: z.enum(['user', 'agent']),
+    sourceConversationId: z.string().nullable(),
+    pinnedByUser: z.boolean(),
+    pinnedAt: nonnegativeSafeIntegerSchema.nullable(),
+    lastConfirmedAt: nonnegativeSafeIntegerSchema,
+    supersededAt: nonnegativeSafeIntegerSchema.nullable(),
+    supersededBy: z.string().nullable(),
+  })
+  .strict();
+export type MemoryItem = z.infer<typeof MemoryItemSchema>;
+
+export const MemoryItemDraftSchema = MemoryItemSchema.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+  lastConfirmedAt: true,
+  supersededAt: true,
+  supersededBy: true,
+});
+export type MemoryItemDraft = z.infer<typeof MemoryItemDraftSchema>;
+
+export const MemorySearchParamsSchema = z
+  .object({
+    query: z.string().default(''),
+    type: MemoryTypeSchema.nullable().optional(),
+    limit: z.number().int().positive().max(50).optional(),
+  })
+  .strict();
+export type MemorySearchParams = z.infer<typeof MemorySearchParamsSchema>;
+
+export interface ListByScopeOptions {
+  readonly activeOnly?: boolean;
+  readonly limit?: number;
+}
+
+export interface SupersedeResult {
+  readonly superseded: MemoryItem;
+  readonly replacement: MemoryItem;
+}
+
+export interface MemoryStorePort {
+  getById(id: string): Promise<MemoryItem | null>;
+  listByScope(scope: MemoryScope, options?: ListByScopeOptions): Promise<readonly MemoryItem[]>;
+  search(scope: MemoryScope, params: MemorySearchParams): Promise<readonly MemoryItem[]>;
+  write(item: MemoryItemDraft): Promise<MemoryItem>;
+  supersede(id: string, replacement: MemoryItemDraft): Promise<SupersedeResult>;
+  setActive(id: string, isActive: boolean): Promise<MemoryItem>;
+  setPinned(id: string, pinnedByUser: boolean, now: number): Promise<MemoryItem>;
+}

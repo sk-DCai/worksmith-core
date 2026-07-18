@@ -1,0 +1,359 @@
+import { type ModelMessage, tool, type UIMessage } from 'ai';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { createDefaultCompactionHooks } from '../context-compaction.js';
+import { createDefaultPromptBuilder } from '../default-prompt-builder.js';
+import { requiredMediaKindsFromAttachments, resolveTurnModelId } from '../resolve-turn-model.js';
+import { runAgentTurn } from '../run-agent-turn.js';
+import {
+  createSpawnSubagentTool,
+  createSubagentRunner,
+  SPAWN_SUBAGENT_TOOL_NAME,
+} from '../subagent-runner.js';
+import type {
+  AgentStreamInput,
+  RunAgentTurnInput,
+  RunAgentTurnPorts,
+  StreamWriter,
+  ToolRegistry,
+} from '../types.js';
+
+const MODEL_ROUTING = {
+  defaultModelByTask: {
+    chat: 'anthropic/claude-haiku-4-5-20251001',
+    plan: 'anthropic/claude-haiku-4-5-20251001',
+    summary: 'anthropic/claude-haiku-4-5-20251001',
+    tool_assist: 'anthropic/claude-haiku-4-5-20251001',
+  },
+  candidateModelIds: [],
+  capabilitiesByModelId: {
+    'anthropic/claude-haiku-4-5-20251001': { image: true, file: true, audio: false },
+  },
+} as const;
+
+function fakeToolRegistry(toolNames: readonly string[] = []): ToolRegistry {
+  return {
+    buildTools: async () =>
+      Object.fromEntries(
+        toolNames.map((name) => [
+          name,
+          tool({
+            description: `noop ${name}`,
+            inputSchema: z.object({}).strict(),
+            execute: async () => ({ ok: true }),
+          }),
+        ])
+      ),
+  };
+}
+
+function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
+  const streamWriter: StreamWriter = overrides.streamWriter ?? {
+    runAgentStream: async () => ({
+      uiMessages: [
+        {
+          id: 'asst-1',
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'ok' }],
+        } as UIMessage,
+      ],
+      steps: [{}],
+      finishReason: 'stop',
+    }),
+  };
+  return {
+    history: overrides.history ?? {
+      loadHistory: async () => [],
+      loadInboundAttachments: async () => [],
+    },
+    toolRegistry: overrides.toolRegistry ?? fakeToolRegistry(),
+    timelineProjection: overrides.timelineProjection ?? {
+      writeMessageTimeline: async () => ({ ok: true, value: undefined }),
+      writeTaskOrProject: async () => ({ ok: true, value: undefined }),
+      writeArtifactMetadata: async () => ({ ok: true, value: undefined }),
+      writeResultRefMetadata: async () => ({ ok: true, value: undefined }),
+      writeApprovalOrInterrupt: async () => ({ ok: true, value: undefined }),
+      writeAuditEvent: async () => ({ ok: true, value: undefined }),
+      writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
+      writeMemoryMutation: async () => ({ ok: true, value: undefined }),
+    },
+    streamWriter,
+    runtimeMetadata: overrides.runtimeMetadata ?? { getRunId: () => 'run-1' },
+    modelRouting: overrides.modelRouting ?? MODEL_ROUTING,
+    cancellation: overrides.cancellation ?? {
+      abortSignal: new AbortController().signal,
+      isCancelled: async () => false,
+      getReason: async () => null,
+    },
+    memoryRead: overrides.memoryRead ?? {
+      recallDigest: async () => [],
+      search: async () => [],
+    },
+    memoryWrite: overrides.memoryWrite ?? {
+      upsert: async () => ({ ok: true, value: undefined }),
+    },
+    skillContext: overrides.skillContext ?? {
+      loadAvailableSkillsContext: async () => null,
+    },
+    agent: overrides.agent ?? {
+      loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }),
+    },
+    designSystem: overrides.designSystem ?? {
+      loadDesignSystem: async () => null,
+    },
+    costMeter: overrides.costMeter ?? { recordModelUsage: async () => {} },
+    artifactPromotion: overrides.artifactPromotion ?? {
+      policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
+      promote: async () => ({ ok: true, value: undefined }),
+    },
+    logger: overrides.logger ?? { info: () => {}, warn: () => {}, error: () => {} },
+    ...(overrides.assembleContextHooks
+      ? { assembleContextHooks: overrides.assembleContextHooks }
+      : {}),
+  };
+}
+
+function baseInput(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInput {
+  return {
+    agentId: 'agent-1',
+    conversationId: 'conv-1',
+    inputMessageId: 'msg-in-1',
+    prompt: 'Hello',
+    hasAttachments: false,
+    modelId: 'anthropic/claude-haiku-4-5-20251001',
+    agentRunId: 'run-1',
+    ...overrides,
+  };
+}
+
+describe('default prompt builder', () => {
+  it('assembles Worksmith identity, skills, and memory', async () => {
+    const prompt = await createDefaultPromptBuilder().build({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      userPrompt: 'hi',
+      digestSnippets: [{ text: 'Acme prefers spreadsheets', score: 0.9 }],
+      designSystem: null,
+      skillContextSection: 'Available skills:\n- demo-skill',
+    });
+    expect(prompt).toContain('You are an AI agent assisting a user inside Worksmith');
+    expect(prompt).toContain('Agent: agent-1.');
+    expect(prompt).toContain('Conversation: conv-1.');
+    expect(prompt).toContain('Acme prefers spreadsheets');
+    expect(prompt.indexOf('Available skills:')).toBeLessThan(prompt.indexOf('You are an AI agent'));
+  });
+});
+
+describe('model resolution', () => {
+  const routingPolicy = {
+    defaultModelByTask: {
+      chat: 'local/chat',
+      plan: 'local/plan',
+      summary: 'local/summary',
+      tool_assist: 'local/tool-assist',
+    },
+    candidateModelIds: ['local/vision'],
+    capabilitiesByModelId: {
+      'local/chat': { image: false, file: false, audio: false },
+      'local/plan': { image: false, file: false, audio: false },
+      'local/summary': { image: false, file: false, audio: false },
+      'local/tool-assist': { image: false, file: false, audio: false },
+      'local/vision': { image: true, file: true, audio: true },
+    },
+  } as const;
+
+  it('honors valid hints and derives required media', () => {
+    expect(
+      resolveTurnModelId({
+        routingPolicy,
+        hintedModelId: 'local/vision',
+        attachments: [],
+      })
+    ).toBe('local/vision');
+    expect(
+      requiredMediaKindsFromAttachments([
+        {
+          fileId: 'f1',
+          filename: 'a.png',
+          mimeType: 'image/png',
+          hash: 'h',
+          signedUrl: 'https://example.test/a.png',
+        },
+        {
+          fileId: 'f2',
+          filename: 'a.wav',
+          mimeType: 'audio/wav',
+          hash: 'h',
+          signedUrl: 'https://example.test/a.wav',
+        },
+      ]).sort()
+    ).toEqual(['audio', 'image']);
+  });
+
+  it('selects only configured models as attachment fallbacks', () => {
+    expect(
+      resolveTurnModelId({
+        routingPolicy,
+        hintedModelId: 'local/chat',
+        attachments: [
+          {
+            fileId: 'f1',
+            filename: 'a.png',
+            mimeType: 'image/png',
+            hash: 'h',
+            signedUrl: 'https://example.test/a.png',
+          },
+        ],
+      })
+    ).toBe('local/vision');
+  });
+});
+
+describe('context compaction', () => {
+  it('preserves short histories and prunes oversized histories', () => {
+    const hooks = createDefaultCompactionHooks();
+    const short: ModelMessage[] = [
+      { role: 'user', content: 'short' },
+      { role: 'assistant', content: 'ok' },
+    ];
+    expect(hooks.compactMessages?.(short, {})).toBe(short);
+
+    const big = 'x'.repeat(120_000);
+    const messages: ModelMessage[] = Array.from({ length: 40 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: big,
+    }));
+    expect((hooks.compactMessages?.(messages, {}) ?? messages).length).toBeLessThan(
+      messages.length
+    );
+  });
+});
+
+describe('subagent wiring', () => {
+  it('runs a child in an isolated conversation and returns its actual output', async () => {
+    let childToolNames: readonly string[] = [];
+    let childConversationId = '';
+    const projectedConversations: string[] = [];
+    const parentPorts = buildPorts({
+      toolRegistry: fakeToolRegistry(['read', 'write', SPAWN_SUBAGENT_TOOL_NAME]),
+      timelineProjection: {
+        writeMessageTimeline: async (input) => {
+          projectedConversations.push(input.conversationId);
+          return { ok: true, value: undefined };
+        },
+        writeTaskOrProject: async () => ({ ok: true, value: undefined }),
+        writeArtifactMetadata: async () => ({ ok: true, value: undefined }),
+        writeResultRefMetadata: async () => ({ ok: true, value: undefined }),
+        writeApprovalOrInterrupt: async () => ({ ok: true, value: undefined }),
+        writeAuditEvent: async () => ({ ok: true, value: undefined }),
+        writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
+        writeMemoryMutation: async () => ({ ok: true, value: undefined }),
+      },
+      streamWriter: {
+        runAgentStream: async (input) => {
+          childToolNames = Object.keys(input.tools);
+          const userMessage = input.messages.findLast((message) => message.role === 'user');
+          childConversationId = input.runtimeContext.conversationId ?? '';
+          expect(userMessage).toBeDefined();
+          return {
+            uiMessages: [
+              {
+                id: 'child-assistant-1',
+                role: 'assistant',
+                parts: [
+                  { type: 'text', text: 'The deal closes Friday.' },
+                  {
+                    type: 'data-result',
+                    id: 'child-data-1',
+                    data: { resultRefId: 'child-ref-1' },
+                  },
+                ],
+              } as UIMessage,
+            ],
+            steps: [{}],
+            finishReason: 'stop',
+          };
+        },
+      },
+    });
+    const runner = createSubagentRunner({
+      parentPorts,
+      runTurn: runAgentTurn,
+      base: {
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        modelId: 'anthropic/claude-haiku-4-5-20251001',
+      },
+      now: () => 1_000,
+    });
+    const result = await runner({
+      parentAgentRunId: 'run-1',
+      instructions: 'summarize the deal',
+      allowedToolNames: ['read'],
+      inheritedRefIds: ['ref-1'],
+      expectedOutput: 'a summary',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.summary).toBe('The deal closes Friday.');
+      expect(result.value.resultRefIds).toEqual(['ref-1', 'child-ref-1']);
+    }
+    expect(childConversationId).not.toBe('conv-1');
+    expect(projectedConversations).not.toContain('conv-1');
+    expect(childToolNames).toEqual(['read']);
+    expect(childToolNames).not.toContain(SPAWN_SUBAGENT_TOOL_NAME);
+    expect(childToolNames).not.toContain('write');
+  });
+
+  it('does not expose parentAgentRunId in the model-facing schema', () => {
+    const runner = createSubagentRunner({
+      parentPorts: buildPorts(),
+      base: { agentId: 'agent-1', conversationId: 'conv-1' },
+    });
+    const toolSet = createSpawnSubagentTool({
+      runner,
+      parentAgentRunId: 'run-1',
+    });
+    const spawnTool = toolSet[SPAWN_SUBAGENT_TOOL_NAME] as {
+      inputSchema: { safeParse: (value: unknown) => { success: boolean } };
+    };
+    expect(
+      spawnTool.inputSchema.safeParse({
+        instructions: 'go',
+        allowedToolNames: [],
+        parentAgentRunId: 'attacker',
+      }).success
+    ).toBe(false);
+  });
+
+  it('registers spawn_subagent only when enabled', async () => {
+    let captured: AgentStreamInput | undefined;
+    const ports = buildPorts({
+      toolRegistry: fakeToolRegistry(['read']),
+      streamWriter: {
+        runAgentStream: async (input) => {
+          captured = input;
+          return { uiMessages: [], steps: [{}], finishReason: 'stop' };
+        },
+      },
+    });
+    await runAgentTurn(baseInput(), ports, { enableSubagents: true });
+    expect(Object.keys(captured?.tools ?? {})).toContain(SPAWN_SUBAGENT_TOOL_NAME);
+
+    let toolsWithoutSubagents: readonly string[] = [];
+    await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        toolRegistry: fakeToolRegistry(['read']),
+        streamWriter: {
+          runAgentStream: async (input) => {
+            toolsWithoutSubagents = Object.keys(input.tools);
+            return { uiMessages: [], steps: [{}], finishReason: 'stop' };
+          },
+        },
+      })
+    );
+    expect(toolsWithoutSubagents).not.toContain(SPAWN_SUBAGENT_TOOL_NAME);
+  });
+});
