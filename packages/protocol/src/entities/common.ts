@@ -13,6 +13,12 @@ export const isoTimestampSchema = z.string().datetime();
 /** Content hash used to pin plugin/skill installs (ARCHITECTURE.md §9). */
 export const contentHashSchema = z.string().min(1);
 
+export const nonnegativeSafeIntegerSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(Number.MAX_SAFE_INTEGER);
+
 export const riskProfileSchema = z.enum(['low', 'medium', 'high']);
 export type RiskProfile = z.infer<typeof riskProfileSchema>;
 

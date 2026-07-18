@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { contentHashSchema, idSchema, isoTimestampSchema } from './common.js';
+import {
+  contentHashSchema,
+  idSchema,
+  isoTimestampSchema,
+  nonnegativeSafeIntegerSchema,
+} from './common.js';
 
 /**
  * Metadata for a file written into `outputs/<run-id>/` (ARCHITECTURE.md §11).
@@ -14,7 +19,7 @@ export const artifactRefSchema = z.object({
   name: z.string().min(1),
   /** MIME type where known. */
   mimeType: z.string().nullable(),
-  sizeBytes: z.number().int().nonnegative(),
+  sizeBytes: nonnegativeSafeIntegerSchema,
   contentHash: contentHashSchema,
   createdAt: isoTimestampSchema,
 });

@@ -1,22 +1,137 @@
 import { z } from 'zod';
-import { idSchema, isoTimestampSchema } from './common.js';
+import { DEFAULT_AGENT_ID } from './agent.js';
+import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
-/** A scheduled task definition (ARCHITECTURE.md §11: schedules table). */
-export const scheduleDefSchema = z.object({
+export const scheduleExecutionModeSchema = z.enum(['standalone', 'continuing']);
+export type ScheduleExecutionMode = z.infer<typeof scheduleExecutionModeSchema>;
+
+const cronFieldBounds = [
+  [0, 59],
+  [0, 23],
+  [1, 31],
+  [1, 12],
+  [0, 7],
+] as const;
+
+const isCronNumber = (value: string, minimum: number, maximum: number): boolean =>
+  /^\d+$/.test(value) && Number(value) >= minimum && Number(value) <= maximum;
+
+const isCronSegment = (segment: string, minimum: number, maximum: number): boolean => {
+  const [base, step, extra] = segment.split('/');
+  if (base === undefined || extra !== undefined) {
+    return false;
+  }
+  if (step !== undefined && (!/^\d+$/.test(step) || Number(step) < 1)) {
+    return false;
+  }
+  if (base === '*') {
+    return true;
+  }
+
+  const [start, end, extraRange] = base.split('-');
+  if (start === undefined || extraRange !== undefined || !isCronNumber(start, minimum, maximum)) {
+    return false;
+  }
+  if (end === undefined) {
+    return step === undefined;
+  }
+  return isCronNumber(end, minimum, maximum) && Number(start) <= Number(end);
+};
+
+const isFiveFieldCron = (value: string): boolean => {
+  const fields = value.trim().split(/\s+/);
+  return (
+    fields.length === cronFieldBounds.length &&
+    cronFieldBounds.every(([minimum, maximum], index) =>
+      fields[index]?.split(',').every((segment) => isCronSegment(segment, minimum, maximum))
+    )
+  );
+};
+
+export const cronExpressionSchema = z.string().refine(isFiveFieldCron, 'Invalid five-field cron');
+export type CronExpression = z.infer<typeof cronExpressionSchema>;
+
+export const triggerRateCapSchema = z.object({
+  maxRuns: nonnegativeSafeIntegerSchema.positive(),
+  windowMs: nonnegativeSafeIntegerSchema.positive(),
+});
+export type TriggerRateCap = z.infer<typeof triggerRateCapSchema>;
+
+const triggerBaseSchema = z.object({
+  id: idSchema,
+  agentId: idSchema,
+  projectId: idSchema.nullable(),
+  title: z.string().min(1),
+  executionMode: scheduleExecutionModeSchema,
+  batchEvents: z.boolean().default(true),
+  rateCap: triggerRateCapSchema.nullable().default(null),
+  triggerProvenance: z.string().min(1),
+  enabled: z.boolean().default(true),
+  createdAt: isoTimestampSchema,
+  updatedAt: isoTimestampSchema,
+});
+
+export const scheduleTriggerSchema = triggerBaseSchema.extend({
+  kind: z.literal('schedule'),
+  scheduleId: idSchema,
+});
+export type ScheduleTrigger = z.infer<typeof scheduleTriggerSchema>;
+
+export const eventTriggerSchema = triggerBaseSchema.extend({
+  kind: z.literal('event'),
+  connectionId: idSchema,
+  eventName: z.string().min(1),
+});
+export type EventTrigger = z.infer<typeof eventTriggerSchema>;
+
+export const triggerDefSchema = z.discriminatedUnion('kind', [
+  scheduleTriggerSchema,
+  eventTriggerSchema,
+]);
+export type TriggerDef = z.infer<typeof triggerDefSchema>;
+
+const scheduleFields = {
   id: idSchema,
   projectId: idSchema.nullable(),
   title: z.string().min(1),
   /** Cron expression driving the schedule. */
-  cron: z.string().min(1),
+  cron: cronExpressionSchema,
   /** Prompt/instructions used to seed each spawned run. */
   prompt: z.string().min(1),
-  enabled: z.boolean().default(true),
+  enabled: z.boolean(),
   createdAt: isoTimestampSchema,
   nextRunAt: isoTimestampSchema.nullable(),
   lastRunAt: isoTimestampSchema.nullable(),
-});
+};
 
+/** Canonical Phase 2 schedule with complete execution policy and attribution. */
+export const scheduleDefSchema = z.object({
+  ...scheduleFields,
+  agentId: idSchema,
+  executionMode: scheduleExecutionModeSchema,
+  batchEvents: z.boolean(),
+  rateCap: triggerRateCapSchema.nullable(),
+  triggerProvenance: z.string().min(1),
+});
 export type ScheduleDef = z.infer<typeof scheduleDefSchema>;
+
+/** One-way parser for persisted Phase 1 schedules; always emits a canonical schedule. */
+export const legacyScheduleDefSchema = z
+  .object({
+    ...scheduleFields,
+    enabled: z.boolean().default(true),
+    agentId: idSchema.default(DEFAULT_AGENT_ID),
+    executionMode: scheduleExecutionModeSchema.default('standalone'),
+    batchEvents: z.boolean().default(true),
+    rateCap: triggerRateCapSchema.nullable().default(null),
+    triggerProvenance: z.string().min(1).nullable().optional(),
+  })
+  .transform((schedule) => ({
+    ...schedule,
+    triggerProvenance: schedule.triggerProvenance ?? `Started by: ${schedule.title}`,
+  }))
+  .pipe(scheduleDefSchema);
+export type LegacyScheduleDefInput = z.input<typeof legacyScheduleDefSchema>;
 
 /**
  * A suggested scheduled task shown on the Scheduled page (design-reference §06
@@ -38,6 +153,6 @@ export const scheduleSuggestionSchema = z.object({
   scheduleLabel: z.string().min(1),
   description: z.string().min(1),
   /** Cron expression the suggestion would create when accepted. */
-  cron: z.string().min(1),
+  cron: cronExpressionSchema,
 });
 export type ScheduleSuggestion = z.infer<typeof scheduleSuggestionSchema>;
