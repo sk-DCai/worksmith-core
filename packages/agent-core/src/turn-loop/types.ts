@@ -1,5 +1,5 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
-import type { ModelMessage, ToolSet, UIMessage } from 'ai';
+import type { FinishReason, ModelMessage, ToolSet, UIMessage } from 'ai';
 import { z } from 'zod';
 import type { RuntimeIdentityContext } from '../agents/identity-context.js';
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
@@ -84,6 +84,8 @@ export type RunAgentTurnErrorKind =
   | 'history_unavailable'
   | 'tool_registry_failed'
   | 'model_stream_failed'
+  | 'output_limit_exceeded'
+  | 'step_limit_exceeded'
   | 'projection_failed'
   | 'memory_failed';
 
@@ -154,7 +156,7 @@ export type OnToolCallFinishCallback = (event: EvidenceToolCallFinishEvent) => P
 export interface AgentStreamResult {
   readonly uiMessages: readonly UIMessage[];
   readonly steps: readonly StepSnapshot[];
-  readonly finishReason: string | null;
+  readonly finishReason: FinishReason;
   readonly totalUsage?: {
     readonly inputTokens?: number;
     readonly outputTokens?: number;

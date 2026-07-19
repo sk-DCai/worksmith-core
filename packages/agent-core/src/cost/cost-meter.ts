@@ -7,6 +7,7 @@ export const ModelUsageRecordSchema = z
     agentId: z.string().min(1),
     runId: z.string().min(1),
     modelId: z.string().min(1),
+    usageEventId: z.string().min(1),
     inputTokens: nonnegativeSafeIntegerSchema.optional(),
     outputTokens: nonnegativeSafeIntegerSchema.optional(),
   })
@@ -27,12 +28,15 @@ export interface AccumulatedCostMeter extends CostMeter {
 
 export function createInMemoryCostMeter(): AccumulatedCostMeter {
   let records: readonly ModelUsageRecord[] = Object.freeze([]);
+  const usageEventIds = new Set<string>();
   return {
     get records() {
       return records;
     },
     async recordModelUsage(input) {
       const record = Object.freeze(ModelUsageRecordSchema.parse(input));
+      if (usageEventIds.has(record.usageEventId)) return;
+      usageEventIds.add(record.usageEventId);
       records = Object.freeze([...records, record]);
     },
     totals() {

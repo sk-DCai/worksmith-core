@@ -6,11 +6,20 @@ import type { Logger, RunAgentTurnPorts, RunAgentTurnResult } from './types.js';
 export async function checkCancellation(
   ports: RunAgentTurnPorts
 ): Promise<RunAgentTurnResult | null> {
-  if (!(await ports.cancellation.isCancelled())) return null;
+  const signal = ports.cancellation.abortSignal;
+  const cancelled = signal.aborted || (await ports.cancellation.isCancelled());
+  if (!cancelled) return null;
+  const storedReason = await ports.cancellation.getReason();
   return {
     cancelled: true,
-    reason: await ports.cancellation.getReason(),
+    reason: storedReason ?? abortReason(signal.reason),
   };
+}
+
+function abortReason(reason: unknown): string | null {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason === 'string') return reason;
+  return reason === undefined ? null : String(reason);
 }
 
 export async function safeCall<T>(

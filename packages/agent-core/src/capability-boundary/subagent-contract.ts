@@ -41,12 +41,19 @@ export const SubagentResultSchema = z
   .strict();
 export type SubagentResult = z.infer<typeof SubagentResultSchema>;
 
+export interface SubagentSuspension {
+  readonly kind: 'approval' | 'user_input';
+  readonly toolName: string;
+  readonly toolCallId: string;
+}
+
 export interface SubagentError {
   readonly kind: 'validation_error' | 'tool_error';
   readonly message: string;
   readonly path?: readonly (string | number)[];
   readonly toolName?: string;
   readonly code?: string;
+  readonly suspension?: SubagentSuspension;
 }
 
 export type SubagentRunner = (

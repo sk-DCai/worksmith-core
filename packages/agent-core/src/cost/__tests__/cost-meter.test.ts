@@ -9,6 +9,7 @@ describe('createInMemoryCostMeter', () => {
       agentId: 'agent-1',
       runId: 'run-1',
       modelId: 'local/model',
+      usageEventId: 'run-1:model_usage',
       inputTokens: 3,
       outputTokens: 2,
     });
@@ -22,9 +23,18 @@ describe('createInMemoryCostMeter', () => {
       agentId: 'agent-1',
       runId: 'run-2',
       modelId: 'local/model',
+      usageEventId: 'run-2:model_usage',
       inputTokens: 4,
     });
     expect(snapshot).toHaveLength(1);
+    expect(meter.records).toHaveLength(2);
+    await meter.recordModelUsage({
+      agentId: 'agent-1',
+      runId: 'run-2',
+      modelId: 'local/model',
+      usageEventId: 'run-2:model_usage',
+      inputTokens: 999,
+    });
     expect(meter.records).toHaveLength(2);
     expect(meter.totals()).toEqual({ inputTokens: 7, outputTokens: 2 });
   });
@@ -36,6 +46,7 @@ describe('createInMemoryCostMeter', () => {
         agentId: 'agent-1',
         runId: 'run-1',
         modelId: 'local/model',
+        usageEventId: 'run-1:model_usage',
         inputTokens: -1,
       })
     ).rejects.toThrow();
@@ -44,6 +55,7 @@ describe('createInMemoryCostMeter', () => {
         agentId: '',
         runId: 'run-1',
         modelId: 'local/model',
+        usageEventId: 'run-1:model_usage',
       })
     ).rejects.toThrow();
     expect(meter.records).toEqual([]);

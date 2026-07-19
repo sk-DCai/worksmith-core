@@ -13,9 +13,35 @@ import type {
   RunAgentTurnInput,
   RunAgentTurnPorts,
   RunAgentTurnResult,
+  SuspensionInfo,
 } from './types.js';
 
 const MEMORY_LINE_RE = /^\s*Remember:\s*(.+?)\s*$/gimu;
+
+export async function settleAgentTurnUsage(input: FinalizationInput): Promise<void> {
+  try {
+    await input.ports.costMeter.recordModelUsage({
+      agentId: input.turn.agentId,
+      runId: input.runId,
+      modelId: input.modelId,
+      // Idempotency key: replays of the SAME turn invocation dedupe, while a
+      // later resumed invocation of the same run (new input message) still
+      // settles — keying on runId alone would silently drop resumed usage.
+      usageEventId: `${input.runId}:${input.turn.inputMessageId}:model_usage`,
+      ...(input.stream.totalUsage?.inputTokens !== undefined
+        ? { inputTokens: input.stream.totalUsage.inputTokens }
+        : {}),
+      ...(input.stream.totalUsage?.outputTokens !== undefined
+        ? { outputTokens: input.stream.totalUsage.outputTokens }
+        : {}),
+    });
+  } catch (cause) {
+    input.ports.logger.warn('costMeter.recordModelUsage failed', {
+      runId: input.runId,
+      error: errorMessage(cause),
+    });
+  }
+}
 
 export async function finalizeAgentTurn(input: {
   readonly turn: RunAgentTurnInput;
@@ -23,13 +49,13 @@ export async function finalizeAgentTurn(input: {
   readonly runId: string;
   readonly modelId: string;
   readonly stream: AgentStreamResult;
+  readonly suspension?: SuspensionInfo;
 }): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
-  await recordCost(input);
   await promoteArtifacts(input);
   const projectedIds = await projectAssistantMessages(input);
   await writeMemories(input);
 
-  const suspension = await input.ports.suspension?.getSuspension();
+  const suspension = input.suspension ?? (await input.ports.suspension?.getSuspension());
   if (suspension) {
     return ok({
       cancelled: false,
@@ -44,27 +70,6 @@ export async function finalizeAgentTurn(input: {
     projectedAssistantMessageIds: projectedIds,
     stepCount: input.stream.steps.length,
   });
-}
-
-async function recordCost(input: FinalizationInput): Promise<void> {
-  try {
-    await input.ports.costMeter.recordModelUsage({
-      agentId: input.turn.agentId,
-      runId: input.runId,
-      modelId: input.modelId,
-      ...(input.stream.totalUsage?.inputTokens !== undefined
-        ? { inputTokens: input.stream.totalUsage.inputTokens }
-        : {}),
-      ...(input.stream.totalUsage?.outputTokens !== undefined
-        ? { outputTokens: input.stream.totalUsage.outputTokens }
-        : {}),
-    });
-  } catch (cause) {
-    input.ports.logger.warn('costMeter.recordModelUsage failed', {
-      runId: input.runId,
-      error: errorMessage(cause),
-    });
-  }
 }
 
 async function promoteArtifacts(input: FinalizationInput): Promise<void> {

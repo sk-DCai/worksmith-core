@@ -78,7 +78,7 @@ interface FakeStreamOptions {
   readonly capture?: (input: AgentStreamInput) => void;
   readonly uiMessages?: readonly UIMessage[];
   readonly stepCount?: number;
-  readonly finishReason?: string | null;
+  readonly finishReason?: AgentStreamResult['finishReason'];
   readonly totalUsage?: {
     readonly inputTokens?: number;
     readonly outputTokens?: number;
@@ -263,6 +263,7 @@ describe('runAgentTurn', () => {
         modelId: 'anthropic/claude-haiku-4-5-20251001',
         agentId: 'agent-1',
         runId: 'run-1',
+        usageEventId: 'run-1:msg-in-1:model_usage',
         inputTokens: 123,
         outputTokens: 45,
       },
@@ -284,6 +285,154 @@ describe('runAgentTurn', () => {
       error: { kind: 'model_stream_failed' },
     });
     expect(projection.records).toEqual([]);
+  });
+
+  it('rejects output truncation without projecting incomplete assistant output', async () => {
+    const projection = fakeProjection();
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        timelineProjection: projection,
+        streamWriter: fakeStreamWriter({ finishReason: 'length' }),
+      })
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'output_limit_exceeded' },
+    });
+    expect(projection.records).toEqual([]);
+  });
+
+  it('rejects unresolved tool calls at and below the step limit without projecting completion', async () => {
+    const cases = [
+      { stepCount: 1, expectedKind: 'model_stream_failed' },
+      { stepCount: 2, expectedKind: 'step_limit_exceeded' },
+    ] as const;
+    for (const { stepCount, expectedKind } of cases) {
+      const projection = fakeProjection();
+      const result = await runAgentTurn(
+        baseInput(),
+        buildPorts({
+          timelineProjection: projection,
+          streamWriter: fakeStreamWriter({ finishReason: 'tool-calls', stepCount }),
+        }),
+        { maxSteps: 2 }
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        error: { kind: expectedKind },
+      });
+      expect(projection.records).toEqual([]);
+    }
+  });
+
+  it.each([
+    'content-filter',
+    'other',
+  ] as const)('rejects incomplete %s terminal states without projecting completion', async (finishReason) => {
+    const projection = fakeProjection();
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        timelineProjection: projection,
+        streamWriter: fakeStreamWriter({ finishReason }),
+      })
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'model_stream_failed' },
+    });
+    expect(projection.records).toEqual([]);
+  });
+
+  it('returns suspension before classifying tool calls at the exact step cap', async () => {
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        suspension: {
+          isSuspended: async () => true,
+          getSuspension: async () => ({
+            kind: 'approval',
+            toolName: 'write_file',
+            toolCallId: 'tc-cap',
+          }),
+        },
+        streamWriter: fakeStreamWriter({ finishReason: 'tool-calls', stepCount: 2 }),
+      }),
+      { maxSteps: 2 }
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        cancelled: false,
+        suspended: true,
+        suspension: { toolCallId: 'tc-cap' },
+      },
+    });
+  });
+
+  it.each([
+    'error',
+    'length',
+    'content-filter',
+    'other',
+    'tool-calls',
+  ] as const)('settles usage once for terminal %s results', async (finishReason) => {
+    const costMeter = fakeCostMeter();
+    await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        costMeter,
+        streamWriter: fakeStreamWriter({
+          finishReason,
+          stepCount: 2,
+          totalUsage: { inputTokens: 21, outputTokens: 8 },
+        }),
+      }),
+      { maxSteps: 2 }
+    );
+
+    expect(costMeter.records).toEqual([
+      {
+        modelId: 'anthropic/claude-haiku-4-5-20251001',
+        agentId: 'agent-1',
+        runId: 'run-1',
+        usageEventId: 'run-1:msg-in-1:model_usage',
+        inputTokens: 21,
+        outputTokens: 8,
+      },
+    ]);
+  });
+
+  it.each([
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+  ])('rejects invalid maxSteps %s before streaming', async (maxSteps) => {
+    let streamed = false;
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        streamWriter: fakeStreamWriter({
+          capture: () => {
+            streamed = true;
+          },
+        }),
+      }),
+      { maxSteps }
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'validation' },
+    });
+    expect(streamed).toBe(false);
   });
 
   it('captures user and successful tool evidence without private bodies', async () => {
@@ -380,6 +529,51 @@ describe('runAgentTurn', () => {
     expect(after).toEqual({
       ok: true,
       value: { cancelled: true, reason: 'after' },
+    });
+  });
+
+  it('treats an aborted signal as authoritative while the cancellation store catches up', async () => {
+    const controller = new AbortController();
+    controller.abort('signal-reason');
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        cancellation: {
+          abortSignal: controller.signal,
+          isCancelled: async () => false,
+          getReason: async () => null,
+        },
+      })
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: { cancelled: true, reason: 'signal-reason' },
+    });
+  });
+
+  it('uses an aborted signal in the stream catch path before the store catches up', async () => {
+    const controller = new AbortController();
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        cancellation: {
+          abortSignal: controller.signal,
+          isCancelled: async () => false,
+          getReason: async () => null,
+        },
+        streamWriter: {
+          runAgentStream: async () => {
+            controller.abort(new Error('signal abort'));
+            throw new Error('provider aborted');
+          },
+        },
+      })
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: { cancelled: true, reason: 'signal abort' },
     });
   });
 
@@ -722,6 +916,27 @@ describe('runAgentTurn', () => {
     );
     expect(result.ok).toBe(true);
     expect(captured?.modelId).toBe('openai/gpt-test');
+  });
+
+  it('fails rather than silently streaming unbounded history when compaction fails', async () => {
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        assembleContextHooks: {
+          summarizeHistory: async () => {
+            throw new Error('summary storage unavailable');
+          },
+        },
+      })
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: 'model_stream_failed',
+        message: 'summary storage unavailable',
+      },
+    });
   });
 
   it('supports injected prompts, context compaction, memory, and artifacts', async () => {

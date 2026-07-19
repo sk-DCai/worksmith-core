@@ -9,6 +9,8 @@ export {
   type InboundAttachment,
 } from './attachment-parts.js';
 export {
+  type AssembleStepContextResult,
+  assembleStepContext,
   type CreateDefaultCompactionHooksOptions,
   createDefaultCompactionHooks,
 } from './context-compaction.js';

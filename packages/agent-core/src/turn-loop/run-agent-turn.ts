@@ -9,8 +9,8 @@ import {
   selectTaskActiveToolNames,
 } from './prepare-task-step.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
-import { finalizeAgentTurn } from './turn-finalization.js';
-import { checkCancellation, formatZodError, stepToolNames } from './turn-helpers.js';
+import { finalizeAgentTurn, settleAgentTurnUsage } from './turn-finalization.js';
+import { checkCancellation, errorMessage, formatZodError, stepToolNames } from './turn-helpers.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
 import {
   type AgentStreamResult,
@@ -49,6 +49,13 @@ export async function runAgentTurn(
   }
   const turn = parsed.data;
   const now = options.now ?? Date.now;
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
+    return err({
+      kind: 'validation',
+      message: 'maxSteps must be a positive safe integer',
+    });
+  }
   const runId = ports.runtimeMetadata.getRunId();
   if (turn.agentRunId !== runId) {
     return err({
@@ -67,7 +74,11 @@ export async function runAgentTurn(
         ...createSpawnSubagentTool({
           runner: createSubagentRunner({
             parentPorts: ports,
-            runTurn: runAgentTurn,
+            // Children never spawn grandchildren: subagent tooling stays
+            // disabled below the top-level turn (fork-bomb guard, made explicit
+            // here rather than relying on the options default).
+            runTurn: (childInput, childPorts) =>
+              runAgentTurn(childInput, childPorts, { now, enableSubagents: false }),
             base: {
               agentId: turn.agentId,
               conversationId: turn.conversationId,
@@ -109,7 +120,7 @@ export async function runAgentTurn(
       messages,
       tools,
       maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
+      maxSteps,
       runtimeContext: prepared.value.identity,
       toolsContext: Object.fromEntries(
         Object.keys(tools).map((toolName) => [toolName, prepared.value.identity])
@@ -124,19 +135,25 @@ export async function runAgentTurn(
           priorToolNames: steps.flatMap(stepToolNames),
           loadedToolNames: loadedToolNamesFromSteps(steps),
         });
-        let compacted = stepMessages;
+        // Fail-loud by design: a hook that violates the AssembleContextHooks
+        // contract would corrupt the model context, so the throw is allowed to
+        // fail the turn (surfacing as model_stream_failed) — but log first so
+        // the failure is attributable to context assembly, not the model.
+        let assembled: Awaited<ReturnType<typeof assembleStepContext>>;
         try {
-          compacted = await assembleStepContext({
+          assembled = await assembleStepContext({
             hooks: ports.assembleContextHooks,
             messages: stepMessages,
           });
         } catch (cause) {
-          ports.logger.warn('context compaction failed (continuing uncompacted)', {
+          ports.logger.error('context assembly failed; failing turn', {
             runId,
-            error: cause instanceof Error ? cause.message : 'unknown error',
+            stepNumber,
+            error: errorMessage(cause),
           });
+          throw cause;
         }
-        const pruned = prepareStepMessages<ModelMessage>(compacted);
+        const pruned = prepareStepMessages<ModelMessage>(assembled.messages);
         return {
           activeTools,
           ...(pruned !== stepMessages ? { messages: pruned } : {}),
@@ -157,20 +174,42 @@ export async function runAgentTurn(
     });
   }
 
-  const postStreamCancellation = await checkCancellation(ports);
-  if (postStreamCancellation) return ok(postStreamCancellation);
-  if (streamResult.finishReason === 'error') {
-    return err({
-      kind: 'model_stream_failed',
-      message: 'model stream finished with error',
-    });
-  }
-
-  return finalizeAgentTurn({
+  const completedStream = {
     turn,
     ports,
     runId,
     modelId: prepared.value.modelId,
     stream: streamResult,
-  });
+  };
+  await settleAgentTurnUsage(completedStream);
+
+  const postStreamCancellation = await checkCancellation(ports);
+  if (postStreamCancellation) return ok(postStreamCancellation);
+  const suspension = await ports.suspension?.getSuspension();
+  if (suspension) return finalizeAgentTurn({ ...completedStream, suspension });
+
+  switch (streamResult.finishReason) {
+    case 'stop':
+      return finalizeAgentTurn(completedStream);
+    case 'length':
+      return err({
+        kind: 'output_limit_exceeded',
+        message: 'model output reached the configured token limit before completion',
+      });
+    case 'tool-calls':
+      return err({
+        kind: streamResult.steps.length >= maxSteps ? 'step_limit_exceeded' : 'model_stream_failed',
+        message:
+          streamResult.steps.length >= maxSteps
+            ? `model requested more tool work after reaching the ${maxSteps}-step limit`
+            : 'model stream ended with unresolved tool calls',
+      });
+    case 'error':
+    case 'content-filter':
+    case 'other':
+      return err({
+        kind: 'model_stream_failed',
+        message: `model stream ended incompletely: ${streamResult.finishReason}`,
+      });
+  }
 }
