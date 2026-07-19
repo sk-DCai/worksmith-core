@@ -13,11 +13,11 @@ import { err, ok, type Result } from '../shared/result.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import type {
+  ModelStepRunner,
   RunAgentTurnError,
   RunAgentTurnInput,
   RunAgentTurnPorts,
   RunAgentTurnResult,
-  StreamWriter,
   ToolRegistry,
 } from './types.js';
 
@@ -60,13 +60,13 @@ function scopeToolRegistry(
   };
 }
 
-function captureChildStream(
-  parent: StreamWriter,
+function captureChildSteps(
+  parent: ModelStepRunner,
   capture: (messages: readonly UIMessage[]) => void
-): StreamWriter {
+): ModelStepRunner {
   return {
-    async runAgentStream(input) {
-      const result = await parent.runAgentStream(input);
+    async runModelStep(input) {
+      const result = await parent.runModelStep(input);
       capture(result.uiMessages);
       return result;
     },
@@ -90,7 +90,7 @@ function childSafePorts(
   parent: RunAgentTurnPorts,
   input: SubagentSpawnInput,
   subagentRunId: string,
-  streamWriter: StreamWriter
+  modelStepRunner: ModelStepRunner
 ): RunAgentTurnPorts {
   // Every write-capable and context-bearing port is replaced: subagent turns
   // must not read parent memory/skills/history nor write into the parent's
@@ -107,7 +107,7 @@ function childSafePorts(
     },
     toolRegistry: scopeToolRegistry(parent.toolRegistry, input.allowedToolNames),
     timelineProjection: isolatedProjection(),
-    streamWriter,
+    modelStepRunner,
     runtimeMetadata: { getRunId: () => subagentRunId },
     memoryRead: {
       recallDigest: async () => [],
@@ -202,10 +202,10 @@ export function createSubagentRunner(options: CreateSubagentRunnerOptions): Suba
 
     const childConversationId = `${options.base.conversationId}:sub:${subagentRunId}`;
     let childMessages: readonly UIMessage[] = [];
-    const childStream = captureChildStream(options.parentPorts.streamWriter, (messages) => {
-      childMessages = [...messages];
+    const childStepRunner = captureChildSteps(options.parentPorts.modelStepRunner, (messages) => {
+      childMessages = [...childMessages, ...messages];
     });
-    const childPorts = childSafePorts(options.parentPorts, input, subagentRunId, childStream);
+    const childPorts = childSafePorts(options.parentPorts, input, subagentRunId, childStepRunner);
     const childInput: RunAgentTurnInput = {
       agentId: options.base.agentId,
       conversationId: childConversationId,

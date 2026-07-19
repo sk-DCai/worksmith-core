@@ -1,0 +1,114 @@
+import { z } from 'zod';
+import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
+
+export const publicErrorCodeSchema = z.enum([
+  'validation_error',
+  'payload_too_large',
+  'not_found',
+  'conflict',
+  'credential_unavailable',
+  'permission_denied',
+  'runtime_unavailable',
+  'stream_gap',
+  'outcome_unknown',
+  'cancelled',
+  'internal_boundary_error',
+]);
+export type PublicErrorCode = z.infer<typeof publicErrorCodeSchema>;
+
+export const publicErrorActionSchema = z.enum([
+  'retry',
+  'reconnect',
+  'unlock_credentials',
+  'resolve_outcome',
+]);
+export type PublicErrorAction = z.infer<typeof publicErrorActionSchema>;
+
+type PublicErrorDefinition = {
+  readonly message: string;
+  readonly retryable: boolean;
+  readonly action?: PublicErrorAction;
+};
+
+export const PUBLIC_ERROR_DEFINITIONS = {
+  validation_error: { message: 'The request was invalid.', retryable: false },
+  payload_too_large: { message: 'The request was too large.', retryable: false },
+  not_found: { message: 'The requested item was not found.', retryable: false },
+  conflict: {
+    message: 'The request conflicted with current state.',
+    retryable: true,
+    action: 'retry',
+  },
+  credential_unavailable: {
+    message: 'The selected connection is unavailable.',
+    retryable: false,
+    action: 'unlock_credentials',
+  },
+  permission_denied: { message: 'Permission was not granted.', retryable: false },
+  runtime_unavailable: {
+    message: 'The agent runtime is unavailable.',
+    retryable: true,
+    action: 'retry',
+  },
+  stream_gap: {
+    message: 'The live update stream needs to reconnect.',
+    retryable: true,
+    action: 'reconnect',
+  },
+  outcome_unknown: {
+    message: 'The result could not be confirmed.',
+    retryable: false,
+    action: 'resolve_outcome',
+  },
+  cancelled: { message: 'The run was stopped.', retryable: false },
+  internal_boundary_error: {
+    message: 'A safe response could not be read.',
+    retryable: true,
+    action: 'retry',
+  },
+} as const satisfies Record<PublicErrorCode, PublicErrorDefinition>;
+
+const publicErrorObjectSchema = z
+  .object({
+    code: publicErrorCodeSchema,
+    message: z.string().min(1).max(RUNTIME_LIMITS.errorTextBytes),
+    retryable: z.boolean(),
+    action: publicErrorActionSchema.optional(),
+  })
+  .strict();
+
+/** Only canonical, non-reflective public messages are allowed across a boundary. */
+export const publicErrorSchema = publicErrorObjectSchema.superRefine((value, context) => {
+  const definition = PUBLIC_ERROR_DEFINITIONS[value.code];
+  if (
+    value.message !== definition.message ||
+    value.retryable !== definition.retryable ||
+    value.action !== ('action' in definition ? definition.action : undefined)
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Public errors must use the canonical safe definition',
+    });
+  }
+});
+export type PublicError = z.infer<typeof publicErrorSchema>;
+
+export function createPublicError(code: PublicErrorCode): PublicError {
+  return publicErrorSchema.parse({ code, ...PUBLIC_ERROR_DEFINITIONS[code] });
+}
+
+/** Maps an arbitrary internal failure without inspecting or reflecting it. */
+export function mapToPublicError(code: PublicErrorCode, _cause: unknown): PublicError {
+  return createPublicError(code);
+}
+
+export function publicResponseSchema<ValueSchema extends z.ZodTypeAny>(value: ValueSchema) {
+  return withSerializedByteCap(
+    z.discriminatedUnion('ok', [
+      z.object({ ok: z.literal(true), value }).strict(),
+      z.object({ ok: z.literal(false), error: publicErrorSchema }).strict(),
+    ]),
+    RUNTIME_LIMITS.responseBytes,
+    'Response'
+  );
+}

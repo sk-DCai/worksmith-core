@@ -4,13 +4,337 @@ import { z } from 'zod';
 
 import { attachToolResultSummarizer } from '../../capability-boundary/tool-evidence.js';
 import { projectToolFinishEvidence } from '../../memory/evidence-capture.js';
+import { canonicalHash } from '../canonical-hash.js';
+import {
+  createInMemoryToolLifecycle,
+  ToolOperationConflictError,
+} from '../in-memory-tool-lifecycle.js';
 import {
   summarizeToolResultForEvidence,
   wrapToolsWithToolFinishCallback,
 } from '../tool-evidence-runtime.js';
+import { toolOperationId } from '../tool-operation-identity.js';
 import type { EvidenceToolCallFinishEvent, Logger } from '../types.js';
 
 describe('tool evidence runtime', () => {
+  const cancellation = {
+    abortSignal: new AbortController().signal,
+    isCancelled: async () => false,
+    getReason: async () => null,
+  };
+
+  it('returns a cached result for duplicate tool delivery without repeating the effect', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    let effects = 0;
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        write: tool({
+          description: 'write',
+          inputSchema: z.object({}),
+          execute: () => ({ effect: ++effects }),
+        }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      { runId: 'run-1', port: lifecycle, cancellation }
+    );
+    const execute = wrapped.write?.execute as (
+      _input: unknown,
+      options: unknown
+    ) => Promise<unknown>;
+    const first = await execute({}, { toolCallId: 'call-1' });
+    const duplicate = await execute({}, { toolCallId: 'call-1' });
+    expect(duplicate).toEqual(first);
+    expect(effects).toBe(1);
+    expect(lifecycle.operations.map((item) => item.phase)).toEqual(['before', 'after', 'before']);
+  });
+
+  it('requires a durable provider tool call id before lifecycle reservation', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    let effects = 0;
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        write: tool({ description: 'write', inputSchema: z.object({}), execute: () => ++effects }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      { runId: 'run-1', port: lifecycle, cancellation }
+    );
+    const execute = wrapped.write?.execute as (input: unknown) => Promise<unknown>;
+    await expect(execute({})).rejects.toMatchObject({
+      name: 'ToolLifecycleFailureError',
+      phase: 'beforeExecute',
+      cause: expect.objectContaining({
+        message: 'durable tool execution requires a provider toolCallId',
+      }),
+    });
+    expect(lifecycle.operations).toEqual([]);
+    expect(effects).toBe(0);
+  });
+
+  it('hard-conflicts reuse of one tool call id with different canonical input', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    let effects = 0;
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        write: tool({
+          description: 'write',
+          inputSchema: z.object({ value: z.number() }),
+          execute: () => ++effects,
+        }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      { runId: 'run-1', port: lifecycle, cancellation }
+    );
+    const execute = wrapped.write?.execute as (
+      input: unknown,
+      options: unknown
+    ) => Promise<unknown>;
+    await execute({ value: 1 }, { toolCallId: 'same-call' });
+    await expect(execute({ value: 2 }, { toolCallId: 'same-call' })).rejects.toMatchObject({
+      name: 'ToolLifecycleFailureError',
+      cause: expect.any(ToolOperationConflictError),
+    });
+    expect(effects).toBe(1);
+  });
+
+  it('uses an unambiguous length-delimited operation identity and binds every immutable field', async () => {
+    const inputHash = await canonicalHash({ value: 1 });
+    const left = await toolOperationId({
+      runId: 'a:b',
+      toolCallId: 'c',
+      toolName: 'write',
+      inputHash,
+    });
+    const right = await toolOperationId({
+      runId: 'a',
+      toolCallId: 'b:c',
+      toolName: 'write',
+      inputHash,
+    });
+    expect(left).not.toBe(right);
+
+    const lifecycle = createInMemoryToolLifecycle();
+    await lifecycle.beforeExecute({
+      operationId: left,
+      runId: 'a:b',
+      toolCallId: 'c',
+      toolName: 'write',
+      inputHash,
+      input: { value: 1 },
+    });
+    await expect(
+      lifecycle.beforeExecute({
+        operationId: left,
+        runId: 'a',
+        toolCallId: 'b:c',
+        toolName: 'write',
+        inputHash,
+        input: { value: 1 },
+      })
+    ).rejects.toBeInstanceOf(ToolOperationConflictError);
+  });
+
+  it('replays a cached async iterable without executing its producer twice', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    let effects = 0;
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        stream: tool({
+          description: 'stream',
+          inputSchema: z.object({}),
+          execute: async function* () {
+            effects += 1;
+            yield 'one';
+            yield 'two';
+          },
+        }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      { runId: 'run-1', port: lifecycle, cancellation }
+    );
+    const execute = wrapped.stream?.execute as (
+      input: unknown,
+      options: unknown
+    ) => Promise<AsyncIterable<unknown>>;
+    const collect = async (iterable: AsyncIterable<unknown>) => {
+      const items: unknown[] = [];
+      for await (const item of iterable) items.push(item);
+      return items;
+    };
+    expect(await collect(await execute({}, { toolCallId: 'stream-1' }))).toEqual(['one', 'two']);
+    expect(await collect(await execute({}, { toolCallId: 'stream-1' }))).toEqual(['one', 'two']);
+    expect(effects).toBe(1);
+  });
+
+  it('observes an already-aborted signal before reservation', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const lifecycle = createInMemoryToolLifecycle();
+    const wrapped = wrapToolsWithToolFinishCallback(
+      { write: tool({ description: 'write', inputSchema: z.object({}), execute: () => 'bad' }) },
+      undefined,
+      () => 1,
+      undefined,
+      {
+        runId: 'run-1',
+        port: lifecycle,
+        cancellation: {
+          abortSignal: controller.signal,
+          isCancelled: async () => false,
+          getReason: async () => null,
+        },
+      }
+    );
+    const execute = wrapped.write?.execute as (
+      input: unknown,
+      options: unknown
+    ) => Promise<unknown>;
+    await expect(
+      execute({}, { toolCallId: 'abort-1', abortSignal: controller.signal })
+    ).rejects.toThrow('tool dispatch cancelled');
+    expect(lifecycle.operations).toEqual([]);
+  });
+
+  it('checks abort again after reservation and immediately before execution', async () => {
+    const controller = new AbortController();
+    let effects = 0;
+    const phases: string[] = [];
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        write: tool({ description: 'write', inputSchema: z.object({}), execute: () => ++effects }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      {
+        runId: 'run-1',
+        cancellation: {
+          abortSignal: controller.signal,
+          isCancelled: async () => false,
+          getReason: async () => null,
+        },
+        port: {
+          beforeExecute: async () => {
+            phases.push('reserved');
+            controller.abort();
+            return { kind: 'execute' };
+          },
+          afterExecute: async () => {
+            phases.push('completed');
+          },
+          onError: async () => {
+            phases.push('error');
+            return 'failed';
+          },
+        },
+      }
+    );
+    const execute = wrapped.write?.execute as (
+      input: unknown,
+      options: unknown
+    ) => Promise<unknown>;
+    await expect(
+      execute({}, { toolCallId: 'abort-2', abortSignal: controller.signal })
+    ).rejects.toThrow('tool dispatch cancelled');
+    expect(phases).toEqual(['reserved', 'error']);
+    expect(effects).toBe(0);
+  });
+
+  it('orders reservation, execution, durable completion, then best-effort evidence', async () => {
+    const events: string[] = [];
+    const lifecycle = {
+      beforeExecute: async () => {
+        events.push('reserve');
+        return { kind: 'execute' as const };
+      },
+      afterExecute: async () => {
+        events.push('complete+footprint');
+      },
+      onError: async () => 'failed' as const,
+    };
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        read: tool({
+          description: 'read',
+          inputSchema: z.object({}),
+          execute: () => {
+            events.push('execute');
+            return 'ok';
+          },
+        }),
+      },
+      async () => {
+        events.push('evidence');
+      },
+      () => 1,
+      undefined,
+      { runId: 'run-1', port: lifecycle, cancellation }
+    );
+    const execute = wrapped.read?.execute as
+      | ((_input: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    expect(execute).toBeDefined();
+    if (!execute) return;
+    await execute({}, { toolCallId: 'call-1' });
+    expect(events).toEqual(['reserve', 'execute', 'complete+footprint', 'evidence']);
+  });
+
+  it('fails closed when permission reservation or durable completion fails', async () => {
+    let effects = 0;
+    const make = (phase: 'before' | 'after') =>
+      wrapToolsWithToolFinishCallback(
+        {
+          write: tool({
+            description: 'write',
+            inputSchema: z.object({}),
+            execute: () => ++effects,
+          }),
+        },
+        undefined,
+        () => 1,
+        undefined,
+        {
+          runId: 'run-1',
+          cancellation,
+          port: {
+            beforeExecute: async () => {
+              if (phase === 'before') throw new Error('permission store unavailable');
+              return { kind: 'execute' as const };
+            },
+            afterExecute: async () => {
+              if (phase === 'after') throw new Error('audit unavailable');
+            },
+            onError: async () => 'failed' as const,
+          },
+        }
+      );
+    const before = make('before').write?.execute as
+      | ((_input: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    const after = make('after').write?.execute as
+      | ((_input: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    expect(before).toBeDefined();
+    expect(after).toBeDefined();
+    if (!before || !after) return;
+    await expect(before({}, { toolCallId: 'a' })).rejects.toMatchObject({
+      name: 'ToolLifecycleFailureError',
+      cause: expect.objectContaining({ message: 'permission store unavailable' }),
+    });
+    expect(effects).toBe(0);
+    await expect(after({}, { toolCallId: 'b' })).rejects.toMatchObject({
+      name: 'ToolLifecycleFailureError',
+      cause: expect.objectContaining({ message: 'audit unavailable' }),
+    });
+    expect(effects).toBe(1);
+  });
   it('projects generic evidence without copying private output bodies', () => {
     const evidence = projectToolFinishEvidence({
       agentId: 'agent-1',
@@ -33,7 +357,7 @@ describe('tool evidence runtime', () => {
     expect(evidence?.sourceRefs).toContainEqual({ kind: 'result_ref', id: 'result-1' });
   });
 
-  it('preserves synchronous results and assigns unique fallback call ids', () => {
+  it('preserves results and assigns unique fallback call ids', async () => {
     const events: EvidenceToolCallFinishEvent[] = [];
     const output = { ok: true };
     const wrapped = wrapToolsWithToolFinishCallback(
@@ -49,10 +373,10 @@ describe('tool evidence runtime', () => {
       },
       () => 10
     );
-    const execute = wrapped.lookup?.execute as (input: unknown) => unknown;
+    const execute = wrapped.lookup?.execute as (input: unknown) => Promise<unknown>;
 
-    expect(execute({ query: 'Acme' })).toBe(output);
-    expect(execute({ query: 'Beta' })).toBe(output);
+    await expect(execute({ query: 'Acme' })).resolves.toBe(output);
+    await expect(execute({ query: 'Beta' })).resolves.toBe(output);
     expect(events.map((event) => event.toolCall.toolCallId)).toEqual([
       'lookup:unknown:1',
       'lookup:unknown:2',
@@ -89,19 +413,19 @@ describe('tool evidence runtime', () => {
       () => 10
     );
 
-    const executeSync = wrapped.sync_tool?.execute as (() => unknown) | undefined;
+    const executeSync = wrapped.sync_tool?.execute as (() => Promise<unknown>) | undefined;
     const executePromise = wrapped.promise_tool?.execute as (() => Promise<unknown>) | undefined;
     const executeStream = wrapped.stream_tool?.execute as
-      | (() => AsyncIterable<unknown>)
+      | (() => Promise<AsyncIterable<unknown>>)
       | undefined;
     expect(executeSync).toBeDefined();
     expect(executePromise).toBeDefined();
     expect(executeStream).toBeDefined();
     if (!executeSync || !executePromise || !executeStream) return;
-    expect(executeSync()).toBe(syncOutput);
+    await expect(executeSync()).resolves.toBe(syncOutput);
     await expect(executePromise()).resolves.toEqual({ shape: 'promise' });
     const parts: unknown[] = [];
-    for await (const part of executeStream()) {
+    for await (const part of await executeStream()) {
       parts.push(part);
     }
     expect(parts).toEqual([{ shape: 'partial' }, { shape: 'complete' }]);
@@ -132,12 +456,12 @@ describe('tool evidence runtime', () => {
       () => 10
     );
 
-    const executeSync = wrapped.sync_tool?.execute as (() => unknown) | undefined;
+    const executeSync = wrapped.sync_tool?.execute as (() => Promise<unknown>) | undefined;
     const executePromise = wrapped.promise_tool?.execute as (() => Promise<unknown>) | undefined;
     expect(executeSync).toBeDefined();
     expect(executePromise).toBeDefined();
     if (!executeSync || !executePromise) return;
-    expect(() => executeSync()).toThrow('sync failed');
+    await expect(executeSync()).rejects.toThrow('sync failed');
     await expect(executePromise()).rejects.toThrow('promise failed');
     await new Promise((resolve) => setTimeout(resolve, 0));
   });

@@ -1,10 +1,22 @@
-import { simulateReadableStream, type ToolSet, tool } from 'ai';
+import { simulateReadableStream, type ToolSet, tool, type UIMessageChunk } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createAiSdkStreamWriter } from '../ai-sdk-stream-writer.js';
-import type { AgentStreamInput } from '../types.js';
+import {
+  createAiSdkModelStepRunner,
+  SAFE_UI_CHUNK_ERROR_TEXT,
+} from '../ai-sdk-model-step-runner.js';
+import { canonicalHash } from '../canonical-hash.js';
+import {
+  AmbiguousToolEffectError,
+  createInMemoryToolLifecycle,
+  ToolLifecycleFailureError,
+} from '../in-memory-tool-lifecycle.js';
+import { ModelDispatchError } from '../model-dispatch-error.js';
+import { wrapToolsWithToolFinishCallback } from '../tool-evidence-runtime.js';
+import { toolOperationId } from '../tool-operation-identity.js';
+import type { ModelStepInput, ToolLifecyclePort } from '../types.js';
 
 const STOP_REASON = { unified: 'stop' as const, raw: undefined };
 const TOOL_REASON = { unified: 'tool-calls' as const, raw: undefined };
@@ -25,14 +37,23 @@ function usage(inputTokens = 10, outputTokens = 4) {
   };
 }
 
-function baseStreamInput(overrides: Partial<AgentStreamInput> = {}): AgentStreamInput {
+function baseStepInput(overrides: Partial<ModelStepInput> = {}): ModelStepInput {
   return {
-    modelId: 'mock/model',
+    runId: 'run-1',
+    generation: 0,
+    stepIndex: 0,
+    attemptId: 'attempt-1',
+    provider: {
+      providerId: 'openai',
+      modelId: 'mock/model',
+      keyReference: 'keychain:provider:mock',
+      options: {},
+    },
     instructions: 'Be concise',
     messages: [{ role: 'user', content: 'Hello' }],
     tools: {},
     maxOutputTokens: 128,
-    maxSteps: 3,
+    activeTools: [],
     runtimeContext: {
       agentId: 'agent-1',
       userId: 'user-1',
@@ -84,22 +105,58 @@ function toolCallStream() {
   };
 }
 
-describe('createAiSdkStreamWriter', () => {
+const NO_CANCELLATION = {
+  abortSignal: new AbortController().signal,
+  isCancelled: async () => false,
+  getReason: async () => null,
+};
+
+function lifecycleTools(
+  execute: () => unknown,
+  port: ToolLifecyclePort = createInMemoryToolLifecycle()
+): ToolSet {
+  return wrapToolsWithToolFinishCallback(
+    {
+      lookup: tool({
+        description: 'Look up a company',
+        inputSchema: z.object({ query: z.string() }),
+        execute,
+      }),
+    },
+    undefined,
+    () => 1,
+    undefined,
+    { runId: 'run-1', port, cancellation: NO_CANCELLATION }
+  );
+}
+
+describe('createAiSdkModelStepRunner', () => {
   it('runs a hermetic streamed text turn with native MockLanguageModelV4', async () => {
     const model = new MockLanguageModelV4({ doStream: textStream('Hello from v7', 'text-1') });
     const chunks: unknown[] = [];
-    const writer = createAiSdkStreamWriter({
-      resolveModel: () => model,
-      writeChunk: (chunk) => {
+    const chunkOrder: string[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: ({ descriptor }) => {
+        expect(descriptor.keyReference).toBe('keychain:provider:mock');
+        return model;
+      },
+      publishChunk: (chunk) => {
+        chunkOrder.push('publish');
         chunks.push(chunk);
       },
       generateMessageId: () => 'assistant-v7',
     });
 
-    const result = await writer.runAgentStream(baseStreamInput());
+    const result = await runner.runModelStep(
+      baseStepInput({
+        persistChunk: async () => {
+          chunkOrder.push('persist');
+        },
+      })
+    );
 
     expect(result.finishReason).toBe('stop');
-    expect(result.totalUsage).toEqual({ inputTokens: 10, outputTokens: 4 });
+    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 4 });
     expect(result.uiMessages).toHaveLength(1);
     expect(result.uiMessages[0]).toMatchObject({
       id: 'assistant-v7',
@@ -109,12 +166,15 @@ describe('createAiSdkStreamWriter', () => {
       expect.objectContaining({ type: 'text', text: 'Hello from v7' })
     );
     expect(chunks.length).toBeGreaterThan(0);
+    expect(
+      chunkOrder.every((phase, index) => phase === (index % 2 === 0 ? 'persist' : 'publish'))
+    ).toBe(true);
     expect(model.doStreamCalls).toHaveLength(1);
   });
 
   it('passes runtime-only identity into the actual tool execute context', async () => {
     const model = new MockLanguageModelV4({
-      doStream: [toolCallStream(), textStream('Acme found', 'text-2')],
+      doStream: toolCallStream(),
     });
     let receivedContext: unknown;
     const tools = {
@@ -127,15 +187,16 @@ describe('createAiSdkStreamWriter', () => {
         },
       }),
     } satisfies ToolSet;
-    const writer = createAiSdkStreamWriter({
+    const runner = createAiSdkModelStepRunner({
       resolveModel: () => model,
       generateMessageId: () => 'assistant-tool-v7',
     });
 
-    const result = await writer.runAgentStream(
-      baseStreamInput({
+    const result = await runner.runModelStep(
+      baseStepInput({
         messages: [{ role: 'user', content: 'Find acme' }],
         tools,
+        activeTools: ['lookup'],
         toolsContext: {
           lookup: {
             agentId: 'agent-1',
@@ -153,12 +214,9 @@ describe('createAiSdkStreamWriter', () => {
       conversationId: 'conversation-1',
       taskId: 'task-1',
     });
-    expect(result.steps).toHaveLength(2);
-    expect(result.steps[0]?.toolResults).toHaveLength(1);
-    expect(result.uiMessages[0]?.parts).toContainEqual(
-      expect.objectContaining({ type: 'text', text: 'Acme found' })
-    );
-    expect(model.doStreamCalls).toHaveLength(2);
+    expect(result.step.toolResults).toHaveLength(1);
+    expect(result.finishReason).toBe('tool-calls');
+    expect(model.doStreamCalls).toHaveLength(1);
   });
 
   it('rejects a provider failure after partial streamed output', async () => {
@@ -175,12 +233,310 @@ describe('createAiSdkStreamWriter', () => {
         }),
       },
     });
-    const writer = createAiSdkStreamWriter({
+    const runner = createAiSdkModelStepRunner({
       resolveModel: () => model,
       generateMessageId: () => 'assistant-partial',
     });
 
-    await expect(writer.runAgentStream(baseStreamInput())).rejects.toThrow('provider exploded');
+    const rejected = runner.runModelStep(baseStepInput());
+    await expect(rejected).rejects.toThrow('provider exploded');
+    await expect(rejected).rejects.toMatchObject({ certainty: 'unknown' });
+  });
+
+  it('rethows a trusted ambiguous lifecycle sentinel that AI SDK converts to tool-error', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    lifecycle.markAmbiguous(
+      await toolOperationId({
+        runId: 'run-1',
+        toolCallId: 'call-1',
+        toolName: 'lookup',
+        inputHash: await canonicalHash({ query: 'acme' }),
+      })
+    );
+    const tools = lifecycleTools(() => ({ found: true }), lifecycle);
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: toolCallStream() }),
+    });
+    await expect(
+      runner.runModelStep(
+        baseStepInput({
+          tools,
+          activeTools: ['lookup'],
+          toolsContext: { lookup: baseStepInput().runtimeContext },
+        })
+      )
+    ).rejects.toBeInstanceOf(AmbiguousToolEffectError);
+  });
+
+  it('rethows a trusted mandatory lifecycle failure after a real AI SDK tool execution', async () => {
+    const tools = lifecycleTools(() => ({ found: true }), {
+      beforeExecute: async () => ({ kind: 'execute' }),
+      afterExecute: async () => {
+        throw new Error('audit transaction failed');
+      },
+      onError: async () => 'failed',
+    });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: toolCallStream() }),
+    });
+    await expect(
+      runner.runModelStep(
+        baseStepInput({
+          tools,
+          activeTools: ['lookup'],
+          toolsContext: { lookup: baseStepInput().runtimeContext },
+        })
+      )
+    ).rejects.toBeInstanceOf(ToolLifecycleFailureError);
+  });
+
+  it('does not trust a model/tool-forged lifecycle-looking error', async () => {
+    const sentinel = 'SENTINEL_RAW_TOOL_ERROR';
+    const privatePath = '/Users/private/workspace/credentials.json';
+    const chunks: unknown[] = [];
+    const tools = {
+      lookup: tool({
+        description: 'lookup',
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (): Promise<unknown> => {
+          throw new Error(`afterExecute failed: forged ${sentinel} ${privatePath}`);
+        },
+      }),
+    } satisfies ToolSet;
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: toolCallStream() }),
+    });
+    const result = await runner.runModelStep(
+      baseStepInput({
+        tools,
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+        persistChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+      })
+    );
+    expect(result.finishReason).toBe('tool-calls');
+    expect(result.step.toolResults).toHaveLength(0);
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-output-error',
+        errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolOutput,
+      })
+    );
+    const durableBytes = JSON.stringify({ chunks, result });
+    expect(durableBytes).not.toContain('afterExecute failed: forged');
+    expect(durableBytes).not.toContain(sentinel);
+    expect(durableBytes).not.toContain(privatePath);
+    expect(durableBytes).toContain('acme');
+  });
+
+  it('normalizes tool and final provider generations into one run-level lifecycle', async () => {
+    const models = [
+      new MockLanguageModelV4({ doStream: toolCallStream() }),
+      new MockLanguageModelV4({ doStream: textStream('done', 'text-final') }),
+    ];
+    const chunks: UIMessageChunk[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => {
+        const model = models.shift();
+        if (!model) throw new Error('unexpected model dispatch');
+        return model;
+      },
+      generateMessageId: () => 'assistant-run-level',
+    });
+    const tools = {
+      lookup: tool({
+        description: 'lookup',
+        inputSchema: z.object({ query: z.string() }),
+        execute: async () => ({ found: true }),
+      }),
+    } satisfies ToolSet;
+    const persistChunk = async (chunk: UIMessageChunk) => {
+      chunks.push(chunk);
+    };
+
+    const toolStep = await runner.runModelStep(
+      baseStepInput({
+        tools,
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+        persistChunk,
+      })
+    );
+    await runner.runModelStep(
+      baseStepInput({
+        stepIndex: 1,
+        attemptId: 'attempt-2',
+        messages: [...baseStepInput().messages, ...toolStep.responseMessages],
+        persistChunk,
+      })
+    );
+
+    expect(chunks.filter((chunk) => chunk.type === 'start')).toHaveLength(1);
+    expect(chunks.filter((chunk) => chunk.type === 'start-step')).toHaveLength(2);
+    expect(chunks.filter((chunk) => chunk.type === 'finish-step')).toHaveLength(2);
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
+      expect.objectContaining({ type: 'finish', finishReason: 'stop' }),
+    ]);
+    expect(chunks[0]?.type).toBe('start');
+    expect(chunks.at(-1)?.type).toBe('finish');
+  });
+
+  it('persists only the canonical safe model stream error', async () => {
+    const chunks: UIMessageChunk[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start' as const, warnings: [] },
+            { type: 'error' as const, error: new Error('secret provider credential leaked') },
+          ],
+        }),
+      },
+    });
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => model });
+
+    await expect(
+      runner.runModelStep(baseStepInput({ persistChunk: async (chunk) => void chunks.push(chunk) }))
+    ).rejects.toBeInstanceOf(ModelDispatchError);
+    expect(chunks).toContainEqual({
+      type: 'error',
+      errorText: SAFE_UI_CHUNK_ERROR_TEXT.model,
+    });
+    expect(JSON.stringify(chunks)).not.toContain('secret provider credential leaked');
+  });
+
+  it('detaches subscriber publication rejection without failing or crashing the model attempt', async () => {
+    const publicationErrors: unknown[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: textStream('ok', 'detached') }),
+      publishChunk: async () => {
+        throw new Error('subscriber detached');
+      },
+      onPublishError: (cause) => publicationErrors.push(cause),
+    });
+    const result = await runner.runModelStep(baseStepInput());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.finishReason).toBe('stop');
+    expect(publicationErrors.length).toBeGreaterThan(0);
+  });
+
+  it('observes an immediate durable chunk rejection without an unhandled rejection', async () => {
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: textStream('nope', 'durable') }),
+    });
+    const rejected = runner.runModelStep(
+      baseStepInput({
+        persistChunk: async () => {
+          throw new Error('journal unavailable');
+        },
+      })
+    );
+    await expect(rejected).rejects.toBeInstanceOf(ModelDispatchError);
+    await expect(rejected).rejects.toMatchObject({ certainty: 'partial' });
+  });
+
+  it('aborts collection before a delayed tool effect when durable chunk persistence fails', async () => {
+    let providerSignal: AbortSignal | undefined;
+    let effects = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        providerSignal = options.abortSignal;
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'stream-start', warnings: [] });
+              setTimeout(() => {
+                try {
+                  controller.enqueue({
+                    type: 'tool-call',
+                    toolCallId: 'late-call',
+                    toolName: 'lookup',
+                    input: '{"query":"late"}',
+                  });
+                  controller.enqueue({
+                    type: 'finish',
+                    finishReason: TOOL_REASON,
+                    usage: usage(),
+                  });
+                  controller.close();
+                } catch {
+                  // Expected when the durable gate has cancelled collection.
+                }
+              }, 20);
+            },
+          }),
+        };
+      },
+    });
+    const tools = {
+      lookup: tool({
+        description: 'late effect',
+        inputSchema: z.object({ query: z.string() }),
+        execute: async () => ({ effect: ++effects }),
+      }),
+    } satisfies ToolSet;
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => model });
+
+    await expect(
+      runner.runModelStep(
+        baseStepInput({
+          tools,
+          activeTools: ['lookup'],
+          toolsContext: { lookup: baseStepInput().runtimeContext },
+          persistChunk: async () => {
+            throw new Error('journal failed before delayed tool call');
+          },
+        })
+      )
+    ).rejects.toMatchObject({ certainty: 'partial' });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(providerSignal?.aborted).toBe(true);
+    expect(effects).toBe(0);
+  });
+
+  it('persists a real AI SDK approval request as a protocol-valid resumable prefix', async () => {
+    let effects = 0;
+    const chunks: UIMessageChunk[] = [];
+    const tools = {
+      lookup: tool({
+        description: 'approval-gated lookup',
+        inputSchema: z.object({ query: z.string() }),
+        execute: async () => ({ effect: ++effects }),
+      }),
+    } satisfies ToolSet;
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: toolCallStream() }),
+      toolApproval: { lookup: 'user-approval' },
+    });
+
+    const result = await runner.runModelStep(
+      baseStepInput({
+        tools,
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+        persistChunk: async (chunk) => void chunks.push(chunk),
+      })
+    );
+    const protocolUrl = new URL(
+      '../../../../protocol/src/runtime/ui-message-chunk.ts',
+      import.meta.url
+    ).href;
+    const protocol = await import(protocolUrl);
+
+    expect(result.finishReason).toBe('tool-calls');
+    expect(result.suspension).toEqual({
+      kind: 'approval',
+      approvalId: expect.any(String),
+      toolName: 'lookup',
+      toolCallId: 'call-1',
+    });
+    expect(effects).toBe(0);
+    expect(chunks.at(-1)?.type).toBe('tool-approval-request');
+    expect(chunks.some((chunk) => chunk.type === 'finish')).toBe(false);
+    expect(protocol.uiMessageChunkApprovalSuspensionSchema.safeParse(chunks).success).toBe(true);
   });
 
   it('aborts an in-flight model stream', async () => {
@@ -207,20 +563,22 @@ describe('createAiSdkStreamWriter', () => {
         };
       },
     });
-    const writer = createAiSdkStreamWriter({ resolveModel: () => model });
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => model });
 
-    const pending = writer.runAgentStream(baseStreamInput({ abortSignal: controller.signal }));
+    const pending = runner.runModelStep(baseStepInput({ abortSignal: controller.signal }));
     await started;
     controller.abort(new Error('cancel model'));
 
     await expect(pending).rejects.toThrow('cancel model');
-    expect(providerSignal).toBe(controller.signal);
+    expect(providerSignal).not.toBe(controller.signal);
+    expect(providerSignal?.aborted).toBe(true);
+    expect(providerSignal?.reason).toBe(controller.signal.reason);
   });
 
   it('aborts an in-flight tool execution before its side effect completes', async () => {
     const controller = new AbortController();
     const model = new MockLanguageModelV4({
-      doStream: [toolCallStream(), textStream('should not be needed', 'text-3')],
+      doStream: toolCallStream(),
     });
     let toolSignal: AbortSignal | undefined;
     let toolStarted: (() => void) | undefined;
@@ -252,11 +610,12 @@ describe('createAiSdkStreamWriter', () => {
         },
       }),
     } satisfies ToolSet;
-    const writer = createAiSdkStreamWriter({ resolveModel: () => model });
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => model });
 
-    const pending = writer.runAgentStream(
-      baseStreamInput({
+    const pending = runner.runModelStep(
+      baseStepInput({
         tools,
+        activeTools: ['lookup'],
         toolsContext: {
           lookup: {
             agentId: 'agent-1',

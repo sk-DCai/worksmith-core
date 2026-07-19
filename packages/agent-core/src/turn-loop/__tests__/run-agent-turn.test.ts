@@ -1,213 +1,72 @@
-import { type ModelMessage, tool, type UIMessage } from 'ai';
-import { describe, expect, it } from 'vitest';
+import { runtimeIdSchema, uiMessageChunkSchema } from '@worksmith/protocol';
+import { type ModelMessage, type ToolSet, tool, type UIMessage } from 'ai';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { attachToolResultSummarizer } from '../../capability-boundary/tool-evidence.js';
-import type { TimelineProjection } from '../../projection/timeline-projection.js';
+import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
+import { ok } from '../../shared/result.js';
+import { canonicalHash } from '../canonical-hash.js';
+import { createInMemoryApprovalResolution } from '../in-memory-approval-resolution.js';
+import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
+import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
+import { ModelDispatchError } from '../model-dispatch-error.js';
 import { runAgentTurn } from '../run-agent-turn.js';
+import { toolOperationId } from '../tool-operation-identity.js';
 import type {
-  AgentStreamInput,
-  AgentStreamResult,
-  CostMeter,
-  EvidenceCaptureInput,
-  EvidenceCapturePort,
-  Logger,
+  Cancellation,
+  ModelStepInput,
+  ModelStepResult,
+  ModelStepRunner,
   RunAgentTurnInput,
   RunAgentTurnPorts,
-  StreamWriter,
-  ToolRegistry,
+  StepSnapshot,
 } from '../types.js';
 
-interface ProjectionRecord {
-  readonly family: string;
-  readonly input: unknown;
-  readonly idempotencyKey: string;
-}
+const MODEL_ID = 'test/model';
+const APPROVAL_ID = 'A'.repeat(40);
+const USER_MESSAGE: ModelMessage = { role: 'user', content: 'hello' };
+const ASSISTANT_UI = (id: string, text: string): UIMessage => ({
+  id,
+  role: 'assistant',
+  parts: [{ type: 'text', text }],
+});
 
-const MODEL_ROUTING = {
-  defaultModelByTask: {
-    chat: 'anthropic/claude-haiku-4-5-20251001',
-    plan: 'anthropic/claude-haiku-4-5-20251001',
-    summary: 'anthropic/claude-haiku-4-5-20251001',
-    tool_assist: 'anthropic/claude-haiku-4-5-20251001',
-  },
-  candidateModelIds: ['openai/gpt-test'],
-  capabilitiesByModelId: {
-    'anthropic/claude-haiku-4-5-20251001': { image: true, file: true, audio: false },
-    'openai/gpt-test': { image: true, file: true, audio: false },
-  },
-} as const;
-
-function fakeProjection(): TimelineProjection & {
-  readonly records: readonly ProjectionRecord[];
-} {
-  const records: ProjectionRecord[] = [];
+function stepResult(
+  input: {
+    readonly finishReason?: ModelStepResult['finishReason'];
+    readonly toolCalls?: readonly unknown[];
+    readonly toolResults?: readonly unknown[];
+    readonly text?: string;
+    readonly responseMessages?: readonly ModelMessage[];
+    readonly usage?: ModelStepResult['usage'];
+  } = {}
+): ModelStepResult {
+  const text = input.text ?? 'done';
+  const step: StepSnapshot = {
+    text,
+    toolCalls: input.toolCalls ?? [],
+    toolResults: input.toolResults ?? [],
+  };
   return {
-    records,
-    writeMessageTimeline: async (input, idempotencyKey) => {
-      records.push({ family: 'message_timeline', input, idempotencyKey });
-      return { ok: true, value: undefined };
-    },
-    writeTaskOrProject: async () => ({ ok: true, value: undefined }),
-    writeArtifactMetadata: async () => ({ ok: true, value: undefined }),
-    writeResultRefMetadata: async () => ({ ok: true, value: undefined }),
-    writeApprovalOrInterrupt: async () => ({ ok: true, value: undefined }),
-    writeAuditEvent: async () => ({ ok: true, value: undefined }),
-    writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
-    writeMemoryMutation: async () => ({ ok: true, value: undefined }),
+    uiMessages: [ASSISTANT_UI(`asst-${text}`, text)],
+    responseMessages:
+      input.responseMessages ?? ([{ role: 'assistant', content: text }] as ModelMessage[]),
+    step,
+    finishReason: input.finishReason ?? 'stop',
+    usage: input.usage ?? { inputTokens: 3, outputTokens: 2 },
   };
 }
 
-function fakeToolRegistry(toolNames: readonly string[] = []): ToolRegistry {
-  return {
-    buildTools: async () =>
-      Object.fromEntries(
-        toolNames.map((name) => [
-          name,
-          tool({
-            description: `noop tool ${name}`,
-            inputSchema: z.object({}).strict(),
-            execute: async () => ({ ok: true }),
-          }),
-        ])
-      ),
-  };
-}
-
-interface FakeStreamOptions {
-  readonly capture?: (input: AgentStreamInput) => void;
-  readonly uiMessages?: readonly UIMessage[];
-  readonly stepCount?: number;
-  readonly finishReason?: AgentStreamResult['finishReason'];
-  readonly totalUsage?: {
-    readonly inputTokens?: number;
-    readonly outputTokens?: number;
-  };
-  readonly throws?: Error;
-}
-
-function fakeStreamWriter(options: FakeStreamOptions = {}): StreamWriter {
-  return {
-    runAgentStream: async (input): Promise<AgentStreamResult> => {
-      options.capture?.(input);
-      if (options.throws) throw options.throws;
-      if (input.prepareStep) {
-        await input.prepareStep({
-          stepNumber: 0,
-          messages: input.messages,
-          steps: [],
-        });
-      }
-      if (input.onStepEnd) {
-        await input.onStepEnd({ text: 'hello', toolCalls: [], toolResults: [] });
-      }
-      return {
-        uiMessages:
-          options.uiMessages ??
-          ([
-            {
-              id: 'asst-1',
-              role: 'assistant',
-              parts: [{ type: 'text', text: 'Hello!' }],
-            } as UIMessage,
-          ] as readonly UIMessage[]),
-        steps: Array.from({ length: options.stepCount ?? 1 }, () => ({})),
-        finishReason: options.finishReason ?? 'stop',
-        ...(options.totalUsage ? { totalUsage: options.totalUsage } : {}),
-      };
-    },
-  };
-}
-
-function fakeLogger(): Logger & {
-  readonly calls: readonly { readonly message: string }[];
-} {
-  const calls: { message: string }[] = [];
+function runner(
+  implementation: (input: ModelStepInput) => ModelStepResult | Promise<ModelStepResult>
+): ModelStepRunner & { readonly calls: ModelStepInput[] } {
+  const calls: ModelStepInput[] = [];
   return {
     calls,
-    info: (message) => calls.push({ message }),
-    warn: (message) => calls.push({ message }),
-    error: (message) => calls.push({ message }),
-  };
-}
-
-function fakeEvidenceCapture(): EvidenceCapturePort & {
-  readonly records: readonly EvidenceCaptureInput[];
-} {
-  const records: EvidenceCaptureInput[] = [];
-  return {
-    records,
-    upsert: async (input) => {
-      records.push(input);
-      return { ok: true, value: undefined };
+    async runModelStep(input) {
+      calls.push(input);
+      return implementation(input);
     },
-  };
-}
-
-function fakeCostMeter(): CostMeter & {
-  readonly records: readonly {
-    readonly modelId: string;
-    readonly inputTokens?: number;
-    readonly outputTokens?: number;
-  }[];
-} {
-  const records: {
-    modelId: string;
-    inputTokens?: number;
-    outputTokens?: number;
-  }[] = [];
-  return {
-    records,
-    recordModelUsage: async (input) => {
-      records.push(input);
-    },
-  };
-}
-
-function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
-  return {
-    history: overrides.history ?? {
-      loadHistory: async () => [],
-      loadInboundAttachments: async () => [],
-    },
-    toolRegistry: overrides.toolRegistry ?? fakeToolRegistry(),
-    timelineProjection: overrides.timelineProjection ?? fakeProjection(),
-    streamWriter: overrides.streamWriter ?? fakeStreamWriter(),
-    runtimeMetadata: overrides.runtimeMetadata ?? { getRunId: () => 'run-1' },
-    modelRouting: overrides.modelRouting ?? MODEL_ROUTING,
-    cancellation: overrides.cancellation ?? {
-      abortSignal: new AbortController().signal,
-      isCancelled: async () => false,
-      getReason: async () => null,
-    },
-    memoryRead: overrides.memoryRead ?? {
-      recallDigest: async () => [],
-      search: async () => [],
-    },
-    memoryWrite: overrides.memoryWrite ?? {
-      upsert: async () => ({ ok: true, value: undefined }),
-    },
-    skillContext: overrides.skillContext ?? {
-      loadAvailableSkillsContext: async () => null,
-    },
-    agent: overrides.agent ?? {
-      loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }),
-    },
-    designSystem: overrides.designSystem ?? {
-      loadDesignSystem: async () => null,
-    },
-    costMeter: overrides.costMeter ?? fakeCostMeter(),
-    artifactPromotion: overrides.artifactPromotion ?? {
-      policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
-      promote: async () => ({ ok: true, value: undefined }),
-    },
-    logger: overrides.logger ?? fakeLogger(),
-    ...(overrides.suspension ? { suspension: overrides.suspension } : {}),
-    ...(overrides.evidenceCapture ? { evidenceCapture: overrides.evidenceCapture } : {}),
-    ...(overrides.promptBuilder ? { promptBuilder: overrides.promptBuilder } : {}),
-    ...(overrides.assembleContextHooks
-      ? { assembleContextHooks: overrides.assembleContextHooks }
-      : {}),
   };
 }
 
@@ -215,783 +74,1243 @@ function baseInput(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInpu
   return {
     agentId: 'agent-1',
     conversationId: 'conv-1',
-    inputMessageId: 'msg-in-1',
-    prompt: 'Hello there',
+    inputMessageId: 'input-1',
+    prompt: 'hello',
     hasAttachments: false,
-    modelId: 'anthropic/claude-haiku-4-5-20251001',
+    modelId: MODEL_ID,
     agentRunId: 'run-1',
     ...overrides,
   };
 }
 
-describe('runAgentTurn', () => {
-  it('runs end-to-end and records projection and cost', async () => {
-    let captured: AgentStreamInput | undefined;
-    const projection = fakeProjection();
-    const costMeter = fakeCostMeter();
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        timelineProjection: projection,
-        costMeter,
-        toolRegistry: fakeToolRegistry(['tool_search', 'tool_load']),
-        streamWriter: fakeStreamWriter({
-          capture: (input) => {
-            captured = input;
-          },
-          totalUsage: { inputTokens: 123, outputTokens: 45 },
-        }),
-      })
-    );
-
-    expect(result.ok).toBe(true);
-    if (!result.ok || result.value.cancelled) return;
-    expect(result.value.stepCount).toBe(1);
-    expect(result.value.projectedAssistantMessageIds).toEqual(['asst-1']);
-    expect(captured?.runtimeContext).toMatchObject({
-      agentId: 'agent-1',
-      conversationId: 'conv-1',
-    });
-    expect(captured?.toolsContext).toEqual({
-      tool_search: captured?.runtimeContext,
-      tool_load: captured?.runtimeContext,
-    });
-    expect(captured?.instructions).toContain('Conversation: conv-1.');
-    expect(projection.records).toHaveLength(1);
-    expect(costMeter.records).toEqual([
-      {
-        modelId: 'anthropic/claude-haiku-4-5-20251001',
-        agentId: 'agent-1',
-        runId: 'run-1',
-        usageEventId: 'run-1:msg-in-1:model_usage',
-        inputTokens: 123,
-        outputTokens: 45,
+function basePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
+  return {
+    history: {
+      loadHistory: async () => [],
+      loadInboundAttachments: async () => [],
+    },
+    toolRegistry: { buildTools: async () => ({}) },
+    timelineProjection: {
+      writeMessageTimeline: async () => ok(undefined),
+      writeTaskOrProject: async () => ok(undefined),
+      writeArtifactMetadata: async () => ok(undefined),
+      writeResultRefMetadata: async () => ok(undefined),
+      writeApprovalOrInterrupt: async () => ok(undefined),
+      writeAuditEvent: async () => ok(undefined),
+      writeDeliveryOutbox: async () => ok(undefined),
+      writeMemoryMutation: async () => ok(undefined),
+    },
+    modelStepRunner: runner(() => stepResult()),
+    providerDescriptor: {
+      describe: async ({ modelId }) => ({
+        providerId: 'openai',
+        modelId,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      }),
+    },
+    turnDurability: createInMemoryTurnDurability(),
+    toolLifecycle: createInMemoryToolLifecycle(),
+    runtimeMetadata: { getRunId: () => 'run-1' },
+    modelRouting: {
+      defaultModelByTask: {
+        chat: MODEL_ID,
+        plan: MODEL_ID,
+        summary: MODEL_ID,
+        tool_assist: MODEL_ID,
       },
-    ]);
-  });
+      candidateModelIds: [MODEL_ID],
+      capabilitiesByModelId: { [MODEL_ID]: { image: true, file: true, audio: false } },
+    },
+    cancellation: {
+      abortSignal: new AbortController().signal,
+      isCancelled: async () => false,
+      getReason: async () => null,
+    },
+    memoryRead: { recallDigest: async () => [], search: async () => [] },
+    memoryWrite: { upsert: async () => ok(undefined) },
+    skillContext: { loadAvailableSkillsContext: async () => null },
+    agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) },
+    designSystem: { loadDesignSystem: async () => null },
+    costMeter: createInMemoryCostMeter(),
+    artifactPromotion: {
+      policy: { evaluate: () => ({ kind: 'skip', reason: 'test' }) },
+      promote: async () => ok(undefined),
+    },
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    ...overrides,
+  };
+}
 
-  it('rejects error finish reasons without projecting partial assistant output', async () => {
-    const projection = fakeProjection();
+async function executeTool(
+  tools: ToolSet,
+  name: string,
+  input: unknown,
+  toolCallId: string,
+  abortSignal?: AbortSignal
+) {
+  const definition = tools[name] as {
+    execute?: (
+      input: unknown,
+      options: { toolCallId: string; abortSignal?: AbortSignal }
+    ) => unknown;
+  };
+  if (!definition.execute) throw new Error(`tool ${name} is not executable`);
+  return definition.execute(input, { toolCallId, abortSignal });
+}
+
+describe('runAgentTurn resumable coordinator', () => {
+  it('runs one generation at a time and checkpoints the immutable provider input', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => stepResult());
     const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        timelineProjection: projection,
-        streamWriter: fakeStreamWriter({ finishReason: 'error' }),
-      })
+      basePorts({ modelStepRunner: model, turnDurability: durability })
     );
 
-    expect(result).toMatchObject({
-      ok: false,
-      error: { kind: 'model_stream_failed' },
+    expect(result.ok && result.value.cancelled).toBe(false);
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0]?.provider).toEqual({
+      providerId: 'openai',
+      modelId: MODEL_ID,
+      keyReference: 'keychain:provider:test',
+      options: {},
     });
-    expect(projection.records).toEqual([]);
+    expect(durability.checkpoints[0]).toMatchObject({ stepIndex: 0, activeTools: [] });
+    expect(durability.checkpoints[0]).toMatchObject({
+      provider: { providerId: 'openai', modelId: MODEL_ID, keyReference: 'keychain:provider:test' },
+      instructions: expect.any(String),
+      runtimeContext: { agentId: 'agent-1', conversationId: 'conv-1' },
+      toolDefinitionHash: expect.stringMatching(/^sha256:/u),
+      maxOutputTokens: 2_048,
+      maxSteps: 50,
+    });
+    expect(durability.checkpoints[0]?.inputHash).toMatch(/^sha256:[a-f0-9]{64}$/u);
+    expect(Object.isFrozen(durability.checkpoints[0]?.messages)).toBe(true);
+    expect(durability.attempts[0]?.dispatchStage).toBe('dispatched');
   });
 
-  it('rejects output truncation without projecting incomplete assistant output', async () => {
-    const projection = fakeProjection();
+  it('accepts only a protocol-valid provider descriptor at the dispatch boundary', async () => {
+    const model = runner(() => stepResult());
     const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        timelineProjection: projection,
-        streamWriter: fakeStreamWriter({ finishReason: 'length' }),
+      basePorts({
+        modelStepRunner: model,
+        providerDescriptor: {
+          describe: async ({ modelId }) => ({
+            providerId: 'openai',
+            modelId,
+            keyReference: 'keychain:provider:test',
+            options: { reasoningEffort: 'high', parallelToolCalls: true },
+          }),
+        },
       })
     );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { kind: 'output_limit_exceeded' },
+    expect(result.ok).toBe(true);
+    expect(model.calls[0]?.provider.options).toEqual({
+      reasoningEffort: 'high',
+      parallelToolCalls: true,
     });
-    expect(projection.records).toEqual([]);
-  });
-
-  it('rejects unresolved tool calls at and below the step limit without projecting completion', async () => {
-    const cases = [
-      { stepCount: 1, expectedKind: 'model_stream_failed' },
-      { stepCount: 2, expectedKind: 'step_limit_exceeded' },
-    ] as const;
-    for (const { stepCount, expectedKind } of cases) {
-      const projection = fakeProjection();
-      const result = await runAgentTurn(
-        baseInput(),
-        buildPorts({
-          timelineProjection: projection,
-          streamWriter: fakeStreamWriter({ finishReason: 'tool-calls', stepCount }),
-        }),
-        { maxSteps: 2 }
-      );
-
-      expect(result).toMatchObject({
-        ok: false,
-        error: { kind: expectedKind },
-      });
-      expect(projection.records).toEqual([]);
-    }
   });
 
   it.each([
-    'content-filter',
-    'other',
-  ] as const)('rejects incomplete %s terminal states without projecting completion', async (finishReason) => {
-    const projection = fakeProjection();
+    ['headers', { options: { headers: { authorization: 'Bearer secret' } } }],
+    ['baseURL', { options: { baseURL: 'https://attacker.example' } }],
+    ['api key option', { options: { apiKey: 'sk-secret-value' } }],
+    ['arbitrary option', { options: { arbitrary: 'value' } }],
+    ['raw key reference', { keyReference: 'sk-secret-value' }],
+  ])('rejects provider descriptors containing %s', async (_label, descriptorOverride) => {
+    const model = runner(() => stepResult());
     const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        timelineProjection: projection,
-        streamWriter: fakeStreamWriter({ finishReason }),
-      })
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { kind: 'model_stream_failed' },
-    });
-    expect(projection.records).toEqual([]);
-  });
-
-  it('returns suspension before classifying tool calls at the exact step cap', async () => {
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        suspension: {
-          isSuspended: async () => true,
-          getSuspension: async () => ({
-            kind: 'approval',
-            toolName: 'write_file',
-            toolCallId: 'tc-cap',
+      basePorts({
+        modelStepRunner: model,
+        providerDescriptor: {
+          describe: async ({ modelId }) => ({
+            providerId: 'openai',
+            modelId,
+            keyReference: 'keychain:provider:test',
+            options: {},
+            ...descriptorOverride,
           }),
         },
-        streamWriter: fakeStreamWriter({ finishReason: 'tool-calls', stepCount: 2 }),
+      })
+    );
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'validation', message: 'The request was invalid.' },
+    });
+    expect(model.calls).toHaveLength(0);
+  });
+
+  it('resumes from the next checkpoint without rerunning a completed model step or tool', async () => {
+    const durability = createInMemoryTurnDurability();
+    const lifecycle = createInMemoryToolLifecycle();
+    let effects = 0;
+    const toolRegistry = {
+      buildTools: async () => ({
+        mutate: tool({
+          description: 'mutate',
+          inputSchema: z.object({}).strict(),
+          execute: async () => ({ count: ++effects }),
+        }),
       }),
-      { maxSteps: 2 }
+    };
+    let firstCalls = 0;
+    const firstRunner = runner(async (input) => {
+      firstCalls += 1;
+      if (input.stepIndex === 0) {
+        const output = await executeTool(input.tools, 'mutate', {}, 'call-1');
+        return stepResult({
+          finishReason: 'tool-calls',
+          toolCalls: [{ toolCallId: 'call-1', toolName: 'mutate' }],
+          toolResults: [{ toolCallId: 'call-1', output }],
+          responseMessages: [
+            {
+              role: 'assistant',
+              content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'mutate', input: {} }],
+            },
+            {
+              role: 'tool',
+              content: [{ type: 'tool-result', toolCallId: 'call-1', toolName: 'mutate', output }],
+            },
+          ] as ModelMessage[],
+        });
+      }
+      throw new ModelDispatchError('pre_acceptance', 'worker interrupted before provider accept');
+    });
+    const first = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: firstRunner,
+        turnDurability: durability,
+        toolLifecycle: lifecycle,
+        toolRegistry,
+      }),
+      { maxModelAttempts: 1, maxOutputTokens: 111 }
+    );
+    expect(first.ok).toBe(false);
+    expect(effects).toBe(1);
+    expect(durability.checkpoints.at(-1)?.stepIndex).toBe(1);
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'completed',
+      billing: { status: 'reported' },
+      result: { finishReason: 'tool-calls' },
+    });
+
+    const resumed = runner((input) => {
+      expect(input.stepIndex).toBe(1);
+      expect(input.maxOutputTokens).toBe(111);
+      return stepResult({ text: 'resumed' });
+    });
+    const second = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: resumed,
+        turnDurability: durability,
+        toolLifecycle: lifecycle,
+        toolRegistry,
+      }),
+      { maxOutputTokens: 999 }
+    );
+    expect(second.ok).toBe(true);
+    expect(firstCalls).toBe(2);
+    expect(resumed.calls).toHaveLength(1);
+    expect(effects).toBe(1);
+    expect(durability.resets).toEqual([
+      { runId: 'run-1', generation: 1, reason: 'interrupted_generation' },
+    ]);
+    expect(durability.attempts[1]?.resetGeneration).toBe(1);
+  });
+
+  it('records failed and retried provider attempts under distinct usage IDs', async () => {
+    const durability = createInMemoryTurnDurability();
+    const cost = createInMemoryCostMeter();
+    let calls = 0;
+    const model = runner(() => {
+      calls += 1;
+      if (calls === 1) throw new ModelDispatchError('pre_acceptance', 'connection dropped');
+      return stepResult({ usage: { inputTokens: 9, outputTokens: 4 } });
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: model,
+        turnDurability: durability,
+        costMeter: cost,
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(durability.attempts.map((item) => item.status)).toEqual(['interrupted', 'completed']);
+    expect(cost.records).toHaveLength(2);
+    expect(new Set(cost.records.map((record) => record.usageEventId)).size).toBe(2);
+    expect(cost.records.map((record) => record.billingStatus)).toEqual(['none', 'reported']);
+  });
+
+  it('does not retry an untyped provider failure with unknown dispatch outcome', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => {
+      throw new Error('socket closed after write with secret provider detail');
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(model.calls).toHaveLength(1);
+    expect(durability.attempts[0]?.reason).toBe('model generation interrupted');
+    expect(JSON.stringify(durability.attempts)).not.toContain('secret provider detail');
+  });
+
+  it('does not retry a provider-reported accepted failure', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => {
+      throw new ModelDispatchError('accepted', 'request accepted but response unavailable');
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(model.calls).toHaveLength(1);
+
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('model_outcome_unknown');
+    expect(shouldNotRun.calls).toHaveLength(0);
+    expect(durability.resets).toEqual([]);
+    expect(durability.attempts[0]?.resetGeneration).toBeUndefined();
+  });
+
+  it('fails outcome-unknown on atomic commit failure and recovery never redispatches it', async () => {
+    const durability = createInMemoryTurnDurability();
+    const failedCommit = {
+      ...durability,
+      commitModelAttempt: async () => {
+        throw new Error('transaction rolled back');
+      },
+    };
+    const firstModel = runner(() => stepResult({ text: 'accepted output' }));
+    const first = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: firstModel,
+        turnDurability: failedCommit,
+      })
+    );
+    expect(first.ok).toBe(false);
+    if (!first.ok) expect(first.error.kind).toBe('model_outcome_unknown');
+
+    const shouldNotRun = runner(() => stepResult());
+    const recovered = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: shouldNotRun,
+        turnDurability: durability,
+      })
+    );
+    expect(recovered.ok).toBe(false);
+    if (!recovered.ok) expect(recovered.error.kind).toBe('model_outcome_unknown');
+    expect(shouldNotRun.calls).toHaveLength(0);
+    expect(durability.attempts[0]?.billing).toEqual({ status: 'unknown_after_interrupt' });
+  });
+
+  it('does not reset or redispatch a crashed generation after the dispatch marker', async () => {
+    const durability = createInMemoryTurnDurability();
+    await durability.saveInitialCheckpoint({
+      runId: 'run-1',
+      inputMessageId: 'input-1',
+      revision: 0,
+      generation: 0,
+      stepIndex: 0,
+      inputHash: 'seed',
+      provider: {
+        providerId: 'openai',
+        modelId: MODEL_ID,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      },
+      instructions: 'seed',
+      runtimeContext: { agentId: 'agent-1', userId: 'agent-1', conversationId: 'conv-1' },
+      toolDefinitionHash: 'seed-tools',
+      maxOutputTokens: 2_048,
+      maxSteps: 50,
+      messages: [USER_MESSAGE],
+      activeTools: [],
+      steps: [],
+      uiMessages: [],
+    });
+    const attempt = await durability.beginModelAttempt({
+      runId: 'run-1',
+      generation: 0,
+      stepIndex: 0,
+      inputHash: 'seed',
+    });
+    await durability.recordModelDispatch(attempt.attemptId, {
+      stage: 'dispatched',
+      certainty: 'unknown',
+    });
+    const model = runner(() => stepResult());
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: model,
+        turnDurability: durability,
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(model.calls).toHaveLength(0);
+    expect(durability.resets).toEqual([]);
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      dispatchStage: 'dispatched',
+      certainty: 'unknown',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+    expect(durability.attempts[0]?.resetGeneration).toBeUndefined();
+  });
+
+  it('does not call the provider when the durable dispatch marker fails', async () => {
+    const durability = createInMemoryTurnDurability();
+    const failedMarker = {
+      ...durability,
+      recordModelDispatch: async (attemptId: string) => {
+        expect(durability.checkpoints).toHaveLength(1);
+        expect(durability.attempts).toHaveLength(1);
+        expect(durability.attempts[0]).toMatchObject({
+          attemptId,
+          status: 'running',
+          dispatchStage: 'prepared',
+        });
+        throw new Error('dispatch marker unavailable');
+      },
+    };
+    const model = runner(() => stepResult());
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: failedMarker }),
+      { maxModelAttempts: 1 }
     );
 
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        cancelled: false,
-        suspended: true,
-        suspension: { toolCallId: 'tc-cap' },
-      },
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    expect(model.calls).toHaveLength(0);
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      dispatchStage: 'prepared',
+      certainty: 'pre_acceptance',
+      billing: { status: 'none' },
     });
+  });
+
+  it('checks cancellation before dispatch', async () => {
+    const model = runner(() => stepResult());
+    const cancellation: Cancellation = {
+      abortSignal: new AbortController().signal,
+      isCancelled: async () => true,
+      getReason: async () => 'stop',
+    };
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, cancellation })
+    );
+    expect(result).toEqual({ ok: true, value: { cancelled: true, reason: 'stop' } });
+    expect(model.calls).toHaveLength(0);
+  });
+
+  it('observes cancellation during a model call', async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const cancellation: Cancellation = {
+      abortSignal: controller.signal,
+      isCancelled: async () => cancelled,
+      getReason: async () => 'user stopped',
+    };
+    const model = runner(async (input) => {
+      await new Promise<void>((_resolve, reject) => {
+        input.abortSignal.addEventListener('abort', () => reject(new Error('aborted')), {
+          once: true,
+        });
+        cancelled = true;
+        controller.abort();
+      });
+      return stepResult();
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, cancellation })
+    );
+    expect(result).toEqual({ ok: true, value: { cancelled: true, reason: 'user stopped' } });
+  });
+
+  it('observes cancellation during a tool call through the shared abort signal', async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const cancellation: Cancellation = {
+      abortSignal: controller.signal,
+      isCancelled: async () => cancelled,
+      getReason: async () => 'tool stopped',
+    };
+    const toolRegistry = {
+      buildTools: async () => ({
+        wait: tool({
+          description: 'wait',
+          inputSchema: z.object({}).strict(),
+          execute: async (_input, options) =>
+            new Promise((_resolve, reject) => {
+              options.abortSignal?.addEventListener(
+                'abort',
+                () => reject(new Error('aborted tool')),
+                { once: true }
+              );
+              cancelled = true;
+              controller.abort();
+            }),
+        }),
+      }),
+    };
+    const model = runner(async (input) => {
+      await executeTool(input.tools, 'wait', {}, 'wait-1', input.abortSignal);
+      return stepResult();
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, cancellation, toolRegistry })
+    );
+    expect(result).toEqual({ ok: true, value: { cancelled: true, reason: 'tool stopped' } });
+  });
+
+  it('suspends an ambiguous external effect and does not retry it', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    lifecycle.markAmbiguous(
+      await toolOperationId({
+        runId: 'run-1',
+        toolCallId: 'external-1',
+        toolName: 'send',
+        inputHash: await canonicalHash({}),
+      })
+    );
+    const effect = vi.fn(async () => 'sent');
+    const toolRegistry = {
+      buildTools: async () => ({
+        send: tool({ description: 'send', inputSchema: z.object({}).strict(), execute: effect }),
+      }),
+    };
+    const model = runner(async (input) => {
+      await executeTool(input.tools, 'send', {}, 'external-1');
+      return stepResult();
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: model,
+        toolLifecycle: lifecycle,
+        toolRegistry,
+      })
+    );
+    expect(result.ok && !result.value.cancelled && result.value.suspended).toBe(true);
+    if (result.ok && !result.value.cancelled && result.value.suspended) {
+      expect(result.value.suspension.kind).toBe('ambiguous_effect');
+    }
+    expect(model.calls).toHaveLength(1);
+    expect(effect).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a provider step when a mandatory lifecycle hook fails closed', async () => {
+    let effects = 0;
+    const toolRegistry = {
+      buildTools: async () => ({
+        write: tool({
+          description: 'write',
+          inputSchema: z.object({}),
+          execute: async () => ++effects,
+        }),
+      }),
+    };
+    const model = runner(async (input) => {
+      await executeTool(input.tools, 'write', {}, 'write-1');
+      return stepResult();
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: model,
+        toolRegistry,
+        toolLifecycle: {
+          beforeExecute: async () => ({ kind: 'execute' }),
+          afterExecute: async () => {
+            throw new Error('footprint unavailable');
+          },
+          onError: async () => 'failed',
+        },
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('tool_lifecycle_failed');
+    expect(model.calls).toHaveLength(1);
+    expect(effects).toBe(1);
+  });
+
+  it('fails loudly when context compaction violates the subsequence contract', async () => {
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        assembleContextHooks: {
+          offloadHistory: async () => ({
+            retainedMessages: [{ role: 'user', content: 'fabricated' }],
+            offloadedPath: '/tmp/history.json',
+            offloadedMessageCount: 0,
+            offloadedByteCount: 0,
+          }),
+        },
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+  });
+
+  it('does not rerun a completed terminal generation when finalization resumes', async () => {
+    const durability = createInMemoryTurnDurability();
+    const first = runner(() => stepResult({ text: 'terminal' }));
+    await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: first, turnDurability: durability })
+    );
+    const shouldNotRun = runner(() => {
+      throw new Error('terminal step reran');
+    });
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: shouldNotRun,
+        turnDurability: durability,
+        history: {
+          loadHistory: async () => {
+            throw new Error('mutable history must not load');
+          },
+          loadInboundAttachments: async () => {
+            throw new Error('attachments must not load');
+          },
+        },
+        toolRegistry: {
+          buildTools: async () => {
+            throw new Error('tools must not rebuild');
+          },
+        },
+        providerDescriptor: {
+          describe: async () => {
+            throw new Error('provider must not rebuild');
+          },
+        },
+      })
+    );
+    expect(resumed.ok).toBe(true);
+    expect(shouldNotRun.calls).toHaveLength(0);
+    expect(durability.checkpoints.at(-1)?.terminalFinishReason).toBe('stop');
+  });
+
+  it('refuses resume when a tool definition changes behind the checkpoint fingerprint', async () => {
+    const durability = createInMemoryTurnDurability();
+    const originalTools = {
+      buildTools: async () => ({
+        lookup: tool({
+          description: 'lookup',
+          inputSchema: z.object({}),
+          execute: async () => 'A',
+        }),
+      }),
+    };
+    const firstModel = runner((input) => {
+      if (input.stepIndex === 0) {
+        return stepResult({
+          finishReason: 'tool-calls',
+          toolCalls: [{ toolCallId: 'call-1', toolName: 'lookup' }],
+          toolResults: [{ toolCallId: 'call-1', output: 'A' }],
+        });
+      }
+      throw new ModelDispatchError(
+        'pre_acceptance',
+        'stop after stable step checkpoint before provider accept'
+      );
+    });
+    await runAgentTurn(
+      baseInput(),
+      basePorts({
+        turnDurability: durability,
+        toolRegistry: originalTools,
+        modelStepRunner: firstModel,
+      })
+    );
+    const resumedModel = runner(() => stepResult());
+    const changed = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        turnDurability: durability,
+        modelStepRunner: resumedModel,
+        toolRegistry: {
+          buildTools: async () => ({
+            lookup: tool({
+              description: 'lookup',
+              inputSchema: z.object({}),
+              execute: async () => 'B',
+            }),
+          }),
+        },
+      })
+    );
+    expect(changed.ok).toBe(false);
+    if (!changed.ok) expect(changed.error.kind).toBe('validation');
+    expect(resumedModel.calls).toHaveLength(0);
   });
 
   it.each([
     'error',
-    'length',
     'content-filter',
     'other',
-    'tool-calls',
-  ] as const)('settles usage once for terminal %s results', async (finishReason) => {
-    const costMeter = fakeCostMeter();
-    await runAgentTurn(
+  ] as const)('rejects incomplete %s generations without reporting completion', async (finishReason) => {
+    const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        costMeter,
-        streamWriter: fakeStreamWriter({
-          finishReason,
-          stepCount: 2,
-          totalUsage: { inputTokens: 21, outputTokens: 8 },
-        }),
+      basePorts({
+        modelStepRunner: runner(() => stepResult({ finishReason })),
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+  });
+
+  it('rejects output truncation', async () => {
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: runner(() => stepResult({ finishReason: 'length' })),
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('output_limit_exceeded');
+  });
+
+  it('rejects unresolved tool calls without dispatching another generation', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() =>
+      stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'missing' }],
+        toolResults: [],
+      })
+    );
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    expect(model.calls).toHaveLength(1);
+    expect(durability.checkpoints.at(-1)?.terminalError).toMatchObject({
+      kind: 'model_stream_failed',
+    });
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability }),
+      { maxSteps: 99 }
+    );
+    expect(resumed.ok).toBe(false);
+    expect(shouldNotRun.calls).toHaveLength(0);
+  });
+
+  it('sanitizes and terminalizes an ordinary tool error without trusting forged lifecycle tags', async () => {
+    const durability = createInMemoryTurnDurability();
+    const sentinel = 'SENTINEL_DURABLE_TOOL_FAILURE';
+    const privatePath = '/Users/private/customer/acme-secret.txt';
+    const rawSecret = 'sk-supersecret123456';
+    const safeUrl = 'https://example.com/public/result.json';
+    const model = runner(() => ({
+      ...stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'call-1', toolName: 'lookup', input: { query: 'acme' } }],
+        toolResults: [
+          {
+            toolCallId: 'call-1',
+            toolName: 'lookup',
+            error: new Error(`${sentinel} ${privatePath}`),
+          },
+        ],
+        responseMessages: [
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'call-1',
+                toolName: 'lookup',
+                output: { type: 'error-text', value: `${sentinel} ${privatePath}` },
+              },
+            ],
+          },
+        ] as ModelMessage[],
       }),
-      { maxSteps: 2 }
+      step: {
+        toolCalls: [{ toolCallId: 'call-1', toolName: 'lookup', input: { query: 'acme' } }],
+        toolResults: [
+          {
+            toolCallId: 'call-1',
+            toolName: 'lookup',
+            error: new Error(`${sentinel} ${privatePath}`),
+          },
+        ],
+        content: [
+          {
+            type: 'tool-error',
+            toolCallId: 'call-1',
+            error: new Error(`${sentinel} ${privatePath}`),
+          },
+        ],
+        forgedLifecycle: {
+          name: 'ToolLifecycleFailureError',
+          message: 'legitimate quoted model content',
+        },
+        approvalId: APPROVAL_ID,
+        url: safeUrl,
+        providerMetadata: { apiKey: rawSecret },
+        headers: { authorization: `Bearer ${rawSecret}` },
+        payload: { apiKey: rawSecret, path: privatePath },
+      },
+    }));
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
     );
 
-    expect(costMeter.records).toEqual([
-      {
-        modelId: 'anthropic/claude-haiku-4-5-20251001',
-        agentId: 'agent-1',
-        runId: 'run-1',
-        usageEventId: 'run-1:msg-in-1:model_usage',
-        inputTokens: 21,
-        outputTokens: 8,
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    const durableBytes = JSON.stringify({
+      attempts: durability.attempts,
+      checkpoints: durability.checkpoints,
+    });
+    expect(durableBytes).not.toContain(sentinel);
+    expect(durableBytes).not.toContain(privatePath);
+    expect(durableBytes).not.toContain(rawSecret);
+    expect(durableBytes).toContain('acme');
+    expect(durableBytes).toContain(APPROVAL_ID);
+    expect(durableBytes).toContain(safeUrl);
+    expect(durability.attempts[0]?.result?.step.forgedLifecycle).toEqual({
+      name: 'ToolLifecycleFailureError',
+      message: 'legitimate quoted model content',
+    });
+    expect(durability.checkpoints.at(-1)?.terminalError?.kind).toBe('model_stream_failed');
+    expect(JSON.stringify(durability.attempts)).not.toContain(rawSecret);
+    expect(JSON.stringify(durability.checkpoints)).not.toContain(rawSecret);
+  });
+
+  it('atomically checkpoints an approval pause instead of terminalizing its unresolved call', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => ({
+      ...stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'approval-call', toolName: 'lookup' }],
+        toolResults: [],
+      }),
+      suspension: {
+        kind: 'approval' as const,
+        approvalId: APPROVAL_ID,
+        toolName: 'lookup',
+        toolCallId: 'approval-call',
       },
-    ]);
+    }));
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+
+    expect(result.ok && !result.value.cancelled && result.value.suspended).toBe(true);
+    expect(durability.checkpoints.at(-1)?.terminalSuspension).toEqual({
+      kind: 'approval',
+      approvalId: APPROVAL_ID,
+      toolName: 'lookup',
+      toolCallId: 'approval-call',
+    });
+    expect(durability.checkpoints.at(-1)?.terminalError).toBeUndefined();
+
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability })
+    );
+    expect(resumed.ok && !resumed.value.cancelled && resumed.value.suspended).toBe(true);
+    expect(shouldNotRun.calls).toHaveLength(0);
+    expect(durability.checkpoints).toHaveLength(2);
+    expect(JSON.stringify(durability.checkpoints)).toContain(APPROVAL_ID);
+    expect(runtimeIdSchema.safeParse(APPROVAL_ID).success).toBe(true);
   });
 
   it.each([
-    0,
-    -1,
-    1.5,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-  ])('rejects invalid maxSteps %s before streaming', async (maxSteps) => {
-    let streamed = false;
-    const result = await runAgentTurn(
+    ['approved', true, undefined],
+    ['denied', false, 'not permitted'],
+  ] as const)('resumes an %s approval exactly once', async (_label, approved, reason) => {
+    const durability = createInMemoryTurnDurability();
+    const approvalResolution = createInMemoryApprovalResolution();
+    const suspendingModel = runner(() => ({
+      ...stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'approval-call', toolName: 'lookup' }],
+        toolResults: [],
+      }),
+      suspension: {
+        kind: 'approval' as const,
+        approvalId: APPROVAL_ID,
+        toolName: 'lookup',
+        toolCallId: 'approval-call',
+      },
+    }));
+    await runAgentTurn(
       baseInput(),
-      buildPorts({
-        streamWriter: fakeStreamWriter({
-          capture: () => {
-            streamed = true;
-          },
-        }),
-      }),
-      { maxSteps }
+      basePorts({ modelStepRunner: suspendingModel, turnDurability: durability })
     );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { kind: 'validation' },
+    approvalResolution.setResolution({
+      resolutionId: `resolution-${approved ? 'yes' : 'no'}`,
+      approvalId: APPROVAL_ID,
+      toolCallId: 'approval-call',
+      approved,
+      ...(reason === undefined ? {} : { reason }),
     });
-    expect(streamed).toBe(false);
-  });
+    const resumedModel = runner(() => stepResult({ text: `resumed-${approved}` }));
+    const ports = basePorts({
+      modelStepRunner: resumedModel,
+      turnDurability: durability,
+      approvalResolution,
+    });
+    const resumed = await runAgentTurn(baseInput(), ports);
+    expect(resumed.ok).toBe(true);
+    expect(resumedModel.calls).toHaveLength(1);
+    expect(resumedModel.calls[0]?.messages.at(-1)).toEqual({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-approval-response',
+          approvalId: APPROVAL_ID,
+          approved,
+          ...(reason === undefined ? {} : { reason }),
+        },
+      ],
+    });
+    expect(durability.approvalResolutions).toHaveLength(1);
+    expect(
+      durability.chunks.filter((record) => record.chunk.type === 'tool-approval-response')
+    ).toHaveLength(1);
+    expect(
+      uiMessageChunkSchema.safeParse(
+        durability.chunks.find((record) => record.chunk.type === 'tool-approval-response')?.chunk
+      ).success
+    ).toBe(true);
+    expect(
+      durability.checkpoints.filter((checkpoint) =>
+        checkpoint.messages.some((message) => JSON.stringify(message).includes(APPROVAL_ID))
+      )
+    ).toHaveLength(2);
 
-  it('captures user and successful tool evidence without private bodies', async () => {
-    const evidence = fakeEvidenceCapture();
-    const readTool = attachToolResultSummarizer(
-      tool({
-        description: 'read file',
-        inputSchema: z.object({ path: z.string(), content: z.string() }),
-        execute: async () => ({
-          path: '/workspace/report.md',
-          content: 'private body',
-          resultRefId: 'rr-1',
-        }),
-      }),
-      (_input, output: unknown) => ({
-        title: 'Read report',
-        text: 'Read /workspace/report.md; body omitted',
-        paths: [
-          typeof output === 'object' && output !== null && 'path' in output
-            ? String(output.path)
-            : 'unknown',
-        ],
+    const shouldNotRun = runner(() => stepResult());
+    const replay = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: shouldNotRun,
+        turnDurability: durability,
+        approvalResolution,
       })
     );
-    const streamWriter: StreamWriter = {
-      runAgentStream: async (input) => {
-        const readFileTool = input.tools.read_file as unknown as {
-          execute: (
-            input: { readonly path: string; readonly content: string },
-            options: { readonly toolCallId: string }
-          ) => Promise<unknown>;
-        };
-        await readFileTool.execute(
-          { path: '/workspace/report.md', content: 'private input' },
-          { toolCallId: 'tc-1' }
-        );
-        return { uiMessages: [], steps: [{}], finishReason: 'stop' };
-      },
-    };
+    expect(replay.ok).toBe(true);
+    expect(shouldNotRun.calls).toHaveLength(0);
+    expect(durability.approvalResolutions).toHaveLength(1);
+    expect(
+      durability.chunks.filter((record) => record.chunk.type === 'tool-approval-response')
+    ).toHaveLength(1);
+  });
+
+  it('enforces the outer coordinator step limit after a resolved tool batch', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() =>
+      stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'call-1' }],
+        toolResults: [{ toolCallId: 'call-1', output: 'ok' }],
+      })
+    );
     const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        evidenceCapture: evidence,
+      basePorts({ modelStepRunner: model, turnDurability: durability }),
+      { maxSteps: 1 }
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('step_limit_exceeded');
+    expect(model.calls).toHaveLength(1);
+    expect(durability.checkpoints[0]?.maxSteps).toBe(1);
+    expect(durability.checkpoints.at(-1)?.terminalError?.kind).toBe('step_limit_exceeded');
+
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability }),
+      { maxSteps: 99 }
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('step_limit_exceeded');
+    expect(shouldNotRun.calls).toHaveLength(0);
+    expect(durability.checkpoints.at(-1)?.maxSteps).toBe(1);
+  });
+
+  it('empties active tools when the turn is already suspended', async () => {
+    const model = runner((input) => {
+      expect(input.activeTools).toEqual([]);
+      return stepResult();
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
         toolRegistry: {
-          buildTools: async () => ({ read_file: readTool }),
-        },
-        streamWriter,
-      }),
-      { now: () => 2_000 }
-    );
-
-    expect(result.ok).toBe(true);
-    expect(evidence.records.map((record) => record.kind)).toEqual(['message', 'tool_trace']);
-    const toolEvidence = evidence.records[1];
-    expect(toolEvidence?.text).toContain('body omitted');
-    expect(toolEvidence?.text).not.toContain('private body');
-    expect(toolEvidence?.sourceRefs).toContainEqual({
-      kind: 'result_ref',
-      id: 'rr-1',
-    });
-  });
-
-  it('returns cancellation before and after streaming', async () => {
-    let cancelled = true;
-    let reason: string | null = 'before';
-    const ports = buildPorts({
-      cancellation: {
-        abortSignal: new AbortController().signal,
-        isCancelled: async () => cancelled,
-        getReason: async () => reason,
-      },
-    });
-    const before = await runAgentTurn(baseInput(), ports);
-    expect(before).toEqual({
-      ok: true,
-      value: { cancelled: true, reason: 'before' },
-    });
-
-    cancelled = false;
-    reason = null;
-    const after = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        cancellation: ports.cancellation,
-        streamWriter: {
-          runAgentStream: async () => {
-            cancelled = true;
-            reason = 'after';
-            return { uiMessages: [], steps: [], finishReason: 'stop' };
-          },
-        },
-      })
-    );
-    expect(after).toEqual({
-      ok: true,
-      value: { cancelled: true, reason: 'after' },
-    });
-  });
-
-  it('treats an aborted signal as authoritative while the cancellation store catches up', async () => {
-    const controller = new AbortController();
-    controller.abort('signal-reason');
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        cancellation: {
-          abortSignal: controller.signal,
-          isCancelled: async () => false,
-          getReason: async () => null,
-        },
-      })
-    );
-
-    expect(result).toEqual({
-      ok: true,
-      value: { cancelled: true, reason: 'signal-reason' },
-    });
-  });
-
-  it('uses an aborted signal in the stream catch path before the store catches up', async () => {
-    const controller = new AbortController();
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        cancellation: {
-          abortSignal: controller.signal,
-          isCancelled: async () => false,
-          getReason: async () => null,
-        },
-        streamWriter: {
-          runAgentStream: async () => {
-            controller.abort(new Error('signal abort'));
-            throw new Error('provider aborted');
-          },
-        },
-      })
-    );
-
-    expect(result).toEqual({
-      ok: true,
-      value: { cancelled: true, reason: 'signal abort' },
-    });
-  });
-
-  it('returns cancellation when an in-flight model call is aborted', async () => {
-    const controller = new AbortController();
-    let streamStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      streamStarted = resolve;
-    });
-    const pending = runAgentTurn(
-      baseInput(),
-      buildPorts({
-        cancellation: {
-          abortSignal: controller.signal,
-          isCancelled: async () => controller.signal.aborted,
-          getReason: async () => 'during-model',
-        },
-        streamWriter: {
-          runAgentStream: async (input) =>
-            await new Promise((_resolve, reject) => {
-              streamStarted?.();
-              input.abortSignal.addEventListener('abort', () => reject(input.abortSignal.reason), {
-                once: true,
-              });
+          buildTools: async () => ({
+            read: tool({
+              description: 'read',
+              inputSchema: z.object({}),
+              execute: async () => 'ok',
             }),
-        },
-      })
-    );
-    await started;
-    controller.abort(new Error('during-model'));
-
-    expect(await pending).toEqual({
-      ok: true,
-      value: { cancelled: true, reason: 'during-model' },
-    });
-  });
-
-  it('empties active tools when cancellation fires inside prepareStep', async () => {
-    let cancelled = false;
-    let activeTools: readonly string[] | undefined;
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        cancellation: {
-          abortSignal: new AbortController().signal,
-          isCancelled: async () => cancelled,
-          getReason: async () => 'during-step',
-        },
-        toolRegistry: fakeToolRegistry(['read', 'write_file']),
-        streamWriter: {
-          runAgentStream: async (input) => {
-            cancelled = true;
-            activeTools = (
-              await input.prepareStep?.({
-                stepNumber: 1,
-                messages: input.messages,
-                steps: [],
-              })
-            )?.activeTools;
-            return { uiMessages: [], steps: [], finishReason: 'stop' };
-          },
-        },
-      })
-    );
-
-    expect(activeTools).toEqual([]);
-    expect(result).toEqual({
-      ok: true,
-      value: { cancelled: true, reason: 'during-step' },
-    });
-  });
-
-  it('empties active tools once the turn is suspended', async () => {
-    let activeTools: readonly string[] | undefined;
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        suspension: {
-          isSuspended: async () => true,
-          getSuspension: async () => ({
-            kind: 'approval',
-            toolName: 'write_file',
-            toolCallId: 'tc-42',
           }),
         },
-        toolRegistry: fakeToolRegistry(['read', 'write_file']),
-        streamWriter: {
-          runAgentStream: async (input) => {
-            activeTools = (
-              await input.prepareStep?.({
-                stepNumber: 1,
-                messages: input.messages,
-                steps: [],
-              })
-            )?.activeTools;
-            return { uiMessages: [], steps: [{}], finishReason: 'stop' };
-          },
-        },
+        suspension: { isSuspended: async () => true, getSuspension: async () => null },
+        modelStepRunner: model,
       })
     );
-    expect(activeTools).toEqual([]);
     expect(result.ok).toBe(true);
-    if (!result.ok || result.value.cancelled) return;
-    expect(result.value.suspended).toBe(true);
   });
 
-  it('invokes the tool-step finish hook with reported tool names', async () => {
-    const observed: string[][] = [];
+  it('invokes the tool-step finish hook with stable tool names', async () => {
+    const hook = vi.fn(async () => undefined);
     const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        streamWriter: {
-          runAgentStream: async (input) => {
-            await input.onStepEnd?.({
-              toolCalls: [{ toolName: 'tool_search' }, { toolName: 'tool_load' }],
-              toolResults: [],
-            });
-            return { uiMessages: [], steps: [{}], finishReason: 'stop' };
-          },
-        },
+      basePorts({
+        modelStepRunner: runner(() =>
+          stepResult({
+            finishReason: 'tool-calls',
+            toolCalls: [{ toolCallId: 'call-1', toolName: 'read' }],
+            toolResults: [{ toolCallId: 'call-1', output: 'ok' }],
+          })
+        ),
       }),
-      {
-        onToolStepFinish: async (names) => {
-          observed.push([...names]);
-        },
-      }
+      { maxSteps: 1, onToolStepFinish: hook }
     );
-
-    expect(result.ok).toBe(true);
-    expect(observed).toEqual([['tool_search', 'tool_load']]);
+    expect(result.ok).toBe(false);
+    expect(hook).toHaveBeenCalledWith(['read']);
   });
 
-  it('returns structured errors for invalid input and port failures', async () => {
-    const invalid = await runAgentTurn({ ...baseInput(), agentId: '' }, buildPorts());
-    expect(invalid.ok).toBe(false);
-    if (!invalid.ok) expect(invalid.error.kind).toBe('validation');
+  it.each([
+    [{ ...baseInput(), agentId: '' }, {}, 'validation'],
+    [baseInput(), { maxSteps: 0 }, 'validation'],
+    [baseInput(), { maxModelAttempts: 0 }, 'validation'],
+  ] as const)('returns structured validation errors %#', async (input, options, kind) => {
+    const result = await runAgentTurn(input, basePorts(), options);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe(kind);
+  });
 
-    const historyFailure = await runAgentTurn(
+  it('rejects runtime metadata disagreement', async () => {
+    const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
+      basePorts({
+        runtimeMetadata: { getRunId: () => 'different-run' },
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('validation');
+  });
+
+  it('returns history_unavailable when history loading fails', async () => {
+    const rawFailure = 'history failed at /Users/private/secrets.txt with sk-supersecret123456';
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
         history: {
           loadHistory: async () => {
-            throw new Error('store offline');
+            throw new Error(rawFailure);
           },
           loadInboundAttachments: async () => [],
         },
       })
     );
-    expect(historyFailure.ok).toBe(false);
-    if (!historyFailure.ok) {
-      expect(historyFailure.error.kind).toBe('history_unavailable');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toEqual({
+        kind: 'history_unavailable',
+        message: 'Conversation history is unavailable.',
+      });
+      expect(JSON.stringify(result.error)).not.toContain(rawFailure);
     }
+  });
 
-    const attachmentFailure = await runAgentTurn(
-      baseInput({ hasAttachments: true }),
-      buildPorts({
-        history: {
-          loadHistory: async () => [],
-          loadInboundAttachments: async () => {
-            throw new Error('attachment storage offline');
-          },
-        },
-      })
-    );
-    expect(attachmentFailure.ok).toBe(false);
-    if (!attachmentFailure.ok) {
-      expect(attachmentFailure.error.kind).toBe('history_unavailable');
-      expect(attachmentFailure.error.message).toContain('attachment storage offline');
-    }
-
-    const streamFailure = await runAgentTurn(
+  it('returns tool_registry_failed when tool construction fails', async () => {
+    const result = await runAgentTurn(
       baseInput(),
-      buildPorts({ streamWriter: fakeStreamWriter({ throws: new Error('502') }) })
-    );
-    expect(streamFailure.ok).toBe(false);
-    if (!streamFailure.ok) {
-      expect(streamFailure.error.kind).toBe('model_stream_failed');
-    }
-
-    const toolRegistryFailure = await runAgentTurn(
-      baseInput(),
-      buildPorts({
+      basePorts({
         toolRegistry: {
           buildTools: async () => {
-            throw new Error('tool registry offline');
+            throw new Error('registry unavailable');
           },
         },
       })
     );
-    expect(toolRegistryFailure.ok).toBe(false);
-    if (!toolRegistryFailure.ok) {
-      expect(toolRegistryFailure.error.kind).toBe('tool_registry_failed');
-    }
-  });
-
-  it('rejects a run id that disagrees with runtime metadata', async () => {
-    const result = await runAgentTurn(
-      baseInput({ agentRunId: 'boundary-run' }),
-      buildPorts({ runtimeMetadata: { getRunId: () => 'runtime-run' } })
-    );
-
     expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.kind).toBe('validation');
-    expect(result.error.message).toContain('agentRunId');
+    if (!result.ok) expect(result.error.kind).toBe('tool_registry_failed');
   });
 
-  it('returns validation when the agent provider fails', async () => {
-    const input = { ...baseInput() } as Record<string, unknown>;
-    delete input.modelId;
+  it('returns validation when the agent default-model provider fails', async () => {
     const result = await runAgentTurn(
-      input as RunAgentTurnInput,
-      buildPorts({
+      baseInput({ modelId: undefined }),
+      basePorts({
         agent: {
           loadAgentRuntimeConfig: async () => {
-            throw new Error('agent store offline');
+            throw new Error('agent unavailable');
           },
         },
       })
     );
-
     expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.kind).toBe('validation');
-    expect(result.error.message).toContain('agent store offline');
+    if (!result.ok) expect(result.error.kind).toBe('validation');
   });
 
-  it('logs and continues when prompt-context providers fail', async () => {
-    const logger = fakeLogger();
+  it('falls back to the agent default model', async () => {
+    let described = '';
+    const result = await runAgentTurn(
+      baseInput({ modelId: undefined }),
+      basePorts({
+        agent: {
+          loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1', defaultModelId: MODEL_ID }),
+        },
+        providerDescriptor: {
+          describe: async ({ modelId }) => {
+            described = modelId;
+            return {
+              providerId: 'openai',
+              modelId,
+              keyReference: 'keychain:provider:test',
+              options: {},
+            };
+          },
+        },
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(described).toBe(MODEL_ID);
+  });
+
+  it('logs and continues when optional prompt-context providers fail', async () => {
+    const logEntries: unknown[] = [];
+    const rawFailure = 'failed at /Users/private/secrets.txt with sk-supersecret123456';
     const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        logger,
+      basePorts({
         skillContext: {
           loadAvailableSkillsContext: async () => {
-            throw new Error('skill context offline');
+            throw new Error(rawFailure);
           },
         },
         designSystem: {
           loadDesignSystem: async () => {
-            throw new Error('design system offline');
+            throw new Error('design down');
           },
         },
         memoryRead: {
           recallDigest: async () => {
-            throw new Error('memory recall offline');
+            throw new Error('memory down');
           },
           search: async () => [],
         },
-      })
-    );
-
-    expect(result.ok).toBe(true);
-    expect(logger.calls.map((call) => call.message)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('skillContext'),
-        expect.stringContaining('designSystem'),
-        expect.stringContaining('memoryRead'),
-      ])
-    );
-  });
-
-  it('does not fail the turn when evidence capture returns err or throws', async () => {
-    const logger = fakeLogger();
-    const errResult = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        logger,
-        evidenceCapture: {
-          upsert: async () => ({
-            ok: false,
-            error: { kind: 'evidence_failed', message: 'evidence rejected' },
-          }),
+        logger: {
+          info: (message, context) => void logEntries.push({ message, context }),
+          warn: (message, context) => void logEntries.push({ message, context }),
+          error: (message, context) => void logEntries.push({ message, context }),
         },
       })
     );
-    const throwResult = await runAgentTurn(
+    expect(result.ok).toBe(true);
+    const logBytes = JSON.stringify(logEntries);
+    expect(logBytes).toContain('optional_port_failed');
+    expect(logBytes).not.toContain(rawFailure);
+    expect(logBytes).not.toContain('/Users/private/secrets.txt');
+    expect(logBytes).not.toContain('sk-supersecret123456');
+  });
+
+  it.each([
+    'returned error',
+    'throw',
+  ] as const)('keeps evidence enrichment best-effort when capture %s', async (mode) => {
+    const result = await runAgentTurn(
       baseInput(),
-      buildPorts({
-        logger,
+      basePorts({
         evidenceCapture: {
           upsert: async () => {
-            throw new Error('evidence store offline');
+            if (mode === 'throw') throw new Error('evidence down');
+            return { ok: false, error: { kind: 'evidence_failed' as const, message: 'down' } };
           },
         },
       })
     );
-
-    expect(errResult.ok).toBe(true);
-    expect(throwResult.ok).toBe(true);
-    expect(logger.calls.some((call) => call.message.includes('evidenceCapture'))).toBe(true);
+    expect(result.ok).toBe(true);
   });
 
   it('skips projection for assistant messages with empty ids', async () => {
-    const projection = fakeProjection();
-    const logger = fakeLogger();
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        timelineProjection: projection,
-        logger,
-        streamWriter: fakeStreamWriter({
-          uiMessages: [
-            {
-              id: '',
-              role: 'assistant',
-              parts: [{ type: 'text', text: 'missing id' }],
-            } as UIMessage,
-          ],
-        }),
-      })
-    );
-
-    expect(result.ok).toBe(true);
-    if (!result.ok || result.value.cancelled) return;
-    expect(result.value.projectedAssistantMessageIds).toEqual([]);
-    expect(projection.records).toEqual([]);
-    expect(logger.calls.some((call) => call.message.includes('empty uiMessage.id'))).toBe(true);
-  });
-
-  it('falls back to the agent default model', async () => {
-    let captured: AgentStreamInput | undefined;
-    const input = { ...baseInput() } as Record<string, unknown>;
-    delete input.modelId;
-    const result = await runAgentTurn(
-      input as RunAgentTurnInput,
-      buildPorts({
-        agent: {
-          loadAgentRuntimeConfig: async () => ({
-            agentId: 'agent-1',
-            defaultModelId: 'openai/gpt-test',
-          }),
+    let writes = 0;
+    const ports = basePorts({
+      timelineProjection: {
+        ...basePorts().timelineProjection,
+        writeMessageTimeline: async () => {
+          writes += 1;
+          return ok(undefined);
         },
-        streamWriter: fakeStreamWriter({
-          capture: (streamInput) => {
-            captured = streamInput;
-          },
-        }),
-      })
-    );
-    expect(result.ok).toBe(true);
-    expect(captured?.modelId).toBe('openai/gpt-test');
-  });
-
-  it('fails rather than silently streaming unbounded history when compaction fails', async () => {
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        assembleContextHooks: {
-          summarizeHistory: async () => {
-            throw new Error('summary storage unavailable');
-          },
-        },
-      })
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        kind: 'model_stream_failed',
-        message: 'summary storage unavailable',
       },
+      modelStepRunner: runner(() => ({
+        ...stepResult(),
+        uiMessages: [{ id: '', role: 'assistant', parts: [{ type: 'text', text: 'x' }] }],
+      })),
     });
+    const result = await runAgentTurn(baseInput(), ports);
+    expect(result.ok).toBe(true);
+    expect(writes).toBe(0);
   });
 
-  it('supports injected prompts, context compaction, memory, and artifacts', async () => {
-    const memoryWrites: string[] = [];
-    const artifactTitles: string[] = [];
-    let captured: AgentStreamInput | undefined;
-    const history: ModelMessage[] = [{ role: 'user', content: 'previous' }];
+  it('uses injected prompts and preserves them across dispatch', async () => {
+    const model = runner((input) => {
+      expect(input.instructions).toBe('INJECTED_SYSTEM_PROMPT');
+      return stepResult();
+    });
     const result = await runAgentTurn(
-      baseInput({ prompt: 'Remember: use CSV\nCreate the report' }),
-      buildPorts({
-        history: {
-          loadHistory: async () => history,
-          loadInboundAttachments: async () => [],
-        },
-        promptBuilder: { build: ({ conversationId }) => `custom:${conversationId}` },
-        assembleContextHooks: {
-          compactMessages: (messages) => messages.slice(-1),
-        },
-        memoryWrite: {
-          upsert: async ({ draft }) => {
-            memoryWrites.push(draft.content);
-            return { ok: true, value: undefined };
-          },
-        },
-        artifactPromotion: {
-          policy: {
-            evaluate: () => ({ kind: 'promote' }),
-          },
-          promote: async ({ draft }) => {
-            artifactTitles.push(draft.title);
-            return { ok: true, value: undefined };
-          },
-        },
-        streamWriter: fakeStreamWriter({
-          capture: (input) => {
-            captured = input;
-          },
-          uiMessages: [
-            {
-              id: 'asst-art',
-              role: 'assistant',
-              parts: [
-                {
-                  type: 'text',
-                  text: '<artifact identifier="report" type="text/html" title="Report"><h1>Hi</h1></artifact>',
-                },
-              ],
-            } as UIMessage,
-          ],
-        }),
+      baseInput(),
+      basePorts({
+        promptBuilder: { build: () => 'INJECTED_SYSTEM_PROMPT' },
+        modelStepRunner: model,
       })
     );
     expect(result.ok).toBe(true);
-    expect(captured?.instructions).toBe('custom:conv-1');
-    expect(memoryWrites).toEqual(['use CSV']);
-    expect(artifactTitles).toEqual(['Report']);
+  });
+
+  it('writes explicit Remember directives through the memory port', async () => {
+    const writes: unknown[] = [];
+    const result = await runAgentTurn(
+      baseInput({ prompt: 'Remember: prefers concise answers' }),
+      basePorts({
+        memoryWrite: {
+          upsert: async (input) => {
+            writes.push(input);
+            return ok(undefined);
+          },
+        },
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(writes).toHaveLength(1);
   });
 });

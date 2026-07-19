@@ -80,6 +80,7 @@ export const taskSchema = z
     lifecycle: taskLifecycleSchema,
     howStarted: howStartedSchema,
   })
+  .strict()
   .superRefine(
     ({ completedAt, howStarted, lifecycle, startedAt, status, triggerProvenance }, context) => {
       if (howStarted !== 'user' && triggerProvenance === null) {
@@ -145,6 +146,7 @@ export const legacyTaskSchema = z
     howStarted: howStartedSchema.default('user'),
     triggerProvenance: z.string().min(1).nullable().default(null),
   })
+  .strict()
   .transform((task) => ({
     ...task,
     lifecycle: task.lifecycle ?? lifecycleForLegacyStatus(task.status),

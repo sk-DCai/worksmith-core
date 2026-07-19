@@ -4,6 +4,8 @@ import { z } from 'zod';
 
 import { createDefaultCompactionHooks } from '../context-compaction.js';
 import { createDefaultPromptBuilder } from '../default-prompt-builder.js';
+import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
+import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { requiredMediaKindsFromAttachments, resolveTurnModelId } from '../resolve-turn-model.js';
 import { runAgentTurn } from '../run-agent-turn.js';
 import {
@@ -12,10 +14,10 @@ import {
   SPAWN_SUBAGENT_TOOL_NAME,
 } from '../subagent-runner.js';
 import type {
-  AgentStreamInput,
+  ModelStepInput,
+  ModelStepRunner,
   RunAgentTurnInput,
   RunAgentTurnPorts,
-  StreamWriter,
   ToolRegistry,
 } from '../types.js';
 
@@ -49,8 +51,8 @@ function fakeToolRegistry(toolNames: readonly string[] = []): ToolRegistry {
 }
 
 function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
-  const streamWriter: StreamWriter = overrides.streamWriter ?? {
-    runAgentStream: async () => ({
+  const modelStepRunner: ModelStepRunner = overrides.modelStepRunner ?? {
+    runModelStep: async () => ({
       uiMessages: [
         {
           id: 'asst-1',
@@ -58,7 +60,8 @@ function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPor
           parts: [{ type: 'text', text: 'ok' }],
         } as UIMessage,
       ],
-      steps: [{}],
+      responseMessages: [],
+      step: { toolCalls: [], toolResults: [] },
       finishReason: 'stop',
     }),
   };
@@ -78,7 +81,17 @@ function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPor
       writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
       writeMemoryMutation: async () => ({ ok: true, value: undefined }),
     },
-    streamWriter,
+    modelStepRunner,
+    providerDescriptor: overrides.providerDescriptor ?? {
+      describe: async ({ modelId }) => ({
+        providerId: 'openai',
+        modelId,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      }),
+    },
+    turnDurability: overrides.turnDurability ?? createInMemoryTurnDurability(),
+    toolLifecycle: overrides.toolLifecycle ?? createInMemoryToolLifecycle(),
     runtimeMetadata: overrides.runtimeMetadata ?? { getRunId: () => 'run-1' },
     modelRouting: overrides.modelRouting ?? MODEL_ROUTING,
     cancellation: overrides.cancellation ?? {
@@ -250,8 +263,8 @@ describe('subagent wiring', () => {
         writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
         writeMemoryMutation: async () => ({ ok: true, value: undefined }),
       },
-      streamWriter: {
-        runAgentStream: async (input) => {
+      modelStepRunner: {
+        runModelStep: async (input) => {
           childToolNames = Object.keys(input.tools);
           const userMessage = input.messages.findLast((message) => message.role === 'user');
           childConversationId = input.runtimeContext.conversationId ?? '';
@@ -271,7 +284,8 @@ describe('subagent wiring', () => {
                 ],
               } as UIMessage,
             ],
-            steps: [{}],
+            responseMessages: [],
+            step: { toolCalls: [], toolResults: [] },
             finishReason: 'stop',
           };
         },
@@ -328,13 +342,18 @@ describe('subagent wiring', () => {
   });
 
   it('registers spawn_subagent only when enabled', async () => {
-    let captured: AgentStreamInput | undefined;
+    let captured: ModelStepInput | undefined;
     const ports = buildPorts({
       toolRegistry: fakeToolRegistry(['read']),
-      streamWriter: {
-        runAgentStream: async (input) => {
+      modelStepRunner: {
+        runModelStep: async (input) => {
           captured = input;
-          return { uiMessages: [], steps: [{}], finishReason: 'stop' };
+          return {
+            uiMessages: [],
+            responseMessages: [],
+            step: { toolCalls: [], toolResults: [] },
+            finishReason: 'stop',
+          };
         },
       },
     });
@@ -346,10 +365,15 @@ describe('subagent wiring', () => {
       baseInput(),
       buildPorts({
         toolRegistry: fakeToolRegistry(['read']),
-        streamWriter: {
-          runAgentStream: async (input) => {
+        modelStepRunner: {
+          runModelStep: async (input) => {
             toolsWithoutSubagents = Object.keys(input.tools);
-            return { uiMessages: [], steps: [{}], finishReason: 'stop' };
+            return {
+              uiMessages: [],
+              responseMessages: [],
+              step: { toolCalls: [], toolResults: [] },
+              finishReason: 'stop',
+            };
           },
         },
       })

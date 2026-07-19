@@ -1,33 +1,63 @@
-// Provenance: ported from revsmith turn-loop/run-agent-turn.ts; Convex/org tenancy removed, employees renamed to agents, and the orchestration split under the file budget.
-import type { ModelMessage, ToolSet } from 'ai';
+import { runtimeIdSchema, uiMessageChunkSchema } from '@worksmith/protocol';
+import type { ModelMessage, ToolSet, UIMessageChunk } from 'ai';
+import { z } from 'zod';
 
 import { err, ok, type Result } from '../shared/result.js';
-import { assembleStepContext } from './context-compaction.js';
 import {
-  loadedToolNamesFromSteps,
-  prepareStepMessages,
-  selectTaskActiveToolNames,
-} from './prepare-task-step.js';
+  AmbiguousToolEffectError,
+  ToolLifecycleFailureError,
+  ToolOperationConflictError,
+} from './in-memory-tool-lifecycle.js';
+import { dispatchError, isSafeToRetry } from './model-dispatch-error.js';
+import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
+import { safeTurnError } from './safe-errors.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
-import { finalizeAgentTurn, settleAgentTurnUsage } from './turn-finalization.js';
-import { checkCancellation, errorMessage, formatZodError, stepToolNames } from './turn-helpers.js';
-import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
 import {
-  type AgentStreamResult,
-  type RunAgentTurnError,
-  type RunAgentTurnInput,
-  RunAgentTurnInputSchema,
-  type RunAgentTurnPorts,
-  type RunAgentTurnResult,
+  advanceCheckpointForApproval,
+  buildCheckpoint,
+  describeProvider,
+  fingerprintTools,
+  hasErroredToolCalls,
+  hasResolvedToolCalls,
+  positiveOption,
+  terminalError,
+} from './turn-checkpoint.js';
+import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
+import { checkCancellation, stepToolNames } from './turn-helpers.js';
+import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
+import type {
+  ModelAttempt,
+  ModelAttemptBilling,
+  ModelStepResult,
+  RunAgentTurnError,
+  RunAgentTurnInput,
+  RunAgentTurnPorts,
+  RunAgentTurnResult,
+  SuspensionInfo,
+  TurnCheckpoint,
+  TurnExecutionResult,
 } from './types.js';
+import { RunAgentTurnInputSchema } from './types.js';
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
 const DEFAULT_MAX_STEPS = 50;
+const DEFAULT_MAX_MODEL_ATTEMPTS = 2;
 const DEFAULT_DIGEST_LIMIT = 5;
+
+const approvalResolutionSchema = z
+  .object({
+    resolutionId: runtimeIdSchema,
+    approvalId: runtimeIdSchema,
+    toolCallId: runtimeIdSchema,
+    approved: z.boolean(),
+    reason: z.string().optional(),
+  })
+  .strict();
 
 export interface RunAgentTurnOptions {
   readonly maxOutputTokens?: number;
   readonly maxSteps?: number;
+  readonly maxModelAttempts?: number;
   readonly digestLimit?: number;
   readonly now?: () => number;
   readonly onToolStepFinish?: (toolNames: readonly string[]) => Promise<void>;
@@ -41,42 +71,52 @@ export async function runAgentTurn(
 ): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
   const parsed = RunAgentTurnInputSchema.safeParse(rawInput);
   if (!parsed.success) {
-    return err({
-      kind: 'validation',
-      message: formatZodError(parsed.error),
-      cause: parsed.error,
-    });
+    return err(safeTurnError('validation'));
   }
   const turn = parsed.data;
   const now = options.now ?? Date.now;
-  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
-  if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
-    return err({
-      kind: 'validation',
-      message: 'maxSteps must be a positive safe integer',
-    });
-  }
+  const maxSteps = positiveOption(options.maxSteps, DEFAULT_MAX_STEPS, 'maxSteps');
+  if (!maxSteps.ok) return maxSteps;
+  const maxAttempts = positiveOption(
+    options.maxModelAttempts,
+    DEFAULT_MAX_MODEL_ATTEMPTS,
+    'maxModelAttempts'
+  );
+  if (!maxAttempts.ok) return maxAttempts;
   const runId = ports.runtimeMetadata.getRunId();
   if (turn.agentRunId !== runId) {
-    return err({
-      kind: 'validation',
-      message: `agentRunId does not match runtime metadata: ${turn.agentRunId}`,
-    });
+    return err(safeTurnError('validation'));
   }
 
-  await captureUserEvidence({ turn, ports, runId, now: now() });
+  // Durable state is loaded and running attempts are recovered before any
+  // mutable history, memory, prompt, model-routing, or tool preparation.
+  const resumed = await ports.turnDurability.resumeRun(runId);
+  let checkpoint = resumed.checkpoint;
+  if (checkpoint && checkpoint.inputMessageId !== turn.inputMessageId) {
+    return err(safeTurnError('validation'));
+  }
+  if (resumed.outcomeUnknownAttemptIds.length > 0) {
+    return err(safeTurnError('model_outcome_unknown'));
+  }
+  if (checkpoint?.terminalSuspension?.kind === 'approval') {
+    const approvalResume = await resumeApprovalIfResolved(checkpoint, ports);
+    if (!approvalResume.ok) return approvalResume;
+    checkpoint = approvalResume.value;
+  }
+  const completedResume = checkpointResult(checkpoint, turn, ports, runId);
+  if (completedResume) return completedResume;
+
+  if (!checkpoint) await captureUserEvidence({ turn, ports, runId, now: now() });
   const earlyCancellation = await checkCancellation(ports);
   if (earlyCancellation) return ok(earlyCancellation);
 
+  const preparationTurn = checkpoint ? { ...turn, modelId: checkpoint.provider.modelId } : turn;
   const extendTools = options.enableSubagents
     ? (tools: ToolSet, modelId: string): ToolSet => ({
         ...tools,
         ...createSpawnSubagentTool({
           runner: createSubagentRunner({
             parentPorts: ports,
-            // Children never spawn grandchildren: subagent tooling stays
-            // disabled below the top-level turn (fork-bomb guard, made explicit
-            // here rather than relying on the options default).
             runTurn: (childInput, childPorts) =>
               runAgentTurn(childInput, childPorts, { now, enableSubagents: false }),
             base: {
@@ -93,7 +133,7 @@ export async function runAgentTurn(
       })
     : undefined;
   const prepared = await prepareAgentTurn({
-    turn,
+    turn: preparationTurn,
     ports,
     digestLimit: options.digestLimit ?? DEFAULT_DIGEST_LIMIT,
     runId,
@@ -103,113 +143,450 @@ export async function runAgentTurn(
   if (!prepared.ok) return err(prepared.error);
 
   const tools = prepared.value.tools;
-  const preStreamCancellation = await checkCancellation(ports);
-  if (preStreamCancellation) return ok(preStreamCancellation);
-
   const availableToolNames = Object.keys(tools);
-  const messages: readonly ModelMessage[] = [
-    ...prepared.value.history,
-    { role: 'user', content: prepared.value.userContent },
-  ];
-
-  let streamResult: AgentStreamResult;
-  try {
-    streamResult = await ports.streamWriter.runAgentStream({
-      modelId: prepared.value.modelId,
+  const toolDefinitionHash = await fingerprintTools(tools);
+  if (checkpoint && checkpoint.toolDefinitionHash !== toolDefinitionHash) {
+    return err(safeTurnError('validation'));
+  }
+  if (!checkpoint) {
+    const provider = await describeProvider(ports, turn.agentId, prepared.value.modelId);
+    if (!provider.ok) return provider;
+    const initialMessages: readonly ModelMessage[] = [
+      ...prepared.value.history,
+      { role: 'user', content: prepared.value.userContent },
+    ];
+    const built = await buildCheckpoint({
+      ports,
+      runId,
+      inputMessageId: turn.inputMessageId,
+      revision: 0,
+      generation: 0,
+      stepIndex: 0,
+      provider: provider.value,
       instructions: prepared.value.instructions,
-      messages,
-      tools,
-      maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      maxSteps,
       runtimeContext: prepared.value.identity,
-      toolsContext: Object.fromEntries(
-        Object.keys(tools).map((toolName) => [toolName, prepared.value.identity])
-      ),
-      abortSignal: ports.cancellation.abortSignal,
-      prepareStep: async ({ stepNumber, messages: stepMessages, steps }) => {
-        if (await ports.cancellation.isCancelled()) return { activeTools: [] };
-        if (await ports.suspension?.isSuspended()) return { activeTools: [] };
-        const activeTools = selectTaskActiveToolNames({
-          availableToolNames,
-          stepNumber,
-          priorToolNames: steps.flatMap(stepToolNames),
-          loadedToolNames: loadedToolNamesFromSteps(steps),
-        });
-        // Fail-loud by design: a hook that violates the AssembleContextHooks
-        // contract would corrupt the model context, so the throw is allowed to
-        // fail the turn (surfacing as model_stream_failed) — but log first so
-        // the failure is attributable to context assembly, not the model.
-        let assembled: Awaited<ReturnType<typeof assembleStepContext>>;
-        try {
-          assembled = await assembleStepContext({
-            hooks: ports.assembleContextHooks,
-            messages: stepMessages,
-          });
-        } catch (cause) {
-          ports.logger.error('context assembly failed; failing turn', {
-            runId,
-            stepNumber,
-            error: errorMessage(cause),
-          });
-          throw cause;
-        }
-        const pruned = prepareStepMessages<ModelMessage>(assembled.messages);
-        return {
-          activeTools,
-          ...(pruned !== stepMessages ? { messages: pruned } : {}),
-        };
-      },
-      onStepEnd: async (step) => {
-        const names = stepToolNames(step);
-        if (names.length > 0) await options.onToolStepFinish?.(names);
-      },
+      toolDefinitionHash,
+      maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      maxSteps: maxSteps.value,
+      messages: initialMessages,
+      steps: [],
+      uiMessages: [],
+      availableToolNames,
     });
-  } catch (cause) {
-    const cancelled = await checkCancellation(ports);
-    if (cancelled) return ok(cancelled);
-    return err({
-      kind: 'model_stream_failed',
-      message: cause instanceof Error ? cause.message : 'unknown error',
-      cause,
-    });
+    if (!built.ok) return built;
+    checkpoint = built.value;
+    await ports.turnDurability.saveInitialCheckpoint(checkpoint);
   }
 
-  const completedStream = {
+  let currentCheckpoint: TurnCheckpoint = checkpoint;
+  while (true) {
+    const cancelled = await checkCancellation(ports);
+    if (cancelled) return ok(cancelled);
+    if (currentCheckpoint.stepIndex >= currentCheckpoint.maxSteps) {
+      return err(safeTurnError('step_limit_exceeded'));
+    }
+
+    let stepResult: ModelStepResult | undefined;
+    let completedAttempt: ModelAttempt | undefined;
+    for (let dispatch = 0; dispatch < maxAttempts.value; dispatch += 1) {
+      const beforeDispatch = await checkCancellation(ports);
+      if (beforeDispatch) return ok(beforeDispatch);
+      const attempt = await ports.turnDurability.beginModelAttempt({
+        runId,
+        generation: currentCheckpoint.generation,
+        stepIndex: currentCheckpoint.stepIndex,
+        inputHash: currentCheckpoint.inputHash,
+      });
+      let dispatchRecorded = false;
+      try {
+        await ports.turnDurability.recordModelDispatch(attempt.attemptId, {
+          stage: 'dispatched',
+          certainty: 'unknown',
+        });
+        dispatchRecorded = true;
+        stepResult = sanitizeModelStepResult(
+          await ports.modelStepRunner.runModelStep({
+            runId,
+            generation: currentCheckpoint.generation,
+            stepIndex: currentCheckpoint.stepIndex,
+            attemptId: attempt.attemptId,
+            provider: currentCheckpoint.provider,
+            instructions: currentCheckpoint.instructions,
+            messages: currentCheckpoint.messages,
+            tools,
+            activeTools: currentCheckpoint.activeTools,
+            maxOutputTokens: currentCheckpoint.maxOutputTokens,
+            runtimeContext: currentCheckpoint.runtimeContext,
+            toolsContext: Object.fromEntries(
+              Object.keys(tools).map((toolName) => [toolName, currentCheckpoint.runtimeContext])
+            ),
+            abortSignal: ports.cancellation.abortSignal,
+            ...(ports.turnDurability.writeChunk
+              ? {
+                  persistChunk: (chunk) =>
+                    ports.turnDurability.writeChunk?.({
+                      runId,
+                      generation: currentCheckpoint.generation,
+                      attemptId: attempt.attemptId,
+                      chunk,
+                    }) ?? Promise.resolve(),
+                }
+              : {}),
+          })
+        );
+        completedAttempt = attempt;
+        break;
+      } catch (cause) {
+        const duringCallCancellation = await checkCancellation(ports);
+        const lifecycleFailure =
+          cause instanceof AmbiguousToolEffectError ||
+          cause instanceof ToolLifecycleFailureError ||
+          cause instanceof ToolOperationConflictError;
+        const modelFailure = dispatchError(
+          cause,
+          lifecycleFailure ? 'accepted' : dispatchRecorded ? 'unknown' : 'pre_acceptance'
+        );
+        await ports.turnDurability.interruptModelAttempt({
+          attemptId: attempt.attemptId,
+          reason: lifecycleFailure
+            ? 'mandatory tool lifecycle interrupted'
+            : !dispatchRecorded
+              ? 'model dispatch marker failed'
+              : duringCallCancellation
+                ? 'model attempt cancelled'
+                : 'model generation interrupted',
+          certainty: modelFailure.certainty,
+          billing: modelFailure.billing,
+        });
+        await settleModelAttemptUsage({
+          turn,
+          ports,
+          runId,
+          modelId: currentCheckpoint.provider.modelId,
+          stepIndex: currentCheckpoint.stepIndex,
+          attemptId: attempt.attemptId,
+          attemptNumber: attempt.attemptNumber,
+          billing: modelFailure.billing,
+        });
+        if (duringCallCancellation) return ok(duringCallCancellation);
+        if (cause instanceof AmbiguousToolEffectError) {
+          return finalizeSuspension({
+            turn,
+            ports,
+            runId,
+            modelId: currentCheckpoint.provider.modelId,
+            checkpoint: currentCheckpoint,
+            suspension: {
+              kind: 'ambiguous_effect',
+              toolName: cause.operation.toolName,
+              toolCallId: cause.operation.toolCallId,
+            },
+          });
+        }
+        if (
+          cause instanceof ToolLifecycleFailureError ||
+          cause instanceof ToolOperationConflictError
+        ) {
+          return err(safeTurnError('tool_lifecycle_failed'));
+        }
+        if (!isSafeToRetry(modelFailure.certainty)) {
+          return err(safeTurnError('model_outcome_unknown'));
+        }
+        if (dispatch + 1 >= maxAttempts.value) {
+          return err(safeTurnError('model_stream_failed'));
+        }
+        currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
+          checkpoint: currentCheckpoint,
+          reason: 'retry',
+        });
+      }
+    }
+    if (!stepResult || !completedAttempt) {
+      return err(safeTurnError('model_stream_failed'));
+    }
+
+    const steps = [...currentCheckpoint.steps, stepResult.step];
+    const uiMessages = [...currentCheckpoint.uiMessages, ...stepResult.uiMessages];
+    const messages = [...currentCheckpoint.messages, ...stepResult.responseMessages];
+    const execution: TurnExecutionResult = {
+      uiMessages,
+      steps,
+      finishReason: stepResult.finishReason,
+    };
+    const pendingSuspension =
+      (await ports.suspension?.getSuspension()) ?? stepResult.suspension ?? null;
+    const unresolvedToolFailure =
+      stepResult.finishReason === 'tool-calls' &&
+      !pendingSuspension &&
+      (!hasResolvedToolCalls(stepResult.step) || hasErroredToolCalls(stepResult.step));
+    const reachedStepLimit =
+      stepResult.finishReason === 'tool-calls' &&
+      !pendingSuspension &&
+      !unresolvedToolFailure &&
+      currentCheckpoint.stepIndex + 1 >= currentCheckpoint.maxSteps;
+    const durableStepError: RunAgentTurnError | undefined = unresolvedToolFailure
+      ? safeTurnError('model_stream_failed')
+      : reachedStepLimit
+        ? safeTurnError('step_limit_exceeded')
+        : undefined;
+    const next = await buildCheckpoint({
+      ports,
+      runId,
+      inputMessageId: turn.inputMessageId,
+      revision: currentCheckpoint.revision + 1,
+      generation: currentCheckpoint.generation,
+      stepIndex: currentCheckpoint.stepIndex + 1,
+      provider: currentCheckpoint.provider,
+      instructions: currentCheckpoint.instructions,
+      runtimeContext: currentCheckpoint.runtimeContext,
+      toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
+      maxOutputTokens: currentCheckpoint.maxOutputTokens,
+      maxSteps: currentCheckpoint.maxSteps,
+      messages,
+      steps,
+      uiMessages,
+      availableToolNames,
+      ...(durableStepError ? { terminalError: durableStepError } : {}),
+      ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
+      ...(!durableStepError && !pendingSuspension && stepResult.finishReason !== 'tool-calls'
+        ? { terminalFinishReason: stepResult.finishReason }
+        : {}),
+    });
+    const nextCheckpoint = next.ok
+      ? next.value
+      : await fallbackCompletedCheckpoint({
+          checkpoint: currentCheckpoint,
+          turn,
+          ports,
+          messages,
+          steps,
+          uiMessages,
+          availableToolNames,
+          error: next.error,
+        });
+    const billing: ModelAttemptBilling = {
+      status: 'reported',
+      usage: stepResult.usage ?? {},
+    };
+    try {
+      await ports.turnDurability.commitModelAttempt({
+        attemptId: completedAttempt.attemptId,
+        result: stepResult,
+        billing,
+        nextCheckpoint,
+      });
+    } catch {
+      return err(safeTurnError('model_outcome_unknown'));
+    }
+    await settleModelAttemptUsage({
+      turn,
+      ports,
+      runId,
+      modelId: currentCheckpoint.provider.modelId,
+      stepIndex: currentCheckpoint.stepIndex,
+      attemptId: completedAttempt.attemptId,
+      attemptNumber: completedAttempt.attemptNumber,
+      billing,
+    });
+    if (!next.ok) return next;
+
+    const names = stepToolNames(stepResult.step);
+    if (names.length > 0) await options.onToolStepFinish?.(names);
+    if (durableStepError) return err(durableStepError);
+    const postStepCancellation = await checkCancellation(ports);
+    if (postStepCancellation) return ok(postStepCancellation);
+    if (pendingSuspension) {
+      return finalizeAgentTurn({
+        turn,
+        ports,
+        runId,
+        modelId: currentCheckpoint.provider.modelId,
+        stream: execution,
+        suspension: pendingSuspension,
+      });
+    }
+
+    switch (stepResult.finishReason) {
+      case 'stop':
+        return finalizeAgentTurn({
+          turn,
+          ports,
+          runId,
+          modelId: currentCheckpoint.provider.modelId,
+          stream: execution,
+        });
+      case 'tool-calls':
+        currentCheckpoint = nextCheckpoint;
+        continue;
+      case 'length':
+        return err(safeTurnError('output_limit_exceeded'));
+      case 'error':
+      case 'content-filter':
+      case 'other':
+        return err(safeTurnError('model_stream_failed'));
+    }
+  }
+}
+
+async function resumeApprovalIfResolved(
+  checkpoint: TurnCheckpoint,
+  ports: RunAgentTurnPorts
+): Promise<Result<TurnCheckpoint, RunAgentTurnError>> {
+  const suspension = checkpoint.terminalSuspension;
+  if (suspension?.kind !== 'approval' || !suspension.approvalId || !ports.approvalResolution) {
+    return ok(checkpoint);
+  }
+  let rawResolution: unknown | null;
+  try {
+    rawResolution = await ports.approvalResolution.getResolution({
+      runId: checkpoint.runId,
+      approvalId: suspension.approvalId,
+      toolCallId: suspension.toolCallId,
+    });
+  } catch {
+    return err(safeTurnError('tool_lifecycle_failed'));
+  }
+  if (rawResolution === null) return ok(checkpoint);
+  const resolution = approvalResolutionSchema.safeParse(rawResolution);
+  if (
+    !resolution.success ||
+    resolution.data.approvalId !== suspension.approvalId ||
+    resolution.data.toolCallId !== suspension.toolCallId
+  ) {
+    return err(safeTurnError('validation'));
+  }
+  const responseChunk = uiMessageChunkSchema.safeParse({
+    type: 'tool-approval-response',
+    approvalId: resolution.data.approvalId,
+    approved: resolution.data.approved,
+    ...(resolution.data.reason === undefined ? {} : { reason: resolution.data.reason }),
+  });
+  if (!responseChunk.success) return err(safeTurnError('validation'));
+  const safeResponseChunk = uiMessageChunkSchema.safeParse(
+    sanitizeDurableModelValue(responseChunk.data)
+  );
+  if (!safeResponseChunk.success || safeResponseChunk.data.type !== 'tool-approval-response') {
+    return err(safeTurnError('validation'));
+  }
+  const responseMessage: ModelMessage = {
+    role: 'tool',
+    content: [
+      {
+        type: 'tool-approval-response',
+        approvalId: resolution.data.approvalId,
+        approved: resolution.data.approved,
+        ...(safeResponseChunk.data.reason === undefined
+          ? {}
+          : { reason: safeResponseChunk.data.reason }),
+      },
+    ],
+  };
+  const nextCheckpoint = await advanceCheckpointForApproval(checkpoint, responseMessage);
+  try {
+    return ok(
+      await ports.turnDurability.applyApprovalResolution({
+        checkpoint,
+        resolutionId: resolution.data.resolutionId,
+        responseMessage,
+        responseChunk: safeResponseChunk.data as UIMessageChunk,
+        nextCheckpoint,
+      })
+    );
+  } catch {
+    return err(safeTurnError('model_outcome_unknown'));
+  }
+}
+
+function checkpointResult(
+  checkpoint: TurnCheckpoint | null,
+  turn: RunAgentTurnInput,
+  ports: RunAgentTurnPorts,
+  runId: string
+): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> | null {
+  if (!checkpoint) return null;
+  if (checkpoint.terminalError) {
+    return Promise.resolve(err(safeTurnError(checkpoint.terminalError.kind)));
+  }
+  if (checkpoint.terminalSuspension) {
+    return finalizeSuspension({
+      turn,
+      ports,
+      runId,
+      modelId: checkpoint.provider.modelId,
+      checkpoint,
+      suspension: checkpoint.terminalSuspension,
+    });
+  }
+  if (!checkpoint.terminalFinishReason) return null;
+  const terminal: TurnExecutionResult = {
+    uiMessages: checkpoint.uiMessages,
+    steps: checkpoint.steps,
+    finishReason: checkpoint.terminalFinishReason,
+  };
+  if (checkpoint.terminalFinishReason !== 'stop') {
+    return Promise.resolve(terminalError(checkpoint.terminalFinishReason, checkpoint.maxSteps));
+  }
+  return finalizeAgentTurn({
     turn,
     ports,
     runId,
-    modelId: prepared.value.modelId,
-    stream: streamResult,
-  };
-  await settleAgentTurnUsage(completedStream);
+    modelId: checkpoint.provider.modelId,
+    stream: terminal,
+  });
+}
 
-  const postStreamCancellation = await checkCancellation(ports);
-  if (postStreamCancellation) return ok(postStreamCancellation);
-  const suspension = await ports.suspension?.getSuspension();
-  if (suspension) return finalizeAgentTurn({ ...completedStream, suspension });
+async function fallbackCompletedCheckpoint(input: {
+  readonly checkpoint: TurnCheckpoint;
+  readonly turn: RunAgentTurnInput;
+  readonly ports: RunAgentTurnPorts;
+  readonly messages: readonly ModelMessage[];
+  readonly steps: TurnCheckpoint['steps'];
+  readonly uiMessages: TurnCheckpoint['uiMessages'];
+  readonly availableToolNames: readonly string[];
+  readonly error: RunAgentTurnError;
+}): Promise<TurnCheckpoint> {
+  const fallback = await buildCheckpoint({
+    ports: input.ports,
+    runId: input.checkpoint.runId,
+    inputMessageId: input.turn.inputMessageId,
+    revision: input.checkpoint.revision + 1,
+    generation: input.checkpoint.generation,
+    stepIndex: input.checkpoint.stepIndex + 1,
+    provider: input.checkpoint.provider,
+    instructions: input.checkpoint.instructions,
+    runtimeContext: input.checkpoint.runtimeContext,
+    toolDefinitionHash: input.checkpoint.toolDefinitionHash,
+    maxOutputTokens: input.checkpoint.maxOutputTokens,
+    maxSteps: input.checkpoint.maxSteps,
+    messages: input.messages,
+    steps: input.steps,
+    uiMessages: input.uiMessages,
+    availableToolNames: input.availableToolNames,
+    terminalError: input.error,
+    skipAssembly: true,
+  });
+  if (!fallback.ok) throw fallback.error;
+  return fallback.value;
+}
 
-  switch (streamResult.finishReason) {
-    case 'stop':
-      return finalizeAgentTurn(completedStream);
-    case 'length':
-      return err({
-        kind: 'output_limit_exceeded',
-        message: 'model output reached the configured token limit before completion',
-      });
-    case 'tool-calls':
-      return err({
-        kind: streamResult.steps.length >= maxSteps ? 'step_limit_exceeded' : 'model_stream_failed',
-        message:
-          streamResult.steps.length >= maxSteps
-            ? `model requested more tool work after reaching the ${maxSteps}-step limit`
-            : 'model stream ended with unresolved tool calls',
-      });
-    case 'error':
-    case 'content-filter':
-    case 'other':
-      return err({
-        kind: 'model_stream_failed',
-        message: `model stream ended incompletely: ${streamResult.finishReason}`,
-      });
-  }
+function finalizeSuspension(input: {
+  readonly turn: RunAgentTurnInput;
+  readonly ports: RunAgentTurnPorts;
+  readonly runId: string;
+  readonly modelId: string;
+  readonly checkpoint: TurnCheckpoint;
+  readonly suspension: SuspensionInfo;
+}) {
+  return finalizeAgentTurn({
+    turn: input.turn,
+    ports: input.ports,
+    runId: input.runId,
+    modelId: input.modelId,
+    stream: {
+      uiMessages: input.checkpoint.uiMessages,
+      steps: input.checkpoint.steps,
+      finishReason: 'tool-calls',
+    },
+    suspension: input.suspension,
+  });
 }

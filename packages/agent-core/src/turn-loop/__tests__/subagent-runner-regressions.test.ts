@@ -1,6 +1,7 @@
 import type { UIMessage } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
-
+import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
+import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { createSubagentRunner } from '../subagent-runner.js';
 import type { RunAgentTurnPorts } from '../types.js';
 
@@ -21,8 +22,8 @@ function parentPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPo
       writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
       writeMemoryMutation: async () => ({ ok: true, value: undefined }),
     },
-    streamWriter: {
-      runAgentStream: async () => ({
+    modelStepRunner: {
+      runModelStep: async () => ({
         uiMessages: [
           {
             id: 'child-response',
@@ -30,10 +31,21 @@ function parentPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPo
             parts: [{ type: 'text', text: 'child complete' }],
           } as UIMessage,
         ],
-        steps: [{}],
+        responseMessages: [],
+        step: { toolCalls: [], toolResults: [] },
         finishReason: 'stop',
       }),
     },
+    providerDescriptor: {
+      describe: async ({ modelId }) => ({
+        providerId: 'openai',
+        modelId,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      }),
+    },
+    turnDurability: createInMemoryTurnDurability(),
+    toolLifecycle: createInMemoryToolLifecycle(),
     runtimeMetadata: { getRunId: () => 'parent-run' },
     modelRouting: {
       defaultModelByTask: {

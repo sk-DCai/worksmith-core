@@ -4,8 +4,20 @@ import {
   getToolResultSummarizer,
   type ToolResultEvidenceSummary,
 } from '../capability-boundary/tool-evidence.js';
-import { errorMessage } from './turn-helpers.js';
-import type { EvidenceToolCallFinishEvent, Logger } from './types.js';
+import { canonicalHash } from './canonical-hash.js';
+import { AmbiguousToolEffectError, ToolLifecycleFailureError } from './in-memory-tool-lifecycle.js';
+import { safeLogContext } from './safe-errors.js';
+import { registerOriginalToolExecute } from './tool-definition-fingerprint.js';
+import { toolOperationId } from './tool-operation-identity.js';
+import type {
+  CachedToolResult,
+  Cancellation,
+  EvidenceToolCallFinishEvent,
+  Logger,
+  ToolLifecyclePort,
+  ToolOperation,
+  ToolReservation,
+} from './types.js';
 
 export function summarizeToolResultForEvidence(input: {
   readonly tool: unknown;
@@ -18,11 +30,11 @@ export function summarizeToolResultForEvidence(input: {
   if (!summarizer) return null;
   try {
     return summarizer(input.event.toolCall.input, input.event.output) ?? null;
-  } catch (cause) {
+  } catch {
     input.logger.warn('tool summarizeResult failed', {
       runId: input.runId,
       toolName: input.event.toolCall.toolName,
-      error: errorMessage(cause),
+      ...safeLogContext('tool_summary_failed'),
     });
     return null;
   }
@@ -30,9 +42,14 @@ export function summarizeToolResultForEvidence(input: {
 
 export function wrapToolsWithToolFinishCallback(
   tools: ToolSet,
-  callback: (event: EvidenceToolCallFinishEvent) => Promise<void>,
+  callback: ((event: EvidenceToolCallFinishEvent) => Promise<void>) | undefined,
   now: () => number,
-  logger: Logger = { info: () => {}, warn: () => {}, error: () => {} }
+  logger: Logger = { info: () => {}, warn: () => {}, error: () => {} },
+  lifecycle?: {
+    readonly runId: string;
+    readonly port: ToolLifecyclePort;
+    readonly cancellation: Cancellation;
+  }
 ): ToolSet {
   let fallbackSequence = 0;
   return Object.fromEntries(
@@ -42,78 +59,127 @@ export function wrapToolsWithToolFinishCallback(
         return [toolName, definition] as const;
       }
       const execute = executable.execute as (input: unknown, options?: unknown) => unknown;
-      return [
-        toolName,
-        {
-          ...definition,
-          execute(input: unknown, options?: unknown): unknown {
-            const startedAt = now();
-            fallbackSequence += 1;
-            const toolCallId =
-              toolCallIdFromOptions(options) ?? `${toolName}:unknown:${fallbackSequence}`;
-            const toolCall = { toolCallId, toolName, input };
+      const wrappedDefinition = {
+        ...definition,
+        async execute(input: unknown, options?: unknown): Promise<unknown> {
+          const startedAt = now();
+          fallbackSequence += 1;
+          const suppliedToolCallId = toolCallIdFromOptions(options);
+          const toolCallId = suppliedToolCallId ?? `${toolName}:unknown:${fallbackSequence}`;
+          const toolCall = { toolCallId, toolName, input };
+          const inputHash = lifecycle ? await canonicalHash(input) : undefined;
+          const operation: ToolOperation | undefined =
+            lifecycle && inputHash
+              ? {
+                  operationId: await toolOperationId({
+                    runId: lifecycle.runId,
+                    toolCallId,
+                    toolName,
+                    inputHash,
+                  }),
+                  runId: lifecycle.runId,
+                  toolCallId,
+                  toolName,
+                  inputHash,
+                  input,
+                }
+              : undefined;
+          if (lifecycle && operation) {
+            if (!suppliedToolCallId) {
+              throw new ToolLifecycleFailureError(
+                operation,
+                'beforeExecute',
+                new Error('durable tool execution requires a provider toolCallId')
+              );
+            }
+            if (await isCancelled(lifecycle.cancellation, options)) throw cancellationError();
+            let reservation: ToolReservation;
             try {
-              const result = execute(input, options);
-              if (isAsyncIterable(result)) {
-                return wrapAsyncIterable(result, toolCall, startedAt, now, callback, logger);
+              reservation = await lifecycle.port.beforeExecute(operation);
+            } catch (cause) {
+              throw new ToolLifecycleFailureError(operation, 'beforeExecute', cause);
+            }
+            if (reservation.kind === 'cached') return replayCachedResult(reservation.result);
+            if (reservation.kind === 'ambiguous') {
+              throw new AmbiguousToolEffectError(operation, reservation.reason);
+            }
+          }
+          try {
+            if (lifecycle && (await isCancelled(lifecycle.cancellation, options))) {
+              throw cancellationError();
+            }
+            const result = await execute(input, options);
+            if (isAsyncIterable(result)) {
+              return wrapAsyncIterable(
+                result,
+                toolCall,
+                startedAt,
+                now,
+                callback,
+                logger,
+                lifecycle,
+                operation
+              );
+            }
+            if (lifecycle && operation) {
+              // This is the fail-closed durable/audit boundary. Evidence text
+              // enrichment below remains intentionally best-effort.
+              try {
+                await lifecycle.port.afterExecute({
+                  operation,
+                  result: { kind: 'value', value: result },
+                });
+              } catch (cause) {
+                throw new ToolLifecycleFailureError(operation, 'afterExecute', cause);
               }
-              if (isPromiseLike(result)) {
-                return Promise.resolve(result).then(
-                  async (output) => {
-                    await notifyToolFinish(
-                      callback,
-                      {
-                        toolCall,
-                        success: true,
-                        output,
-                        durationMs: now() - startedAt,
-                      },
-                      logger
-                    );
-                    return output;
-                  },
-                  async (error: unknown) => {
-                    await notifyToolFinish(
-                      callback,
-                      {
-                        toolCall,
-                        success: false,
-                        error,
-                        durationMs: now() - startedAt,
-                      },
-                      logger
-                    );
-                    throw error;
-                  }
+            }
+            await notifyToolFinish(
+              callback,
+              {
+                toolCall,
+                success: true,
+                output: result,
+                durationMs: now() - startedAt,
+              },
+              logger
+            );
+            return result;
+          } catch (error) {
+            if (
+              error instanceof AmbiguousToolEffectError ||
+              error instanceof ToolLifecycleFailureError
+            )
+              throw error;
+            if (lifecycle && operation) {
+              let disposition: 'failed' | 'ambiguous';
+              try {
+                disposition = await lifecycle.port.onError({ operation, error });
+              } catch (cause) {
+                throw new ToolLifecycleFailureError(operation, 'onError', cause);
+              }
+              if (disposition === 'ambiguous') {
+                throw new AmbiguousToolEffectError(
+                  operation,
+                  'external effect may have completed; automatic retry is suspended'
                 );
               }
-              void notifyToolFinish(
-                callback,
-                {
-                  toolCall,
-                  success: true,
-                  output: result,
-                  durationMs: now() - startedAt,
-                },
-                logger
-              );
-              return result;
-            } catch (error) {
-              void notifyToolFinish(
-                callback,
-                {
-                  toolCall,
-                  success: false,
-                  error,
-                  durationMs: now() - startedAt,
-                },
-                logger
-              );
-              throw error;
             }
-          },
+            await notifyToolFinish(
+              callback,
+              {
+                toolCall,
+                success: false,
+                error,
+                durationMs: now() - startedAt,
+              },
+              logger
+            );
+            throw error;
+          }
         },
-      ] as const;
+      };
+      registerOriginalToolExecute(wrappedDefinition, execute as (...args: never[]) => unknown);
+      return [toolName, wrappedDefinition] as const;
     })
   ) as ToolSet;
 }
@@ -123,18 +189,50 @@ async function* wrapAsyncIterable(
   toolCall: EvidenceToolCallFinishEvent['toolCall'],
   startedAt: number,
   now: () => number,
-  callback: (event: EvidenceToolCallFinishEvent) => Promise<void>,
-  logger: Logger
+  callback: ((event: EvidenceToolCallFinishEvent) => Promise<void>) | undefined,
+  logger: Logger,
+  lifecycle?: {
+    readonly runId: string;
+    readonly port: ToolLifecyclePort;
+    readonly cancellation: Cancellation;
+  },
+  operation?: ToolOperation
 ): AsyncIterable<unknown> {
   let output: unknown;
+  const items: unknown[] = [];
   let executionError: unknown;
   try {
     for await (const part of iterable) {
       output = part;
+      items.push(part);
       yield part;
     }
   } catch (error) {
     executionError = error;
+  }
+  if (executionError === undefined && lifecycle && operation) {
+    try {
+      await lifecycle.port.afterExecute({
+        operation,
+        result: { kind: 'async_iterable', items },
+      });
+    } catch (cause) {
+      throw new ToolLifecycleFailureError(operation, 'afterExecute', cause);
+    }
+  }
+  if (executionError !== undefined && lifecycle && operation) {
+    let disposition: 'failed' | 'ambiguous';
+    try {
+      disposition = await lifecycle.port.onError({ operation, error: executionError });
+    } catch (cause) {
+      throw new ToolLifecycleFailureError(operation, 'onError', cause);
+    }
+    if (disposition === 'ambiguous') {
+      throw new AmbiguousToolEffectError(
+        operation,
+        'external effect may have completed; automatic retry is suspended'
+      );
+    }
   }
   await notifyToolFinish(
     callback,
@@ -146,28 +244,28 @@ async function* wrapAsyncIterable(
   if (executionError !== undefined) throw executionError;
 }
 
+function replayCachedResult(result: CachedToolResult): unknown {
+  if (result.kind === 'value') return result.value;
+  return (async function* replay(): AsyncIterable<unknown> {
+    for (const item of result.items) yield item;
+  })();
+}
+
 async function notifyToolFinish(
-  callback: (event: EvidenceToolCallFinishEvent) => Promise<void>,
+  callback: ((event: EvidenceToolCallFinishEvent) => Promise<void>) | undefined,
   event: EvidenceToolCallFinishEvent,
   logger: Logger
 ): Promise<void> {
+  if (!callback) return;
   try {
     await callback(event);
-  } catch (cause) {
+  } catch {
     logger.warn('tool finish callback failed', {
       toolName: event.toolCall.toolName,
       toolCallId: event.toolCall.toolCallId,
-      error: errorMessage(cause),
+      ...safeLogContext('tool_finish_callback_failed'),
     });
   }
-}
-
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof (value as { then?: unknown }).then === 'function'
-  );
 }
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
@@ -177,6 +275,26 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
     Symbol.asyncIterator in value &&
     typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function'
   );
+}
+
+function cancellationError(): Error {
+  const error = new Error('tool dispatch cancelled');
+  error.name = 'AbortError';
+  return error;
+}
+
+async function isCancelled(cancellation: Cancellation, options: unknown): Promise<boolean> {
+  return (
+    cancellation.abortSignal.aborted ||
+    abortSignalFromOptions(options)?.aborted === true ||
+    (await cancellation.isCancelled())
+  );
+}
+
+function abortSignalFromOptions(options: unknown): AbortSignal | null {
+  if (options === null || typeof options !== 'object') return null;
+  const signal = (options as { readonly abortSignal?: unknown }).abortSignal;
+  return signal instanceof AbortSignal ? signal : null;
 }
 
 function toolCallIdFromOptions(options: unknown): string | null {

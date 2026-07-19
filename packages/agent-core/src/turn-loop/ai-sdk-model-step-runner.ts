@@ -1,0 +1,371 @@
+import {
+  type LanguageModel,
+  type ModelMessage,
+  readUIMessageStream,
+  streamText,
+  type Tool,
+  type ToolSet,
+  type UIMessage,
+  type UIMessageChunk,
+} from 'ai';
+
+import {
+  type RuntimeIdentityContext,
+  RuntimeIdentityContextSchema,
+} from '../agents/identity-context.js';
+import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
+import { dispatchError } from './model-dispatch-error.js';
+import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
+import type {
+  ModelStepInput,
+  ModelStepResult,
+  ModelStepRunner,
+  ProviderDescriptor,
+} from './types.js';
+
+export interface CreateAiSdkModelStepRunnerOptions {
+  /** Reconstructs an ephemeral client; key resolution belongs inside this callback. */
+  readonly resolveModel: (input: {
+    readonly descriptor: ProviderDescriptor;
+    readonly abortSignal: AbortSignal;
+  }) => LanguageModel | Promise<LanguageModel>;
+  /** Detached subscriber publication. Rejections are observed but never fail the model attempt. */
+  readonly publishChunk?: (
+    chunk: UIMessageChunk,
+    context: {
+      readonly runId: string;
+      readonly generation: number;
+      readonly stepIndex: number;
+      readonly attemptId: string;
+    }
+  ) => void | Promise<void>;
+  readonly onPublishError?: (cause: unknown) => void;
+  readonly generateMessageId?: () => string;
+  readonly toolApproval?: Readonly<
+    Record<string, 'not-applicable' | 'approved' | 'denied' | 'user-approval'>
+  >;
+}
+
+/** Locked to the protocol's canonical, non-reflective UI error strings. */
+export const SAFE_UI_CHUNK_ERROR_TEXT = {
+  model: 'The model stream did not complete.',
+  toolInput: 'The tool input could not be prepared.',
+  toolOutput: 'The tool did not complete.',
+  abort: 'The run was stopped.',
+} as const;
+
+interface RunLifecycleState {
+  started: boolean;
+  terminal: boolean;
+  approvalPending: boolean;
+}
+
+function totalTokenCount(value: unknown): number | undefined {
+  if (typeof value === 'number') return value;
+  if (value === null || typeof value !== 'object') return undefined;
+  const total = (value as { total?: unknown }).total;
+  return typeof total === 'number' ? total : undefined;
+}
+
+type IdentityAwareTool = Tool<never, never, RuntimeIdentityContext>;
+type IdentityAwareToolSet = Record<string, IdentityAwareTool>;
+
+function attachIdentityContext(tools: ToolSet, abortSignal: AbortSignal): IdentityAwareToolSet {
+  return Object.fromEntries(
+    Object.entries(tools).map(([name, definition]) => {
+      const execute = (definition as { readonly execute?: unknown }).execute;
+      return [
+        name,
+        {
+          ...definition,
+          contextSchema: RuntimeIdentityContextSchema,
+          ...(typeof execute === 'function'
+            ? {
+                async execute(toolInput: unknown, toolOptions: unknown) {
+                  if (abortSignal.aborted) {
+                    throw abortSignal.reason ?? new Error('model attempt aborted');
+                  }
+                  return execute(toolInput, toolOptions);
+                },
+              }
+            : {}),
+        },
+      ];
+    })
+  ) as IdentityAwareToolSet;
+}
+
+function persistBeforeCollection(
+  stream: ReadableStream<UIMessageChunk>,
+  input: ModelStepInput,
+  options: CreateAiSdkModelStepRunnerOptions,
+  lifecycle: RunLifecycleState,
+  abortController: AbortController,
+  onDurableFailure: (cause: unknown) => void
+): ReadableStream<UIMessageChunk> {
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      async transform(rawChunk, controller) {
+        const chunk = sanitizeChunkError(rawChunk);
+        const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
+        if (normalized) {
+          try {
+            await input.persistChunk?.(normalized);
+          } catch (cause) {
+            const failure = new DurableChunkPersistenceError(cause);
+            onDurableFailure(failure);
+            abortController.abort(failure);
+            throw failure;
+          }
+          publishDetached(normalized, input, options);
+        }
+        // The collector needs the SDK's complete per-step lifecycle. It only
+        // sees a chunk after its durable run-level representation succeeds.
+        controller.enqueue(chunk);
+      },
+    })
+  );
+}
+
+/**
+ * AI SDK emits a complete message lifecycle for every provider generation.
+ * W1 persists one lifecycle for the whole run: later generation starts and
+ * non-terminal tool-call finishes are removed, while step boundaries remain.
+ * A durability reset changes `generation` and therefore starts a fresh state.
+ */
+function normalizeRunLifecycleChunk(
+  chunk: UIMessageChunk,
+  state: RunLifecycleState
+): UIMessageChunk | null {
+  if (chunk.type === 'start') {
+    if (state.started) return null;
+    state.started = true;
+    return chunk;
+  }
+  if (chunk.type === 'start-step' && state.approvalPending) return null;
+  if (chunk.type === 'tool-approval-request') state.approvalPending = true;
+  if (chunk.type === 'tool-approval-response') state.approvalPending = false;
+  if (chunk.type === 'finish-step' && state.approvalPending) return null;
+  if (chunk.type === 'finish' && chunk.finishReason === 'tool-calls') return null;
+  if (chunk.type === 'finish' || chunk.type === 'error' || chunk.type === 'abort') {
+    state.terminal = true;
+  }
+  return chunk;
+}
+
+class DurableChunkPersistenceError extends Error {
+  override readonly cause: unknown;
+
+  constructor(cause: unknown) {
+    super('durable UI chunk persistence failed');
+    this.name = 'DurableChunkPersistenceError';
+    this.cause = cause;
+  }
+}
+
+function sanitizeChunkError(chunk: UIMessageChunk): UIMessageChunk {
+  const safeChunk = sanitizeDurableModelValue(chunk) as UIMessageChunk;
+  switch (safeChunk.type) {
+    case 'error':
+      return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.model };
+    case 'tool-input-error':
+      return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolInput };
+    case 'tool-output-error':
+      return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolOutput };
+    case 'abort':
+      return { ...safeChunk, reason: SAFE_UI_CHUNK_ERROR_TEXT.abort };
+    default:
+      return safeChunk;
+  }
+}
+
+function publishDetached(
+  chunk: UIMessageChunk,
+  input: ModelStepInput,
+  options: CreateAiSdkModelStepRunnerOptions
+): void {
+  if (!options.publishChunk) return;
+  try {
+    const publication = options.publishChunk(chunk, {
+      runId: input.runId,
+      generation: input.generation,
+      stepIndex: input.stepIndex,
+      attemptId: input.attemptId,
+    });
+    void Promise.resolve(publication).catch((cause: unknown) => {
+      try {
+        options.onPublishError?.(cause);
+      } catch {
+        // Subscriber/error-observer failures are deliberately detached.
+      }
+    });
+  } catch (cause) {
+    try {
+      options.onPublishError?.(cause);
+    } catch {
+      // Subscriber/error-observer failures are deliberately detached.
+    }
+  }
+}
+
+export function createAiSdkModelStepRunner(
+  options: CreateAiSdkModelStepRunnerOptions
+): ModelStepRunner {
+  const lifecycleByGeneration = new Map<string, RunLifecycleState>();
+  return {
+    async runModelStep(input): Promise<ModelStepResult> {
+      const attemptAbortController = new AbortController();
+      const dispatchSignal = AbortSignal.any([input.abortSignal, attemptAbortController.signal]);
+      // Provider clients and key material are reconstructed only at dispatch.
+      let model: LanguageModel;
+      try {
+        model = await options.resolveModel({
+          descriptor: input.provider,
+          abortSignal: dispatchSignal,
+        });
+      } catch (cause) {
+        throw dispatchError(cause, 'pre_acceptance');
+      }
+      const tools = attachIdentityContext(input.tools, dispatchSignal);
+      let trustedLifecycleFailure: Error | null = null;
+      const result = streamText<IdentityAwareToolSet, RuntimeIdentityContext>({
+        model,
+        instructions: input.instructions,
+        messages: [...input.messages] as ModelMessage[],
+        tools,
+        activeTools: [...input.activeTools],
+        ...(options.toolApproval ? { toolApproval: options.toolApproval } : {}),
+        toolsContext: Object.fromEntries(
+          Object.keys(tools).map((toolName) => [
+            toolName,
+            RuntimeIdentityContextSchema.parse(input.toolsContext[toolName]),
+          ])
+        ),
+        maxOutputTokens: input.maxOutputTokens,
+        // Provider retries must be visible as separate durable attempts.
+        maxRetries: 0,
+        runtimeContext: input.runtimeContext,
+        abortSignal: dispatchSignal,
+        onToolExecutionEnd: ({ toolOutput }) => {
+          if (toolOutput.type !== 'tool-error') return;
+          trustedLifecycleFailure = trustedToolLifecycleError(toolOutput.error);
+        },
+        onError: () => {},
+      });
+
+      let responseMessage: UIMessage | undefined;
+      let streamError: unknown;
+      let durableFailure: unknown;
+      const rawUiStream = result.toUIMessageStream({
+        ...(options.generateMessageId ? { generateMessageId: options.generateMessageId } : {}),
+        onError: (error) => {
+          streamError = error;
+          return SAFE_UI_CHUNK_ERROR_TEXT.model;
+        },
+      });
+      const lifecycleKey = `${input.runId}:${input.generation}`;
+      const lifecycle = lifecycleByGeneration.get(lifecycleKey) ?? {
+        started: false,
+        terminal: false,
+        approvalPending: false,
+      };
+      lifecycleByGeneration.set(lifecycleKey, lifecycle);
+      const collectStream = persistBeforeCollection(
+        rawUiStream,
+        input,
+        options,
+        lifecycle,
+        attemptAbortController,
+        (cause) => {
+          durableFailure = cause;
+        }
+      );
+      try {
+        for await (const message of readUIMessageStream({
+          stream: collectStream,
+          terminateOnError: true,
+        })) {
+          responseMessage = message;
+        }
+      } catch (cause) {
+        lifecycleByGeneration.delete(lifecycleKey);
+        if (durableFailure) throw dispatchError(durableFailure, 'partial');
+        const trusted = trustedToolLifecycleError(streamError ?? cause);
+        if (trusted) throw trusted;
+        throw dispatchError(streamError ?? cause, 'unknown');
+      }
+
+      const [steps, responseMessages] = await Promise.all([result.steps, result.responseMessages]);
+      if (steps.length !== 1 || !steps[0]) {
+        lifecycleByGeneration.delete(lifecycleKey);
+        throw new Error(
+          `ModelStepRunner expected exactly one generation, received ${steps.length}`
+        );
+      }
+      const step = steps[0];
+      const lifecycleFailure = trustedLifecycleFailure as Error | null;
+      if (lifecycleFailure) {
+        lifecycleByGeneration.delete(lifecycleKey);
+        throw lifecycleFailure;
+      }
+      if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
+      const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
+      return sanitizeModelStepResult({
+        uiMessages: responseMessage ? [responseMessage] : [],
+        responseMessages: responseMessages as ModelMessage[],
+        step: {
+          callId: step.callId,
+          stepNumber: step.stepNumber,
+          model: step.model,
+          content: step.content,
+          text: step.text,
+          reasoning: step.reasoning,
+          reasoningText: step.reasoningText,
+          files: step.files,
+          sources: step.sources,
+          toolCalls: step.toolCalls,
+          staticToolCalls: step.staticToolCalls,
+          dynamicToolCalls: step.dynamicToolCalls,
+          toolResults: step.toolResults,
+          staticToolResults: step.staticToolResults,
+          dynamicToolResults: step.dynamicToolResults,
+          finishReason: step.finishReason,
+          rawFinishReason: step.rawFinishReason,
+          usage: step.usage,
+          performance: step.performance,
+          warnings: step.warnings,
+          response: step.response,
+          providerMetadata: step.providerMetadata,
+        },
+        finishReason: step.finishReason,
+        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+        usage: {
+          inputTokens: totalTokenCount(step.usage.inputTokens),
+          outputTokens: totalTokenCount(step.usage.outputTokens),
+        },
+      });
+    },
+  };
+}
+
+function approvalSuspensionFromSdkStep(
+  content: readonly unknown[]
+): ModelStepResult['suspension'] | undefined {
+  for (const part of content) {
+    if (part === null || typeof part !== 'object') continue;
+    const record = part as Record<string, unknown>;
+    if (record.type !== 'tool-approval-request') continue;
+    if (typeof record.approvalId !== 'string') continue;
+    const toolCall = record.toolCall;
+    if (toolCall === null || typeof toolCall !== 'object') continue;
+    const call = toolCall as Record<string, unknown>;
+    if (typeof call.toolName !== 'string' || typeof call.toolCallId !== 'string') continue;
+    return {
+      kind: 'approval',
+      approvalId: record.approvalId,
+      toolName: call.toolName,
+      toolCallId: call.toolCallId,
+    };
+  }
+  return undefined;
+}

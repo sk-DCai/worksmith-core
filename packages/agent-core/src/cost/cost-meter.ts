@@ -8,6 +8,11 @@ export const ModelUsageRecordSchema = z
     runId: z.string().min(1),
     modelId: z.string().min(1),
     usageEventId: z.string().min(1),
+    attemptId: z.string().min(1),
+    stepIndex: nonnegativeSafeIntegerSchema,
+    attemptNumber: z.number().int().positive().safe(),
+    billingStatus: z.enum(['reported', 'estimated', 'unknown_after_interrupt', 'none']),
+    unknownAfterInterrupt: z.boolean().default(false),
     inputTokens: nonnegativeSafeIntegerSchema.optional(),
     outputTokens: nonnegativeSafeIntegerSchema.optional(),
   })

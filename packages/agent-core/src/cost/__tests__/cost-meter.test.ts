@@ -10,6 +10,11 @@ describe('createInMemoryCostMeter', () => {
       runId: 'run-1',
       modelId: 'local/model',
       usageEventId: 'run-1:model_usage',
+      attemptId: 'run-1:attempt:1',
+      stepIndex: 0,
+      attemptNumber: 1,
+      billingStatus: 'reported',
+      unknownAfterInterrupt: false,
       inputTokens: 3,
       outputTokens: 2,
     });
@@ -24,6 +29,11 @@ describe('createInMemoryCostMeter', () => {
       runId: 'run-2',
       modelId: 'local/model',
       usageEventId: 'run-2:model_usage',
+      attemptId: 'run-2:attempt:1',
+      stepIndex: 0,
+      attemptNumber: 1,
+      billingStatus: 'reported',
+      unknownAfterInterrupt: false,
       inputTokens: 4,
     });
     expect(snapshot).toHaveLength(1);
@@ -33,6 +43,11 @@ describe('createInMemoryCostMeter', () => {
       runId: 'run-2',
       modelId: 'local/model',
       usageEventId: 'run-2:model_usage',
+      attemptId: 'run-2:attempt:1',
+      stepIndex: 0,
+      attemptNumber: 1,
+      billingStatus: 'reported',
+      unknownAfterInterrupt: false,
       inputTokens: 999,
     });
     expect(meter.records).toHaveLength(2);
@@ -47,6 +62,11 @@ describe('createInMemoryCostMeter', () => {
         runId: 'run-1',
         modelId: 'local/model',
         usageEventId: 'run-1:model_usage',
+        attemptId: 'run-1:attempt:1',
+        stepIndex: 0,
+        attemptNumber: 1,
+        billingStatus: 'reported',
+        unknownAfterInterrupt: false,
         inputTokens: -1,
       })
     ).rejects.toThrow();
@@ -56,6 +76,11 @@ describe('createInMemoryCostMeter', () => {
         runId: 'run-1',
         modelId: 'local/model',
         usageEventId: 'run-1:model_usage',
+        attemptId: 'run-1:attempt:1',
+        stepIndex: 0,
+        attemptNumber: 1,
+        billingStatus: 'reported',
+        unknownAfterInterrupt: false,
       })
     ).rejects.toThrow();
     expect(meter.records).toEqual([]);

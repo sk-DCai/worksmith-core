@@ -1,0 +1,1439 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AI_SDK_7_UI_MESSAGE_CHUNK_TYPES,
+  ackRunRequestSchema,
+  ackRunResponseSchema,
+  boundedPayloadSchema,
+  boundedTextSchema,
+  channelMap,
+  createPublicError,
+  createRunStreamEnvelopeLifecycleValidator,
+  createRunStreamSubscriptionValidator,
+  createSafeAbortChunk,
+  createSafeModelErrorChunk,
+  createSafeToolInputErrorChunk,
+  createSafeToolOutputErrorChunk,
+  getRunRequestSchema,
+  getRunResponseSchema,
+  isTransportByteLengthAllowed,
+  mapToPublicError,
+  mapToSafeChunkErrorText,
+  PROVIDER_REGISTRY,
+  providerDescriptorSchema,
+  providerOptionsSchema,
+  RUNTIME_LIMITS,
+  RUNTIME_PROVIDER_IDS,
+  runStatusSchema,
+  runStreamControlSchema,
+  runStreamDeliverySchema,
+  runStreamEnvelopeBatchSchema,
+  runStreamEnvelopeSchema,
+  runStreamLifecycleCheckpointSchema,
+  SAFE_CHUNK_ERROR_TEXT,
+  safeChunkErrorSchema,
+  startRunRequestSchema,
+  startRunResponseSchema,
+  stopRunRequestSchema,
+  stopRunResponseSchema,
+  subscribeRunExchangeSchema,
+  subscribeRunRequestSchema,
+  subscribeRunResponseSchema,
+  substrateCursorSchema,
+  uiMessageChunkApprovalSuspensionSchema,
+  uiMessageChunkSchema,
+  uiMessageChunkSequenceSchema,
+  uiSequenceSchema,
+  validateRunStreamDelivery,
+} from '../src/index.js';
+import { aiSdk7UIMessageChunkConformanceFixtures } from './fixtures/ai-sdk-7-ui-message-chunks.js';
+
+const timestamp = '2026-07-19T12:00:00.000Z';
+const provider = {
+  providerId: 'anthropic',
+  modelId: 'claude-sonnet-4-5',
+  options: { temperature: 0.2 },
+} as const;
+const startRequest = {
+  clientRequestId: 'request-1',
+  taskId: 'task-1',
+  inputMessageId: 'message-1',
+  content: 'Write the report.',
+  provider,
+} as const;
+const run = {
+  runId: 'run-1',
+  taskId: 'task-1',
+  inputMessageId: 'message-1',
+  status: 'running',
+  generation: 0,
+  lastSequence: null,
+  cancelRequested: false,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+} as const;
+const error = {
+  code: 'runtime_unavailable',
+  message: 'The agent runtime is unavailable.',
+  retryable: true,
+  action: 'retry',
+} as const;
+
+describe('W1 bounded runtime primitives', () => {
+  it('accepts safe bounded IDs and rejects malformed IDs at every command boundary', () => {
+    expect(getRunRequestSchema.safeParse({ runId: 'run:01.H-safe' }).success).toBe(true);
+    for (const runId of [
+      '',
+      '-starts-with-punctuation',
+      'contains space',
+      'contains\0nul',
+      'x'.repeat(RUNTIME_LIMITS.idCharacters + 1),
+    ]) {
+      expect(getRunRequestSchema.safeParse({ runId }).success).toBe(false);
+    }
+  });
+
+  it('uses distinct UI sequence and substrate cursor runtime representations', () => {
+    expect(uiSequenceSchema.safeParse(0).success).toBe(true);
+    expect(uiSequenceSchema.safeParse(Number.MAX_SAFE_INTEGER).success).toBe(true);
+    for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '0']) {
+      expect(uiSequenceSchema.safeParse(value).success).toBe(false);
+    }
+    expect(substrateCursorSchema.safeParse('provider:index:0').success).toBe(true);
+    expect(substrateCursorSchema.safeParse(0).success).toBe(false);
+    expect(uiSequenceSchema.safeParse('provider:index:0').success).toBe(false);
+  });
+
+  it('enforces UTF-8 text and serialized payload byte caps at the boundary', () => {
+    expect(boundedTextSchema(4).safeParse('éé').success).toBe(true);
+    expect(boundedTextSchema(3).safeParse('éé').success).toBe(false);
+    expect(boundedTextSchema().safeParse('unsafe\u0007control').success).toBe(false);
+
+    const exactPayload = 'x'.repeat(RUNTIME_LIMITS.payloadBytes - 2);
+    const oversizedPayload = `${exactPayload}x`;
+    expect(boundedPayloadSchema.safeParse(exactPayload).success).toBe(true);
+    expect(boundedPayloadSchema.safeParse(oversizedPayload).success).toBe(false);
+    expect(boundedPayloadSchema.safeParse(Number.POSITIVE_INFINITY).success).toBe(false);
+    expect(boundedPayloadSchema.safeParse({ value: undefined }).success).toBe(false);
+    expect(
+      boundedPayloadSchema.safeParse(
+        Array.from({ length: RUNTIME_LIMITS.jsonArrayItems + 1 }, () => 0)
+      ).success
+    ).toBe(false);
+
+    expect(
+      providerOptionsSchema.safeParse({ maxOutputTokens: 4_096, temperature: 1 }).success
+    ).toBe(true);
+
+    let tooDeep: unknown = 'leaf';
+    for (let depth = 0; depth <= RUNTIME_LIMITS.jsonDepth; depth += 1) {
+      tooDeep = { nested: tooDeep };
+    }
+    expect(boundedPayloadSchema.safeParse(tooDeep).success).toBe(false);
+    const cycle: { self?: unknown } = {};
+    cycle.self = cycle;
+    expect(boundedPayloadSchema.safeParse(cycle).success).toBe(false);
+
+    let getterCalls = 0;
+    const hostile: Record<string, unknown> = {};
+    Object.defineProperty(hostile, 'secret', {
+      enumerable: true,
+      get: () => {
+        getterCalls += 1;
+        throw new Error('sentinel /Users/private sk-secret');
+      },
+    });
+    expect(() => boundedPayloadSchema.safeParse(hostile)).not.toThrow();
+    expect(boundedPayloadSchema.safeParse(hostile).success).toBe(false);
+    expect(getterCalls).toBe(2);
+
+    let cappedGetterCalls = 0;
+    const tooManyKeys = Object.fromEntries(
+      Array.from({ length: RUNTIME_LIMITS.jsonObjectKeys + 1 }, (_, index) => [`k${index}`, index])
+    );
+    Object.defineProperty(tooManyKeys, 'k0', {
+      enumerable: true,
+      get: () => {
+        cappedGetterCalls += 1;
+        throw new Error('must not be read after count cap');
+      },
+    });
+    expect(boundedPayloadSchema.safeParse(tooManyKeys).success).toBe(false);
+    expect(cappedGetterCalls).toBe(0);
+
+    const tooManyNodes = Array.from({ length: 256 }, () => Array.from({ length: 20 }, () => 0));
+    expect(boundedPayloadSchema.safeParse(tooManyNodes).success).toBe(false);
+  });
+
+  it('exposes exact raw transport caps for enforcement before deep parsing', () => {
+    const boundaries = {
+      request: RUNTIME_LIMITS.requestBytes,
+      response: RUNTIME_LIMITS.responseBytes,
+      chunk: RUNTIME_LIMITS.chunkBytes,
+      envelope: RUNTIME_LIMITS.envelopeBytes,
+      batch: RUNTIME_LIMITS.replayBatchBytes,
+    } as const;
+    for (const boundary of Object.keys(boundaries) as (keyof typeof boundaries)[]) {
+      const cap = boundaries[boundary];
+      expect(isTransportByteLengthAllowed(boundary, cap)).toBe(true);
+      expect(isTransportByteLengthAllowed(boundary, cap + 1)).toBe(false);
+    }
+  });
+});
+
+describe('W1 provider authority and run command schemas', () => {
+  it('never accepts key references or other trusted fields from start-run callers', () => {
+    expect(startRunRequestSchema.parse(startRequest)).toEqual(startRequest);
+    for (const injection of [
+      { keyReference: 'keychain:provider:secret' },
+      { resolvedRoot: '/private/workspace' },
+      { deliveryKey: 'trusted-delivery-key' },
+      { agentId: 'attacker-selected-agent' },
+      { substrateCursor: 'provider:index:2' },
+      { apiKey: 'raw-secret' },
+    ]) {
+      expect(startRunRequestSchema.safeParse({ ...startRequest, ...injection }).success).toBe(
+        false
+      );
+    }
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        provider: { ...provider, keyReference: 'keychain:provider:secret' },
+      }).success
+    ).toBe(false);
+  });
+
+  it('validates trusted execution descriptors separately from renderer selections', () => {
+    expect(
+      providerDescriptorSchema.safeParse({
+        ...provider,
+        keyReference: 'keychain:provider:018f47a8-7b6e-7c35-9a2d-6f8e4c1b0d93',
+      }).success
+    ).toBe(true);
+    expect(providerDescriptorSchema.safeParse({ ...provider, keyReference: null }).success).toBe(
+      false
+    );
+    expect(
+      providerDescriptorSchema.safeParse({ ...provider, keyReference: 'sk-raw-secret' }).success
+    ).toBe(false);
+    expect(providerDescriptorSchema.safeParse({ ...provider }).success).toBe(false);
+  });
+
+  it('allows only reviewed non-secret options for each provider family', () => {
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        provider: { ...provider, options: { reasoningBudgetTokens: 8_000 } },
+      }).success
+    ).toBe(true);
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        provider: {
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          options: { reasoningEffort: 'high', parallelToolCalls: true },
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        provider: { providerId: 'ollama', modelId: 'llama3.2', options: { seed: 42 } },
+      }).success
+    ).toBe(true);
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        provider: { ...provider, options: { reasoningEffort: 'high' } },
+      }).success
+    ).toBe(false);
+
+    for (const options of [
+      { apiKey: 'sk-secret' },
+      { token: 'secret' },
+      { auth: { bearer: 'secret' } },
+      { headers: { Authorization: 'Bearer secret' } },
+      { baseURL: 'https://user:secret@example.com/v1' },
+      { endpoint: 'https://example.com/v1?token=secret' },
+    ]) {
+      expect(
+        startRunRequestSchema.safeParse({ ...startRequest, provider: { ...provider, options } })
+          .success
+      ).toBe(false);
+    }
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        provider: { ...provider, modelId: 'https://user:secret@example.com/model' },
+      }).success
+    ).toBe(false);
+    expect(new Set(PROVIDER_REGISTRY.map(({ id }) => id))).toEqual(new Set(RUNTIME_PROVIDER_IDS));
+  });
+
+  it.each([
+    ['start', startRunRequestSchema, startRequest],
+    ['get', getRunRequestSchema, { runId: 'run-1' }],
+    ['stop', stopRunRequestSchema, { runId: 'run-1', clientRequestId: 'stop-1' }],
+    ['subscribe', subscribeRunRequestSchema, { runId: 'run-1', afterSequence: null }],
+    [
+      'acknowledge',
+      ackRunRequestSchema,
+      { runId: 'run-1', subscriptionId: 'subscription-1', throughSequence: 0 },
+    ],
+  ] as const)('rejects unknown keys on %s requests', (_name, schema, value) => {
+    expect(schema.safeParse({ ...value, unknown: true }).success).toBe(false);
+  });
+
+  it('rejects unsafe, negative, and substrate-shaped public sequence values', () => {
+    for (const afterSequence of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, 'provider:index:1']) {
+      expect(subscribeRunRequestSchema.safeParse({ runId: 'run-1', afterSequence }).success).toBe(
+        false
+      );
+    }
+    for (const throughSequence of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, null]) {
+      expect(
+        ackRunRequestSchema.safeParse({
+          runId: 'run-1',
+          subscriptionId: 'subscription-1',
+          throughSequence,
+        }).success
+      ).toBe(false);
+    }
+  });
+
+  it('exposes the complete locked run status vocabulary', () => {
+    for (const status of [
+      'queued',
+      'running',
+      'waiting_for_approval',
+      'reconciling',
+      'outcome_unknown',
+      'completed',
+      'failed',
+      'cancelled',
+    ]) {
+      expect(runStatusSchema.safeParse(status).success).toBe(true);
+    }
+    expect(runStatusSchema.safeParse('canceled').success).toBe(false);
+  });
+});
+
+describe('W1 strict AI SDK 7 UI chunk mirror', () => {
+  it('accepts one conformance fixture for every ai@7.0.18 union member', () => {
+    for (const chunk of aiSdk7UIMessageChunkConformanceFixtures) {
+      expect(uiMessageChunkSchema.safeParse(chunk).success, chunk.type).toBe(true);
+    }
+    const fixtureTypes = aiSdk7UIMessageChunkConformanceFixtures.map(({ type }) =>
+      type.startsWith('data-') ? 'data-*' : type
+    );
+    expect(new Set(fixtureTypes)).toEqual(new Set(AI_SDK_7_UI_MESSAGE_CHUNK_TYPES));
+  });
+
+  it.each([
+    { type: 'start', messageId: 'assistant-message-1' },
+    { type: 'start-step' },
+    { type: 'text-start', id: 'text-1' },
+    { type: 'text-delta', id: 'text-1', delta: 'Hello' },
+    { type: 'text-end', id: 'text-1' },
+    { type: 'reasoning-start', id: 'reasoning-1' },
+    { type: 'reasoning-delta', id: 'reasoning-1', delta: 'Checking…' },
+    { type: 'reasoning-end', id: 'reasoning-1' },
+    { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read_file' },
+    { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path":' },
+    {
+      type: 'tool-input-available',
+      toolCallId: 'call-1',
+      toolName: 'read_file',
+      input: { path: 'notes.md' },
+      dynamic: true,
+      title: 'Read notes',
+    },
+    { type: 'tool-output-available', toolCallId: 'call-1', output: { text: 'hello' } },
+    {
+      type: 'tool-output-error',
+      toolCallId: 'call-1',
+      errorText: SAFE_CHUNK_ERROR_TEXT.toolOutput,
+    },
+    { type: 'tool-output-denied', toolCallId: 'call-1' },
+    { type: 'finish-step' },
+    { type: 'error', errorText: SAFE_CHUNK_ERROR_TEXT.model },
+    { type: 'abort', reason: SAFE_CHUNK_ERROR_TEXT.abort },
+    { type: 'finish', finishReason: 'stop' },
+  ])('accepts supported strict chunk $type', (chunk) => {
+    expect(uiMessageChunkSchema.safeParse(chunk).success).toBe(true);
+  });
+
+  it.each([
+    { type: 'unknown' },
+    { type: 'text-delta', delta: 'missing id' },
+    { type: 'text-start', id: 'text-1', extra: true },
+    { type: 'reasoning-delta', id: 'bad id', delta: 'unsafe ID' },
+    { type: 'tool-input-start', toolCallId: 'call-1' },
+    { type: 'tool-output-available', output: {} },
+    { type: 'tool-output-error', toolCallId: 'call-1', errorText: '', stack: 'secret' },
+    { type: 'abort', reason: '', cause: 'secret' },
+    { type: 'finish', finishReason: 'cancelled' },
+    { type: 'file', url: 'file:///private/secret', mediaType: 'text/plain' },
+  ])('rejects malformed or unsupported chunk %#', (chunk) => {
+    expect(uiMessageChunkSchema.safeParse(chunk).success).toBe(false);
+  });
+
+  it('rejects payloads and deltas over their byte caps', () => {
+    expect(
+      uiMessageChunkSchema.safeParse({
+        type: 'text-delta',
+        id: 'text-1',
+        delta: 'x'.repeat(RUNTIME_LIMITS.textBytes + 1),
+      }).success
+    ).toBe(false);
+    expect(
+      uiMessageChunkSchema.safeParse({
+        type: 'tool-output-available',
+        toolCallId: 'call-1',
+        output: 'x'.repeat(RUNTIME_LIMITS.payloadBytes),
+      }).success
+    ).toBe(false);
+  });
+
+  it('maps arbitrary model/tool failures to fixed non-reflective chunk messages', () => {
+    const sentinel = new Error('sk-secret at /Users/private/source.ts\nstack');
+    for (const kind of ['model', 'toolInput', 'toolOutput', 'abort'] as const) {
+      const safeText = mapToSafeChunkErrorText(kind, sentinel);
+      expect(safeText).not.toContain('secret');
+      expect(safeText).not.toContain('/Users');
+      expect(safeText).not.toContain('stack');
+    }
+    expect(
+      uiMessageChunkSchema.safeParse({ type: 'error', errorText: sentinel.message }).success
+    ).toBe(false);
+    expect(
+      uiMessageChunkSchema.safeParse({
+        type: 'tool-output-error',
+        toolCallId: 'call-1',
+        errorText: sentinel.message,
+      }).success
+    ).toBe(false);
+  });
+
+  it('constructs and validates every canonical safe chunk error without reflecting causes', () => {
+    const sentinel = new Error('sk-secret at /Users/private/source.ts\nstack');
+    const chunks = [
+      createSafeModelErrorChunk(sentinel),
+      createSafeToolInputErrorChunk(
+        { toolCallId: 'call-1', toolName: 'read_file', input: { path: 'notes.md' } },
+        sentinel
+      ),
+      createSafeToolOutputErrorChunk({ toolCallId: 'call-1' }, sentinel),
+      createSafeAbortChunk(sentinel),
+    ];
+    for (const chunk of chunks) {
+      expect(safeChunkErrorSchema.safeParse(chunk).success).toBe(true);
+      expect(JSON.stringify(chunk)).not.toContain('secret');
+      expect(JSON.stringify(chunk)).not.toContain('/Users');
+    }
+  });
+
+  it('validates a complete text/reasoning/tool lifecycle', () => {
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        { type: 'start', messageId: 'message-1' },
+        { type: 'start-step' },
+        { type: 'reasoning-start', id: 'reasoning-1' },
+        { type: 'reasoning-delta', id: 'reasoning-1', delta: 'Inspecting' },
+        { type: 'reasoning-end', id: 'reasoning-1' },
+        { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read_file' },
+        { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{}' },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call-1',
+          toolName: 'read_file',
+          input: {},
+        },
+        { type: 'tool-output-available', toolCallId: 'call-1', output: { ok: true } },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'text-delta', id: 'text-1', delta: 'Done' },
+        { type: 'text-end', id: 'text-1' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'stop' },
+      ]).success
+    ).toBe(true);
+  });
+
+  it('normalizes multiple agent-core generations into one lifecycle with sequential steps', () => {
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        { type: 'start', messageId: 'message-1' },
+        { type: 'start-step' },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call-1',
+          toolName: 'read_file',
+          input: {},
+        },
+        {
+          type: 'tool-output-available',
+          toolCallId: 'call-1',
+          output: { partial: true },
+          preliminary: true,
+        },
+        { type: 'tool-output-available', toolCallId: 'call-1', output: { ok: true } },
+        { type: 'finish-step' },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'text-end', id: 'text-1' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'stop' },
+      ]).success
+    ).toBe(true);
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        { type: 'start' },
+        { type: 'start-step' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'tool-calls' },
+      ]).success
+    ).toBe(false);
+  });
+
+  it('permits typed approval suspension but rejects unclosed approval/tool states at finish', () => {
+    const suspension = [
+      { type: 'start' },
+      { type: 'start-step' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-1',
+        toolName: 'write_file',
+        input: { path: 'report.md' },
+      },
+      { type: 'tool-approval-request', approvalId: 'approval-1', toolCallId: 'call-1' },
+    ] as const;
+    expect(uiMessageChunkApprovalSuspensionSchema.safeParse(suspension).success).toBe(true);
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        ...suspension,
+        { type: 'finish-step' },
+        { type: 'finish' },
+      ]).success
+    ).toBe(false);
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        ...suspension,
+        { type: 'tool-approval-response', approvalId: 'approval-1', approved: false },
+        { type: 'tool-output-denied', toolCallId: 'call-1' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'stop' },
+      ]).success
+    ).toBe(true);
+  });
+
+  it('allows abort and error to truncate an in-flight step while finish may not', () => {
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        { type: 'start' },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'abort', reason: SAFE_CHUNK_ERROR_TEXT.abort },
+      ]).success
+    ).toBe(true);
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        { type: 'start' },
+        { type: 'start-step' },
+        { type: 'error', errorText: SAFE_CHUNK_ERROR_TEXT.model },
+      ]).success
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      { type: 'start' },
+      { type: 'text-delta', id: 'text-1', delta: 'before start' },
+      { type: 'finish' },
+    ],
+    [
+      { type: 'start' },
+      { type: 'text-start', id: 'text-1' },
+      { type: 'text-start', id: 'text-1' },
+      { type: 'abort' },
+    ],
+    [
+      { type: 'start' },
+      { type: 'tool-output-available', toolCallId: 'call-1', output: {} },
+      { type: 'finish' },
+    ],
+    [{ type: 'start' }, { type: 'start-step' }, { type: 'finish' }],
+    [{ type: 'start' }, { type: 'finish' }, { type: 'text-start', id: 'late' }],
+    [{ type: 'start' }],
+  ])('rejects invalid lifecycle sequence %#', (chunks) => {
+    expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(false);
+  });
+});
+
+describe('W1 sequenced stream envelopes', () => {
+  it('accepts strict append, reset, and terminal operations', () => {
+    expect(
+      runStreamEnvelopeSchema.safeParse({
+        runId: 'run-1',
+        sequence: 0,
+        generation: 0,
+        op: 'append',
+        chunk: { type: 'start', messageId: 'message-1' },
+      }).success
+    ).toBe(true);
+    expect(
+      runStreamEnvelopeSchema.safeParse({
+        runId: 'run-1',
+        sequence: 12,
+        generation: 1,
+        op: 'reset',
+        reason: 'lease_expired',
+      }).success
+    ).toBe(true);
+    expect(
+      runStreamEnvelopeSchema.safeParse({
+        runId: 'run-1',
+        sequence: 20,
+        generation: 1,
+        op: 'terminal',
+        status: 'cancelled',
+      }).success
+    ).toBe(true);
+  });
+
+  it.each([
+    { runId: 'run-1', sequence: -1, generation: 0, op: 'reset', reason: 'retry' },
+    {
+      runId: 'run-1',
+      sequence: Number.MAX_SAFE_INTEGER + 1,
+      generation: 0,
+      op: 'reset',
+      reason: 'lease_expired',
+    },
+    { runId: 'run-1', sequence: 0, generation: -1, op: 'reset', reason: 'lease_expired' },
+    { runId: 'run-1', sequence: 0, generation: 0, op: 'reset', reason: 'retry' },
+    {
+      runId: 'run-1',
+      sequence: 0,
+      generation: 0,
+      op: 'append',
+      chunk: { type: 'text-delta', delta: 'missing id' },
+    },
+    {
+      runId: 'run-1',
+      sequence: 0,
+      generation: 0,
+      op: 'terminal',
+      status: 'failed',
+    },
+    {
+      runId: 'run-1',
+      sequence: 0,
+      generation: 0,
+      op: 'terminal',
+      status: 'completed',
+      error,
+    },
+    {
+      runId: 'run-1',
+      sequence: 0,
+      generation: 0,
+      op: 'terminal',
+      status: 'running',
+    },
+    {
+      runId: 'run-1',
+      sequence: 0,
+      generation: 0,
+      op: 'reset',
+      reason: 'lease_expired',
+      substrateCursor: 'provider:index:1',
+    },
+  ])('rejects malformed envelope %#', (envelope) => {
+    expect(runStreamEnvelopeSchema.safeParse(envelope).success).toBe(false);
+  });
+
+  it('accepts only contiguous, one-run batches with generation changes at reset', () => {
+    const valid = [
+      {
+        runId: 'run-1',
+        sequence: 4,
+        generation: 0,
+        op: 'append',
+        chunk: { type: 'finish', finishReason: 'error' },
+      },
+      {
+        runId: 'run-1',
+        sequence: 5,
+        generation: 1,
+        op: 'reset',
+        reason: 'provider_retry',
+      },
+      {
+        runId: 'run-1',
+        sequence: 6,
+        generation: 1,
+        op: 'append',
+        chunk: { type: 'start', messageId: 'message-retry' },
+      },
+    ] as const;
+    expect(runStreamEnvelopeBatchSchema.safeParse(valid).success).toBe(true);
+    expect(
+      runStreamEnvelopeBatchSchema.safeParse([valid[0], { ...valid[1], sequence: 6 }]).success
+    ).toBe(false);
+    expect(
+      runStreamEnvelopeBatchSchema.safeParse([valid[0], { ...valid[1], runId: 'run-2' }]).success
+    ).toBe(false);
+    expect(
+      runStreamEnvelopeBatchSchema.safeParse([valid[0], { ...valid[1], generation: 0 }]).success
+    ).toBe(false);
+    expect(
+      runStreamEnvelopeBatchSchema.safeParse([
+        valid[0],
+        {
+          runId: 'run-1',
+          sequence: 5,
+          generation: 1,
+          op: 'append',
+          chunk: { type: 'finish' },
+        },
+      ]).success
+    ).toBe(false);
+  });
+
+  it('statefully rejects premature terminal, post-finish chunks, and post-terminal reset', () => {
+    const validator = createRunStreamEnvelopeLifecycleValidator();
+    const append = (sequence: number, chunk: unknown) => ({
+      runId: 'run-1',
+      sequence,
+      generation: 0,
+      op: 'append',
+      chunk,
+    });
+    expect(
+      validator.acceptBatch([
+        append(0, { type: 'start', messageId: 'message-1' }),
+        append(1, { type: 'start-step' }),
+        append(2, { type: 'text-start', id: 'text-1' }),
+      ]).success
+    ).toBe(true);
+    expect(
+      validator.accept({
+        runId: 'run-1',
+        sequence: 3,
+        generation: 0,
+        op: 'terminal',
+        status: 'completed',
+      }).success
+    ).toBe(false);
+    expect(validator.snapshot().lastSequence).toBe(2);
+    expect(
+      validator.acceptBatch([
+        append(3, { type: 'text-delta', id: 'text-1', delta: 'Done' }),
+        append(4, { type: 'text-end', id: 'text-1' }),
+        append(5, { type: 'finish-step' }),
+        append(6, { type: 'finish', finishReason: 'stop' }),
+      ]).success
+    ).toBe(true);
+    expect(validator.accept(append(7, { type: 'text-start', id: 'late' })).success).toBe(false);
+    expect(
+      validator.accept({
+        runId: 'run-1',
+        sequence: 7,
+        generation: 0,
+        op: 'terminal',
+        status: 'completed',
+      }).success
+    ).toBe(true);
+    expect(
+      validator.accept({
+        runId: 'run-1',
+        sequence: 8,
+        generation: 1,
+        op: 'reset',
+        reason: 'stream_rebuild',
+      }).success
+    ).toBe(false);
+  });
+
+  it('statefully applies reset while preserving global sequence and replacing generation', () => {
+    const validator = createRunStreamEnvelopeLifecycleValidator();
+    expect(
+      validator.acceptBatch([
+        {
+          runId: 'run-1',
+          sequence: 0,
+          generation: 0,
+          op: 'append',
+          chunk: { type: 'start' },
+        },
+        {
+          runId: 'run-1',
+          sequence: 1,
+          generation: 0,
+          op: 'append',
+          chunk: { type: 'start-step' },
+        },
+        {
+          runId: 'run-1',
+          sequence: 2,
+          generation: 0,
+          op: 'append',
+          chunk: { type: 'text-start', id: 'partial' },
+        },
+        {
+          runId: 'run-1',
+          sequence: 3,
+          generation: 1,
+          op: 'reset',
+          reason: 'lease_expired',
+        },
+        {
+          runId: 'run-1',
+          sequence: 4,
+          generation: 1,
+          op: 'append',
+          chunk: { type: 'start', messageId: 'retry-message' },
+        },
+      ]).success
+    ).toBe(true);
+    expect(validator.snapshot()).toMatchObject({
+      lastSequence: 4,
+      generation: 1,
+      runTerminal: false,
+    });
+    expect(validator.snapshot().uiChunks).toEqual([{ type: 'start', messageId: 'retry-message' }]);
+  });
+
+  it('ignores duplicate envelopes idempotently and rejects only forward sequence gaps', () => {
+    const validator = createRunStreamEnvelopeLifecycleValidator();
+    const first = {
+      runId: 'run-1',
+      sequence: 0,
+      generation: 0,
+      op: 'append',
+      chunk: { type: 'start' },
+    } as const;
+    expect(validator.accept(first)).toMatchObject({ success: true, disposition: 'applied' });
+    const beforeDuplicate = validator.snapshot();
+    expect(validator.accept(first)).toMatchObject({
+      success: true,
+      disposition: 'ignored_duplicate',
+    });
+    expect(validator.snapshot()).toEqual(beforeDuplicate);
+    expect(
+      validator.accept({
+        ...first,
+        sequence: 2,
+        chunk: { type: 'start-step' },
+      }).success
+    ).toBe(false);
+    expect(validator.snapshot()).toEqual(beforeDuplicate);
+  });
+
+  it('keeps uncertainty/reconciliation resumable and terminal status independent of finish reason', () => {
+    const uncertainty = createRunStreamEnvelopeLifecycleValidator();
+    expect(
+      uncertainty.acceptBatch([
+        {
+          runId: 'run-1',
+          sequence: 0,
+          generation: 0,
+          op: 'append',
+          chunk: { type: 'start' },
+        },
+        {
+          runId: 'run-1',
+          sequence: 1,
+          generation: 0,
+          op: 'append',
+          chunk: createSafeModelErrorChunk(new Error('provider secret')),
+        },
+        {
+          runId: 'run-1',
+          sequence: 2,
+          generation: 0,
+          op: 'status',
+          status: 'outcome_unknown',
+          error: createPublicError('outcome_unknown'),
+        },
+        {
+          runId: 'run-1',
+          sequence: 3,
+          generation: 1,
+          op: 'reset',
+          reason: 'reconciliation',
+        },
+        {
+          runId: 'run-1',
+          sequence: 4,
+          generation: 1,
+          op: 'status',
+          status: 'reconciling',
+        },
+        {
+          runId: 'run-1',
+          sequence: 5,
+          generation: 2,
+          op: 'reset',
+          reason: 'reconciliation',
+        },
+      ]).success
+    ).toBe(true);
+    expect(uncertainty.snapshot()).toMatchObject({
+      lastSequence: 5,
+      generation: 2,
+      status: 'running',
+      runTerminal: false,
+    });
+    expect(
+      runStreamEnvelopeSchema.safeParse({
+        runId: 'run-1',
+        sequence: 6,
+        generation: 2,
+        op: 'terminal',
+        status: 'outcome_unknown',
+        error: createPublicError('outcome_unknown'),
+      }).success
+    ).toBe(false);
+
+    for (const terminal of [
+      { status: 'completed' as const },
+      { status: 'failed' as const, error: createPublicError('internal_boundary_error') },
+      { status: 'cancelled' as const },
+    ]) {
+      const validator = createRunStreamEnvelopeLifecycleValidator();
+      expect(
+        validator.acceptBatch([
+          {
+            runId: 'run-terminal',
+            sequence: 0,
+            generation: 0,
+            op: 'append',
+            chunk: { type: 'start' },
+          },
+          {
+            runId: 'run-terminal',
+            sequence: 1,
+            generation: 0,
+            op: 'append',
+            chunk: { type: 'start-step' },
+          },
+          {
+            runId: 'run-terminal',
+            sequence: 2,
+            generation: 0,
+            op: 'append',
+            chunk: { type: 'finish-step' },
+          },
+          {
+            runId: 'run-terminal',
+            sequence: 3,
+            generation: 0,
+            op: 'append',
+            chunk: { type: 'finish', finishReason: 'stop' },
+          },
+          {
+            runId: 'run-terminal',
+            sequence: 4,
+            generation: 0,
+            op: 'terminal',
+            ...terminal,
+          },
+        ]).success
+      ).toBe(true);
+    }
+  });
+});
+
+describe('W1 response parsing', () => {
+  it.each([
+    [startRunResponseSchema, { ok: true, value: { run } }],
+    [getRunResponseSchema, { ok: true, value: { run } }],
+    [
+      stopRunResponseSchema,
+      { ok: true, value: { runId: 'run-1', status: 'running', cancelRequested: true } },
+    ],
+    [
+      subscribeRunResponseSchema,
+      {
+        ok: true,
+        value: {
+          subscriptionId: 'subscription-1',
+          runId: 'run-1',
+          afterSequence: null,
+          replayFromSequence: 0,
+          latestSequence: 10,
+          status: 'running',
+          transport: 'message-port',
+          protocolVersion: 1,
+        },
+      },
+    ],
+    [
+      ackRunResponseSchema,
+      {
+        ok: true,
+        value: {
+          runId: 'run-1',
+          subscriptionId: 'subscription-1',
+          acknowledgedThroughSequence: 10,
+        },
+      },
+    ],
+  ])('parses a valid successful response', (schema, response) => {
+    expect(schema.safeParse(response).success).toBe(true);
+    expect(schema.safeParse({ ...response, extra: true }).success).toBe(false);
+  });
+
+  it('parses only redacted typed public errors', () => {
+    expect(startRunResponseSchema.safeParse({ ok: false, error }).success).toBe(true);
+    for (const unsafeError of [
+      { ...error, stack: '/Users/person/secret.ts:1' },
+      { ...error, cause: { apiKey: 'secret' } },
+      { ...error, details: { input: 'raw boundary payload' } },
+      { ...error, code: 'SQLITE_BUSY' },
+      { ...error, message: '' },
+    ]) {
+      expect(startRunResponseSchema.safeParse({ ok: false, error: unsafeError }).success).toBe(
+        false
+      );
+    }
+  });
+
+  it('constructs public errors from trusted definitions without reflecting internal causes', () => {
+    const sentinel = new Error('sk-secret at /Users/private/source.ts\nstack');
+    const mapped = mapToPublicError('internal_boundary_error', sentinel);
+    expect(mapped).toEqual(createPublicError('internal_boundary_error'));
+    expect(JSON.stringify(mapped)).not.toContain('secret');
+    expect(JSON.stringify(mapped)).not.toContain('/Users');
+    expect(JSON.stringify(mapped)).not.toContain('stack');
+    expect(
+      startRunResponseSchema.safeParse({
+        ok: false,
+        error: { ...mapped, message: sentinel.message },
+      }).success
+    ).toBe(false);
+  });
+
+  it('rejects contradictory and unsafe subscription setup responses', () => {
+    const value = {
+      subscriptionId: 'subscription-1',
+      runId: 'run-1',
+      afterSequence: 10,
+      replayFromSequence: 11,
+      latestSequence: 20,
+      status: 'running',
+      transport: 'message-port',
+      protocolVersion: 1,
+    } as const;
+    expect(subscribeRunResponseSchema.safeParse({ ok: true, value }).success).toBe(true);
+    expect(
+      subscribeRunResponseSchema.safeParse({
+        ok: true,
+        value: { ...value, replayFromSequence: 12 },
+      }).success
+    ).toBe(false);
+    expect(
+      subscribeRunResponseSchema.safeParse({
+        ok: true,
+        value: { ...value, afterSequence: 21 },
+      }).success
+    ).toBe(false);
+    expect(
+      subscribeRunResponseSchema.safeParse({
+        ok: true,
+        value: {
+          ...value,
+          afterSequence: 10,
+          latestSequence: null,
+          replayFromSequence: null,
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      subscribeRunExchangeSchema.safeParse({
+        request: { runId: 'run-1', afterSequence: 10 },
+        response: { ok: true, value },
+      }).success
+    ).toBe(true);
+    expect(
+      subscribeRunExchangeSchema.safeParse({
+        request: { runId: 'other-run', afterSequence: 10 },
+        response: { ok: true, value },
+      }).success
+    ).toBe(false);
+    expect(
+      subscribeRunExchangeSchema.safeParse({
+        request: { runId: 'run-1', afterSequence: 9 },
+        response: { ok: true, value },
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe('W1 MessagePort and legacy channel declarations', () => {
+  it('declares subscribe as a one-port lifecycle-validated stream channel', () => {
+    expect(channelMap.agent.subscribeRun).toMatchObject({
+      kind: 'message-port',
+      transferredPorts: 1,
+      lifecycle: 'run-envelope-v1',
+    });
+    expect(channelMap.agent.startRun.kind).toBe('invoke');
+    expect(channelMap.agent.subscribeRun.exchange).toBe(subscribeRunExchangeSchema);
+    expect(channelMap.agent.subscribeRun.checkpoint).toBe(runStreamLifecycleCheckpointSchema);
+  });
+
+  it('statefully correlates setup, offered bounds, acknowledgements, backpressure, and close', () => {
+    const exchange = {
+      request: { runId: 'run-1', afterSequence: null },
+      response: {
+        ok: true,
+        value: {
+          subscriptionId: 'subscription-1',
+          runId: 'run-1',
+          afterSequence: null,
+          replayFromSequence: 0,
+          latestSequence: 10,
+          status: 'running',
+          transport: 'message-port',
+          protocolVersion: 1,
+        },
+      },
+    } as const;
+    const validator = createRunStreamSubscriptionValidator(exchange);
+    const delivery = {
+      type: 'batch',
+      subscriptionId: 'subscription-1',
+      envelopes: [
+        {
+          runId: 'run-1',
+          sequence: 0,
+          generation: 0,
+          op: 'append',
+          chunk: { type: 'start' },
+        },
+      ],
+    } as const;
+    expect(validator.acceptDelivery(delivery)).toMatchObject({
+      success: true,
+      disposition: 'applied',
+    });
+    expect(validator.acceptDelivery(delivery)).toMatchObject({
+      success: true,
+      disposition: 'ignored_duplicate',
+    });
+    expect(validator.snapshot()).toMatchObject({
+      highestOfferedSequence: 0,
+      acknowledgedThroughSequence: null,
+      unacknowledgedEnvelopes: 1,
+      closed: false,
+    });
+    expect(
+      validator.acceptControl({
+        type: 'ack',
+        subscriptionId: 'subscription-1',
+        runId: 'run-1',
+        throughSequence: 1,
+      }).success
+    ).toBe(false);
+    expect(
+      validator.acceptControl({
+        type: 'ack',
+        subscriptionId: 'subscription-1',
+        runId: 'run-1',
+        throughSequence: 0,
+      }).success
+    ).toBe(true);
+    expect(
+      validator.acceptDelivery({
+        type: 'backpressure',
+        subscriptionId: 'subscription-1',
+        queuedEnvelopes: 1,
+        queuedBytes: 100,
+        acknowledgedThroughSequence: 0,
+        retryAfterMs: 100,
+      }).success
+    ).toBe(true);
+    expect(
+      validator.acceptDelivery({
+        type: 'closed',
+        subscriptionId: 'subscription-1',
+        reason: 'backpressure',
+        error: createPublicError('stream_gap'),
+      }).success
+    ).toBe(true);
+    expect(validator.acceptDelivery(delivery).success).toBe(false);
+    expect(
+      validator.acceptControl({
+        type: 'detach',
+        subscriptionId: 'subscription-1',
+        runId: 'run-1',
+        reason: 'navigation',
+      }).success
+    ).toBe(false);
+
+    expect(() =>
+      channelMap.agent.subscribeRun.createStateValidator({
+        ...exchange,
+        response: {
+          ...exchange.response,
+          value: { ...exchange.response.value, runId: 'other-run' },
+        },
+      })
+    ).toThrow();
+
+    const retained = runStreamLifecycleCheckpointSchema.parse({
+      runId: 'run-1',
+      lastSequence: 0,
+      generation: 0,
+      uiChunks: [{ type: 'start' }],
+      status: 'running',
+      runTerminal: false,
+    });
+    expect(() =>
+      channelMap.agent.subscribeRun.createStateValidator(
+        {
+          request: { runId: 'run-1', afterSequence: 0 },
+          response: {
+            ok: true,
+            value: {
+              subscriptionId: 'subscription-terminal',
+              runId: 'run-1',
+              afterSequence: 0,
+              replayFromSequence: null,
+              latestSequence: 0,
+              status: 'completed',
+              transport: 'message-port',
+              protocolVersion: 1,
+            },
+          },
+        },
+        retained
+      )
+    ).toThrow();
+
+    const terminalRetained = runStreamLifecycleCheckpointSchema.parse({
+      runId: 'run-1',
+      lastSequence: 4,
+      generation: 0,
+      uiChunks: [
+        { type: 'start' },
+        { type: 'start-step' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'stop' },
+      ],
+      status: 'completed',
+      runTerminal: true,
+    });
+    expect(() =>
+      channelMap.agent.subscribeRun.createStateValidator(
+        subscribeRunExchangeSchema.parse({
+          request: { runId: 'run-1', afterSequence: 4 },
+          response: {
+            ok: true,
+            value: {
+              subscriptionId: 'subscription-impossible-replay',
+              runId: 'run-1',
+              afterSequence: 4,
+              replayFromSequence: 5,
+              latestSequence: 5,
+              status: 'completed',
+              transport: 'message-port',
+              protocolVersion: 1,
+            },
+          },
+        }),
+        terminalRetained
+      )
+    ).toThrow();
+  });
+
+  it('strictly validates delivery batches, backpressure, close, ack, and detach controls', () => {
+    const delivery = {
+      type: 'batch',
+      subscriptionId: 'subscription-1',
+      envelopes: [
+        {
+          runId: 'run-1',
+          sequence: 0,
+          generation: 0,
+          op: 'append',
+          chunk: { type: 'start', messageId: 'message-1' },
+        },
+      ],
+    } as const;
+    expect(runStreamDeliverySchema.safeParse(delivery).success).toBe(true);
+    expect(runStreamDeliverySchema.safeParse({ ...delivery, port: 'forged' }).success).toBe(false);
+    expect(
+      runStreamDeliverySchema.safeParse({
+        type: 'backpressure',
+        subscriptionId: 'subscription-1',
+        queuedEnvelopes: 10,
+        queuedBytes: 1_024,
+        acknowledgedThroughSequence: 4,
+        retryAfterMs: 250,
+      }).success
+    ).toBe(true);
+
+    const lifecycle = createRunStreamEnvelopeLifecycleValidator();
+    expect(validateRunStreamDelivery(lifecycle, delivery).success).toBe(true);
+    expect(lifecycle.snapshot().lastSequence).toBe(0);
+    expect(
+      validateRunStreamDelivery(lifecycle, {
+        ...delivery,
+        envelopes: [
+          {
+            runId: 'run-1',
+            sequence: 1,
+            generation: 0,
+            op: 'terminal',
+            status: 'completed',
+          },
+        ],
+      }).success
+    ).toBe(false);
+    expect(lifecycle.snapshot().lastSequence).toBe(0);
+    expect(
+      runStreamDeliverySchema.safeParse({
+        type: 'backpressure',
+        subscriptionId: 'subscription-1',
+        queuedEnvelopes: RUNTIME_LIMITS.unacknowledgedEnvelopes + 1,
+        queuedBytes: 1_024,
+        acknowledgedThroughSequence: 4,
+        retryAfterMs: 250,
+      }).success
+    ).toBe(false);
+    expect(
+      runStreamDeliverySchema.safeParse({
+        type: 'closed',
+        subscriptionId: 'subscription-1',
+        reason: 'runtime_unavailable',
+        error,
+      }).success
+    ).toBe(true);
+
+    for (const control of [
+      {
+        type: 'ack',
+        subscriptionId: 'subscription-1',
+        runId: 'run-1',
+        throughSequence: 4,
+      },
+      {
+        type: 'detach',
+        subscriptionId: 'subscription-1',
+        runId: 'run-1',
+        reason: 'navigation',
+      },
+    ]) {
+      expect(runStreamControlSchema.safeParse(control).success).toBe(true);
+      expect(runStreamControlSchema.safeParse({ ...control, cancel: true }).success).toBe(false);
+    }
+  });
+
+  it('makes every pre-W1 channel request and response strict and bounded', () => {
+    expect(channelMap.shell.getAppVersion.request.safeParse(undefined).success).toBe(true);
+    expect(channelMap.shell.getAppVersion.request.safeParse({}).success).toBe(false);
+    expect(
+      channelMap.shell.getAppVersion.response.safeParse({ version: '1.0.0', extra: true }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.request.safeParse({
+        approvalId: 'approval-1',
+        runId: 'run-1',
+        toolName: 'write_file',
+        rawKey: 'secret',
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse({
+        token: 'a'.repeat(32),
+        expiresAt: timestamp,
+        stack: 'secret',
+      }).success
+    ).toBe(false);
+
+    const approval = {
+      id: 'approval-1',
+      runId: 'run-1',
+      toolName: 'write_file',
+      riskProfile: 'high',
+      summary: 'Write report',
+      redactedArgs: {},
+      requestedAt: timestamp,
+      expiresAt: timestamp,
+    } as const;
+    expect(channelMap.agent.listApprovals.response.safeParse([approval]).success).toBe(true);
+    expect(
+      channelMap.agent.listApprovals.response.safeParse([{ ...approval, cause: 'secret' }]).success
+    ).toBe(false);
+    expect(
+      channelMap.agent.resolveApproval.request.safeParse({
+        approvalId: 'approval-1',
+        token: 'a'.repeat(32),
+        approved: true,
+        extra: true,
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.agent.resolveApproval.response.safeParse({ ok: true, extra: true }).success
+    ).toBe(false);
+
+    const project = {
+      id: 'project-1',
+      name: 'Project',
+      root: '/workspace',
+      remote: false,
+      overflow: false,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    } as const;
+    expect(channelMap.store.listProjects.response.safeParse([project]).success).toBe(true);
+    expect(
+      channelMap.store.listProjects.response.safeParse([{ ...project, extra: true }]).success
+    ).toBe(false);
+
+    const task = {
+      id: 'task-1',
+      projectId: null,
+      agentId: 'assistant',
+      title: 'Task',
+      outcome: null,
+      lifecycle: 'open',
+      howStarted: 'user',
+      triggerProvenance: null,
+      status: 'running',
+      worldRunRef: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      startedAt: timestamp,
+      completedAt: null,
+    } as const;
+    expect(channelMap.store.listTasks.response.safeParse([task]).success).toBe(true);
+    expect(channelMap.store.listTasks.response.safeParse([{ ...task, extra: true }]).success).toBe(
+      false
+    );
+
+    const schedule = {
+      id: 'schedule-1',
+      projectId: null,
+      title: 'Daily report',
+      cron: '0 9 * * 1',
+      prompt: 'Write report',
+      enabled: true,
+      createdAt: timestamp,
+      nextRunAt: null,
+      lastRunAt: null,
+      agentId: 'assistant',
+      executionMode: 'standalone',
+      batchEvents: true,
+      rateCap: null,
+      triggerProvenance: 'Started by: Daily report',
+    } as const;
+    expect(channelMap.store.listSchedules.response.safeParse([schedule]).success).toBe(true);
+    expect(
+      channelMap.store.listSchedules.response.safeParse([{ ...schedule, extra: true }]).success
+    ).toBe(false);
+  });
+});

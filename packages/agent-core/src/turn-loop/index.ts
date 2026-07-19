@@ -1,7 +1,8 @@
 export {
-  type CreateAiSdkStreamWriterOptions,
-  createAiSdkStreamWriter,
-} from './ai-sdk-stream-writer.js';
+  type CreateAiSdkModelStepRunnerOptions,
+  createAiSdkModelStepRunner,
+  SAFE_UI_CHUNK_ERROR_TEXT,
+} from './ai-sdk-model-step-runner.js';
 export {
   type AssembledPart,
   type AssembleUserContentInput,
@@ -18,6 +19,35 @@ export {
   type CreateDefaultPromptBuilderOptions,
   createDefaultPromptBuilder,
 } from './default-prompt-builder.js';
+export {
+  createInMemoryApprovalResolution,
+  type InMemoryApprovalResolution,
+} from './in-memory-approval-resolution.js';
+export {
+  AmbiguousToolEffectError,
+  createInMemoryToolLifecycle,
+  type InMemoryToolLifecycle,
+  ToolLifecycleFailureError,
+  ToolOperationConflictError,
+} from './in-memory-tool-lifecycle.js';
+export {
+  createInMemoryTurnDurability,
+  type InMemoryApprovalResolutionRecord,
+  type InMemoryAttemptRecord,
+  type InMemoryChunkRecord,
+  type InMemoryResetRecord,
+  type InMemoryTurnDurability,
+} from './in-memory-turn-durability.js';
+export {
+  dispatchError,
+  isSafeToRetry,
+  ModelDispatchError,
+} from './model-dispatch-error.js';
+export {
+  SAFE_DURABLE_MODEL_ERROR_TEXT,
+  sanitizeDurableModelValue,
+  sanitizeModelStepResult,
+} from './model-step-sanitizer.js';
 export {
   loadedToolNamesFromSteps,
   prepareStepMessages,
@@ -37,12 +67,14 @@ export {
   type SpawnSubagentToolInput,
   SpawnSubagentToolInputSchema,
 } from './subagent-runner.js';
+export { toolOperationId } from './tool-operation-identity.js';
 export {
   type AgentProvider,
   type AgentRuntimeSnapshot,
-  type AgentStreamInput,
-  type AgentStreamResult,
+  type ApprovalResolution,
+  type ApprovalResolutionPort,
   type ArtifactPromotionPort,
+  type CachedToolResult,
   type Cancellation,
   type DesignSystemProvider,
   type DurableMemorySnippet,
@@ -56,11 +88,17 @@ export {
   type MemoryRecallSnippet,
   type MemorySourceRef,
   type MemoryWritePort,
-  type OnStepEndCallback,
-  type OnToolCallFinishCallback,
-  type PrepareStepCallback,
+  type ModelAttempt,
+  type ModelAttemptBilling,
+  type ModelDispatchCertainty,
+  type ModelDispatchRecord,
+  type ModelStepInput,
+  type ModelStepResult,
+  type ModelStepRunner,
   type PromptBuilder,
   type PromptBuilderInput,
+  type ProviderDescriptor,
+  type ProviderDescriptorPort,
   type RunAgentTurnCancelled,
   type RunAgentTurnError,
   type RunAgentTurnErrorKind,
@@ -70,11 +108,17 @@ export {
   type RunAgentTurnResult,
   type RunAgentTurnSuccess,
   type RunAgentTurnSuspended,
+  type RunResumeState,
   type RuntimeMetadata,
   type SkillContextProvider,
   type StepSnapshot,
-  type StreamWriter,
   type Suspension,
   type SuspensionInfo,
+  type ToolLifecyclePort,
+  type ToolOperation,
   type ToolRegistry,
+  type ToolReservation,
+  type TurnCheckpoint,
+  type TurnDurabilityPort,
+  type TurnExecutionResult,
 } from './types.js';

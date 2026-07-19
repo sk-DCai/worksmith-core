@@ -6,39 +6,54 @@ import type { MemoryItemDraft } from '../memory/memory-store-port.js';
 import { buildIdempotencyKey } from '../projection/timeline-projection.js';
 import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
-import { errorMessage, uiMessageId, uiMessageText } from './turn-helpers.js';
+import { safeLogContext } from './safe-errors.js';
+import { uiMessageId, uiMessageText } from './turn-helpers.js';
 import type {
-  AgentStreamResult,
+  ModelAttemptBilling,
   RunAgentTurnError,
   RunAgentTurnInput,
   RunAgentTurnPorts,
   RunAgentTurnResult,
   SuspensionInfo,
+  TurnExecutionResult,
 } from './types.js';
 
 const MEMORY_LINE_RE = /^\s*Remember:\s*(.+?)\s*$/gimu;
 
-export async function settleAgentTurnUsage(input: FinalizationInput): Promise<void> {
+export async function settleModelAttemptUsage(input: {
+  readonly turn: RunAgentTurnInput;
+  readonly ports: RunAgentTurnPorts;
+  readonly runId: string;
+  readonly modelId: string;
+  readonly stepIndex: number;
+  readonly attemptId: string;
+  readonly attemptNumber: number;
+  readonly billing: ModelAttemptBilling;
+}): Promise<void> {
+  const usage =
+    input.billing.status === 'reported' || input.billing.status === 'estimated'
+      ? input.billing.usage
+      : undefined;
   try {
     await input.ports.costMeter.recordModelUsage({
       agentId: input.turn.agentId,
       runId: input.runId,
       modelId: input.modelId,
-      // Idempotency key: replays of the SAME turn invocation dedupe, while a
-      // later resumed invocation of the same run (new input message) still
-      // settles — keying on runId alone would silently drop resumed usage.
-      usageEventId: `${input.runId}:${input.turn.inputMessageId}:model_usage`,
-      ...(input.stream.totalUsage?.inputTokens !== undefined
-        ? { inputTokens: input.stream.totalUsage.inputTokens }
-        : {}),
-      ...(input.stream.totalUsage?.outputTokens !== undefined
-        ? { outputTokens: input.stream.totalUsage.outputTokens }
-        : {}),
+      attemptId: input.attemptId,
+      stepIndex: input.stepIndex,
+      attemptNumber: input.attemptNumber,
+      billingStatus: input.billing.status,
+      unknownAfterInterrupt: input.billing.status === 'unknown_after_interrupt',
+      // Every real provider attempt has a distinct event. Replaying settlement
+      // for one attempt still dedupes, while retries are retained.
+      usageEventId: `${input.attemptId}:model_usage`,
+      ...(usage?.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+      ...(usage?.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
     });
-  } catch (cause) {
+  } catch {
     input.ports.logger.warn('costMeter.recordModelUsage failed', {
       runId: input.runId,
-      error: errorMessage(cause),
+      ...safeLogContext('cost_meter_failed'),
     });
   }
 }
@@ -48,7 +63,7 @@ export async function finalizeAgentTurn(input: {
   readonly ports: RunAgentTurnPorts;
   readonly runId: string;
   readonly modelId: string;
-  readonly stream: AgentStreamResult;
+  readonly stream: TurnExecutionResult;
   readonly suspension?: SuspensionInfo;
 }): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
   await promoteArtifacts(input);
@@ -94,10 +109,10 @@ async function promoteArtifacts(input: FinalizationInput): Promise<void> {
           conversationId: input.turn.conversationId,
           ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
         });
-      } catch (cause) {
+      } catch {
         input.ports.logger.warn('artifact promotion policy failed', {
           runId: input.runId,
-          error: errorMessage(cause),
+          ...safeLogContext('artifact_policy_failed'),
         });
         continue;
       }
@@ -125,13 +140,13 @@ async function promoteArtifacts(input: FinalizationInput): Promise<void> {
         if (!result.ok) {
           input.ports.logger.warn('artifactPromotion.promote returned err', {
             runId: input.runId,
-            error: result.error.message,
+            ...safeLogContext('artifact_promotion_rejected'),
           });
         }
-      } catch (cause) {
+      } catch {
         input.ports.logger.warn('artifactPromotion.promote failed', {
           runId: input.runId,
-          error: errorMessage(cause),
+          ...safeLogContext('artifact_promotion_failed'),
         });
       }
     }
@@ -176,11 +191,11 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
           error: result.error.kind,
         });
       }
-    } catch (cause) {
+    } catch {
       input.ports.logger.warn('timeline projection failed', {
         runId: input.runId,
         messageId,
-        error: errorMessage(cause),
+        ...safeLogContext('timeline_projection_failed'),
       });
     }
   }
@@ -209,13 +224,13 @@ async function writeMemories(input: FinalizationInput): Promise<void> {
       if (!result.ok) {
         input.ports.logger.warn('memoryWrite.upsert returned err', {
           runId: input.runId,
-          error: result.error.message,
+          ...safeLogContext('memory_write_rejected'),
         });
       }
-    } catch (cause) {
+    } catch {
       input.ports.logger.warn('memoryWrite.upsert failed', {
         runId: input.runId,
-        error: errorMessage(cause),
+        ...safeLogContext('memory_write_failed'),
       });
     }
   }

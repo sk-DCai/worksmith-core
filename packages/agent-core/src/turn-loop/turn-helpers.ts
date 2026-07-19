@@ -1,6 +1,5 @@
 import type { UIMessage } from 'ai';
-import type { z } from 'zod';
-
+import { safeLogContext } from './safe-errors.js';
 import type { Logger, RunAgentTurnPorts, RunAgentTurnResult } from './types.js';
 
 export async function checkCancellation(
@@ -29,23 +28,13 @@ export async function safeCall<T>(
 ): Promise<T | null> {
   try {
     return await operation();
-  } catch (cause) {
-    logger.warn(`${portName} failed (continuing with null)`, {
-      error: errorMessage(cause),
-    });
+  } catch {
+    logger.warn(
+      `${portName} failed (continuing with null)`,
+      safeLogContext('optional_port_failed')
+    );
     return null;
   }
-}
-
-export function formatZodError(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
-    .join('; ');
-}
-
-export function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return typeof error === 'string' ? error : 'unknown error';
 }
 
 export function stepToolNames(step: unknown): string[] {

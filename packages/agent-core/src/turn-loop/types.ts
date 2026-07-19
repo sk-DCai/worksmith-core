@@ -1,15 +1,14 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
-import type { FinishReason, ModelMessage, ToolSet, UIMessage } from 'ai';
+
+import type { ProviderDescriptor } from '@worksmith/protocol';
+import type { FinishReason, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
 import type { RuntimeIdentityContext } from '../agents/identity-context.js';
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionPolicy } from '../artifact-promotion/artifact-promotion-policy.js';
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import type { CostMeter } from '../cost/cost-meter.js';
-import type {
-  EvidenceCapturePort,
-  EvidenceToolCallFinishEvent,
-} from '../memory/evidence-capture.js';
+import type { EvidenceCapturePort } from '../memory/evidence-capture.js';
 import type {
   MemoryItem,
   MemoryItemDraft,
@@ -21,6 +20,7 @@ import type { TimelineProjection } from '../projection/timeline-projection.js';
 import type { Result } from '../shared/result.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 
+export type { ProviderDescriptor } from '@worksmith/protocol';
 export type { CostMeter } from '../cost/cost-meter.js';
 export type {
   EvidenceCaptureInput,
@@ -61,9 +61,27 @@ export interface RunAgentTurnCancelled {
 }
 
 export interface SuspensionInfo {
-  readonly kind: 'approval' | 'user_input';
+  readonly kind: 'approval' | 'user_input' | 'ambiguous_effect';
   readonly toolName: string;
   readonly toolCallId: string;
+  readonly approvalId?: string;
+}
+
+export interface ApprovalResolution {
+  readonly resolutionId: string;
+  readonly approvalId: string;
+  readonly toolCallId: string;
+  readonly approved: boolean;
+  readonly reason?: string;
+}
+
+export interface ApprovalResolutionPort {
+  /** Returns untrusted adapter data; the coordinator validates it independently. */
+  getResolution(input: {
+    readonly runId: string;
+    readonly approvalId: string;
+    readonly toolCallId: string;
+  }): Promise<unknown | null>;
 }
 
 export interface RunAgentTurnSuspended {
@@ -83,6 +101,8 @@ export type RunAgentTurnErrorKind =
   | 'validation'
   | 'history_unavailable'
   | 'tool_registry_failed'
+  | 'tool_lifecycle_failed'
+  | 'model_outcome_unknown'
   | 'model_stream_failed'
   | 'output_limit_exceeded'
   | 'step_limit_exceeded'
@@ -92,7 +112,7 @@ export type RunAgentTurnErrorKind =
 export interface RunAgentTurnError {
   readonly kind: RunAgentTurnErrorKind;
   readonly message: string;
-  readonly cause?: unknown;
+  readonly correlationId?: string;
 }
 
 export interface HistoryProvider {
@@ -116,23 +136,30 @@ export interface ToolRegistry {
   }): Promise<ToolSet>;
 }
 
-export interface StreamWriter {
-  runAgentStream(input: AgentStreamInput): Promise<AgentStreamResult>;
+export interface ProviderDescriptorPort {
+  describe(input: { readonly agentId: string; readonly modelId: string }): Promise<unknown>;
 }
 
-export interface AgentStreamInput {
-  readonly modelId: string;
+/** Executes exactly one provider generation (and that generation's tool batch). */
+export interface ModelStepRunner {
+  runModelStep(input: ModelStepInput): Promise<ModelStepResult>;
+}
+
+export interface ModelStepInput {
+  readonly runId: string;
+  readonly generation: number;
+  readonly stepIndex: number;
+  readonly attemptId: string;
+  readonly provider: ProviderDescriptor;
   readonly instructions: string;
   readonly messages: readonly ModelMessage[];
   readonly tools: ToolSet;
+  readonly activeTools: readonly string[];
   readonly maxOutputTokens: number;
-  readonly maxSteps: number;
   readonly runtimeContext: RuntimeIdentityContext;
   readonly toolsContext: Readonly<Record<string, RuntimeIdentityContext>>;
   readonly abortSignal: AbortSignal;
-  readonly prepareStep?: PrepareStepCallback;
-  readonly onStepEnd?: OnStepEndCallback;
-  readonly onToolCallFinish?: OnToolCallFinishCallback;
+  readonly persistChunk?: (chunk: UIMessageChunk) => Promise<void>;
 }
 
 export interface StepSnapshot {
@@ -141,26 +168,155 @@ export interface StepSnapshot {
   readonly [key: string]: unknown;
 }
 
-export type PrepareStepCallback = (info: {
-  readonly stepNumber: number;
-  readonly messages: readonly ModelMessage[];
-  readonly steps: readonly StepSnapshot[];
-}) => Promise<{
-  readonly activeTools?: readonly string[];
-  readonly messages?: readonly ModelMessage[];
-}>;
-
-export type OnStepEndCallback = (step: StepSnapshot) => Promise<void>;
-export type OnToolCallFinishCallback = (event: EvidenceToolCallFinishEvent) => Promise<void>;
-
-export interface AgentStreamResult {
+export interface ModelStepResult {
   readonly uiMessages: readonly UIMessage[];
-  readonly steps: readonly StepSnapshot[];
+  readonly responseMessages: readonly ModelMessage[];
+  readonly step: StepSnapshot;
   readonly finishReason: FinishReason;
-  readonly totalUsage?: {
+  /** Typed adapter signal; never inferred from model-authored lifecycle-looking text. */
+  readonly suspension?: SuspensionInfo;
+  readonly usage?: {
     readonly inputTokens?: number;
     readonly outputTokens?: number;
   };
+}
+
+export type ModelDispatchCertainty =
+  | 'pre_acceptance'
+  | 'provider_idempotent'
+  | 'reconciled'
+  | 'accepted'
+  | 'partial'
+  | 'unknown';
+
+export interface ModelDispatchRecord {
+  readonly stage: 'dispatched';
+  readonly certainty: 'unknown' | 'provider_idempotent' | 'reconciled';
+}
+
+export type ModelAttemptBilling =
+  | { readonly status: 'reported'; readonly usage: NonNullable<ModelStepResult['usage']> }
+  | { readonly status: 'estimated'; readonly usage: NonNullable<ModelStepResult['usage']> }
+  | { readonly status: 'unknown_after_interrupt' }
+  | { readonly status: 'none' };
+
+export interface TurnExecutionResult {
+  readonly uiMessages: readonly UIMessage[];
+  readonly steps: readonly StepSnapshot[];
+  readonly finishReason: FinishReason;
+}
+
+export interface TurnCheckpoint {
+  readonly runId: string;
+  readonly inputMessageId: string;
+  readonly revision: number;
+  readonly generation: number;
+  readonly stepIndex: number;
+  readonly inputHash: string;
+  readonly provider: ProviderDescriptor;
+  readonly instructions: string;
+  readonly runtimeContext: RuntimeIdentityContext;
+  readonly toolDefinitionHash: string;
+  readonly maxOutputTokens: number;
+  readonly maxSteps: number;
+  readonly messages: readonly ModelMessage[];
+  readonly activeTools: readonly string[];
+  readonly steps: readonly StepSnapshot[];
+  readonly uiMessages: readonly UIMessage[];
+  readonly terminalFinishReason?: FinishReason;
+  readonly terminalError?: RunAgentTurnError;
+  readonly terminalSuspension?: SuspensionInfo;
+}
+
+export interface ModelAttempt {
+  readonly attemptId: string;
+  readonly attemptNumber: number;
+  readonly generation: number;
+}
+
+export interface RunResumeState {
+  readonly checkpoint: TurnCheckpoint | null;
+  readonly outcomeUnknownAttemptIds: readonly string[];
+}
+
+export interface TurnDurabilityPort {
+  /** Recovers attempts; unsafe outcomes block without advancing the checkpoint generation. */
+  resumeRun(runId: string): Promise<RunResumeState>;
+  saveInitialCheckpoint(checkpoint: TurnCheckpoint): Promise<void>;
+  beginModelAttempt(input: {
+    readonly runId: string;
+    readonly generation: number;
+    readonly stepIndex: number;
+    readonly inputHash: string;
+  }): Promise<ModelAttempt>;
+  /** Durable provider-boundary marker. Adapter injects lease/fence/time metadata. */
+  recordModelDispatch(attemptId: string, dispatch: ModelDispatchRecord): Promise<void>;
+  /** One transaction: attempt output + billing + next immutable checkpoint. */
+  commitModelAttempt(input: {
+    readonly attemptId: string;
+    readonly result: ModelStepResult;
+    readonly billing: ModelAttemptBilling;
+    readonly nextCheckpoint: TurnCheckpoint;
+  }): Promise<void>;
+  interruptModelAttempt(input: {
+    readonly attemptId: string;
+    readonly reason: string;
+    readonly certainty: ModelDispatchCertainty;
+    readonly billing: ModelAttemptBilling;
+  }): Promise<void>;
+  /** One transaction: checkpoint generation advance plus reset event append. */
+  advanceGenerationAndReset(input: {
+    readonly checkpoint: TurnCheckpoint;
+    readonly reason: 'interrupted_generation' | 'retry';
+  }): Promise<TurnCheckpoint>;
+  /** One transaction: deduped approval response + model message + resumed checkpoint. */
+  applyApprovalResolution(input: {
+    readonly checkpoint: TurnCheckpoint;
+    readonly resolutionId: string;
+    readonly responseMessage: ModelMessage;
+    readonly responseChunk: UIMessageChunk;
+    readonly nextCheckpoint: TurnCheckpoint;
+  }): Promise<TurnCheckpoint>;
+  /** Receives chunks already normalized into one run-level AI message lifecycle. */
+  writeChunk?(input: {
+    readonly runId: string;
+    readonly generation: number;
+    readonly attemptId: string;
+    readonly chunk: UIMessageChunk;
+  }): Promise<void>;
+}
+
+export interface ToolOperation {
+  readonly operationId: string;
+  readonly runId: string;
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly inputHash: string;
+  readonly input: unknown;
+}
+
+export type CachedToolResult =
+  | { readonly kind: 'value'; readonly value: unknown }
+  | { readonly kind: 'async_iterable'; readonly items: readonly unknown[] };
+
+export type ToolReservation =
+  | { readonly kind: 'execute' }
+  | { readonly kind: 'cached'; readonly result: CachedToolResult }
+  | { readonly kind: 'ambiguous'; readonly reason: string };
+
+export interface ToolLifecyclePort {
+  /** Permission decision and durable effect reservation happen here. */
+  beforeExecute(operation: ToolOperation): Promise<ToolReservation>;
+  /** Durable result, footprint, and audit/evidence-source row happen here. */
+  afterExecute(input: {
+    readonly operation: ToolOperation;
+    readonly result: CachedToolResult;
+  }): Promise<void>;
+  /** Returns ambiguous when an external effect cannot safely be reconciled. */
+  onError(input: {
+    readonly operation: ToolOperation;
+    readonly error: unknown;
+  }): Promise<'failed' | 'ambiguous'>;
 }
 
 export interface RuntimeMetadata {
@@ -303,11 +459,15 @@ export interface RunAgentTurnPorts {
   readonly history: HistoryProvider;
   readonly toolRegistry: ToolRegistry;
   readonly timelineProjection: TimelineProjection;
-  readonly streamWriter: StreamWriter;
+  readonly modelStepRunner: ModelStepRunner;
+  readonly providerDescriptor: ProviderDescriptorPort;
+  readonly turnDurability: TurnDurabilityPort;
+  readonly toolLifecycle: ToolLifecyclePort;
   readonly runtimeMetadata: RuntimeMetadata;
   readonly modelRouting: ModelRoutingPolicy;
   readonly cancellation: Cancellation;
   readonly suspension?: Suspension;
+  readonly approvalResolution?: ApprovalResolutionPort;
   readonly memoryRead: MemoryReadPort;
   readonly memoryWrite: MemoryWritePort;
   readonly skillContext: SkillContextProvider;

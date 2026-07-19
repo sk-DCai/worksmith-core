@@ -9,11 +9,12 @@ import {
 import { assembleUserContent } from './attachment-parts.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
+import { safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   summarizeToolResultForEvidence,
   wrapToolsWithToolFinishCallback,
 } from './tool-evidence-runtime.js';
-import { errorMessage, safeCall } from './turn-helpers.js';
+import { safeCall } from './turn-helpers.js';
 import type {
   Logger,
   MemoryRecallSnippet,
@@ -37,7 +38,7 @@ export interface PreparedAgentTurn {
 export type PrepareAgentTurnError = {
   readonly kind: 'history_unavailable' | 'tool_registry_failed' | 'validation';
   readonly message: string;
-  readonly cause?: unknown;
+  readonly correlationId?: string;
 };
 
 export async function prepareAgentTurn(input: {
@@ -68,10 +69,7 @@ export async function prepareAgentTurn(input: {
   if (!capabilities) {
     return {
       ok: false,
-      error: {
-        kind: 'validation',
-        message: `Resolved model is missing capabilities: ${modelId}`,
-      },
+      error: safeTurnError('validation'),
     };
   }
   const userContent = await assembleUserContent({
@@ -155,14 +153,10 @@ async function loadHistory(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
         agentId: turn.agentId,
       }),
     };
-  } catch (cause) {
+  } catch {
     return {
       ok: false as const,
-      error: {
-        kind: 'history_unavailable' as const,
-        message: errorMessage(cause),
-        cause,
-      },
+      error: safeTurnError('history_unavailable'),
     };
   }
 }
@@ -176,19 +170,12 @@ async function resolveModelHint(turn: RunAgentTurnInput, ports: RunAgentTurnPort
     }
     return {
       ok: false as const,
-      error: {
-        kind: 'validation' as const,
-        message: 'No modelId supplied and agent has no defaultModelId',
-      },
+      error: safeTurnError('validation'),
     };
-  } catch (cause) {
+  } catch {
     return {
       ok: false as const,
-      error: {
-        kind: 'validation' as const,
-        message: `Agent provider failed: ${errorMessage(cause)}`,
-        cause,
-      },
+      error: safeTurnError('validation'),
     };
   }
 }
@@ -202,14 +189,10 @@ async function loadAttachments(turn: RunAgentTurnInput, ports: RunAgentTurnPorts
         messageId: turn.inputMessageId,
       }),
     };
-  } catch (cause) {
+  } catch {
     return {
       ok: false as const,
-      error: {
-        kind: 'history_unavailable' as const,
-        message: `Attachment load failed: ${errorMessage(cause)}`,
-        cause,
-      },
+      error: safeTurnError('history_unavailable'),
     };
   }
 }
@@ -289,18 +272,16 @@ async function buildTools(input: {
     });
     return {
       ok: true,
-      value: callback
-        ? wrapToolsWithToolFinishCallback(tools, callback, input.now, input.ports.logger)
-        : tools,
+      value: wrapToolsWithToolFinishCallback(tools, callback, input.now, input.ports.logger, {
+        runId: input.runId,
+        port: input.ports.toolLifecycle,
+        cancellation: input.ports.cancellation,
+      }),
     };
-  } catch (cause) {
+  } catch {
     return {
       ok: false,
-      error: {
-        kind: 'tool_registry_failed',
-        message: errorMessage(cause),
-        cause,
-      },
+      error: safeTurnError('tool_registry_failed'),
     };
   }
 }
@@ -313,12 +294,8 @@ function createToolFinishCallback(input: {
   readonly now: () => number;
 }): ((event: EvidenceToolCallFinishEvent) => Promise<void>) | undefined {
   if (!input.ports.evidenceCapture) return undefined;
-  const captured = new Set<string>();
   return async (event) => {
     if (!event.success) return;
-    const key = `${input.runId}:${event.toolCall.toolCallId}`;
-    if (captured.has(key)) return;
-    captured.add(key);
     const summary = summarizeToolResultForEvidence({
       tool: input.tools[event.toolCall.toolName],
       event,
@@ -358,14 +335,14 @@ async function captureEvidence(input: {
       input.logger.warn('evidenceCapture.upsert returned err', {
         runId: input.runId,
         sourceKey: input.evidence.sourceKey,
-        error: result.error.message,
+        ...safeLogContext('evidence_capture_failed'),
       });
     }
-  } catch (cause) {
+  } catch {
     input.logger.warn('evidenceCapture.upsert threw', {
       runId: input.runId,
       sourceKey: input.evidence.sourceKey,
-      error: errorMessage(cause),
+      ...safeLogContext('evidence_capture_threw'),
     });
   }
 }

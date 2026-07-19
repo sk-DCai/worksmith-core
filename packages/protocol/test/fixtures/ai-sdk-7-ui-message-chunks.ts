@@ -1,0 +1,62 @@
+import { SAFE_CHUNK_ERROR_TEXT } from '../../src/index.js';
+
+/** One reviewed fixture for every member of ai@7.0.18 UIMessageChunk. */
+export const aiSdk7UIMessageChunkConformanceFixtures = [
+  { type: 'text-start', id: 'text-1', providerMetadata: { provider: { trace: 'safe' } } },
+  { type: 'text-delta', id: 'text-1', delta: '' },
+  { type: 'text-end', id: 'text-1' },
+  { type: 'error', errorText: SAFE_CHUNK_ERROR_TEXT.model },
+  { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read_file' },
+  { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '' },
+  {
+    type: 'tool-input-available',
+    toolCallId: 'call-1',
+    toolName: 'read_file',
+    input: { path: 'notes.md' },
+  },
+  {
+    type: 'tool-input-error',
+    toolCallId: 'call-1',
+    toolName: 'read_file',
+    input: {},
+    errorText: SAFE_CHUNK_ERROR_TEXT.toolInput,
+  },
+  { type: 'tool-approval-request', approvalId: 'approval-1', toolCallId: 'call-1' },
+  { type: 'tool-approval-response', approvalId: 'approval-1', approved: true },
+  { type: 'tool-output-available', toolCallId: 'call-1', output: { ok: true } },
+  {
+    type: 'tool-output-error',
+    toolCallId: 'call-1',
+    errorText: SAFE_CHUNK_ERROR_TEXT.toolOutput,
+  },
+  { type: 'tool-output-denied', toolCallId: 'call-1' },
+  { type: 'reasoning-start', id: 'reasoning-1' },
+  { type: 'reasoning-delta', id: 'reasoning-1', delta: '' },
+  { type: 'reasoning-end', id: 'reasoning-1' },
+  { type: 'custom', kind: 'worksmith.progress' },
+  { type: 'source-url', sourceId: 'source-1', url: 'https://example.com/source' },
+  {
+    type: 'source-document',
+    sourceId: 'source-2',
+    mediaType: 'application/pdf',
+    title: 'Reference',
+    filename: 'reference.pdf',
+  },
+  {
+    type: 'file',
+    url: 'worksmith-artifact://run-1/report.pdf',
+    mediaType: 'application/pdf',
+  },
+  {
+    type: 'reasoning-file',
+    url: 'data:text/plain;base64,b2s=',
+    mediaType: 'text/plain',
+  },
+  { type: 'data-progress', id: 'progress-1', data: { percent: 50 }, transient: true },
+  { type: 'start-step' },
+  { type: 'finish-step' },
+  { type: 'start', messageId: 'message-1', messageMetadata: { source: 'live' } },
+  { type: 'finish', finishReason: 'stop', messageMetadata: { complete: true } },
+  { type: 'abort', reason: SAFE_CHUNK_ERROR_TEXT.abort },
+  { type: 'message-metadata', messageMetadata: { phase: 'working' } },
+] as const;
