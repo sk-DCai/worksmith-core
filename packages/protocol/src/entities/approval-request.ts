@@ -21,8 +21,6 @@ export const approvalRequestSchema = z
       'Redacted approval arguments'
     ).default({}),
     requestedAt: isoTimestampSchema,
-    /** Approval tokens are scoped to expiry <= 5 min (ARCHITECTURE.md §10). */
-    expiresAt: isoTimestampSchema,
   })
   .strict();
 

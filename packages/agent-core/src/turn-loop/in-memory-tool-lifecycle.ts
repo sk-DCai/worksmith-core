@@ -153,6 +153,17 @@ export class AmbiguousToolEffectError extends Error {
   }
 }
 
+export class InterruptedToolDeliveryError extends Error {
+  readonly operation: ToolOperation;
+
+  constructor(operation: ToolOperation, _internalReason: string) {
+    super('The tool effect reservation was interrupted before this delivery executed it.');
+    this.name = 'InterruptedToolDeliveryError';
+    this.operation = operation;
+    trustedLifecycleErrors.add(this);
+  }
+}
+
 export class ToolLifecycleFailureError extends Error {
   readonly operation: ToolOperation;
   readonly phase: 'beforeExecute' | 'afterExecute' | 'onError';

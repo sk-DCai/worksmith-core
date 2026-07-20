@@ -291,6 +291,7 @@ export interface ToolOperation {
   readonly runId: string;
   readonly toolCallId: string;
   readonly toolName: string;
+  /** Canonical input SHA-256 as exactly 64 lowercase hexadecimal characters. */
   readonly inputHash: string;
   readonly input: unknown;
 }
@@ -299,10 +300,15 @@ export type CachedToolResult =
   | { readonly kind: 'value'; readonly value: unknown }
   | { readonly kind: 'async_iterable'; readonly items: readonly unknown[] };
 
+export interface ToolEffectExecutionContext {
+  readonly providerIdempotencyKey: string;
+}
+
 export type ToolReservation =
-  | { readonly kind: 'execute' }
+  | { readonly kind: 'execute'; readonly executionContext?: ToolEffectExecutionContext }
   | { readonly kind: 'cached'; readonly result: CachedToolResult }
-  | { readonly kind: 'ambiguous'; readonly reason: string };
+  | { readonly kind: 'ambiguous'; readonly reason: string }
+  | { readonly kind: 'interrupted'; readonly reason: string };
 
 export interface ToolLifecyclePort {
   /** Permission decision and durable effect reservation happen here. */

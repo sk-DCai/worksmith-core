@@ -4,10 +4,15 @@ import {
   getToolResultSummarizer,
   type ToolResultEvidenceSummary,
 } from '../capability-boundary/tool-evidence.js';
-import { canonicalHash } from './canonical-hash.js';
-import { AmbiguousToolEffectError, ToolLifecycleFailureError } from './in-memory-tool-lifecycle.js';
+import { canonicalSha256Hex } from './canonical-hash.js';
+import {
+  AmbiguousToolEffectError,
+  InterruptedToolDeliveryError,
+  ToolLifecycleFailureError,
+} from './in-memory-tool-lifecycle.js';
 import { safeLogContext } from './safe-errors.js';
 import { registerOriginalToolExecute } from './tool-definition-fingerprint.js';
+import { withToolEffectExecutionContext } from './tool-execution-context.js';
 import { toolOperationId } from './tool-operation-identity.js';
 import type {
   CachedToolResult,
@@ -67,7 +72,8 @@ export function wrapToolsWithToolFinishCallback(
           const suppliedToolCallId = toolCallIdFromOptions(options);
           const toolCallId = suppliedToolCallId ?? `${toolName}:unknown:${fallbackSequence}`;
           const toolCall = { toolCallId, toolName, input };
-          const inputHash = lifecycle ? await canonicalHash(input) : undefined;
+          const inputHash = lifecycle ? await canonicalSha256Hex(input) : undefined;
+          let executionOptions = options;
           const operation: ToolOperation | undefined =
             lifecycle && inputHash
               ? {
@@ -103,12 +109,19 @@ export function wrapToolsWithToolFinishCallback(
             if (reservation.kind === 'ambiguous') {
               throw new AmbiguousToolEffectError(operation, reservation.reason);
             }
+            if (reservation.kind === 'interrupted') {
+              throw new InterruptedToolDeliveryError(operation, reservation.reason);
+            }
+            executionOptions = withToolEffectExecutionContext(
+              options,
+              reservation.executionContext
+            );
           }
           try {
             if (lifecycle && (await isCancelled(lifecycle.cancellation, options))) {
               throw cancellationError();
             }
-            const result = await execute(input, options);
+            const result = await execute(input, executionOptions);
             if (isAsyncIterable(result)) {
               return wrapAsyncIterable(
                 result,

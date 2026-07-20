@@ -15,6 +15,7 @@ import {
   createSafeToolOutputErrorChunk,
   getRunRequestSchema,
   getRunResponseSchema,
+  initialCompactRunStreamState,
   isTransportByteLengthAllowed,
   mapToPublicError,
   mapToSafeChunkErrorText,
@@ -39,6 +40,7 @@ import {
   subscribeRunRequestSchema,
   subscribeRunResponseSchema,
   substrateCursorSchema,
+  transitionCompactRunStreamState,
   uiMessageChunkApprovalSuspensionSchema,
   uiMessageChunkSchema,
   uiMessageChunkSequenceSchema,
@@ -56,6 +58,7 @@ const provider = {
 const startRequest = {
   clientRequestId: 'request-1',
   taskId: 'task-1',
+  projectId: null,
   inputMessageId: 'message-1',
   content: 'Write the report.',
   provider,
@@ -756,6 +759,74 @@ describe('W1 sequenced stream envelopes', () => {
     ).toBe(false);
   });
 
+  it('keeps the compact durable automaton equivalent to the full replay validator', () => {
+    const valid = [
+      { op: 'append', chunk: { type: 'start' } },
+      { op: 'append', chunk: { type: 'start-step' } },
+      { op: 'append', chunk: { type: 'text-start', id: 'text-1' } },
+      { op: 'append', chunk: { type: 'text-delta', id: 'text-1', delta: 'Done' } },
+      { op: 'append', chunk: { type: 'text-end', id: 'text-1' } },
+      {
+        op: 'append',
+        chunk: { type: 'tool-input-available', toolCallId: 'tool-1', toolName: 'write', input: {} },
+      },
+      {
+        op: 'append',
+        chunk: { type: 'tool-approval-request', approvalId: 'approval-1', toolCallId: 'tool-1' },
+      },
+      { op: 'status', status: 'waiting_for_approval' },
+      {
+        op: 'append',
+        chunk: { type: 'tool-approval-response', approvalId: 'approval-1', approved: true },
+      },
+      { op: 'append', chunk: { type: 'tool-output-available', toolCallId: 'tool-1', output: {} } },
+      { op: 'append', chunk: { type: 'finish-step' } },
+      { op: 'append', chunk: { type: 'finish', finishReason: 'stop' } },
+      { op: 'terminal', status: 'completed' },
+    ];
+    const invalidCases = [
+      [{ op: 'append', chunk: { type: 'start-step' } }],
+      [
+        valid[0],
+        valid[1],
+        { op: 'append', chunk: { type: 'text-delta', id: 'missing', delta: 'x' } },
+      ],
+      [
+        valid[0],
+        valid[1],
+        valid[5],
+        valid[6],
+        {
+          op: 'append',
+          chunk: { type: 'tool-output-available', toolCallId: 'tool-1', output: {} },
+        },
+      ],
+      [valid[0], valid[1], valid[2], { op: 'append', chunk: { type: 'finish-step' } }],
+      [valid[0], { op: 'terminal', status: 'completed' }],
+    ];
+    const assertEquivalent = (unsequenced: readonly Record<string, unknown>[]) => {
+      const full = createRunStreamEnvelopeLifecycleValidator();
+      let compact = initialCompactRunStreamState();
+      for (const [sequence, fields] of unsequenced.entries()) {
+        const envelope = runStreamEnvelopeSchema.parse({
+          runId: 'run-equivalence',
+          sequence,
+          generation: 0,
+          ...fields,
+        });
+        const fullResult = full.accept(envelope);
+        const compactResult = transitionCompactRunStreamState(compact, envelope);
+        expect(compactResult.success).toBe(fullResult.success);
+        if (!compactResult.success) return false;
+        compact = compactResult.state;
+      }
+      return true;
+    };
+
+    expect(assertEquivalent(valid)).toBe(true);
+    for (const invalid of invalidCases) expect(assertEquivalent(invalid)).toBe(false);
+  });
+
   it('statefully applies reset while preserving global sequence and replacing generation', () => {
     const validator = createRunStreamEnvelopeLifecycleValidator();
     expect(
@@ -1338,21 +1409,93 @@ describe('W1 MessagePort and legacy channel declarations', () => {
     expect(
       channelMap.shell.getAppVersion.response.safeParse({ version: '1.0.0', extra: true }).success
     ).toBe(false);
+    const approvalTokenRequest = {
+      clientRequestId: 'approval-decision-1',
+      runId: 'run-1',
+      approvalId: 'approval-1',
+      approved: true,
+    } as const;
+    expect(channelMap.shell.mintApprovalToken.request.safeParse(approvalTokenRequest).success).toBe(
+      true
+    );
     expect(
       channelMap.shell.mintApprovalToken.request.safeParse({
-        approvalId: 'approval-1',
-        runId: 'run-1',
-        toolName: 'write_file',
+        ...approvalTokenRequest,
+        approved: false,
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.shell.mintApprovalToken.request.safeParse({
+        ...approvalTokenRequest,
+        approved: 'approve',
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.request.safeParse({
+        ...approvalTokenRequest,
+        toolName: 'renderer_must_not_select_authority',
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.request.safeParse({
+        ...approvalTokenRequest,
         rawKey: 'secret',
       }).success
     ).toBe(false);
     expect(
+      channelMap.shell.mintApprovalToken.request.safeParse({
+        clientRequestId: approvalTokenRequest.clientRequestId,
+        runId: approvalTokenRequest.runId,
+        approvalId: approvalTokenRequest.approvalId,
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.request.safeParse({
+        ...approvalTokenRequest,
+        clientRequestId: 'x'.repeat(RUNTIME_LIMITS.idCharacters + 1),
+      }).success
+    ).toBe(false);
+
+    const approvalTokenResponse = {
+      ok: true,
+      value: { token: 'a'.repeat(32), expiresAt: timestamp },
+    } as const;
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse(approvalTokenResponse).success
+    ).toBe(true);
+    expect(
       channelMap.shell.mintApprovalToken.response.safeParse({
-        token: 'a'.repeat(32),
-        expiresAt: timestamp,
+        ...approvalTokenResponse,
         stack: 'secret',
       }).success
     ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse({
+        ...approvalTokenResponse,
+        value: { ...approvalTokenResponse.value, stack: 'secret' },
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse({
+        ...approvalTokenResponse,
+        value: { token: approvalTokenResponse.value.token },
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse({
+        ...approvalTokenResponse,
+        value: { ...approvalTokenResponse.value, expiresAt: 'not-a-timestamp' },
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse({
+        ...approvalTokenResponse,
+        value: { ...approvalTokenResponse.value, token: 'a'.repeat(4_097) },
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.shell.mintApprovalToken.response.safeParse({ ok: false, error }).success
+    ).toBe(true);
 
     const approval = {
       id: 'approval-1',
@@ -1362,23 +1505,90 @@ describe('W1 MessagePort and legacy channel declarations', () => {
       summary: 'Write report',
       redactedArgs: {},
       requestedAt: timestamp,
-      expiresAt: timestamp,
     } as const;
-    expect(channelMap.agent.listApprovals.response.safeParse([approval]).success).toBe(true);
+    expect(channelMap.agent.listApprovals.request.safeParse({ runId: 'run-1' }).success).toBe(true);
     expect(
-      channelMap.agent.listApprovals.response.safeParse([{ ...approval, cause: 'secret' }]).success
+      channelMap.agent.listApprovals.request.safeParse({ runId: 'run-1', extra: true }).success
+    ).toBe(false);
+    expect(
+      channelMap.agent.listApprovals.response.safeParse({
+        ok: true,
+        value: { approval },
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.agent.listApprovals.response.safeParse({
+        ok: true,
+        value: { approval: null },
+      }).success
+    ).toBe(true);
+    expect(channelMap.agent.listApprovals.response.safeParse({ ok: false, error }).success).toBe(
+      true
+    );
+    expect(channelMap.agent.listApprovals.response.safeParse([approval]).success).toBe(false);
+    expect(
+      channelMap.agent.listApprovals.response.safeParse({
+        ok: true,
+        value: { approval: { ...approval, expiresAt: timestamp } },
+      }).success
+    ).toBe(false);
+
+    const approvalResolutionRequest = {
+      clientRequestId: approvalTokenRequest.clientRequestId,
+      runId: approvalTokenRequest.runId,
+      approvalId: approvalTokenRequest.approvalId,
+      approved: approvalTokenRequest.approved,
+      token: approvalTokenResponse.value.token,
+    } as const;
+    expect(
+      channelMap.agent.resolveApproval.request.safeParse(approvalResolutionRequest).success
+    ).toBe(true);
+    expect(
+      channelMap.agent.resolveApproval.request.safeParse({
+        ...approvalResolutionRequest,
+        approved: false,
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.agent.resolveApproval.request.safeParse({
+        ...approvalResolutionRequest,
+        approved: 'approve',
+      }).success
     ).toBe(false);
     expect(
       channelMap.agent.resolveApproval.request.safeParse({
-        approvalId: 'approval-1',
-        token: 'a'.repeat(32),
-        approved: true,
+        ...approvalResolutionRequest,
         extra: true,
       }).success
     ).toBe(false);
     expect(
-      channelMap.agent.resolveApproval.response.safeParse({ ok: true, extra: true }).success
+      channelMap.agent.resolveApproval.request.safeParse({
+        ...approvalResolutionRequest,
+        token: 'a'.repeat(4_097),
+      }).success
     ).toBe(false);
+    expect(
+      channelMap.agent.resolveApproval.request.safeParse({
+        clientRequestId: approvalResolutionRequest.clientRequestId,
+        runId: approvalResolutionRequest.runId,
+        approvalId: approvalResolutionRequest.approvalId,
+        token: approvalResolutionRequest.token,
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.agent.resolveApproval.response.safeParse({ ok: true, value: { run } }).success
+    ).toBe(true);
+    expect(channelMap.agent.resolveApproval.response.safeParse({ ok: false, error }).success).toBe(
+      true
+    );
+    expect(
+      channelMap.agent.resolveApproval.response.safeParse({
+        ok: true,
+        value: { run },
+        extra: true,
+      }).success
+    ).toBe(false);
+    expect(channelMap.agent.resolveApproval.response.safeParse({ ok: true }).success).toBe(false);
 
     const project = {
       id: 'project-1',

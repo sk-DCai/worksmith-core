@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { err, ok, type Result } from '../shared/result.js';
 import {
   AmbiguousToolEffectError,
+  InterruptedToolDeliveryError,
   ToolLifecycleFailureError,
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
@@ -238,23 +239,30 @@ export async function runAgentTurn(
         break;
       } catch (cause) {
         const duringCallCancellation = await checkCancellation(ports);
+        const interruptedDelivery = cause instanceof InterruptedToolDeliveryError;
         const lifecycleFailure =
           cause instanceof AmbiguousToolEffectError ||
           cause instanceof ToolLifecycleFailureError ||
           cause instanceof ToolOperationConflictError;
         const modelFailure = dispatchError(
           cause,
-          lifecycleFailure ? 'accepted' : dispatchRecorded ? 'unknown' : 'pre_acceptance'
+          interruptedDelivery || lifecycleFailure
+            ? 'accepted'
+            : dispatchRecorded
+              ? 'unknown'
+              : 'pre_acceptance'
         );
         await ports.turnDurability.interruptModelAttempt({
           attemptId: attempt.attemptId,
-          reason: lifecycleFailure
-            ? 'mandatory tool lifecycle interrupted'
-            : !dispatchRecorded
-              ? 'model dispatch marker failed'
-              : duringCallCancellation
-                ? 'model attempt cancelled'
-                : 'model generation interrupted',
+          reason: interruptedDelivery
+            ? 'tool delivery ownership ended before effect execution'
+            : lifecycleFailure
+              ? 'mandatory tool lifecycle interrupted'
+              : !dispatchRecorded
+                ? 'model dispatch marker failed'
+                : duringCallCancellation
+                  ? 'model attempt cancelled'
+                  : 'model generation interrupted',
           certainty: modelFailure.certainty,
           billing: modelFailure.billing,
         });
@@ -269,6 +277,7 @@ export async function runAgentTurn(
           billing: modelFailure.billing,
         });
         if (duringCallCancellation) return ok(duringCallCancellation);
+        if (interruptedDelivery) return err(safeTurnError('model_outcome_unknown'));
         if (cause instanceof AmbiguousToolEffectError) {
           return finalizeSuspension({
             turn,

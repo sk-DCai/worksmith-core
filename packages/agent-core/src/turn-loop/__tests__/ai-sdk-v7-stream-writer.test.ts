@@ -7,7 +7,7 @@ import {
   createAiSdkModelStepRunner,
   SAFE_UI_CHUNK_ERROR_TEXT,
 } from '../ai-sdk-model-step-runner.js';
-import { canonicalHash } from '../canonical-hash.js';
+import { canonicalSha256Hex } from '../canonical-hash.js';
 import {
   AmbiguousToolEffectError,
   createInMemoryToolLifecycle,
@@ -250,7 +250,7 @@ describe('createAiSdkModelStepRunner', () => {
         runId: 'run-1',
         toolCallId: 'call-1',
         toolName: 'lookup',
-        inputHash: await canonicalHash({ query: 'acme' }),
+        inputHash: await canonicalSha256Hex({ query: 'acme' }),
       })
     );
     const tools = lifecycleTools(() => ({ found: true }), lifecycle);
@@ -521,7 +521,7 @@ describe('createAiSdkModelStepRunner', () => {
       })
     );
     const protocolUrl = new URL(
-      '../../../../protocol/src/runtime/ui-message-chunk.ts',
+      '../../../../protocol/src/runtime/ui-message-lifecycle.ts',
       import.meta.url
     ).href;
     const protocol = await import(protocolUrl);

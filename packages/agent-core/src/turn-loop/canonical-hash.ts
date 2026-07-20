@@ -1,9 +1,12 @@
 export async function canonicalHash(value: unknown): Promise<string> {
+  return `sha256:${await canonicalSha256Hex(value)}`;
+}
+
+/** Raw lowercase digest for persistence contracts that store SHA-256 without an algorithm tag. */
+export async function canonicalSha256Hex(value: unknown): Promise<string> {
   const encoded = new TextEncoder().encode(canonicalStringify(value));
   const digest = await crypto.subtle.digest('SHA-256', encoded);
-  return `sha256:${[...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')}`;
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function canonicalStringify(value: unknown): string {

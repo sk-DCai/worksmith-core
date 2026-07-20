@@ -9,6 +9,7 @@ export {
   assembleUserContent,
   type InboundAttachment,
 } from './attachment-parts.js';
+export { canonicalSha256Hex } from './canonical-hash.js';
 export {
   type AssembleStepContextResult,
   assembleStepContext,
@@ -27,6 +28,7 @@ export {
   AmbiguousToolEffectError,
   createInMemoryToolLifecycle,
   type InMemoryToolLifecycle,
+  InterruptedToolDeliveryError,
   ToolLifecycleFailureError,
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
@@ -67,6 +69,12 @@ export {
   type SpawnSubagentToolInput,
   SpawnSubagentToolInputSchema,
 } from './subagent-runner.js';
+export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';
+export {
+  getToolEffectExecutionContext,
+  type ToolEffectExecuteOptions,
+  toolEffectExecutionContextKey,
+} from './tool-execution-context.js';
 export { toolOperationId } from './tool-operation-identity.js';
 export {
   type AgentProvider,
@@ -114,6 +122,7 @@ export {
   type StepSnapshot,
   type Suspension,
   type SuspensionInfo,
+  type ToolEffectExecutionContext,
   type ToolLifecyclePort,
   type ToolOperation,
   type ToolRegistry,

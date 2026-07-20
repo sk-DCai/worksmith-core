@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
 import { ok } from '../../shared/result.js';
-import { canonicalHash } from '../canonical-hash.js';
+import { canonicalSha256Hex } from '../canonical-hash.js';
 import { createInMemoryApprovalResolution } from '../in-memory-approval-resolution.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
@@ -594,7 +594,7 @@ describe('runAgentTurn resumable coordinator', () => {
         runId: 'run-1',
         toolCallId: 'external-1',
         toolName: 'send',
-        inputHash: await canonicalHash({}),
+        inputHash: await canonicalSha256Hex({}),
       })
     );
     const effect = vi.fn(async () => 'sent');
@@ -656,6 +656,51 @@ describe('runAgentTurn resumable coordinator', () => {
     if (!result.ok) expect(result.error.kind).toBe('tool_lifecycle_failed');
     expect(model.calls).toHaveLength(1);
     expect(effects).toBe(1);
+  });
+
+  it('does not redispatch an accepted model generation after effect ownership ends', async () => {
+    const durability = createInMemoryTurnDurability();
+    const effect = vi.fn(async () => 'must not execute');
+    const toolRegistry = {
+      buildTools: async () => ({
+        write: tool({
+          description: 'write',
+          inputSchema: z.object({}),
+          execute: effect,
+        }),
+      }),
+    };
+    const model = runner(async (input) => {
+      await executeTool(input.tools, 'write', {}, 'duplicate-write-1');
+      return stepResult();
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: model,
+        turnDurability: durability,
+        toolRegistry,
+        toolLifecycle: {
+          beforeExecute: async () => ({
+            kind: 'interrupted',
+            reason: 'runtime_cancelled_while_waiting',
+          }),
+          afterExecute: async () => undefined,
+          onError: async () => 'failed',
+        },
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(model.calls).toHaveLength(1);
+    expect(effect).not.toHaveBeenCalled();
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      certainty: 'accepted',
+      reason: 'tool delivery ownership ended before effect execution',
+    });
+    expect(durability.resets).toEqual([]);
   });
 
   it('fails loudly when context compaction violates the subsequence contract', async () => {

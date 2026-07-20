@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { attachToolResultSummarizer } from '../../capability-boundary/tool-evidence.js';
 import { projectToolFinishEvidence } from '../../memory/evidence-capture.js';
-import { canonicalHash } from '../canonical-hash.js';
+import { canonicalSha256Hex } from '../canonical-hash.js';
 import {
   createInMemoryToolLifecycle,
   ToolOperationConflictError,
@@ -13,6 +13,7 @@ import {
   summarizeToolResultForEvidence,
   wrapToolsWithToolFinishCallback,
 } from '../tool-evidence-runtime.js';
+import { getToolEffectExecutionContext } from '../tool-execution-context.js';
 import { toolOperationId } from '../tool-operation-identity.js';
 import type { EvidenceToolCallFinishEvent, Logger } from '../types.js';
 
@@ -74,6 +75,44 @@ describe('tool evidence runtime', () => {
     expect(effects).toBe(0);
   });
 
+  it('passes the reserved provider idempotency key through typed execute options', async () => {
+    const seenKeys: string[] = [];
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        write: tool({
+          description: 'write',
+          inputSchema: z.object({}),
+          execute: (_input, options) => {
+            const context = getToolEffectExecutionContext(options);
+            if (context) seenKeys.push(context.providerIdempotencyKey);
+            return { ok: true };
+          },
+        }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      {
+        runId: 'run-1',
+        cancellation,
+        port: {
+          beforeExecute: async () => ({
+            kind: 'execute',
+            executionContext: { providerIdempotencyKey: 'provider-key-1' },
+          }),
+          afterExecute: async () => undefined,
+          onError: async () => 'failed',
+        },
+      }
+    );
+    const execute = wrapped.write?.execute as (
+      input: unknown,
+      options: unknown
+    ) => Promise<unknown>;
+    await execute({}, { toolCallId: 'call-with-key' });
+    expect(seenKeys).toEqual(['provider-key-1']);
+  });
+
   it('hard-conflicts reuse of one tool call id with different canonical input', async () => {
     const lifecycle = createInMemoryToolLifecycle();
     let effects = 0;
@@ -103,7 +142,7 @@ describe('tool evidence runtime', () => {
   });
 
   it('uses an unambiguous length-delimited operation identity and binds every immutable field', async () => {
-    const inputHash = await canonicalHash({ value: 1 });
+    const inputHash = await canonicalSha256Hex({ value: 1 });
     const left = await toolOperationId({
       runId: 'a:b',
       toolCallId: 'c',

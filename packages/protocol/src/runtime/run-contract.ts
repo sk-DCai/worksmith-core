@@ -11,12 +11,12 @@ import {
 } from './limits.js';
 import { providerSelectionSchema } from './provider-descriptor.js';
 import { publicErrorSchema, publicResponseSchema } from './public-error.js';
+import { uiMessageChunkSchema } from './ui-message-chunk.js';
 import {
   uiMessageChunkApprovalSuspensionSchema,
   uiMessageChunkLifecyclePrefixSchema,
-  uiMessageChunkSchema,
   uiMessageChunkSequenceSchema,
-} from './ui-message-chunk.js';
+} from './ui-message-lifecycle.js';
 
 /** Cross-boundary semantics are LOCKED in docs/contracts/w1-runtime.md. */
 
@@ -64,6 +64,8 @@ export const startRunRequestSchema = withSerializedByteCap(
     .object({
       clientRequestId: runtimeIdSchema,
       taskId: runtimeIdSchema,
+      /** Renderer-selected project identity only; roots/paths remain trusted-side data. */
+      projectId: runtimeIdSchema.nullable().default(null),
       inputMessageId: runtimeIdSchema,
       content: boundedTextSchema(),
       provider: providerSelectionSchema,
@@ -497,7 +499,12 @@ export class RunStreamEnvelopeLifecycleValidator {
         lastSequence: envelope.sequence,
         generation: envelope.generation,
         uiChunks,
-        status: current.status === 'queued' ? 'running' : current.status,
+        status:
+          current.status === 'queued' ||
+          (current.status === 'waiting_for_approval' &&
+            envelope.chunk.type === 'tool-approval-response')
+            ? 'running'
+            : current.status,
         runTerminal: false,
       };
       return { success: true, disposition: 'applied', checkpoint: this.snapshot() };

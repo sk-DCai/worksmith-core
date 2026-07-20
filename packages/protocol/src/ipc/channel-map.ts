@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   approvalRequestSchema,
+  isoTimestampSchema,
   projectSchema,
   scheduleDefSchema,
   taskSchema,
@@ -11,11 +12,13 @@ import {
   createRunStreamSubscriptionValidator,
   getRunRequestSchema,
   getRunResponseSchema,
+  publicResponseSchema,
   RUNTIME_LIMITS,
   runStreamControlSchema,
   runStreamDeliverySchema,
   runStreamLifecycleCheckpointSchema,
   runtimeIdSchema,
+  runtimeRunSchema,
   startRunRequestSchema,
   startRunResponseSchema,
   stopRunRequestSchema,
@@ -34,11 +37,6 @@ const approvalTokenSchema = z
   .min(16)
   .max(4_096)
   .regex(/^[A-Za-z0-9._~-]+$/u);
-const toolNameSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/u);
 
 /**
  * The typed IPC channel map — the spine of the process boundary
@@ -62,12 +60,20 @@ export const channelMap = {
       ),
     }),
     mintApprovalToken: defineChannel({
-      request: z
-        .object({ approvalId: runtimeIdSchema, runId: runtimeIdSchema, toolName: toolNameSchema })
-        .strict(),
-      response: responseCap(
-        z.object({ token: approvalTokenSchema, expiresAt: z.string().datetime() }).strict(),
-        'Approval-token response'
+      request: withSerializedByteCap(
+        z
+          .object({
+            clientRequestId: runtimeIdSchema,
+            runId: runtimeIdSchema,
+            approvalId: runtimeIdSchema,
+            approved: z.boolean(),
+          })
+          .strict(),
+        RUNTIME_LIMITS.requestBytes,
+        'Approval-token request'
+      ),
+      response: publicResponseSchema(
+        z.object({ token: approvalTokenSchema, expiresAt: isoTimestampSchema }).strict()
       ),
     }),
   },
@@ -100,18 +106,30 @@ export const channelMap = {
       response: ackRunResponseSchema,
     }),
     listApprovals: defineChannel({
-      request: z.object({ runId: runtimeIdSchema }).strict(),
-      response: responseCap(z.array(approvalRequestSchema).max(256), 'Approval-list response'),
+      request: withSerializedByteCap(
+        z.object({ runId: runtimeIdSchema }).strict(),
+        RUNTIME_LIMITS.requestBytes,
+        'Approval-list request'
+      ),
+      response: publicResponseSchema(
+        z.object({ approval: approvalRequestSchema.nullable() }).strict()
+      ),
     }),
     resolveApproval: defineChannel({
-      request: z
-        .object({
-          approvalId: runtimeIdSchema,
-          token: approvalTokenSchema,
-          approved: z.boolean(),
-        })
-        .strict(),
-      response: responseCap(z.object({ ok: z.boolean() }).strict(), 'Resolve-approval response'),
+      request: withSerializedByteCap(
+        z
+          .object({
+            clientRequestId: runtimeIdSchema,
+            runId: runtimeIdSchema,
+            approvalId: runtimeIdSchema,
+            approved: z.boolean(),
+            token: approvalTokenSchema,
+          })
+          .strict(),
+        RUNTIME_LIMITS.requestBytes,
+        'Resolve-approval request'
+      ),
+      response: publicResponseSchema(z.object({ run: runtimeRunSchema }).strict()),
     }),
   },
 
