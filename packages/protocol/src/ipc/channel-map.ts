@@ -114,6 +114,11 @@ export const channelMap = {
             runId: runtimeIdSchema,
             approvalId: runtimeIdSchema,
             approved: z.boolean(),
+            // W3 §D6: the requested persistence is part of the minted capability
+            // subject, so a token minted for a one-time allowance can never be
+            // replayed to create a standing grant. Defaults to 'once' so W1
+            // callers that omit it keep working unchanged.
+            grantMode: grantModeSchema.default('once'),
           })
           .strict(),
         RUNTIME_LIMITS.requestBytes,
