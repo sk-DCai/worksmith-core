@@ -1,5 +1,6 @@
 export * from './agent.js';
 export * from './agent-key.js';
+export * from './approval-grant.js';
 export * from './approval-request.js';
 export * from './artifact-ref.js';
 export * from './chat.js';

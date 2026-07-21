@@ -154,9 +154,26 @@ export const providerKeyReferenceSchema = z
   );
 
 /**
+ * A runtime run/agent identity stamped onto the descriptor (W3 §D12). Reuses the
+ * descriptor's own safe-id shape rather than importing the runtime limits
+ * schema, keeping this module free of a cross-module dependency.
+ */
+const descriptorRunScopeIdSchema = z
+  .string()
+  .min(1)
+  .max(RUNTIME_LIMITS.idCharacters)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u, 'Invalid run-scope ID');
+
+/**
  * Trusted, serializable execution descriptor. The utility stamps keyReference
  * after parsing the renderer's ProviderSelection. Keyless providers still use
  * an app-generated no-credential handle so the trusted shape stays uniform.
+ *
+ * W3 (§D12) adds `runId`/`agentId` so a per-dispatch lease scope can be derived
+ * from the descriptor (replacing the placeholder marker). They are OPTIONAL at
+ * parse for back-compat: a persisted W2 descriptor written before this field
+ * existed must still parse (ADDENDUM #4). The trusted stamping path in
+ * `production-admission.ts` always supplies them — treat them as required there.
  */
 export const providerDescriptorSchema = z
   .object({
@@ -164,6 +181,8 @@ export const providerDescriptorSchema = z
     modelId: runtimeModelIdSchema,
     keyReference: providerKeyReferenceSchema,
     options: providerOptionsSchema,
+    runId: descriptorRunScopeIdSchema.optional(),
+    agentId: descriptorRunScopeIdSchema.optional(),
   })
   .strict()
   .superRefine(({ options, providerId }, context) => {

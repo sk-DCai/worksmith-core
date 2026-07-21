@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import { channelMap } from '../src/index.js';
+
+const timestamp = '2026-07-21T09:00:00.000Z';
+const ok = <T>(value: T) => ({ ok: true as const, value });
+
+const validFolderGrant = {
+  id: 'grant-1',
+  agentId: 'assistant',
+  path: '/Users/test/Design',
+  read: true,
+  write: true,
+  grantedAt: timestamp,
+};
+
+const validCapabilities = {
+  read: 'allow' as const,
+  write: 'ask' as const,
+  send: 'block' as const,
+  delete: 'block' as const,
+};
+
+describe('approvals namespace', () => {
+  const channel = channelMap.approvals.listInbox;
+
+  it('takes no request', () => {
+    expect(() => channel.request.parse(undefined)).not.toThrow();
+  });
+
+  it('accepts an empty inbox', () => {
+    expect(() => channel.response.parse({ items: [] })).not.toThrow();
+  });
+
+  it('accepts a populated inbox', () => {
+    expect(() =>
+      channel.response.parse({
+        items: [
+          {
+            id: 'approval-1',
+            runId: 'runtime-run-1',
+            taskId: 'task-1',
+            agentId: 'assistant',
+            toolName: 'fs.write',
+            permissionKey: 'fs.write',
+            riskProfile: 'high',
+            question: 'Save a new file?',
+            redactedArgs: {},
+            requestedAt: timestamp,
+          },
+        ],
+      })
+    ).not.toThrow();
+  });
+});
+
+describe('permissions namespace', () => {
+  it('getEffectiveAccess round-trips apps and machine access', () => {
+    const channel = channelMap.permissions.getEffectiveAccess;
+    expect(() => channel.request.parse({ agentId: 'assistant' })).not.toThrow();
+    expect(() =>
+      channel.response.parse({
+        apps: [
+          {
+            connectionId: 'conn-1',
+            label: 'Design drive',
+            capabilities: validCapabilities,
+            readOnlyMode: false,
+          },
+        ],
+        machine: { folders: [validFolderGrant], posture: 'ask-before-changes' },
+      })
+    ).not.toThrow();
+  });
+
+  it('setFolderGrant returns a folder grant', () => {
+    const channel = channelMap.permissions.setFolderGrant;
+    expect(() =>
+      channel.request.parse({
+        agentId: 'assistant',
+        path: '/Users/test/Design',
+        read: true,
+        write: false,
+      })
+    ).not.toThrow();
+    expect(() => channel.response.parse(ok({ grant: validFolderGrant }))).not.toThrow();
+  });
+
+  it('setPosture accepts only a known posture', () => {
+    const channel = channelMap.permissions.setPosture;
+    expect(() =>
+      channel.request.parse({ agentId: 'assistant', posture: 'full-access' })
+    ).not.toThrow();
+    expect(() => channel.request.parse({ agentId: 'assistant', posture: 'nope' })).toThrow();
+  });
+
+  it('listGrants returns standing grants', () => {
+    const channel = channelMap.permissions.listGrants;
+    expect(() =>
+      channel.response.parse({
+        grants: [
+          {
+            id: 'grant-1',
+            agentId: 'assistant',
+            sourceApprovalId: 'approval-1',
+            category: 'file_write',
+            permissionKey: 'fs.write',
+            pattern: '~/Design/**',
+            commandFamily: null,
+            constraints: null,
+            createdAt: timestamp,
+            expiresAt: null,
+          },
+        ],
+      })
+    ).not.toThrow();
+  });
+
+  it('rejects a permissions request carrying unknown keys (strict)', () => {
+    expect(() =>
+      channelMap.permissions.getEffectiveAccess.request.parse({ agentId: 'assistant', extra: 1 })
+    ).toThrow();
+  });
+});
+
+describe('footprints namespace', () => {
+  const fileFootprint = {
+    id: 'footprint-1',
+    taskId: 'task-1',
+    runId: 'runtime-run-1',
+    agentId: 'assistant',
+    scope: 'file' as const,
+    connectionId: null,
+    target: '/Users/test/Design/hero.md',
+    classification: 'created' as const,
+    diffstat: { adds: 3, dels: 0 },
+    approvalsAsked: 1,
+    approvalsGranted: 1,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+
+  it('listForTask returns file footprints', () => {
+    const channel = channelMap.footprints.listForTask;
+    expect(() => channel.request.parse({ taskId: 'task-1' })).not.toThrow();
+    expect(() => channel.response.parse({ footprints: [fileFootprint] })).not.toThrow();
+  });
+
+  it('summaryForRun returns outputs, sources, and counts', () => {
+    const channel = channelMap.footprints.summaryForRun;
+    expect(() => channel.request.parse({ runId: 'runtime-run-1' })).not.toThrow();
+    expect(() =>
+      channel.response.parse({
+        outputs: [fileFootprint],
+        sources: [],
+        counts: { approvalsAsked: 1, approvalsGranted: 1 },
+      })
+    ).not.toThrow();
+  });
+});

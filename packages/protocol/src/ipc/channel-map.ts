@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import {
+  approvalGrantSchema,
+  approvalInboxItemSchema,
+  approvalPostureSchema,
   approvalRequestSchema,
+  capabilityGrantsSchema,
   connectionStatusSchema,
+  folderGrantSchema,
+  footprintSchema,
+  grantModeSchema,
   isoTimestampSchema,
   projectSchema,
   providerConnectionSchema,
@@ -63,6 +70,20 @@ const providerKeyInputSchema = z.string().min(1).max(RUNTIME_LIMITS.requestBytes
 const providerBaseUrlSchema = z.string().min(1).max(2_048);
 
 const connectionIdSchema = runtimeIdSchema;
+
+/**
+ * One Regime-A "Apps" capability row (W3 §D `permissions.getEffectiveAccess`):
+ * the effective grants for one connection the agent can reach, plus a
+ * plain-language label the card renders instead of a connection id.
+ */
+const capabilityRowSchema = z
+  .object({
+    connectionId: connectionIdSchema,
+    label: z.string().min(1).max(256),
+    capabilities: capabilityGrantsSchema,
+    readOnlyMode: z.boolean(),
+  })
+  .strict();
 
 /**
  * The typed IPC channel map — the spine of the process boundary
@@ -150,6 +171,9 @@ export const channelMap = {
             approvalId: runtimeIdSchema,
             approved: z.boolean(),
             token: approvalTokenSchema,
+            // W3 (§D6): 'always' additionally mints a standing grant. Defaults to
+            // 'once' so existing W1 callers that omit it keep working unchanged.
+            grantMode: grantModeSchema.default('once'),
           })
           .strict(),
         RUNTIME_LIMITS.requestBytes,
@@ -227,6 +251,139 @@ export const channelMap = {
     listCatalog: defineChannel({
       request: z.undefined(),
       response: responseCap(z.array(modelCatalogEntrySchema).max(1_000), 'Model-catalog response'),
+    }),
+  },
+
+  /**
+   * The Home "Needs your decision" inbox (W3 §D2). Additive to the per-run
+   * `agent.listApprovals` channel (which task-view still uses, ADDENDUM #5). Its
+   * handler routes main → supervisor `approval.list-inbox` → utility store; main
+   * never opens SQLite (ADDENDUM #7). Handlers land in a later slice.
+   */
+  approvals: {
+    listInbox: defineChannel({
+      request: z.undefined(),
+      response: responseCap(
+        z.object({ items: z.array(approvalInboxItemSchema).max(256) }).strict(),
+        'Approval-inbox response'
+      ),
+    }),
+  },
+
+  /**
+   * The job-card permission surfaces (W3 §D, Regime A/B). Every channel here
+   * reads or writes the product DB through the utility (the single writer); main
+   * only proxies (ADDENDUM #7). Handlers land in a later slice.
+   */
+  permissions: {
+    getEffectiveAccess: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema }).strict(),
+        'Effective-access request'
+      ),
+      response: responseCap(
+        z
+          .object({
+            apps: z.array(capabilityRowSchema).max(1_000),
+            machine: z
+              .object({
+                folders: z.array(folderGrantSchema).max(1_000),
+                posture: approvalPostureSchema,
+              })
+              .strict(),
+          })
+          .strict(),
+        'Effective-access response'
+      ),
+    }),
+    setAgentKey: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            agentId: runtimeIdSchema,
+            connectionId: connectionIdSchema,
+            capabilities: capabilityGrantsSchema,
+            readOnlyMode: z.boolean(),
+          })
+          .strict(),
+        'Set-agent-key request'
+      ),
+      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    }),
+    setFolderGrant: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            agentId: runtimeIdSchema,
+            path: z.string().min(1).max(4_096),
+            read: z.boolean(),
+            write: z.boolean(),
+          })
+          .strict(),
+        'Set-folder-grant request'
+      ),
+      response: publicResponseSchema(z.object({ grant: folderGrantSchema }).strict()),
+    }),
+    deleteFolderGrant: defineChannel({
+      request: requestCap(
+        z.object({ grantId: runtimeIdSchema }).strict(),
+        'Delete-folder-grant request'
+      ),
+      response: publicResponseSchema(z.object({ deleted: z.literal(true) }).strict()),
+    }),
+    setPosture: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema, posture: approvalPostureSchema }).strict(),
+        'Set-posture request'
+      ),
+      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    }),
+    listGrants: defineChannel({
+      request: requestCap(z.object({ agentId: runtimeIdSchema }).strict(), 'List-grants request'),
+      response: responseCap(
+        z.object({ grants: z.array(approvalGrantSchema).max(1_000) }).strict(),
+        'List-grants response'
+      ),
+    }),
+    revokeGrant: defineChannel({
+      request: requestCap(z.object({ grantId: runtimeIdSchema }).strict(), 'Revoke-grant request'),
+      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    }),
+  },
+
+  /**
+   * The footprint read models (W3 §D9): the per-task Files ledger and the
+   * per-run Outputs/Sources summary. Read-only; utility-backed like the rest.
+   * Handlers land in a later slice.
+   */
+  footprints: {
+    listForTask: defineChannel({
+      request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Footprint-list request'),
+      response: responseCap(
+        z.object({ footprints: z.array(footprintSchema).max(1_000) }).strict(),
+        'Footprint-list response'
+      ),
+    }),
+    summaryForRun: defineChannel({
+      request: requestCap(
+        z.object({ runId: runtimeIdSchema }).strict(),
+        'Footprint-summary request'
+      ),
+      response: responseCap(
+        z
+          .object({
+            outputs: z.array(footprintSchema).max(1_000),
+            sources: z.array(footprintSchema).max(1_000),
+            counts: z
+              .object({
+                approvalsAsked: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+                approvalsGranted: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+              })
+              .strict(),
+          })
+          .strict(),
+        'Footprint-summary response'
+      ),
     }),
   },
 } as const;
