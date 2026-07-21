@@ -1,0 +1,177 @@
+import { z } from 'zod';
+import {
+  EFFORT_IDS,
+  effortIdSchema,
+  reasoningControlSchema,
+} from '../runtime/effort-capability.js';
+import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+
+/**
+ * Static curated model catalog (W2). This is the single source that feeds BOTH
+ * the renderer model picker AND capabilitiesByModelId in the routing policy, so
+ * the two never diverge (a mismatch would make the picker offer a model that
+ * routing throws on, or silently reroutes).
+ *
+ * models.dev integration is DEFERRED; keeping the catalog static keeps W2
+ * offline-safe. Every providerId here is a member of RUNTIME_PROVIDER_IDS
+ * (asserted at test time), and provider ids follow the runtime vocabulary —
+ * note 'gemini' (never 'google').
+ */
+
+/**
+ * One curated model. `image`/`file`/`audio` are the capability booleans that
+ * feed capabilitiesByModelId. `reasoningControl` selects the per-family effort
+ * mapping (see runtime/effort-capability.ts) and `allowedEfforts` is the subset
+ * of the 5-level effort vocabulary the picker may show for this model — the
+ * picker must not offer an effort absent from this list.
+ */
+export const modelCatalogEntrySchema = z
+  .object({
+    providerId: runtimeProviderIdSchema,
+    modelId: runtimeModelIdSchema,
+    displayName: z.string().min(1).max(128),
+    contextLimit: z.number().int().positive().max(100_000_000).optional(),
+    reasoningControl: reasoningControlSchema,
+    allowedEfforts: z.array(effortIdSchema).readonly(),
+    image: z.boolean(),
+    file: z.boolean(),
+    audio: z.boolean(),
+  })
+  .strict()
+  .superRefine((entry, context) => {
+    if (entry.reasoningControl === 'none') {
+      if (entry.allowedEfforts.length > 0) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['allowedEfforts'],
+          message: 'Models with no reasoning control must not allow any effort',
+        });
+      }
+      return;
+    }
+    if (entry.allowedEfforts.length === 0) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['allowedEfforts'],
+        message: 'Models with a reasoning control must allow at least one effort',
+      });
+    }
+    const unique = new Set(entry.allowedEfforts);
+    if (unique.size !== entry.allowedEfforts.length) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['allowedEfforts'],
+        message: 'allowedEfforts must not contain duplicates',
+      });
+    }
+  });
+export type ModelCatalogEntry = z.infer<typeof modelCatalogEntrySchema>;
+
+export const modelCatalogSchema = z.array(modelCatalogEntrySchema).readonly();
+
+/** The full 5-level effort ladder, for models whose family exposes every level. */
+const ALL_EFFORTS = EFFORT_IDS;
+
+const modelCatalogData = [
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-opus-4-1',
+    displayName: 'Claude Opus 4.1',
+    contextLimit: 200_000,
+    reasoningControl: 'anthropic-budget',
+    allowedEfforts: ALL_EFFORTS,
+    image: true,
+    file: true,
+    audio: false,
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    displayName: 'Claude Sonnet 4.5',
+    contextLimit: 200_000,
+    reasoningControl: 'anthropic-budget',
+    allowedEfforts: ALL_EFFORTS,
+    image: true,
+    file: true,
+    audio: false,
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-haiku-4-5',
+    displayName: 'Claude Haiku 4.5',
+    contextLimit: 200_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: true,
+    audio: false,
+  },
+  {
+    // Keyless local provider. Ollama serves an OpenAI-compatible surface but
+    // most local models expose no server-side reasoning control.
+    providerId: 'ollama',
+    modelId: 'llama3.1',
+    displayName: 'Llama 3.1 (Ollama)',
+    contextLimit: 128_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'ollama',
+    modelId: 'qwen2.5-coder',
+    displayName: 'Qwen2.5 Coder (Ollama)',
+    contextLimit: 32_768,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    // OpenRouter fronts many upstreams, but the LOCKED providerSelectionSchema
+    // maps 'openrouter' to commonProviderOptionsSchema, which carries NO
+    // reasoning field (only anthropic/openai/gemini/local schemas do). An
+    // OpenAI-family upstream reached through OpenRouter therefore cannot surface
+    // a server-side reasoning-effort control at this boundary — declaring one
+    // ('openai-effort') would make every effort selection rejected in admission.
+    // So this entry declares reasoningControl 'none': the model is still
+    // selectable, its effort is simply not threaded. See W2-CAT-18.
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-5',
+    displayName: 'GPT-5 (OpenRouter)',
+    contextLimit: 400_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: false,
+    audio: false,
+  },
+  {
+    // Generic base-URL note: an OpenAI-compatible endpoint reached through a
+    // trusted-side stored base URL. Kept keyless/local-shaped here; the concrete
+    // endpoint is a connection attribute resolved in admission, never a picker
+    // field. This entry documents that path in the single-source catalog.
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-sonnet-4.5',
+    displayName: 'Claude Sonnet 4.5 (OpenRouter)',
+    contextLimit: 200_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: false,
+    audio: false,
+  },
+] as const;
+
+/** Frozen curated catalog. Parsed once so a malformed entry fails at load. */
+export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze(
+  modelCatalogSchema.parse(modelCatalogData).map((entry) =>
+    Object.freeze({
+      ...entry,
+      allowedEfforts: Object.freeze([...entry.allowedEfforts]),
+    })
+  )
+);

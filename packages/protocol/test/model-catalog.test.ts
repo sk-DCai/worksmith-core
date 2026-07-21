@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import {
+  anthropicProviderOptionsSchema,
+  EFFORT_IDS,
+  effortIdSchema,
+  googleProviderOptionsSchema,
+  MODEL_CATALOG,
+  mapEffortToProviderOption,
+  modelCatalogEntrySchema,
+  modelCatalogSchema,
+  openAIProviderOptionsSchema,
+  providerSelectionSchema,
+  RUNTIME_PROVIDER_IDS,
+  reasoningControlSchema,
+} from '../src/index.js';
+
+const providerIds = new Set<string>(RUNTIME_PROVIDER_IDS);
+
+describe('MODEL_CATALOG', () => {
+  it('parses as a whole against the catalog schema', () => {
+    expect(() => modelCatalogSchema.parse(MODEL_CATALOG)).not.toThrow();
+  });
+
+  it('is non-empty and frozen', () => {
+    expect(MODEL_CATALOG.length).toBeGreaterThan(0);
+    expect(Object.isFrozen(MODEL_CATALOG)).toBe(true);
+  });
+
+  it('only references providerIds present in RUNTIME_PROVIDER_IDS', () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(providerIds.has(entry.providerId)).toBe(true);
+    }
+  });
+
+  it('never uses the id "google" (the runtime vocabulary is "gemini")', () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(entry.providerId).not.toBe('google');
+    }
+  });
+
+  it('covers anthropic, ollama (keyless), and openrouter', () => {
+    const covered = new Set(MODEL_CATALOG.map((entry) => entry.providerId));
+    expect(covered.has('anthropic')).toBe(true);
+    expect(covered.has('ollama')).toBe(true);
+    expect(covered.has('openrouter')).toBe(true);
+  });
+
+  it('feeds capabilitiesByModelId with three booleans per model', () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(typeof entry.image).toBe('boolean');
+      expect(typeof entry.file).toBe('boolean');
+      expect(typeof entry.audio).toBe('boolean');
+    }
+  });
+
+  it('every allowedEffort produces a valid per-family option', () => {
+    for (const entry of MODEL_CATALOG) {
+      for (const effort of entry.allowedEfforts) {
+        const option = mapEffortToProviderOption(effort, entry.reasoningControl);
+        expect(option).toBeTypeOf('object');
+      }
+    }
+  });
+
+  // W2-CAT-18: every catalog entry's reasoningControl must be representable in
+  // the provider's actual option schema. addProviderOptionIssues in the LOCKED
+  // provider-descriptor maps some providers (openrouter, keyless locals, …) to
+  // schemas that carry NO reasoning field, so a catalog entry declaring an
+  // effort-bearing control for such a provider is rejected at the runtime
+  // boundary. Mechanically cross-check by building the mapped option for every
+  // allowed effort and parsing the full selection through providerSelectionSchema
+  // for that entry's providerId/modelId. Fails the moment anyone reintroduces an
+  // unrepresentable control.
+  it('every allowedEffort maps to an option the provider selection schema accepts', () => {
+    for (const entry of MODEL_CATALOG) {
+      for (const effort of entry.allowedEfforts) {
+        const option = mapEffortToProviderOption(effort, entry.reasoningControl);
+        const result = providerSelectionSchema.safeParse({
+          providerId: entry.providerId,
+          modelId: entry.modelId,
+          options: option,
+        });
+        expect(
+          result.success,
+          `${entry.providerId}/${entry.modelId} effort "${effort}" (control "${entry.reasoningControl}") ` +
+            `produced an option the provider selection schema rejects: ${JSON.stringify(option)}`
+        ).toBe(true);
+      }
+    }
+  });
+
+  // A 'none' control must genuinely carry no effort (already enforced by the
+  // entry schema), but also its empty mapped option must parse — proving the
+  // whole catalog round-trips through the runtime boundary regardless of control.
+  it('reasoningControl "none" entries still parse an empty option through the selection schema', () => {
+    for (const entry of MODEL_CATALOG) {
+      if (entry.reasoningControl !== 'none') continue;
+      const result = providerSelectionSchema.safeParse({
+        providerId: entry.providerId,
+        modelId: entry.modelId,
+        options: mapEffortToProviderOption('high', 'none'),
+      });
+      expect(result.success, `${entry.providerId}/${entry.modelId}`).toBe(true);
+    }
+  });
+});
+
+describe('modelCatalogEntrySchema', () => {
+  const base = {
+    providerId: 'anthropic',
+    modelId: 'claude-opus-4-1',
+    displayName: 'Claude Opus 4.1',
+    reasoningControl: 'anthropic-budget',
+    allowedEfforts: ['medium', 'high'],
+    image: true,
+    file: true,
+    audio: false,
+  } as const;
+
+  it('accepts a minimal valid entry (contextLimit optional)', () => {
+    expect(() => modelCatalogEntrySchema.parse(base)).not.toThrow();
+  });
+
+  it('rejects an unknown provider id', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({ ...base, providerId: 'not-a-provider' })
+    ).toThrow();
+  });
+
+  it('rejects unknown keys (strict)', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({ ...base, baseUrl: 'https://example.com' })
+    ).toThrow();
+  });
+
+  it('rejects an unknown effort in allowedEfforts', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({ ...base, allowedEfforts: ['medium', 'insane'] })
+    ).toThrow();
+  });
+
+  it('rejects duplicate efforts', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({ ...base, allowedEfforts: ['high', 'high'] })
+    ).toThrow();
+  });
+
+  it('rejects a control with no allowed efforts', () => {
+    expect(() => modelCatalogEntrySchema.parse({ ...base, allowedEfforts: [] })).toThrow();
+  });
+
+  it('rejects reasoningControl "none" carrying allowed efforts', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({
+        ...base,
+        reasoningControl: 'none',
+        allowedEfforts: ['high'],
+      })
+    ).toThrow();
+  });
+
+  it('accepts reasoningControl "none" with empty efforts', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({
+        ...base,
+        reasoningControl: 'none',
+        allowedEfforts: [],
+      })
+    ).not.toThrow();
+  });
+
+  it('rejects an empty displayName', () => {
+    expect(() => modelCatalogEntrySchema.parse({ ...base, displayName: '' })).toThrow();
+  });
+
+  it('rejects a non-integer contextLimit', () => {
+    expect(() => modelCatalogEntrySchema.parse({ ...base, contextLimit: 1.5 })).toThrow();
+  });
+});
+
+describe('catalog / effort vocabulary equivalence', () => {
+  it('EFFORT_IDS is the renderer 5-level vocabulary', () => {
+    expect([...EFFORT_IDS]).toEqual(['light', 'medium', 'high', 'extra-high', 'ultra']);
+  });
+
+  it('every catalog reasoningControl is a valid control', () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(() => reasoningControlSchema.parse(entry.reasoningControl)).not.toThrow();
+    }
+  });
+});
+
+describe('mapEffortToProviderOption', () => {
+  it('maps openai-effort to a reasoningEffort the openai option schema accepts', () => {
+    for (const effort of EFFORT_IDS) {
+      const option = mapEffortToProviderOption(effort, 'openai-effort');
+      expect(option).toHaveProperty('reasoningEffort');
+      // The produced field must parse as a genuine per-family provider option.
+      expect(() => openAIProviderOptionsSchema.parse(option)).not.toThrow();
+    }
+  });
+
+  it('maps anthropic-budget to a reasoningBudgetTokens the anthropic schema accepts', () => {
+    for (const effort of EFFORT_IDS) {
+      const option = mapEffortToProviderOption(effort, 'anthropic-budget');
+      expect(option).toHaveProperty('reasoningBudgetTokens');
+      expect(() => anthropicProviderOptionsSchema.parse(option)).not.toThrow();
+    }
+  });
+
+  it('maps gemini-budget to a thinkingBudget the google schema accepts', () => {
+    for (const effort of EFFORT_IDS) {
+      const option = mapEffortToProviderOption(effort, 'gemini-budget');
+      expect(option).toHaveProperty('thinkingBudget');
+      expect(() => googleProviderOptionsSchema.parse(option)).not.toThrow();
+    }
+  });
+
+  it('collapses the 5-level effort into the openai 4-level enum (no extra-high/ultra leak)', () => {
+    const allowed = new Set(['minimal', 'low', 'medium', 'high']);
+    for (const effort of EFFORT_IDS) {
+      const option = mapEffortToProviderOption(effort, 'openai-effort') as {
+        reasoningEffort: string;
+      };
+      expect(allowed.has(option.reasoningEffort)).toBe(true);
+    }
+  });
+
+  it('returns an empty object for reasoningControl "none"', () => {
+    expect(mapEffortToProviderOption('high', 'none')).toEqual({});
+  });
+
+  it('rejects (via schema) an effort outside the 5-level vocabulary before mapping', () => {
+    expect(() => effortIdSchema.parse('insane')).toThrow();
+  });
+});
