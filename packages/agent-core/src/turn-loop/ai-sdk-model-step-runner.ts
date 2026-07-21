@@ -23,6 +23,28 @@ import type {
   ProviderDescriptor,
 } from './types.js';
 
+/** The closed status set the SDK's tool-approval seam understands. */
+export type ToolApprovalStatusValue = 'not-applicable' | 'approved' | 'denied' | 'user-approval';
+
+/**
+ * A per-call approval query (W3 §D4). The runner threads the runtime `runId`
+ * from the step input so a per-run permission gate (the desktop composition's
+ * gate runtime) can decide allow/ask/deny for the EXACT tool call the SDK is
+ * about to execute — before any execution or effect reservation.
+ */
+export interface ToolApprovalQuery {
+  readonly runId: string;
+  readonly toolName: string;
+  readonly toolCallId: string;
+  readonly input: unknown;
+  /** The run's agent, when the runtime identity context carries one. */
+  readonly agentId?: string;
+}
+
+export type ToolApprovalResolver = (
+  query: ToolApprovalQuery
+) => ToolApprovalStatusValue | Promise<ToolApprovalStatusValue>;
+
 export interface CreateAiSdkModelStepRunnerOptions {
   /** Reconstructs an ephemeral client; key resolution belongs inside this callback. */
   readonly resolveModel: (input: {
@@ -41,9 +63,15 @@ export interface CreateAiSdkModelStepRunnerOptions {
   ) => void | Promise<void>;
   readonly onPublishError?: (cause: unknown) => void;
   readonly generateMessageId?: () => string;
-  readonly toolApproval?: Readonly<
-    Record<string, 'not-applicable' | 'approved' | 'denied' | 'user-approval'>
-  >;
+  /**
+   * Tool-approval seam. The static record form maps tool names to a fixed
+   * status (the W1 shape). The function form (W3) is consulted per tool call
+   * with the run identity, so a permission gate can return `user-approval`
+   * (SDK emits a `tool-approval-request` part → the runner surfaces
+   * `SuspensionInfo{kind:'approval'}`), `denied` (SDK synthesizes a typed
+   * denied output and the run ADVANCES), or `not-applicable` (execute).
+   */
+  readonly toolApproval?: Readonly<Record<string, ToolApprovalStatusValue>> | ToolApprovalResolver;
 }
 
 /** Locked to the protocol's canonical, non-reflective UI error strings. */
@@ -228,13 +256,14 @@ export function createAiSdkModelStepRunner(
       }
       const tools = attachIdentityContext(input.tools, dispatchSignal);
       let trustedLifecycleFailure: Error | null = null;
+      const toolApproval = buildToolApprovalOption(options.toolApproval, input);
       const result = streamText<IdentityAwareToolSet, RuntimeIdentityContext>({
         model,
         instructions: input.instructions,
         messages: [...input.messages] as ModelMessage[],
         tools,
         activeTools: [...input.activeTools],
-        ...(options.toolApproval ? { toolApproval: options.toolApproval } : {}),
+        ...(toolApproval ? { toolApproval } : {}),
         toolsContext: Object.fromEntries(
           Object.keys(tools).map((toolName) => [
             toolName,
@@ -348,6 +377,41 @@ export function createAiSdkModelStepRunner(
   };
 }
 
+/**
+ * Adapt the runner's approval option onto the SDK's `toolApproval` parameter.
+ * The record form passes through unchanged; the resolver form closes over the
+ * step's run identity and is invoked by the SDK once per tool call (and again
+ * at approved-resume revalidation, where only an explicit `denied` overrides
+ * the user's answer).
+ */
+function buildToolApprovalOption(
+  option: CreateAiSdkModelStepRunnerOptions['toolApproval'],
+  input: ModelStepInput
+):
+  | Readonly<Record<string, ToolApprovalStatusValue>>
+  | ((query: {
+      toolCall: { toolName: string; toolCallId: string; input: unknown };
+    }) => Promise<ToolApprovalStatusValue>)
+  | undefined {
+  if (option === undefined) return undefined;
+  if (typeof option !== 'function') return option;
+  const agentId = agentIdFromRuntimeContext(input.runtimeContext);
+  return async ({ toolCall }) =>
+    option({
+      runId: input.runId,
+      toolName: toolCall.toolName,
+      toolCallId: toolCall.toolCallId,
+      input: toolCall.input,
+      ...(agentId === undefined ? {} : { agentId }),
+    });
+}
+
+function agentIdFromRuntimeContext(runtimeContext: unknown): string | undefined {
+  if (runtimeContext === null || typeof runtimeContext !== 'object') return undefined;
+  const agentId = (runtimeContext as { readonly agentId?: unknown }).agentId;
+  return typeof agentId === 'string' && agentId.length > 0 ? agentId : undefined;
+}
+
 function approvalSuspensionFromSdkStep(
   content: readonly unknown[]
 ): ModelStepResult['suspension'] | undefined {
@@ -355,6 +419,11 @@ function approvalSuspensionFromSdkStep(
     if (part === null || typeof part !== 'object') continue;
     const record = part as Record<string, unknown>;
     if (record.type !== 'tool-approval-request') continue;
+    // Automatic requests are the SDK's bookkeeping for `approved`/`denied`
+    // statuses that already resolved inside this step — the run must ADVANCE,
+    // never suspend, on those (a denied ruleset verdict is a typed denied tool
+    // output, not a question for the user).
+    if (record.isAutomatic === true) continue;
     if (typeof record.approvalId !== 'string') continue;
     const toolCall = record.toolCall;
     if (toolCall === null || typeof toolCall !== 'object') continue;

@@ -2,6 +2,9 @@ export {
   type CreateAiSdkModelStepRunnerOptions,
   createAiSdkModelStepRunner,
   SAFE_UI_CHUNK_ERROR_TEXT,
+  type ToolApprovalQuery,
+  type ToolApprovalResolver,
+  type ToolApprovalStatusValue,
 } from './ai-sdk-model-step-runner.js';
 export {
   type AssembledPart,

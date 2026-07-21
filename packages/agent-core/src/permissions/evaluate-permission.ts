@@ -34,7 +34,9 @@ export function evaluatePermission(
   const validInput = permissionEvaluationInputSchema.parse(input);
   const validRuleset = compiledRulesetSchema.parse(ruleset);
 
-  const hardlineMatch = validRuleset.hardlineBlocklist.some((rule) => ruleMatches(rule, validInput));
+  const hardlineMatch = validRuleset.hardlineBlocklist.some((rule) =>
+    ruleMatches(rule, validInput)
+  );
   if (hardlineMatch) {
     return { effect: 'deny', matchedLayer: 'hardline', matchedRuleId: 'hardline' };
   }

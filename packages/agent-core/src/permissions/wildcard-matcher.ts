@@ -78,7 +78,7 @@ function tokenize(pattern: string): Token[] {
         // into a single doubleStar (crossing `/` subsumes non-crossing).
         while (pattern[index] === '*') index += 1;
         const last = tokens[tokens.length - 1];
-        if (!last || last.kind !== 'doubleStar') tokens.push({ kind: 'doubleStar' });
+        if (last?.kind !== 'doubleStar') tokens.push({ kind: 'doubleStar' });
         continue;
       }
       // single `*`

@@ -145,8 +145,7 @@ describe('matchesPattern', () => {
           result = go(np, vi) || (vi < value.length && go(pi, vi + 1));
         } else if (pattern[pi] === '*') {
           // `*`: zero-or-more non-slash chars.
-          result =
-            go(pi + 1, vi) || (vi < value.length && value[vi] !== '/' && go(pi, vi + 1));
+          result = go(pi + 1, vi) || (vi < value.length && value[vi] !== '/' && go(pi, vi + 1));
         } else {
           result = vi < value.length && pattern[pi] === value[vi] && go(pi + 1, vi + 1);
         }

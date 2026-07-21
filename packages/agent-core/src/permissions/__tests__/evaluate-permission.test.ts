@@ -31,23 +31,27 @@ describe('evaluatePermission', () => {
   });
 
   it('applies a single matching allow rule (read defaults to allow via defaults layer)', () => {
-    const rs = ruleset([layer('defaults', [{ permission: 'fs.read', pattern: '**', action: 'allow' }])]);
+    const rs = ruleset([
+      layer('defaults', [{ permission: 'fs.read', pattern: '**', action: 'allow' }]),
+    ]);
     const decision = evaluatePermission(READ, rs);
     expect(decision.effect).toBe('allow');
     expect(decision.matchedLayer).toBe('defaults');
   });
 
   it('matches both the permission field AND the pattern field with wildcards', () => {
-    const rs = ruleset([layer('card', [{ permission: 'fs.*', pattern: '~/Design/**', action: 'allow' }])]);
+    const rs = ruleset([
+      layer('card', [{ permission: 'fs.*', pattern: '~/Design/**', action: 'allow' }]),
+    ]);
     expect(evaluatePermission(WRITE, rs).effect).toBe('allow');
     // permission matches but pattern does not
-    expect(
-      evaluatePermission({ permission: 'fs.write', target: '~/Other/x' }, rs).effect
-    ).toBe('ask');
+    expect(evaluatePermission({ permission: 'fs.write', target: '~/Other/x' }, rs).effect).toBe(
+      'ask'
+    );
     // pattern matches but permission does not
-    expect(
-      evaluatePermission({ permission: 'net.fetch', target: '~/Design/x' }, rs).effect
-    ).toBe('ask');
+    expect(evaluatePermission({ permission: 'net.fetch', target: '~/Design/x' }, rs).effect).toBe(
+      'ask'
+    );
   });
 
   it('last match wins across layers concatenated in defaults->posture->card->session order', () => {
@@ -84,13 +88,15 @@ describe('evaluatePermission', () => {
       layer('defaults', [{ permission: 'fs.write', pattern: '**', action: 'ask' }]),
       layer('posture', [{ permission: 'fs.write', pattern: '**', action: 'allow' }]),
     ]);
-    expect(
-      evaluatePermission({ permission: 'fs.write', target: '/etc/anywhere' }, rs).effect
-    ).toBe('allow');
+    expect(evaluatePermission({ permission: 'fs.write', target: '/etc/anywhere' }, rs).effect).toBe(
+      'allow'
+    );
   });
 
   it('read defaults to allow', () => {
-    const rs = ruleset([layer('defaults', [{ permission: 'fs.read', pattern: '**', action: 'allow' }])]);
+    const rs = ruleset([
+      layer('defaults', [{ permission: 'fs.read', pattern: '**', action: 'allow' }]),
+    ]);
     expect(evaluatePermission(READ, rs).effect).toBe('allow');
   });
 
@@ -166,7 +172,9 @@ describe('evaluatePermission', () => {
   });
 
   it('is case sensitive: a differently-cased target does not match a lowercase pattern', () => {
-    const rs = ruleset([layer('card', [{ permission: 'fs.write', pattern: '~/design/**', action: 'allow' }])]);
+    const rs = ruleset([
+      layer('card', [{ permission: 'fs.write', pattern: '~/design/**', action: 'allow' }]),
+    ]);
     // target uses capital D; pattern is lowercase -> no match -> default ask
     expect(evaluatePermission(WRITE, rs).effect).toBe('ask');
   });
