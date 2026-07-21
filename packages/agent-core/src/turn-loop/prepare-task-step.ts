@@ -31,6 +31,16 @@ const INITIAL_READ_TOOL_NAMES = new Set([
   'spawn_subagent',
 ]);
 
+/**
+ * W3: the folder-grant-scoped filesystem tools are ALWAYS active. Their use is
+ * governed by the permission gate (evaluate → allow/ask/deny at the tool
+ * lifecycle), not by progressive tool disclosure — and the production W3
+ * composition ships ONLY these tools, with no tool_search/tool_load wired, so
+ * filtering them out would expose an empty active-tool set to a live model and
+ * make a gated write unreachable (caught by the S8 live drive).
+ */
+const INITIAL_FS_TOOL_NAMES = new Set(['fs.read', 'fs.write', 'fs.edit']);
+
 const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
 const DEPRECATED_TOOL_NAMES = new Set(['COMPOSIO_CONNECT_APP']);
 const DEFAULT_MAX_MESSAGES = 32;
@@ -48,7 +58,13 @@ export function selectTaskActiveToolNames(input: {
   const loaded = new Set(input.loadedToolNames ?? []);
   return input.availableToolNames.filter((name) => {
     if (DEPRECATED_TOOL_NAMES.has(name)) return false;
-    if (!INITIAL_READ_TOOL_NAMES.has(name) && !loaded.has(name)) return false;
+    if (
+      !INITIAL_READ_TOOL_NAMES.has(name) &&
+      !INITIAL_FS_TOOL_NAMES.has(name) &&
+      !loaded.has(name)
+    ) {
+      return false;
+    }
     if (REPEAT_HOOK_TOOL_NAMES.has(name) && prior.has(name)) return false;
     return true;
   });
