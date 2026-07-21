@@ -1,0 +1,6 @@
+// Sub-barrel for the fs tools slice. Cross-slice wiring (root barrel) is S5's
+// job — this slice's tests import via relative paths, and the desktop
+// composition imports from here.
+export * from './file-workspace-port.js';
+export * from './fs-tools.js';
+export * from './summaries.js';
