@@ -193,6 +193,10 @@ export const channelMap = {
 
   /** Agent utility process. */
   agent: {
+    recoverRuntime: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    }),
     startRun: defineChannel({
       request: startRunRequestSchema,
       response: startRunResponseSchema,
