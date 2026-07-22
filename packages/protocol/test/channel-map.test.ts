@@ -43,13 +43,14 @@ const validCatalogEntry = {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
 describe('channelMap.models', () => {
-  it('declares the six model-management channels', () => {
+  it('declares the seven model-management channels', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
         'disconnectProvider',
         'listCatalog',
         'listConnections',
+        'listLocalModels',
         'listProviders',
         'testConnection',
       ].sort()
@@ -251,6 +252,54 @@ describe('models.listCatalog', () => {
   });
 });
 
+describe('models.listLocalModels', () => {
+  const channel = models.listLocalModels;
+  const discovery = {
+    connectionId: 'conn-local-1',
+    providerId: 'ollama' as const,
+    status: 'fresh' as const,
+    models: [{ providerId: 'ollama' as const, modelId: 'qwen2.5:7b', displayName: 'qwen2.5:7b' }],
+    discoveredAt: '2026-07-22T00:00:00.000Z',
+  };
+
+  it('accepts only a strict bounded connection request', () => {
+    expect(() => channel.request.parse({ connectionId: 'conn-local-1' })).not.toThrow();
+    expect(() =>
+      channel.request.parse({ connectionId: 'conn-local-1', key: 'plaintext-secret' })
+    ).toThrow();
+    expect(() =>
+      channel.request.parse({ connectionId: 'x'.repeat(RUNTIME_LIMITS.idCharacters + 1) })
+    ).toThrow();
+  });
+
+  it('accepts fresh and explicit stale/unavailable discoveries', () => {
+    expect(() => channel.response.parse(ok(discovery))).not.toThrow();
+    expect(() => channel.response.parse(ok({ ...discovery, status: 'stale' }))).not.toThrow();
+    expect(() =>
+      channel.response.parse(
+        ok({ ...discovery, status: 'unavailable', models: [], discoveredAt: null })
+      )
+    ).not.toThrow();
+  });
+
+  it('rejects cross-provider, secret-bearing, and oversized model results', () => {
+    expect(() =>
+      channel.response.parse(
+        ok({
+          ...discovery,
+          models: [{ providerId: 'lmstudio', modelId: 'qwen', displayName: 'qwen' }],
+        })
+      )
+    ).toThrow();
+    expect(() => channel.response.parse(ok({ ...discovery, key: 'plaintext-secret' }))).toThrow();
+    expect(() =>
+      channel.response.parse(
+        ok({ ...discovery, models: Array.from({ length: 513 }, () => discovery.models[0]) })
+      )
+    ).toThrow();
+  });
+});
+
 describe('models key isolation', () => {
   it('only connectProvider accepts a key field on its request', () => {
     const keyBearing = { key: 'sk-ant-a-plaintext-secret-value-123456' };
@@ -269,6 +318,9 @@ describe('models key isolation', () => {
     ).toThrow();
     expect(() =>
       models.testConnection.request.parse({ connectionId: 'conn-1', ...keyBearing })
+    ).toThrow();
+    expect(() =>
+      models.listLocalModels.request.parse({ connectionId: 'conn-1', ...keyBearing })
     ).toThrow();
   });
 });

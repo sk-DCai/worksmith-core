@@ -17,7 +17,11 @@ import {
   scheduleDefSchema,
   taskSchema,
 } from '../entities/index.js';
-import { modelCatalogEntrySchema, providerSchema } from '../providers/index.js';
+import {
+  localModelDiscoverySchema,
+  modelCatalogEntrySchema,
+  providerSchema,
+} from '../providers/index.js';
 import {
   ackRunRequestSchema,
   ackRunResponseSchema,
@@ -313,6 +317,13 @@ export const channelMap = {
     listCatalog: defineChannel({
       request: z.undefined(),
       response: responseCap(z.array(modelCatalogEntrySchema).max(1_000), 'Model-catalog response'),
+    }),
+    listLocalModels: defineChannel({
+      request: requestCap(
+        z.object({ connectionId: connectionIdSchema }).strict(),
+        'Local-model-list request'
+      ),
+      response: publicResponseSchema(localModelDiscoverySchema),
     }),
   },
 
