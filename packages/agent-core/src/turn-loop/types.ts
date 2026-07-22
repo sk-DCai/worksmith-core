@@ -264,6 +264,14 @@ export interface TurnDurabilityPort {
     readonly certainty: ModelDispatchCertainty;
     readonly billing: ModelAttemptBilling;
   }): Promise<void>;
+  /** One transaction: interrupt an incomplete attempt and terminalize its run as failed. */
+  failModelAttemptAndRun(input: {
+    readonly attemptId: string;
+    readonly reason: string;
+    readonly certainty: ModelDispatchCertainty;
+    readonly billing: ModelAttemptBilling;
+    readonly error: RunAgentTurnError;
+  }): Promise<void>;
   /** One transaction: checkpoint generation advance plus reset event append. */
   advanceGenerationAndReset(input: {
     readonly checkpoint: TurnCheckpoint;

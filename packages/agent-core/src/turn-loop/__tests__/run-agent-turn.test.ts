@@ -9,7 +9,7 @@ import { canonicalSha256Hex } from '../canonical-hash.js';
 import { createInMemoryApprovalResolution } from '../in-memory-approval-resolution.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
-import { ModelDispatchError } from '../model-dispatch-error.js';
+import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-error.js';
 import { runAgentTurn } from '../run-agent-turn.js';
 import { toolOperationId } from '../tool-operation-identity.js';
 import type {
@@ -361,6 +361,37 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(model.calls).toHaveLength(1);
     expect(durability.attempts[0]?.reason).toBe('model generation interrupted');
     expect(JSON.stringify(durability.attempts)).not.toContain('secret provider detail');
+  });
+
+  it('terminalizes a live stream stall without marking the attempt retry-safe', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => {
+      throw new ModelStreamStallError(120_000);
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    expect(model.calls).toHaveLength(1);
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      certainty: 'unknown',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+
+    // If the process dies before the coordinator persists the failed run, the
+    // interrupted provider request remains outcome-unknown and cannot redispatch.
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('model_outcome_unknown');
+    expect(shouldNotRun.calls).toHaveLength(0);
   });
 
   it('does not retry a provider-reported accepted failure', async () => {

@@ -1,5 +1,7 @@
 import type { ModelAttemptBilling, ModelDispatchCertainty } from './types.js';
 
+const MODEL_STREAM_STALL_BRAND = Symbol.for('@worksmith/agent-core/model-stream-stall');
+
 export class ModelDispatchError extends Error {
   readonly certainty: ModelDispatchCertainty;
   readonly billing: ModelAttemptBilling;
@@ -28,14 +30,27 @@ export class ModelDispatchError extends Error {
  * reconcile or resume.
  */
 export class ModelStreamStallError extends ModelDispatchError {
+  readonly [MODEL_STREAM_STALL_BRAND] = true;
+
   constructor(timeoutMs: number) {
-    // A stalled stream has no complete result to reconcile. Terminalizing (or
-    // retrying at the turn layer) is safe because external effects can only
-    // occur through the separately durable tool lifecycle. Billing remains
-    // unknown-after-interrupt via the non-pre-acceptance default.
-    super('provider_idempotent', `model stream produced no data for ${timeoutMs}ms`);
+    // A stalled stream has no complete result to reconcile. The live turn can
+    // fail definitively, but the provider request and billing outcome remain
+    // unknown. Do not label it idempotent: a crash between attempt interruption
+    // and run finalization must never authorize an automatic redispatch.
+    super('unknown', `model stream produced no data for ${timeoutMs}ms`);
     this.name = 'ModelStreamStallError';
   }
+}
+
+/** Stable across workspace/module-loader copies where `instanceof` is not. */
+export function isModelStreamStallError(cause: unknown): cause is ModelStreamStallError {
+  return (
+    cause instanceof ModelStreamStallError ||
+    (cause !== null &&
+      typeof cause === 'object' &&
+      MODEL_STREAM_STALL_BRAND in cause &&
+      cause[MODEL_STREAM_STALL_BRAND] === true)
+  );
 }
 
 export function dispatchError(

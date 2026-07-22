@@ -162,6 +162,7 @@ describe('createAiSdkModelStepRunner', () => {
     await expect(rejected).rejects.toBeInstanceOf(ModelDispatchError);
     await expect(rejected).rejects.toBeInstanceOf(ModelStreamStallError);
     await expect(rejected).rejects.toThrow('no data for 150ms');
+    await expect(rejected).rejects.toMatchObject({ certainty: 'unknown' });
     expect(providerSignal?.aborted).toBe(true);
   });
 

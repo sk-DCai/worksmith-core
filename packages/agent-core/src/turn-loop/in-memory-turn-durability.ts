@@ -210,6 +210,20 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
         billing: freezeBilling(input.billing),
       });
     },
+    async failModelAttemptAndRun(input) {
+      const index = attemptIndex(input.attemptId);
+      const record = attempts[index];
+      if (record?.status !== 'running') {
+        throw new Error(`model attempt is not running: ${input.attemptId}`);
+      }
+      attempts[index] = Object.freeze({
+        ...record,
+        status: 'interrupted',
+        reason: input.reason,
+        certainty: input.certainty,
+        billing: freezeBilling(input.billing),
+      });
+    },
     async advanceGenerationAndReset({ checkpoint, reason }) {
       const resetAttempt = attempts
         .map((record, index) => ({ record, index }))
