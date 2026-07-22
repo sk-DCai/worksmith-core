@@ -71,10 +71,19 @@ describe('selectWeightedCandidates — pin floor', () => {
     expect(out[0]?.id).toBe('pin');
   });
 
-  it('rejects an extreme-length pinned legacy row before applying the pin floor', () => {
+  it('preserves an extreme-length row when the user explicitly pinned it', () => {
     const huge = 'x'.repeat(DURABLE_BUDGET_CHARS + 500);
     const out = selectWeightedCandidates(
       [candidate({ id: 'pin', content: huge, pinnedByUser: true })],
+      { now: NOW }
+    );
+    expect(out.map((item) => item.id)).toEqual(['pin']);
+  });
+
+  it('rejects the same extreme-length legacy row when it is not pinned', () => {
+    const huge = 'x'.repeat(DURABLE_BUDGET_CHARS + 500);
+    const out = selectWeightedCandidates(
+      [candidate({ id: 'legacy', content: huge, pinnedByUser: false })],
       { now: NOW }
     );
     expect(out).toEqual([]);

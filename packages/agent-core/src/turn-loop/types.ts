@@ -358,6 +358,8 @@ export interface DurableMemorySnippet {
   readonly kind?: 'durable';
   readonly text: string;
   readonly score?: number;
+  /** Explicit user pins bypass automated junk filtering. */
+  readonly pinnedByUser?: boolean;
 }
 
 export interface EvidenceMemorySnippet {

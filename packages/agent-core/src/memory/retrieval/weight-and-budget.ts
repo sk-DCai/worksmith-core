@@ -127,7 +127,9 @@ export function selectWeightedCandidates(
   const maxItems = options.maxItems ?? Number.POSITIVE_INFINITY;
 
   const weighted: WeightedCandidate[] = candidates
-    .filter((candidate) => isMemoryContentEligible(candidate.content))
+    // An explicit user pin is authoritative and preserves the existing pin-floor
+    // contract. The heuristic only suppresses unpinned automatic/legacy rows.
+    .filter((candidate) => candidate.pinnedByUser || isMemoryContentEligible(candidate.content))
     .map((candidate) => ({
       ...candidate,
       weightedScore: weightCandidate(candidate, context),

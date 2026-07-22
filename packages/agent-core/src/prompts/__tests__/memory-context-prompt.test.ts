@@ -27,6 +27,14 @@ describe('renderMemoryContextPrompt', () => {
     expect(renderMemoryContextPrompt({ snippets: [{ kind: 'durable', text } as never] })).toBe('');
   });
 
+  it('renders repetitive content when the user explicitly pinned it', () => {
+    const text = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
+    const rendered = renderMemoryContextPrompt({
+      snippets: [{ kind: 'durable', text, pinnedByUser: true }],
+    });
+    expect(rendered).toContain(text);
+  });
+
   it('renders the durable block with its header only when real items exist', () => {
     const rendered = renderMemoryContextPrompt({
       snippets: [{ kind: 'durable', text: 'The fiscal year ends in April.' } as never],

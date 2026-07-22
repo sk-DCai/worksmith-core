@@ -28,7 +28,7 @@ function sanitize(value: string | null | undefined, limit = 800): string | null 
 
 function durableBlock(snippets: readonly DurableMemorySnippet[], limit: number): string {
   const items = snippets
-    .filter((snippet) => isMemoryContentEligible(snippet.text))
+    .filter((snippet) => snippet.pinnedByUser === true || isMemoryContentEligible(snippet.text))
     .slice(0, limit)
     .map((snippet) => sanitize(snippet.text))
     .filter((text): text is string => text !== null)

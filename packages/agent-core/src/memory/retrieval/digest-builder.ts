@@ -80,6 +80,7 @@ export function buildRecallDigest(input: BuildRecallDigestInput): RecallDigest {
     kind: 'durable',
     text: candidate.content,
     score: candidate.weightedScore,
+    ...(candidate.pinnedByUser ? { pinnedByUser: true } : {}),
   }));
 
   const evidence: EvidenceMemorySnippet[] = evidenceSelected.map((candidate) => {
