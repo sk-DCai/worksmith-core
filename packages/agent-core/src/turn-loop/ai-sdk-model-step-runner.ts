@@ -14,7 +14,7 @@ import {
   RuntimeIdentityContextSchema,
 } from '../agents/identity-context.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
-import { dispatchError } from './model-dispatch-error.js';
+import { dispatchError, ModelDispatchError } from './model-dispatch-error.js';
 import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
 import type {
   ModelStepInput,
@@ -72,7 +72,19 @@ export interface CreateAiSdkModelStepRunnerOptions {
    * denied output and the run ADVANCES), or `not-applicable` (execute).
    */
   readonly toolApproval?: Readonly<Record<string, ToolApprovalStatusValue>> | ToolApprovalResolver;
+  /**
+   * Inactivity watchdog: when the provider stream produces no chunk for this
+   * long, the attempt is aborted and surfaced as a ModelDispatchError instead
+   * of waiting forever on a dead connection (observed live: a local provider
+   * closed mid-stream and the run sat "working" indefinitely). The window also
+   * covers the pre-first-chunk phase, so it must absorb provider connect and
+   * local model load time.
+   */
+  readonly stallTimeoutMs?: number;
 }
+
+/** Generous default: any live generation emits chunks far more often. */
+export const DEFAULT_STALL_TIMEOUT_MS = 120_000;
 
 /** Locked to the protocol's canonical, non-reflective UI error strings. */
 export const SAFE_UI_CHUNK_ERROR_TEXT = {
@@ -129,11 +141,13 @@ function persistBeforeCollection(
   options: CreateAiSdkModelStepRunnerOptions,
   lifecycle: RunLifecycleState,
   abortController: AbortController,
-  onDurableFailure: (cause: unknown) => void
+  onDurableFailure: (cause: unknown) => void,
+  onChunkActivity?: () => void
 ): ReadableStream<UIMessageChunk> {
   return stream.pipeThrough(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       async transform(rawChunk, controller) {
+        onChunkActivity?.();
         const chunk = sanitizeChunkError(rawChunk);
         const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
         if (normalized) {
@@ -299,6 +313,33 @@ export function createAiSdkModelStepRunner(
         approvalPending: false,
       };
       lifecycleByGeneration.set(lifecycleKey, lifecycle);
+      // Stall watchdog: armed across the whole consumption (including the
+      // pre-first-chunk connect/model-load phase), re-armed on every chunk.
+      // A fire aborts the attempt AND rejects the race below — abort alone is
+      // not enough, because a dead provider stream's pending read never
+      // resolves and abort propagation cannot be assumed for every adapter.
+      // (Observed live: a local provider connection died mid-stream and the
+      // run sat "working" indefinitely.)
+      const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
+      let stallFailure: ModelDispatchError | null = null;
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
+      const stalled = new Promise<never>((_, reject) => {
+        rejectOnStall = (failure) => reject(failure);
+      });
+      const armStallTimer = () => {
+        if (stallTimer !== null) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          stallTimer = null;
+          const failure = new ModelDispatchError(
+            'unknown',
+            `model stream produced no data for ${stallTimeoutMs}ms`
+          );
+          stallFailure = failure;
+          attemptAbortController.abort(failure);
+          rejectOnStall?.(failure);
+        }, stallTimeoutMs);
+      };
       const collectStream = persistBeforeCollection(
         rawUiStream,
         input,
@@ -307,21 +348,35 @@ export function createAiSdkModelStepRunner(
         attemptAbortController,
         (cause) => {
           durableFailure = cause;
+        },
+        () => {
+          if (stallFailure === null) armStallTimer();
         }
       );
-      try {
+      const consume = async () => {
         for await (const message of readUIMessageStream({
           stream: collectStream,
           terminateOnError: true,
         })) {
           responseMessage = message;
         }
+      };
+      armStallTimer();
+      try {
+        const consumption = consume();
+        // A stall abandons the pending read; its eventual settlement must not
+        // surface as an unhandled rejection.
+        consumption.catch(() => {});
+        await Promise.race([consumption, stalled]);
       } catch (cause) {
         lifecycleByGeneration.delete(lifecycleKey);
         if (durableFailure) throw dispatchError(durableFailure, 'partial');
+        if (stallFailure) throw stallFailure;
         const trusted = trustedToolLifecycleError(streamError ?? cause);
         if (trusted) throw trusted;
         throw dispatchError(streamError ?? cause, 'unknown');
+      } finally {
+        if (stallTimer !== null) clearTimeout(stallTimer);
       }
 
       const [steps, responseMessages] = await Promise.all([result.steps, result.responseMessages]);

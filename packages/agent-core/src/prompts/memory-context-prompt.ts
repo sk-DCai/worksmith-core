@@ -31,6 +31,9 @@ function durableBlock(snippets: readonly DurableMemorySnippet[], limit: number):
     .map((snippet) => sanitize(snippet.text))
     .filter((text): text is string => text !== null)
     .map((text) => `- ${text}`);
+  // A bare header with no items must not reach the prompt: small models parrot
+  // the skeleton into their output (observed live 2026-07-22 on a fresh profile).
+  if (items.length === 0) return '';
   return [DURABLE_MEMORY_PROMPT_HEADER, items.join('\n')].join('\n');
 }
 

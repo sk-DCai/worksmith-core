@@ -130,7 +130,47 @@ function lifecycleTools(
   );
 }
 
+/** A provider stream that emits partial text and then never closes. */
+function stalledStream() {
+  return {
+    stream: new ReadableStream({
+      start(controller) {
+        controller.enqueue({ type: 'stream-start' as const, warnings: [] });
+        controller.enqueue({ type: 'text-start' as const, id: 'text-1' });
+        controller.enqueue({ type: 'text-delta' as const, id: 'text-1', delta: 'partial' });
+        // Dead connection: no further chunks, no close.
+      },
+    }),
+  };
+}
+
 describe('createAiSdkModelStepRunner', () => {
+  it('aborts a silent provider stream via the stall watchdog instead of waiting forever', async () => {
+    const model = new MockLanguageModelV4({ doStream: stalledStream() });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      stallTimeoutMs: 150,
+    });
+
+    const rejected = runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
+    await expect(rejected).rejects.toBeInstanceOf(ModelDispatchError);
+    await expect(rejected).rejects.toThrow('no data for 150ms');
+  });
+
+  it('never fires the stall watchdog on a healthy stream that finishes in time', async () => {
+    const model = new MockLanguageModelV4({ doStream: textStream('Quick reply', 'text-1') });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      stallTimeoutMs: 5_000,
+    });
+
+    const result = await runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
+    expect(result.finishReason).toBe('stop');
+    expect(result.uiMessages[0]?.parts).toContainEqual(
+      expect.objectContaining({ type: 'text', text: 'Quick reply' })
+    );
+  });
+
   it('runs a hermetic streamed text turn with native MockLanguageModelV4', async () => {
     const model = new MockLanguageModelV4({ doStream: textStream('Hello from v7', 'text-1') });
     const chunks: unknown[] = [];
