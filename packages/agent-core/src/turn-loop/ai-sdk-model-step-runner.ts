@@ -279,6 +279,34 @@ export function createAiSdkModelStepRunner(
       const tools = attachIdentityContext(input.tools, dispatchSignal);
       let trustedLifecycleFailure: Error | null = null;
       const toolApproval = buildToolApprovalOption(options.toolApproval, input);
+      const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
+      let stallFailure: ModelDispatchError | null = null;
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
+      let activeToolExecutions = 0;
+      const stalled = new Promise<never>((_, reject) => {
+        rejectOnStall = (failure) => reject(failure);
+      });
+      const armStallTimer = () => {
+        if (stallFailure !== null || activeToolExecutions > 0) return;
+        if (stallTimer !== null) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          stallTimer = null;
+          const failure = new ModelStreamStallError(stallTimeoutMs);
+          stallFailure = failure;
+          attemptAbortController.abort(failure);
+          rejectOnStall?.(failure);
+        }, stallTimeoutMs);
+      };
+      const pauseStallTimerForTool = () => {
+        activeToolExecutions += 1;
+        if (stallTimer !== null) clearTimeout(stallTimer);
+        stallTimer = null;
+      };
+      const resumeStallTimerAfterTool = () => {
+        activeToolExecutions = Math.max(0, activeToolExecutions - 1);
+        if (activeToolExecutions === 0) armStallTimer();
+      };
       const result = streamText<IdentityAwareToolSet, RuntimeIdentityContext>({
         model,
         instructions: input.instructions,
@@ -297,7 +325,9 @@ export function createAiSdkModelStepRunner(
         maxRetries: 0,
         runtimeContext: input.runtimeContext,
         abortSignal: dispatchSignal,
+        onToolExecutionStart: pauseStallTimerForTool,
         onToolExecutionEnd: ({ toolOutput }) => {
+          resumeStallTimerAfterTool();
           if (toolOutput.type !== 'tool-error') return;
           trustedLifecycleFailure = trustedToolLifecycleError(toolOutput.error);
         },
@@ -321,30 +351,14 @@ export function createAiSdkModelStepRunner(
         approvalPending: false,
       };
       lifecycleByGeneration.set(lifecycleKey, lifecycle);
-      // Stall watchdog: armed across the whole consumption (including the
-      // pre-first-chunk connect/model-load phase), re-armed on every chunk.
+      // Stall watchdog: armed across provider-facing stream consumption
+      // (including the pre-first-chunk connect/model-load phase), re-armed on
+      // every chunk, and paused while one or more SDK tools are executing.
       // A fire aborts the attempt AND rejects the race below — abort alone is
       // not enough, because a dead provider stream's pending read never
       // resolves and abort propagation cannot be assumed for every adapter.
       // (Observed live: a local provider connection died mid-stream and the
       // run sat "working" indefinitely.)
-      const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
-      let stallFailure: ModelDispatchError | null = null;
-      let stallTimer: ReturnType<typeof setTimeout> | null = null;
-      let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
-      const stalled = new Promise<never>((_, reject) => {
-        rejectOnStall = (failure) => reject(failure);
-      });
-      const armStallTimer = () => {
-        if (stallTimer !== null) clearTimeout(stallTimer);
-        stallTimer = setTimeout(() => {
-          stallTimer = null;
-          const failure = new ModelStreamStallError(stallTimeoutMs);
-          stallFailure = failure;
-          attemptAbortController.abort(failure);
-          rejectOnStall?.(failure);
-        }, stallTimeoutMs);
-      };
       const collectStream = persistBeforeCollection(
         rawUiStream,
         input,

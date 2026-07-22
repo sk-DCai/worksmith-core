@@ -180,6 +180,44 @@ describe('createAiSdkModelStepRunner', () => {
     );
   });
 
+  it('pauses the stall watchdog while a legitimate slow tool executes', async () => {
+    let providerSignal: AbortSignal | undefined;
+    let toolFinished = false;
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        providerSignal = options.abortSignal;
+        return toolCallStream();
+      },
+    });
+    const tools = {
+      lookup: tool({
+        description: 'Slow lookup',
+        inputSchema: z.object({ query: z.string() }),
+        execute: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          toolFinished = true;
+          return { found: true };
+        },
+      }),
+    } satisfies ToolSet;
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      stallTimeoutMs: 10,
+    });
+
+    const result = await runner.runModelStep(
+      baseStepInput({
+        tools,
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+      })
+    );
+
+    expect(result.finishReason).toBe('tool-calls');
+    expect(toolFinished).toBe(true);
+    expect(providerSignal?.aborted).toBe(false);
+  });
+
   it('runs a hermetic streamed text turn with native MockLanguageModelV4', async () => {
     const model = new MockLanguageModelV4({ doStream: textStream('Hello from v7', 'text-1') });
     const chunks: unknown[] = [];
