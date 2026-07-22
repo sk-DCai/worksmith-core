@@ -9,7 +9,9 @@ import {
   folderGrantSchema,
   footprintSchema,
   grantModeSchema,
+  idSchema,
   isoTimestampSchema,
+  nonnegativeSafeIntegerSchema,
   projectSchema,
   providerConnectionSchema,
   scheduleDefSchema,
@@ -19,6 +21,7 @@ import { modelCatalogEntrySchema, providerSchema } from '../providers/index.js';
 import {
   ackRunRequestSchema,
   ackRunResponseSchema,
+  boundedTextSchema,
   createRunStreamSubscriptionValidator,
   getRunRequestSchema,
   getRunResponseSchema,
@@ -70,6 +73,60 @@ const providerKeyInputSchema = z.string().min(1).max(RUNTIME_LIMITS.requestBytes
 const providerBaseUrlSchema = z.string().min(1).max(2_048);
 
 const connectionIdSchema = runtimeIdSchema;
+
+/**
+ * The category a memory row belongs to on the "What ‹agent› knows" page (W4 §D9).
+ * The wire mirrors the durable column, which is nullable: a row the agent captured
+ * without a category classification travels as `null` and the page's fallback
+ * classifier places it.
+ */
+const memoryCategorySchema = z.enum(['business', 'preferences', 'people']);
+
+/**
+ * A memory row's lifecycle on the wire (W4 §D8). Derived by the utility adapter
+ * from the durable row's `is_active`/`superseded_at` columns so the renderer never
+ * reasons about the raw supersession chain: a live row is `active`, a soft-archived
+ * row is `archived`, and a row a correction replaced is `superseded`.
+ */
+const memoryItemStatusSchema = z.enum(['active', 'archived', 'superseded']);
+
+/**
+ * The soft deep-link a memory row carries back to the moment it was learned
+ * (W4 §D10). No foreign key crosses into runs/tasks — provenance is advisory, so
+ * every field past the conversation is optional and the renderer treats it as a
+ * label, never a lookup key. The whole object is itself optional on the item: a
+ * row a user typed on the page was never learned in a conversation, so it carries
+ * no provenance at all.
+ */
+const memoryProvenanceSchema = z
+  .object({
+    conversationId: idSchema,
+    messageId: idSchema.optional(),
+    partId: idSchema.optional(),
+  })
+  .strict();
+
+/**
+ * One durable memory row as the "What ‹agent› knows" page reads it (W4 §D8). The
+ * shape is the utility adapter's projection of the store row: epoch-millis columns
+ * become ISO strings, the supersession chain collapses to a `status`, and only the
+ * page-facing fields cross (scope internals, search text, and confidence stay in
+ * the utility). `content` is byte-capped like every other free-text field.
+ */
+const memoryItemSchema = z
+  .object({
+    id: idSchema,
+    category: memoryCategorySchema.nullable(),
+    content: boundedTextSchema(RUNTIME_LIMITS.textBytes),
+    writtenBy: z.enum(['user', 'agent']),
+    pinned: z.boolean(),
+    provenance: memoryProvenanceSchema.optional(),
+    status: memoryItemStatusSchema,
+    version: nonnegativeSafeIntegerSchema,
+    createdAt: isoTimestampSchema,
+    updatedAt: isoTimestampSchema,
+  })
+  .strict();
 
 /**
  * One Regime-A "Apps" capability row (W3 §D `permissions.getEffectiveAccess`):
@@ -353,6 +410,76 @@ export const channelMap = {
     revokeGrant: defineChannel({
       request: requestCap(z.object({ grantId: runtimeIdSchema }).strict(), 'Revoke-grant request'),
       response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    }),
+  },
+
+  /**
+   * The "What ‹agent› knows" surface (W4 §D8). Every channel reads or writes the
+   * memory tables through the utility (the single writer); main only proxies. A
+   * user adding a row (`addItem`) creates it directly with `writtenBy:'user'` — a
+   * user-supplied row never dedups away. A page edit (`updateItem`) updates the
+   * record in place under an optimistic version guard, since a page edit is the
+   * user correcting the record itself, not a conversational correction that
+   * supersedes. Archive and pin also carry the version so a stale write conflicts
+   * rather than clobbering. Changes are durable at once but reach a running
+   * agent's context only the next time it starts a task (W4 §D6).
+   */
+  memory: {
+    listForAgent: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema, includeArchived: z.boolean() }).strict(),
+        'Memory-list request'
+      ),
+      response: responseCap(
+        z.object({ items: z.array(memoryItemSchema).max(1_000) }).strict(),
+        'Memory-list response'
+      ),
+    }),
+    addItem: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            agentId: runtimeIdSchema,
+            category: memoryCategorySchema,
+            content: boundedTextSchema(RUNTIME_LIMITS.textBytes),
+          })
+          .strict(),
+        'Memory-add request'
+      ),
+      response: publicResponseSchema(z.object({ item: memoryItemSchema }).strict()),
+    }),
+    updateItem: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            itemId: runtimeIdSchema,
+            content: boundedTextSchema(RUNTIME_LIMITS.textBytes),
+            version: nonnegativeSafeIntegerSchema,
+          })
+          .strict(),
+        'Memory-update request'
+      ),
+      response: publicResponseSchema(z.object({ item: memoryItemSchema }).strict()),
+    }),
+    archiveItem: defineChannel({
+      request: requestCap(
+        z.object({ itemId: runtimeIdSchema, version: nonnegativeSafeIntegerSchema }).strict(),
+        'Memory-archive request'
+      ),
+      response: publicResponseSchema(z.object({ item: memoryItemSchema }).strict()),
+    }),
+    pinItem: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            itemId: runtimeIdSchema,
+            pinned: z.boolean(),
+            version: nonnegativeSafeIntegerSchema,
+          })
+          .strict(),
+        'Memory-pin request'
+      ),
+      response: publicResponseSchema(z.object({ item: memoryItemSchema }).strict()),
     }),
   },
 
