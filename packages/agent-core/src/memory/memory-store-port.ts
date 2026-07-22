@@ -71,12 +71,23 @@ export interface SupersedeResult {
   readonly replacement: MemoryItem;
 }
 
+export interface ReinforceOptions {
+  /** Optional new confidence; when higher than the stored value it is adopted. */
+  readonly confidence?: number;
+}
+
 export interface MemoryStorePort {
   getById(id: string): Promise<MemoryItem | null>;
   listByScope(scope: MemoryScope, options?: ListByScopeOptions): Promise<readonly MemoryItem[]>;
   search(scope: MemoryScope, params: MemorySearchParams): Promise<readonly MemoryItem[]>;
   write(item: MemoryItemDraft): Promise<MemoryItem>;
   supersede(id: string, replacement: MemoryItemDraft): Promise<SupersedeResult>;
+  /**
+   * Confirm an existing row without churning a new one: bump `lastConfirmedAt`
+   * (and `updatedAt`) to `now`, optionally raising confidence. Never lowers a
+   * stored confidence. Used by the write authority's `reinforce` classification.
+   */
+  reinforce(id: string, now: number, options?: ReinforceOptions): Promise<MemoryItem>;
   setActive(id: string, isActive: boolean): Promise<MemoryItem>;
   setPinned(id: string, pinnedByUser: boolean, now: number): Promise<MemoryItem>;
 }

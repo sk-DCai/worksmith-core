@@ -146,6 +146,21 @@ export function createInMemoryMemoryStore(
       return { superseded, replacement };
     },
 
+    async reinforce(id, timestamp, reinforceOptions) {
+      const existing = rows.get(id);
+      if (!existing) throw new Error(`memory item not found: ${id}`);
+      const nextConfidence =
+        reinforceOptions?.confidence !== undefined
+          ? Math.max(existing.confidence, reinforceOptions.confidence)
+          : existing.confidence;
+      return immutableSet({
+        ...existing,
+        confidence: nextConfidence,
+        lastConfirmedAt: timestamp,
+        updatedAt: timestamp,
+      });
+    },
+
     async setActive(id, isActive) {
       const existing = rows.get(id);
       if (!existing) throw new Error(`memory item not found: ${id}`);

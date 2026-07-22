@@ -3,6 +3,7 @@ import type { UIMessage } from 'ai';
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionDecision } from '../artifact-promotion/artifact-promotion-policy.js';
 import type { MemoryItemDraft } from '../memory/memory-store-port.js';
+import { extractTeachCandidates, type TeachCandidate } from '../memory/teach-signal.js';
 import { buildIdempotencyKey } from '../projection/timeline-projection.js';
 import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
@@ -17,8 +18,6 @@ import type {
   SuspensionInfo,
   TurnExecutionResult,
 } from './types.js';
-
-const MEMORY_LINE_RE = /^\s*Remember:\s*(.+?)\s*$/gimu;
 
 export async function settleModelAttemptUsage(input: {
   readonly turn: RunAgentTurnInput;
@@ -203,22 +202,13 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
 }
 
 async function writeMemories(input: FinalizationInput): Promise<void> {
-  for (const content of memoryCandidates(input.turn.prompt)) {
-    const draft: MemoryItemDraft = {
-      scope: { kind: 'agent', agentId: input.turn.agentId },
-      type: 'context',
-      category: null,
-      content,
-      source: `agent-turn:${input.runId}`,
-      confidence: 0.5,
-      isActive: true,
-      entity: null,
-      sourceConversationId: input.turn.conversationId,
-      pinnedByUser: false,
-      pinnedAt: null,
-      modality: 'fact',
-      writtenBy: 'agent',
-    };
+  // Conservative inline capture: only explicit teach signals (the shared
+  // `Remember:` grammar + correction phrasings) become drafts. Drafts route
+  // through `memoryWrite.upsert`, which is the write-authority seam — the
+  // authority classifies each draft as create/reinforce/supersede/coexist
+  // against active same-namespace items (no direct-to-store bypass).
+  for (const candidate of extractTeachCandidates(input.turn.prompt)) {
+    const draft = teachCandidateDraft(candidate, input);
     try {
       const result = await input.ports.memoryWrite.upsert({ draft });
       if (!result.ok) {
@@ -236,9 +226,22 @@ async function writeMemories(input: FinalizationInput): Promise<void> {
   }
 }
 
-function memoryCandidates(prompt: string): string[] {
-  MEMORY_LINE_RE.lastIndex = 0;
-  return [...prompt.matchAll(MEMORY_LINE_RE)].flatMap((match) => (match[1] ? [match[1]] : []));
+function teachCandidateDraft(candidate: TeachCandidate, input: FinalizationInput): MemoryItemDraft {
+  return {
+    scope: { kind: 'agent', agentId: input.turn.agentId },
+    type: 'context',
+    category: null,
+    content: candidate.content,
+    source: `agent-turn:${input.runId}`,
+    confidence: 0.5,
+    isActive: true,
+    entity: null,
+    sourceConversationId: input.turn.conversationId,
+    pinnedByUser: false,
+    pinnedAt: null,
+    modality: 'fact',
+    writtenBy: 'agent',
+  };
 }
 
 function assistantMessages(messages: readonly UIMessage[]): UIMessage[] {

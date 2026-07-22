@@ -77,6 +77,23 @@ describe('createInMemoryMemoryStore', () => {
     expect(await store.search(scope, { query: 'alice' })).toEqual([written]);
   });
 
+  it('reinforces without adding a row: bumps lastConfirmedAt, never lowers confidence', async () => {
+    const store = createInMemoryMemoryStore();
+    const agentScope = { kind: 'agent' as const, agentId: 'agent-1' };
+    const written = await store.write(draft(agentScope, { confidence: 0.8 }));
+
+    const bumped = await store.reinforce(written.id, 9_000, { confidence: 0.4 });
+    expect(bumped.confidence).toBe(0.8);
+    expect(bumped.lastConfirmedAt).toBe(9_000);
+    expect(bumped.updatedAt).toBe(9_000);
+    expect(await store.listByScope(agentScope)).toHaveLength(1);
+
+    const raised = await store.reinforce(written.id, 10_000, { confidence: 0.95 });
+    expect(raised.confidence).toBe(0.95);
+
+    await expect(store.reinforce('missing', 1)).rejects.toThrow();
+  });
+
   it('requires a replacement to stay in the same scope', async () => {
     const store = createInMemoryMemoryStore();
     const original = await store.write(draft({ kind: 'project', projectId: 'project-1' }));
