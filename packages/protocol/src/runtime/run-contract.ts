@@ -248,23 +248,7 @@ const statusEnvelopeSchema = z
     status: resumableRunStatusSchema,
     error: publicErrorSchema.optional(),
   })
-  .strict()
-  .superRefine(({ error, status }, context) => {
-    if (status === 'outcome_unknown' && error?.code !== 'outcome_unknown') {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['error'],
-        message: 'Unknown outcomes require the canonical outcome_unknown public error',
-      });
-    }
-    if (status !== 'outcome_unknown' && error) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['error'],
-        message: `${status} status envelopes cannot contain an error`,
-      });
-    }
-  });
+  .strict();
 const terminalEnvelopeSchema = z
   .object({
     runId: runtimeIdSchema,
@@ -274,38 +258,61 @@ const terminalEnvelopeSchema = z
     status: terminalRunStatusSchema,
     error: publicErrorSchema.optional(),
   })
-  .strict()
-  .superRefine(({ error, status }, context) => {
-    if (status === 'failed' && !error) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['error'],
-        message: 'Failed terminal envelopes require a public error',
-      });
-    }
-    if (status === 'completed' && error) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['error'],
-        message: 'Completed terminal envelopes cannot contain an error',
-      });
-    }
-    if (status === 'cancelled' && error && error.code !== 'cancelled') {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['error', 'code'],
-        message: 'Cancelled terminal errors must use the cancelled code',
-      });
-    }
-  });
+  .strict();
 
 export const runStreamEnvelopeSchema = withSerializedByteCap(
-  z.union([
-    appendEnvelopeSchema,
-    resetEnvelopeSchema,
-    statusEnvelopeSchema,
-    terminalEnvelopeSchema,
-  ]),
+  z
+    .discriminatedUnion('op', [
+      appendEnvelopeSchema,
+      resetEnvelopeSchema,
+      statusEnvelopeSchema,
+      terminalEnvelopeSchema,
+    ])
+    .superRefine((envelope, context) => {
+      if (envelope.op === 'status') {
+        if (envelope.status === 'outcome_unknown' && envelope.error?.code !== 'outcome_unknown') {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['error'],
+            message: 'Unknown outcomes require the canonical outcome_unknown public error',
+          });
+        }
+        if (envelope.status !== 'outcome_unknown' && envelope.error) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['error'],
+            message: `${envelope.status} status envelopes cannot contain an error`,
+          });
+        }
+      }
+      if (envelope.op === 'terminal') {
+        if (envelope.status === 'failed' && !envelope.error) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['error'],
+            message: 'Failed terminal envelopes require a public error',
+          });
+        }
+        if (envelope.status === 'completed' && envelope.error) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['error'],
+            message: 'Completed terminal envelopes cannot contain an error',
+          });
+        }
+        if (
+          envelope.status === 'cancelled' &&
+          envelope.error &&
+          envelope.error.code !== 'cancelled'
+        ) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['error', 'code'],
+            message: 'Cancelled terminal errors must use the cancelled code',
+          });
+        }
+      }
+    }),
   RUNTIME_LIMITS.envelopeBytes,
   'Run stream envelope'
 );
@@ -411,7 +418,15 @@ export type RunStreamTransitionResult =
     }
   | { readonly success: false; readonly reason: string };
 
-const failedTransition = (reason: string): RunStreamTransitionResult => ({
+export type RunStreamEnvelopeTransitionResult =
+  | (Extract<RunStreamTransitionResult, { readonly success: true }> & {
+      readonly envelope: RunStreamEnvelope;
+    })
+  | Extract<RunStreamTransitionResult, { readonly success: false }>;
+
+const failedTransition = (
+  reason: string
+): Extract<RunStreamTransitionResult, { readonly success: false }> => ({
   success: false,
   reason,
 });
@@ -445,7 +460,7 @@ export class RunStreamEnvelopeLifecycleValidator {
     return { ...this.checkpoint, uiChunks: [...this.checkpoint.uiChunks] };
   }
 
-  accept(input: unknown): RunStreamTransitionResult {
+  accept(input: unknown): RunStreamEnvelopeTransitionResult {
     const parsed = runStreamEnvelopeSchema.safeParse(input);
     if (!parsed.success) return failedTransition('Envelope shape is invalid');
     const envelope = parsed.data;
@@ -457,6 +472,7 @@ export class RunStreamEnvelopeLifecycleValidator {
       return {
         success: true,
         disposition: 'ignored_duplicate',
+        envelope,
         checkpoint: this.snapshot(),
       };
     }
@@ -482,7 +498,7 @@ export class RunStreamEnvelopeLifecycleValidator {
         status: 'running',
         runTerminal: false,
       };
-      return { success: true, disposition: 'applied', checkpoint: this.snapshot() };
+      return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
     }
 
     if (envelope.generation !== current.generation) {
@@ -507,7 +523,7 @@ export class RunStreamEnvelopeLifecycleValidator {
             : current.status,
         runTerminal: false,
       };
-      return { success: true, disposition: 'applied', checkpoint: this.snapshot() };
+      return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
     }
 
     if (envelope.op === 'status') {
@@ -523,7 +539,7 @@ export class RunStreamEnvelopeLifecycleValidator {
         lastSequence: envelope.sequence,
         status: envelope.status,
       };
-      return { success: true, disposition: 'applied', checkpoint: this.snapshot() };
+      return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
     }
 
     if (!uiMessageChunkSequenceSchema.safeParse(current.uiChunks).success) {
@@ -536,7 +552,7 @@ export class RunStreamEnvelopeLifecycleValidator {
       status: envelope.status,
       runTerminal: true,
     };
-    return { success: true, disposition: 'applied', checkpoint: this.snapshot() };
+    return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
   }
 
   acceptBatch(input: unknown): RunStreamTransitionResult {
