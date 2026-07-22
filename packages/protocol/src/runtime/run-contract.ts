@@ -11,11 +11,16 @@ import {
 } from './limits.js';
 import { providerSelectionSchema } from './provider-descriptor.js';
 import { publicErrorSchema, publicResponseSchema } from './public-error.js';
-import { uiMessageChunkSchema } from './ui-message-chunk.js';
+import { type UIMessageChunk, uiMessageChunkSchema } from './ui-message-chunk.js';
 import {
+  hasPendingToolApproval,
+  initialUIMessageLifecycleState,
+  transitionUIMessageLifecycle,
+  type UIMessageLifecycleState,
   uiMessageChunkApprovalSuspensionSchema,
   uiMessageChunkLifecyclePrefixSchema,
   uiMessageChunkSequenceSchema,
+  uiMessageLifecycleStateSchema,
 } from './ui-message-lifecycle.js';
 
 /** Cross-boundary semantics are LOCKED in docs/contracts/w1-runtime.md. */
@@ -360,12 +365,14 @@ export const runStreamEnvelopeBatchSchema = z
   });
 export type RunStreamEnvelopeBatch = z.infer<typeof runStreamEnvelopeBatchSchema>;
 
+const RUN_STREAM_UI_CHUNK_LIMIT = 4_096;
+
 export const runStreamLifecycleCheckpointSchema = z
   .object({
     runId: z.union([z.literal(''), runtimeIdSchema]),
     lastSequence: uiSequenceSchema.nullable(),
     generation: generationSchema,
-    uiChunks: z.array(uiMessageChunkSchema).max(4_096),
+    uiChunks: z.array(uiMessageChunkSchema).max(RUN_STREAM_UI_CHUNK_LIMIT),
     status: runStatusSchema,
     runTerminal: z.boolean(),
   })
@@ -424,6 +431,26 @@ export type RunStreamEnvelopeTransitionResult =
     })
   | Extract<RunStreamTransitionResult, { readonly success: false }>;
 
+export type RunStreamEnvelopeApplyResult =
+  | {
+      readonly success: true;
+      readonly disposition: 'applied' | 'ignored_duplicate';
+      readonly envelope: RunStreamEnvelope;
+    }
+  | Extract<RunStreamTransitionResult, { readonly success: false }>;
+
+export type RunStreamBatchApplyResult =
+  | {
+      readonly success: true;
+      readonly disposition: 'applied' | 'ignored_duplicate';
+    }
+  | Extract<RunStreamTransitionResult, { readonly success: false }>;
+
+export interface RunStreamLifecycleValidatorInstrumentation {
+  readonly onUIMessageLifecycleTransition?: () => void;
+  readonly onCheckpointMaterialized?: () => void;
+}
+
 const failedTransition = (
   reason: string
 ): Extract<RunStreamTransitionResult, { readonly success: false }> => ({
@@ -438,6 +465,8 @@ const failedTransition = (
  */
 export class RunStreamEnvelopeLifecycleValidator {
   private checkpoint: RunStreamLifecycleCheckpoint;
+  private uiState: UIMessageLifecycleState;
+  private uiChunksBytes: number;
 
   constructor(
     checkpoint: RunStreamLifecycleCheckpoint = {
@@ -447,23 +476,101 @@ export class RunStreamEnvelopeLifecycleValidator {
       uiChunks: [],
       status: 'queued',
       runTerminal: false,
-    }
+    },
+    private readonly instrumentation?: RunStreamLifecycleValidatorInstrumentation
   ) {
     const validated = runStreamLifecycleCheckpointSchema.parse(checkpoint);
     this.checkpoint = {
       ...validated,
       uiChunks: [...validated.uiChunks],
     };
+    this.uiChunksBytes = serializedByteLength(validated.uiChunks);
+    this.uiState = initialUIMessageLifecycleState();
+    for (const chunk of validated.uiChunks) {
+      const transition = this.transitionUI(chunk);
+      if (!transition.success) {
+        throw new TypeError('Checkpoint contains an invalid AI message lifecycle');
+      }
+      this.uiState = transition.state;
+    }
   }
 
   snapshot(): RunStreamLifecycleCheckpoint {
+    try {
+      this.instrumentation?.onCheckpointMaterialized?.();
+    } catch {
+      // Diagnostics cannot influence boundary validation.
+    }
     return { ...this.checkpoint, uiChunks: [...this.checkpoint.uiChunks] };
   }
 
-  accept(input: unknown): RunStreamEnvelopeTransitionResult {
+  get lastSequence(): z.infer<typeof uiSequenceSchema> | null {
+    return this.checkpoint.lastSequence;
+  }
+
+  get runTerminal(): boolean {
+    return this.checkpoint.runTerminal;
+  }
+
+  /** Validates and applies one envelope without copying retained UI history. */
+  acceptIncremental(input: unknown): RunStreamEnvelopeApplyResult {
     const parsed = runStreamEnvelopeSchema.safeParse(input);
     if (!parsed.success) return failedTransition('Envelope shape is invalid');
-    const envelope = parsed.data;
+    return this.applyEnvelope(parsed.data);
+  }
+
+  /** Backward-compatible single-envelope API with a defensive checkpoint. */
+  accept(input: unknown): RunStreamEnvelopeTransitionResult {
+    const transition = this.acceptIncremental(input);
+    if (!transition.success) return transition;
+    return { ...transition, checkpoint: this.snapshot() };
+  }
+
+  /** Atomically validates a batch, materializing no checkpoint on success. */
+  acceptBatchIncremental(input: unknown): RunStreamBatchApplyResult {
+    const parsed = runStreamEnvelopeBatchSchema.safeParse(input);
+    if (!parsed.success) return failedTransition('Envelope batch shape is invalid');
+    const candidate = this.fork();
+    let disposition: 'applied' | 'ignored_duplicate' = 'ignored_duplicate';
+    for (const envelope of parsed.data) {
+      const result = candidate.applyEnvelope(envelope);
+      if (!result.success) return result;
+      if (result.disposition === 'applied') disposition = 'applied';
+    }
+    this.checkpoint = candidate.checkpoint;
+    this.uiState = candidate.uiState;
+    this.uiChunksBytes = candidate.uiChunksBytes;
+    return { success: true, disposition };
+  }
+
+  /** Backward-compatible batch API with one boundary checkpoint. */
+  acceptBatch(input: unknown): RunStreamTransitionResult {
+    const transition = this.acceptBatchIncremental(input);
+    if (!transition.success) return transition;
+    return { ...transition, checkpoint: this.snapshot() };
+  }
+
+  /** One history copy for atomic batch candidates; no history revalidation. */
+  fork(): RunStreamEnvelopeLifecycleValidator {
+    const candidate = Object.create(
+      RunStreamEnvelopeLifecycleValidator.prototype
+    ) as RunStreamEnvelopeLifecycleValidator;
+    candidate.checkpoint = {
+      ...this.checkpoint,
+      uiChunks: [...this.checkpoint.uiChunks],
+    };
+    candidate.uiState = uiMessageLifecycleStateSchema.parse(this.uiState);
+    candidate.uiChunksBytes = this.uiChunksBytes;
+    Object.defineProperty(candidate, 'instrumentation', {
+      configurable: true,
+      enumerable: false,
+      value: this.instrumentation,
+      writable: false,
+    });
+    return candidate;
+  }
+
+  private applyEnvelope(envelope: RunStreamEnvelope): RunStreamEnvelopeApplyResult {
     const current = this.checkpoint;
     if (current.runId !== '' && envelope.runId !== current.runId) {
       return failedTransition('Envelope run ID changed');
@@ -473,7 +580,6 @@ export class RunStreamEnvelopeLifecycleValidator {
         success: true,
         disposition: 'ignored_duplicate',
         envelope,
-        checkpoint: this.snapshot(),
       };
     }
     if (current.runTerminal) return failedTransition('Envelope appears after durable terminal');
@@ -498,7 +604,9 @@ export class RunStreamEnvelopeLifecycleValidator {
         status: 'running',
         runTerminal: false,
       };
-      return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
+      this.uiState = initialUIMessageLifecycleState();
+      this.uiChunksBytes = 2;
+      return { success: true, disposition: 'applied', envelope };
     }
 
     if (envelope.generation !== current.generation) {
@@ -506,15 +614,26 @@ export class RunStreamEnvelopeLifecycleValidator {
     }
 
     if (envelope.op === 'append') {
-      const uiChunks = [...current.uiChunks, envelope.chunk];
-      if (!uiMessageChunkLifecyclePrefixSchema.safeParse(uiChunks).success) {
-        return failedTransition('AI message chunk lifecycle is invalid');
+      const nextUIChunksBytes =
+        this.uiChunksBytes +
+        (current.uiChunks.length === 0 ? 0 : 1) +
+        serializedByteLength(envelope.chunk);
+      if (
+        current.uiChunks.length >= RUN_STREAM_UI_CHUNK_LIMIT ||
+        nextUIChunksBytes > RUNTIME_LIMITS.unacknowledgedBytes
+      ) {
+        return failedTransition('AI message chunk lifecycle exceeds its retained limits');
       }
+      const ui = this.transitionUI(envelope.chunk);
+      if (!ui.success) return failedTransition('AI message chunk lifecycle is invalid');
+      current.uiChunks.push(envelope.chunk);
+      this.uiState = ui.state;
+      this.uiChunksBytes = nextUIChunksBytes;
       this.checkpoint = {
         runId: envelope.runId,
         lastSequence: envelope.sequence,
         generation: envelope.generation,
-        uiChunks,
+        uiChunks: current.uiChunks,
         status:
           current.status === 'queued' ||
           (current.status === 'waiting_for_approval' &&
@@ -523,14 +642,11 @@ export class RunStreamEnvelopeLifecycleValidator {
             : current.status,
         runTerminal: false,
       };
-      return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
+      return { success: true, disposition: 'applied', envelope };
     }
 
     if (envelope.op === 'status') {
-      if (
-        envelope.status === 'waiting_for_approval' &&
-        !uiMessageChunkApprovalSuspensionSchema.safeParse(current.uiChunks).success
-      ) {
+      if (envelope.status === 'waiting_for_approval' && !hasPendingToolApproval(this.uiState)) {
         return failedTransition('Approval status requires a typed outstanding approval request');
       }
       this.checkpoint = {
@@ -539,10 +655,10 @@ export class RunStreamEnvelopeLifecycleValidator {
         lastSequence: envelope.sequence,
         status: envelope.status,
       };
-      return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
+      return { success: true, disposition: 'applied', envelope };
     }
 
-    if (!uiMessageChunkSequenceSchema.safeParse(current.uiChunks).success) {
+    if (!this.uiState.terminal) {
       return failedTransition('Durable terminal arrived before the AI message lifecycle completed');
     }
     this.checkpoint = {
@@ -552,21 +668,16 @@ export class RunStreamEnvelopeLifecycleValidator {
       status: envelope.status,
       runTerminal: true,
     };
-    return { success: true, disposition: 'applied', envelope, checkpoint: this.snapshot() };
+    return { success: true, disposition: 'applied', envelope };
   }
 
-  acceptBatch(input: unknown): RunStreamTransitionResult {
-    const parsed = runStreamEnvelopeBatchSchema.safeParse(input);
-    if (!parsed.success) return failedTransition('Envelope batch shape is invalid');
-    const candidate = new RunStreamEnvelopeLifecycleValidator(this.snapshot());
-    let disposition: 'applied' | 'ignored_duplicate' = 'ignored_duplicate';
-    for (const envelope of parsed.data) {
-      const result = candidate.accept(envelope);
-      if (!result.success) return result;
-      if (result.disposition === 'applied') disposition = 'applied';
+  private transitionUI(chunk: UIMessageChunk) {
+    try {
+      this.instrumentation?.onUIMessageLifecycleTransition?.();
+    } catch {
+      // Diagnostics cannot influence boundary validation.
     }
-    this.checkpoint = candidate.snapshot();
-    return { success: true, disposition, checkpoint: this.snapshot() };
+    return transitionUIMessageLifecycle(this.uiState, chunk);
   }
 }
 
@@ -658,7 +769,7 @@ export function validateRunStreamDelivery(
   const parsed = runStreamDeliverySchema.safeParse(input);
   if (!parsed.success) return { success: false, reason: 'Run stream delivery shape is invalid' };
   if (parsed.data.type === 'batch') {
-    const transition = validator.acceptBatch(parsed.data.envelopes);
+    const transition = validator.acceptBatchIncremental(parsed.data.envelopes);
     if (!transition.success) return transition;
   }
   return {
@@ -821,7 +932,7 @@ export class RunStreamSubscriptionValidator {
       if (delivery.reason === 'backpressure' && !this.backpressured) {
         return failedSubscriptionTransition('Backpressure close requires an earlier warning');
       }
-      if (delivery.reason === 'terminal' && !this.lifecycle.snapshot().runTerminal) {
+      if (delivery.reason === 'terminal' && !this.lifecycle.runTerminal) {
         return failedSubscriptionTransition('Terminal close requires a durable terminal envelope');
       }
       this.closed = true;
@@ -833,15 +944,18 @@ export class RunStreamSubscriptionValidator {
         return failedSubscriptionTransition('Delivered envelope run ID changed');
       }
     }
-    const candidate = new RunStreamEnvelopeLifecycleValidator(this.lifecycle.snapshot());
-    const transition = candidate.acceptBatch(delivery.envelopes);
+    const candidate = this.lifecycle.fork();
+    const transition = candidate.acceptBatchIncremental(delivery.envelopes);
     if (!transition.success) return transition;
 
     const newlyOffered = delivery.envelopes.filter(
       ({ sequence }: RunStreamEnvelope) =>
         this.highestOfferedSequence === null || sequence > this.highestOfferedSequence
     );
-    let nextBytes = this.snapshot().unacknowledgedBytes;
+    let nextBytes = 0;
+    for (const byteLength of this.unacknowledgedByteLengths.values()) {
+      nextBytes += byteLength;
+    }
     for (const envelope of newlyOffered) {
       nextBytes += serializedByteLength(envelope);
     }

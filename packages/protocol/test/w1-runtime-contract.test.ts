@@ -24,6 +24,7 @@ import {
   providerOptionsSchema,
   RUNTIME_LIMITS,
   RUNTIME_PROVIDER_IDS,
+  RunStreamEnvelopeLifecycleValidator,
   runStatusSchema,
   runStreamControlSchema,
   runStreamDeliverySchema,
@@ -825,6 +826,71 @@ describe('W1 sequenced stream envelopes', () => {
 
     expect(assertEquivalent(valid)).toBe(true);
     for (const invalid of invalidCases) expect(assertEquivalent(invalid)).toBe(false);
+  });
+
+  it('applies a large append stream with one incremental lifecycle transition per chunk', () => {
+    let lifecycleTransitions = 0;
+    let checkpointMaterializations = 0;
+    const validator = new RunStreamEnvelopeLifecycleValidator(undefined, {
+      onUIMessageLifecycleTransition: () => {
+        lifecycleTransitions += 1;
+      },
+      onCheckpointMaterialized: () => {
+        checkpointMaterializations += 1;
+      },
+    });
+    const chunks = [
+      { type: 'start' as const },
+      { type: 'start-step' as const },
+      { type: 'text-start' as const, id: 'text-1' },
+      ...Array.from({ length: 4_093 }, () => ({
+        type: 'text-delta' as const,
+        id: 'text-1',
+        delta: 'x',
+      })),
+    ];
+
+    for (const [sequence, chunk] of chunks.entries()) {
+      expect(
+        validator.acceptIncremental({
+          runId: 'run-linear',
+          sequence,
+          generation: 0,
+          op: 'append',
+          chunk,
+        })
+      ).toMatchObject({ success: true, disposition: 'applied' });
+    }
+
+    expect(lifecycleTransitions).toBe(chunks.length);
+    expect(checkpointMaterializations).toBe(0);
+    expect(
+      validator.acceptIncremental({
+        runId: 'run-linear',
+        sequence: chunks.length - 1,
+        generation: 0,
+        op: 'append',
+        chunk: chunks.at(-1),
+      })
+    ).toMatchObject({ success: true, disposition: 'ignored_duplicate' });
+    expect(lifecycleTransitions).toBe(chunks.length);
+    expect(checkpointMaterializations).toBe(0);
+
+    expect(
+      validator.acceptIncremental({
+        runId: 'run-linear',
+        sequence: chunks.length,
+        generation: 0,
+        op: 'append',
+        chunk: { type: 'text-delta', id: 'text-1', delta: 'over-limit' },
+      })
+    ).toMatchObject({ success: false });
+    expect(lifecycleTransitions).toBe(chunks.length);
+    expect(checkpointMaterializations).toBe(0);
+
+    const checkpoint = validator.snapshot();
+    expect(checkpoint.uiChunks).toHaveLength(chunks.length);
+    expect(checkpointMaterializations).toBe(1);
   });
 
   it('statefully applies reset while preserving global sequence and replacing generation', () => {
