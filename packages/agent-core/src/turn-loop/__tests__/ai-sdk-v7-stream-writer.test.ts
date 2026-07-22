@@ -13,7 +13,7 @@ import {
   createInMemoryToolLifecycle,
   ToolLifecycleFailureError,
 } from '../in-memory-tool-lifecycle.js';
-import { ModelDispatchError } from '../model-dispatch-error.js';
+import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-error.js';
 import { wrapToolsWithToolFinishCallback } from '../tool-evidence-runtime.js';
 import { toolOperationId } from '../tool-operation-identity.js';
 import type { ModelStepInput, ToolLifecyclePort } from '../types.js';
@@ -146,7 +146,13 @@ function stalledStream() {
 
 describe('createAiSdkModelStepRunner', () => {
   it('aborts a silent provider stream via the stall watchdog instead of waiting forever', async () => {
-    const model = new MockLanguageModelV4({ doStream: stalledStream() });
+    let providerSignal: AbortSignal | undefined;
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        providerSignal = options.abortSignal;
+        return stalledStream();
+      },
+    });
     const runner = createAiSdkModelStepRunner({
       resolveModel: () => model,
       stallTimeoutMs: 150,
@@ -154,7 +160,9 @@ describe('createAiSdkModelStepRunner', () => {
 
     const rejected = runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
     await expect(rejected).rejects.toBeInstanceOf(ModelDispatchError);
+    await expect(rejected).rejects.toBeInstanceOf(ModelStreamStallError);
     await expect(rejected).rejects.toThrow('no data for 150ms');
+    expect(providerSignal?.aborted).toBe(true);
   });
 
   it('never fires the stall watchdog on a healthy stream that finishes in time', async () => {

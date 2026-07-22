@@ -14,7 +14,11 @@ import {
   RuntimeIdentityContextSchema,
 } from '../agents/identity-context.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
-import { dispatchError, ModelDispatchError } from './model-dispatch-error.js';
+import {
+  dispatchError,
+  type ModelDispatchError,
+  ModelStreamStallError,
+} from './model-dispatch-error.js';
 import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
 import type {
   ModelStepInput,
@@ -165,7 +169,11 @@ function persistBeforeCollection(
         // sees a chunk after its durable run-level representation succeeds.
         controller.enqueue(chunk);
       },
-    })
+    }),
+    // A watchdog or durable-write abort must cancel the pipe itself, not only
+    // the provider request. Some dead adapters ignore request abort while a
+    // read is pending; cancelling the pipe releases that reader deterministically.
+    { signal: abortController.signal }
   );
 }
 
@@ -331,10 +339,7 @@ export function createAiSdkModelStepRunner(
         if (stallTimer !== null) clearTimeout(stallTimer);
         stallTimer = setTimeout(() => {
           stallTimer = null;
-          const failure = new ModelDispatchError(
-            'unknown',
-            `model stream produced no data for ${stallTimeoutMs}ms`
-          );
+          const failure = new ModelStreamStallError(stallTimeoutMs);
           stallFailure = failure;
           attemptAbortController.abort(failure);
           rejectOnStall?.(failure);

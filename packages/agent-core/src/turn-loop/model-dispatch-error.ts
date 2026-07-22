@@ -21,6 +21,23 @@ export class ModelDispatchError extends Error {
   }
 }
 
+/**
+ * A provider stream that stopped producing data before its message lifecycle
+ * completed. The dispatch/billing outcome can still be unknown, but the turn
+ * itself has a definite failed outcome: no complete model result exists to
+ * reconcile or resume.
+ */
+export class ModelStreamStallError extends ModelDispatchError {
+  constructor(timeoutMs: number) {
+    // A stalled stream has no complete result to reconcile. Terminalizing (or
+    // retrying at the turn layer) is safe because external effects can only
+    // occur through the separately durable tool lifecycle. Billing remains
+    // unknown-after-interrupt via the non-pre-acceptance default.
+    super('provider_idempotent', `model stream produced no data for ${timeoutMs}ms`);
+    this.name = 'ModelStreamStallError';
+  }
+}
+
 export function dispatchError(
   cause: unknown,
   fallbackCertainty: ModelDispatchCertainty = 'unknown'

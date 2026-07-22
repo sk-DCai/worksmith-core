@@ -9,7 +9,7 @@ import {
   ToolLifecycleFailureError,
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
-import { dispatchError, isSafeToRetry } from './model-dispatch-error.js';
+import { dispatchError, isSafeToRetry, ModelStreamStallError } from './model-dispatch-error.js';
 import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { safeTurnError } from './safe-errors.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
@@ -297,6 +297,13 @@ export async function runAgentTurn(
           cause instanceof ToolOperationConflictError
         ) {
           return err(safeTurnError('tool_lifecycle_failed'));
+        }
+        // A watchdog fire is not an outcome that needs human reconciliation:
+        // the stream provably never completed, so the turn has failed. Keep its
+        // billing unknown without parking the whole run in outcome_unknown
+        // (which would leave the task UI non-terminal).
+        if (cause instanceof ModelStreamStallError) {
+          return err(safeTurnError('model_stream_failed'));
         }
         if (!isSafeToRetry(modelFailure.certainty)) {
           return err(safeTurnError('model_outcome_unknown'));

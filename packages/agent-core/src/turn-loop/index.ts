@@ -47,6 +47,7 @@ export {
   dispatchError,
   isSafeToRetry,
   ModelDispatchError,
+  ModelStreamStallError,
 } from './model-dispatch-error.js';
 export {
   SAFE_DURABLE_MODEL_ERROR_TEXT,
