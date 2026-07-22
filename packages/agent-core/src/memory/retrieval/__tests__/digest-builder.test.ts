@@ -83,6 +83,29 @@ describe('buildRecallDigest', () => {
     expect(digest.surfacedMemoryIds).toEqual([]);
   });
 
+  it('keeps legacy empty, extreme, and repetitive rows out of the digest', () => {
+    const repetitive = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
+    const digest = buildRecallDigest({
+      items: [
+        item({ id: 'empty', content: '   ' }),
+        item({ id: 'long', content: 'x'.repeat(1_201) }),
+        item({ id: 'repeat', content: repetitive }),
+        item({ id: 'good', content: 'The fiscal year starts in July' }),
+      ],
+      evidence: [
+        { id: 'e-junk', text: repetitive },
+        { id: 'e-good', text: 'The signed deployment receipt completed successfully.' },
+      ],
+      context: { now: NOW },
+    });
+
+    expect(digest.surfacedMemoryIds).toEqual(['good']);
+    expect(digest.snippets.map((snippet) => snippet.text)).toEqual([
+      'The fiscal year starts in July',
+      'The signed deployment receipt completed successfully.',
+    ]);
+  });
+
   it('respects the diversity cap through the builder', () => {
     const items = Array.from({ length: 5 }, (_, i) =>
       item({ id: `m-${i}`, rrfScore: 10 - i, sourceConversationId: 'conv-x', content: `c${i}` })

@@ -15,6 +15,7 @@
 //   - last-confirmed boost  × 1.2  (lastConfirmedAt within 30 days)
 //   - recency-of-access boost × 1.1 (lastAccessedAt within 7 days; no-ops when absent)
 
+import { isMemoryContentEligible } from '../content-quality.js';
 import type { MemoryType } from '../memory-store-port.js';
 
 /** Higher = more important. Public so tests can pin the values. */
@@ -125,10 +126,12 @@ export function selectWeightedCandidates(
   const maxPerConv = options.maxPerSourceConversation ?? MAX_PER_SOURCE_CONVERSATION;
   const maxItems = options.maxItems ?? Number.POSITIVE_INFINITY;
 
-  const weighted: WeightedCandidate[] = candidates.map((candidate) => ({
-    ...candidate,
-    weightedScore: weightCandidate(candidate, context),
-  }));
+  const weighted: WeightedCandidate[] = candidates
+    .filter((candidate) => isMemoryContentEligible(candidate.content))
+    .map((candidate) => ({
+      ...candidate,
+      weightedScore: weightCandidate(candidate, context),
+    }));
 
   const pinned = weighted
     .filter((candidate) => candidate.pinnedByUser)
@@ -200,11 +203,13 @@ export function selectEvidenceCandidates(
   options: { readonly maxChars?: number } = {}
 ): readonly EvidenceCandidate[] {
   const maxChars = options.maxChars ?? EVIDENCE_BUDGET_CHARS;
-  const sorted = [...candidates].sort((a, b) => {
-    const byScore = (b.score ?? 0) - (a.score ?? 0);
-    if (byScore !== 0) return byScore;
-    return (b.createdAt ?? 0) - (a.createdAt ?? 0);
-  });
+  const sorted = candidates
+    .filter((candidate) => isMemoryContentEligible(candidate.text))
+    .sort((a, b) => {
+      const byScore = (b.score ?? 0) - (a.score ?? 0);
+      if (byScore !== 0) return byScore;
+      return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+    });
 
   const out: EvidenceCandidate[] = [];
   let charsUsed = 0;

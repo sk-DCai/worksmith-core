@@ -71,14 +71,13 @@ describe('selectWeightedCandidates — pin floor', () => {
     expect(out[0]?.id).toBe('pin');
   });
 
-  it('admits a single long pinned memory even past the char budget', () => {
+  it('rejects an extreme-length pinned legacy row before applying the pin floor', () => {
     const huge = 'x'.repeat(DURABLE_BUDGET_CHARS + 500);
     const out = selectWeightedCandidates(
       [candidate({ id: 'pin', content: huge, pinnedByUser: true })],
       { now: NOW }
     );
-    expect(out).toHaveLength(1);
-    expect(out[0]?.id).toBe('pin');
+    expect(out).toEqual([]);
   });
 });
 
@@ -104,7 +103,9 @@ describe('selectWeightedCandidates — diversity cap', () => {
 
 describe('selectWeightedCandidates — char budget', () => {
   it('stops admitting once the char budget is exceeded', () => {
-    const chunk = 'y'.repeat(800);
+    const chunk = Array.from({ length: 200 }, (_, index) => `word${index}`)
+      .join(' ')
+      .slice(0, 800);
     const rows = Array.from({ length: 5 }, (_, i) =>
       candidate({ id: `m-${i}`, content: chunk, rrfScore: 10 - i, sourceConversationId: `c-${i}` })
     );

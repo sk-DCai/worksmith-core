@@ -16,10 +16,15 @@ describe('renderMemoryContextPrompt', () => {
 
   it('renders nothing when every snippet sanitizes to empty', () => {
     const snippets = [
-      { kind: 'durable' as const, text: '   \x00  ' },
+      { kind: 'durable' as const, text: '   \u0000\u0007  ' },
       { kind: 'evidence' as const, text: '' },
     ];
     expect(renderMemoryContextPrompt({ snippets: snippets as never })).toBe('');
+  });
+
+  it('renders nothing when a legacy snippet is repetitive junk', () => {
+    const text = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
+    expect(renderMemoryContextPrompt({ snippets: [{ kind: 'durable', text } as never] })).toBe('');
   });
 
   it('renders the durable block with its header only when real items exist', () => {

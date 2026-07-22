@@ -1,3 +1,4 @@
+import { isMemoryContentEligible } from '../memory/content-quality.js';
 import { redactSecrets } from '../shared/redact-secrets.js';
 import type {
   DurableMemorySnippet,
@@ -27,6 +28,7 @@ function sanitize(value: string | null | undefined, limit = 800): string | null 
 
 function durableBlock(snippets: readonly DurableMemorySnippet[], limit: number): string {
   const items = snippets
+    .filter((snippet) => isMemoryContentEligible(snippet.text))
     .slice(0, limit)
     .map((snippet) => sanitize(snippet.text))
     .filter((text): text is string => text !== null)
@@ -38,17 +40,20 @@ function durableBlock(snippets: readonly DurableMemorySnippet[], limit: number):
 }
 
 function evidenceBlock(snippets: readonly EvidenceMemorySnippet[], limit: number): string {
-  const items = snippets.slice(0, limit).flatMap((snippet, index) => {
-    const text = sanitize(snippet.text);
-    if (!text) return [];
-    const source = snippet.sourceRefs?.[0];
-    return [
-      `${index + 1}. In recent work:`,
-      ...(snippet.title ? [`   Title: ${JSON.stringify(sanitize(snippet.title))}`] : []),
-      `   Text: ${JSON.stringify(text)}`,
-      ...(source ? [`   Source: ${source.kind} ${JSON.stringify(sanitize(source.id))}`] : []),
-    ].join('\n');
-  });
+  const items = snippets
+    .filter((snippet) => isMemoryContentEligible(snippet.text))
+    .slice(0, limit)
+    .flatMap((snippet, index) => {
+      const text = sanitize(snippet.text);
+      if (!text) return [];
+      const source = snippet.sourceRefs?.[0];
+      return [
+        `${index + 1}. In recent work:`,
+        ...(snippet.title ? [`   Title: ${JSON.stringify(sanitize(snippet.title))}`] : []),
+        `   Text: ${JSON.stringify(text)}`,
+        ...(source ? [`   Source: ${source.kind} ${JSON.stringify(sanitize(source.id))}`] : []),
+      ].join('\n');
+    });
   if (items.length === 0) return '';
   return [RECENT_EVIDENCE_PROMPT_HEADER, RECENT_EVIDENCE_PROMPT_POLICY, items.join('\n')].join(
     '\n'

@@ -8,16 +8,21 @@
 // still happens in exactly one place.
 //
 // v1 rules (conservative, tested):
-//   - user_message evidence carrying an explicit teach signal (the shared
+//   - only user_message evidence carrying an explicit teach signal (the shared
 //     `Remember:` grammar + correction phrasing) → promote as fact/preference,
 //     provenance carried from the evidence's conversation/task/sourceRefs.
+//     Generated/tool evidence is never eligible, regardless of run outcome;
+//     intentional user teaches remain eligible even if that run failed/stopped.
 //   - correction-signal drafts are marked so the write authority classifies them
 //     as supersede candidates against lexically-similar active items.
+//   - obvious junk (extreme length or high n-gram repetition) is ignored and
+//     promotions are capped per conversation.
 //   - everything else → ignored (the evidence row still expires via its TTL).
 //
 // Model-backed synthesis (Dreaming-style) is a reserved seam: `CurationModelPort`
 // is DECLARED here but intentionally not implemented in W4.
 
+import { isMemoryContentEligible } from './content-quality.js';
 import type { MemoryItemDraft } from './memory-store-port.js';
 import type { MemoryScope } from './scope.js';
 import { extractTeachCandidates } from './teach-signal.js';
@@ -46,6 +51,12 @@ export interface CurationEvidenceRecord {
     readonly partId?: string | null;
   }[];
   readonly createdAt: number;
+  /**
+   * Optional terminal provenance supplied by richer callers. It is intentionally
+   * not used to discard explicit user teaches: the evidence kind is the authority
+   * signal. Generated evidence remains ineligible at every status.
+   */
+  readonly runStatus?: 'completed' | 'failed' | 'stopped' | 'unknown';
 }
 
 /** Provenance carried onto a promoted draft (D10 part-level shape). */
@@ -84,6 +95,8 @@ export interface CurationResult {
 // Default confidence for a deterministically promoted teach fact. Conservative:
 // below a user page-create (implicitly 1.0) but above ambient chatter.
 export const CURATION_PROMOTE_CONFIDENCE = 0.7;
+/** Bounded synthesis until model-backed curation can consolidate a conversation. */
+export const CURATION_MAX_PROMOTIONS_PER_CONVERSATION = 3;
 
 // The evidence-capture user projection prefixes the prompt with "User said: ".
 // Strip it so the teach grammar sees the raw prompt line.
@@ -109,7 +122,9 @@ function promotionDraft(record: CurationEvidenceRecord, content: string): Memory
     isActive: true,
     entity: null,
     modality: 'fact',
-    writtenBy: 'agent',
+    // The durable fact is authored intentionally by the user; curation merely
+    // transports it. Keeping this attribution matters when run outcome is poor.
+    writtenBy: 'user',
     sourceConversationId: record.conversationId,
     pinnedByUser: false,
     pinnedAt: null,
@@ -128,6 +143,7 @@ export function curateEvidence(evidence: readonly CurationEvidenceRecord[]): Cur
   const decisions: CurationDecision[] = [];
   const promotedEvidenceIds: string[] = [];
   const ignoredEvidenceIds: string[] = [];
+  const promotionsByConversation = new Map<string, number>();
 
   for (const record of evidence) {
     const candidate =
@@ -135,7 +151,12 @@ export function curateEvidence(evidence: readonly CurationEvidenceRecord[]): Cur
         ? extractTeachCandidates(record.text.replace(USER_SAID_PREFIX_RE, ''))[0]
         : undefined;
 
-    if (!candidate) {
+    const conversationPromotions = promotionsByConversation.get(record.conversationId) ?? 0;
+    if (
+      !candidate ||
+      !isMemoryContentEligible(candidate.content) ||
+      conversationPromotions >= CURATION_MAX_PROMOTIONS_PER_CONVERSATION
+    ) {
       decisions.push({ kind: 'ignore', evidenceId: record.id });
       ignoredEvidenceIds.push(record.id);
       continue;
@@ -154,6 +175,7 @@ export function curateEvidence(evidence: readonly CurationEvidenceRecord[]): Cur
       provenance,
     });
     promotedEvidenceIds.push(record.id);
+    promotionsByConversation.set(record.conversationId, conversationPromotions + 1);
   }
 
   return {

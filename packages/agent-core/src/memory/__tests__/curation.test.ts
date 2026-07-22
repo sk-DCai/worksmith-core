@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-
+import { MEMORY_CONTENT_MAX_CHARS, MEMORY_CONTENT_MIN_CHARS } from '../content-quality.js';
 import {
+  CURATION_MAX_PROMOTIONS_PER_CONVERSATION,
   CURATION_PROMOTE_CONFIDENCE,
   type CurationEvidenceRecord,
   type CurationPromotion,
@@ -30,6 +31,11 @@ function userMessage(overrides: Partial<CurationEvidenceRecord> = {}): CurationE
   };
 }
 
+function variedContent(length: number): string {
+  const source = Array.from({ length }, (_, index) => `word${index}`).join(' ');
+  return source.slice(0, length).replace(/\s$/u, 'x');
+}
+
 describe('curateEvidence', () => {
   it('promotes a user_message carrying an explicit teach signal', () => {
     const result = curateEvidence([userMessage()]);
@@ -39,7 +45,7 @@ describe('curateEvidence', () => {
     expect(promotion.draft.content).toBe('the fiscal year starts in July');
     expect(promotion.draft.scope).toEqual({ kind: 'agent', agentId: 'agent-1' });
     expect(promotion.draft.confidence).toBe(CURATION_PROMOTE_CONFIDENCE);
-    expect(promotion.draft.writtenBy).toBe('agent');
+    expect(promotion.draft.writtenBy).toBe('user');
     expect(promotion.draft.sourceConversationId).toBe('conv-1');
     expect(promotion.correction).toBe(false);
     expect(promotion.provenance).toEqual({ conversationId: 'conv-1', messageId: 'msg-1' });
@@ -72,6 +78,84 @@ describe('curateEvidence', () => {
     expect(result.promotedEvidenceIds).toEqual([]);
     expect(result.ignoredEvidenceIds).toEqual(['ev-3']);
     expect(result.decisions[0]?.kind).toBe('ignore');
+  });
+
+  it.each([
+    'failed',
+    'stopped',
+  ] as const)('keeps an intentional user teach from a %s run while generated evidence stays ineligible', (runStatus) => {
+    const result = curateEvidence([
+      userMessage({ id: `user-${runStatus}`, runStatus }),
+      {
+        id: `tool-${runStatus}`,
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        kind: 'tool_finish',
+        title: 'Generated tool output',
+        text: 'Remember: generated output must not establish a durable fact',
+        createdAt: 2_000,
+        runStatus,
+      },
+    ]);
+
+    expect(result.promotedEvidenceIds).toEqual([`user-${runStatus}`]);
+    expect(result.ignoredEvidenceIds).toEqual([`tool-${runStatus}`]);
+    expect(firstPromotion(result).draft.writtenBy).toBe('user');
+  });
+
+  it('accepts exact length boundaries and rejects content immediately outside them', () => {
+    const result = curateEvidence([
+      userMessage({
+        id: 'too-short',
+        text: `Remember: ${'x'.repeat(MEMORY_CONTENT_MIN_CHARS - 1)}`,
+      }),
+      userMessage({ id: 'min', text: `Remember: ${'x'.repeat(MEMORY_CONTENT_MIN_CHARS)}` }),
+      userMessage({ id: 'max', text: `Remember: ${variedContent(MEMORY_CONTENT_MAX_CHARS)}` }),
+      userMessage({
+        id: 'too-long',
+        text: `Remember: ${variedContent(MEMORY_CONTENT_MAX_CHARS + 1)}`,
+      }),
+    ]);
+
+    expect(result.promotedEvidenceIds).toEqual(['min', 'max']);
+    expect(result.ignoredEvidenceIds).toEqual(['too-short', 'too-long']);
+  });
+
+  it('rejects high n-gram repetition but keeps normal high-quality prose', () => {
+    const repetitive = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
+    const result = curateEvidence([
+      userMessage({ id: 'repetitive', text: `Remember: ${repetitive}` }),
+      userMessage({
+        id: 'normal',
+        text: 'Remember: Customer renewals are reviewed with Finance on the first Monday monthly.',
+      }),
+    ]);
+
+    expect(result.promotedEvidenceIds).toEqual(['normal']);
+    expect(result.ignoredEvidenceIds).toEqual(['repetitive']);
+  });
+
+  it('caps promotions independently for each conversation', () => {
+    const firstConversation = Array.from(
+      { length: CURATION_MAX_PROMOTIONS_PER_CONVERSATION + 2 },
+      (_, index) =>
+        userMessage({
+          id: `a-${index}`,
+          conversationId: 'conv-a',
+          text: `Remember: durable fact number ${index} belongs to Alpha`,
+        })
+    );
+    const secondConversation = Array.from({ length: 2 }, (_, index) =>
+      userMessage({
+        id: `b-${index}`,
+        conversationId: 'conv-b',
+        text: `Remember: durable fact number ${index} belongs to Beta`,
+      })
+    );
+
+    const result = curateEvidence([...firstConversation, ...secondConversation]);
+    expect(result.promotedEvidenceIds).toEqual(['a-0', 'a-1', 'a-2', 'b-0', 'b-1']);
+    expect(result.ignoredEvidenceIds).toEqual(['a-3', 'a-4']);
   });
 
   it('ignores user messages with no teach signal', () => {

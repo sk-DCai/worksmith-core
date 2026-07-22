@@ -2,6 +2,8 @@ import type { UIMessage } from 'ai';
 
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionDecision } from '../artifact-promotion/artifact-promotion-policy.js';
+import { isMemoryContentEligible } from '../memory/content-quality.js';
+import { CURATION_MAX_PROMOTIONS_PER_CONVERSATION } from '../memory/curation.js';
 import type { MemoryItemDraft } from '../memory/memory-store-port.js';
 import { extractTeachCandidates, type TeachCandidate } from '../memory/teach-signal.js';
 import { buildIdempotencyKey } from '../projection/timeline-projection.js';
@@ -207,7 +209,10 @@ async function writeMemories(input: FinalizationInput): Promise<void> {
   // through `memoryWrite.upsert`, which is the write-authority seam — the
   // authority classifies each draft as create/reinforce/supersede/coexist
   // against active same-namespace items (no direct-to-store bypass).
-  for (const candidate of extractTeachCandidates(input.turn.prompt)) {
+  const candidates = extractTeachCandidates(input.turn.prompt)
+    .filter((candidate) => isMemoryContentEligible(candidate.content))
+    .slice(0, CURATION_MAX_PROMOTIONS_PER_CONVERSATION);
+  for (const candidate of candidates) {
     const draft = teachCandidateDraft(candidate, input);
     try {
       const result = await input.ports.memoryWrite.upsert({ draft });
@@ -240,7 +245,7 @@ function teachCandidateDraft(candidate: TeachCandidate, input: FinalizationInput
     pinnedByUser: false,
     pinnedAt: null,
     modality: 'fact',
-    writtenBy: 'agent',
+    writtenBy: 'user',
   };
 }
 

@@ -1357,5 +1357,37 @@ describe('runAgentTurn resumable coordinator', () => {
     );
     expect(result.ok).toBe(true);
     expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ draft: { writtenBy: 'user' } });
+  });
+
+  it('quality-filters and caps inline Remember directives before writing', async () => {
+    const writes: Array<{ readonly draft: { readonly content: string } }> = [];
+    const repetitive = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
+    const prompt = [
+      `Remember: ${'x'.repeat(1_201)}`,
+      `Remember: ${repetitive}`,
+      'Remember: first normal durable fact',
+      'Remember: second normal durable fact',
+      'Remember: third normal durable fact',
+      'Remember: fourth normal durable fact',
+    ].join('\n');
+    const result = await runAgentTurn(
+      baseInput({ prompt }),
+      basePorts({
+        memoryWrite: {
+          upsert: async (input) => {
+            writes.push(input);
+            return ok(undefined);
+          },
+        },
+      })
+    );
+
+    expect(result.ok).toBe(true);
+    expect(writes.map(({ draft }) => draft.content)).toEqual([
+      'first normal durable fact',
+      'second normal durable fact',
+      'third normal durable fact',
+    ]);
   });
 });

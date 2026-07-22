@@ -13,6 +13,7 @@ export * from './credentials/credential-request.js';
 export * from './credentials/credential-result.js';
 export * from './credentials/credential-type.js';
 export * from './credentials/in-memory-credential-broker.js';
+export * from './memory/content-quality.js';
 export * from './memory/curation.js';
 export * from './memory/evidence-capture.js';
 export * from './memory/in-memory-memory-store.js';
