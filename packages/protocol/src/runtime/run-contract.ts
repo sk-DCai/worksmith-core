@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_AGENT_ID } from '../entities/agent.js';
 import { isoTimestampSchema } from '../entities/common.js';
 import {
   boundedTextSchema,
@@ -74,6 +75,13 @@ export const startRunRequestSchema = withSerializedByteCap(
       inputMessageId: runtimeIdSchema,
       content: boundedTextSchema(),
       provider: providerSelectionSchema,
+      /**
+       * W5 A1 (additive; W1 semantics locked): the roster identity this run adopts.
+       * A request that omits it defaults to the built-in assistant, so a pre-W5
+       * caller behaves exactly as before. The renderer selects only the identity;
+       * the agent's persona, keys, and posture stay trusted-side.
+       */
+      agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
     })
     .strict(),
   RUNTIME_LIMITS.requestBytes,

@@ -186,12 +186,16 @@ describe('W1 bounded runtime primitives', () => {
 
 describe('W1 provider authority and run command schemas', () => {
   it('never accepts key references or other trusted fields from start-run callers', () => {
-    expect(startRunRequestSchema.parse(startRequest)).toEqual(startRequest);
+    // W1's startRequest omits agentId; the schema fills the built-in assistant so
+    // a pre-W5 caller round-trips to the same run with the default identity added.
+    expect(startRunRequestSchema.parse(startRequest)).toEqual({
+      ...startRequest,
+      agentId: 'assistant',
+    });
     for (const injection of [
       { keyReference: 'keychain:provider:secret' },
       { resolvedRoot: '/private/workspace' },
       { deliveryKey: 'trusted-delivery-key' },
-      { agentId: 'attacker-selected-agent' },
       { substrateCursor: 'provider:index:2' },
       { apiKey: 'raw-secret' },
     ]) {
@@ -205,6 +209,22 @@ describe('W1 provider authority and run command schemas', () => {
         provider: { ...provider, keyReference: 'keychain:provider:secret' },
       }).success
     ).toBe(false);
+  });
+
+  it('applies the built-in assistant when a start-run request omits agentId', () => {
+    // W1 semantics are locked: an omitted agentId is exactly the prior behaviour.
+    expect(startRunRequestSchema.parse(startRequest).agentId).toBe('assistant');
+  });
+
+  it('carries a renderer-selected agent identity when one is supplied', () => {
+    const parsed = startRunRequestSchema.parse({ ...startRequest, agentId: 'agent-finance' });
+    expect(parsed.agentId).toBe('agent-finance');
+  });
+
+  it('rejects a malformed agent identity on a start-run request', () => {
+    for (const agentId of ['', '-leading-punctuation', 'has space', 'a'.repeat(129)]) {
+      expect(startRunRequestSchema.safeParse({ ...startRequest, agentId }).success).toBe(false);
+    }
   });
 
   it('validates trusted execution descriptors separately from renderer selections', () => {

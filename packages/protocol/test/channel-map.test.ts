@@ -300,6 +300,180 @@ describe('models.listLocalModels', () => {
   });
 });
 
+describe('channelMap.agents', () => {
+  const agents = channelMap.agents;
+
+  const validAgent = {
+    id: 'agent-finance',
+    name: 'Finance',
+    avatarGlyph: 'F',
+    accentColor: '#2e7d32',
+    description: 'Keeps the books tidy and the numbers honest',
+    persona: 'Be precise with money. Never guess at a figure.',
+    defaultModelId: 'anthropic/claude-sonnet',
+    defaultEffort: 'high' as const,
+    approvalPosture: 'ask-before-changes' as const,
+    paused: false,
+    createdAt: '2026-07-22T00:00:00.000Z',
+    updatedAt: '2026-07-22T00:00:00.000Z',
+  };
+
+  const validCreate = {
+    name: 'Finance',
+    avatarGlyph: 'F',
+    accentColor: '#2e7d32',
+    description: 'Keeps the books tidy and the numbers honest',
+    persona: 'Be precise with money. Never guess at a figure.',
+    defaultModelId: 'anthropic/claude-sonnet',
+    defaultEffort: 'high' as const,
+    approvalPosture: 'ask-before-changes' as const,
+  };
+
+  it('declares the four roster channels, all plain invoke', () => {
+    expect(Object.keys(agents).sort()).toEqual(['create', 'get', 'list', 'update']);
+    for (const channel of Object.values(agents)) {
+      expect(channel.kind).toBe('invoke');
+    }
+  });
+
+  describe('agents.list', () => {
+    const channel = agents.list;
+
+    it('takes no request and round-trips a roster', () => {
+      expect(() => channel.request.parse(undefined)).not.toThrow();
+      expect(() => channel.response.parse([validAgent])).not.toThrow();
+    });
+
+    it('rejects an oversized roster', () => {
+      const many = Array.from({ length: 1_001 }, (_unused, index) => ({
+        ...validAgent,
+        id: `agent-${index}`,
+      }));
+      expect(() => channel.response.parse(many)).toThrow();
+    });
+  });
+
+  describe('agents.get', () => {
+    const channel = agents.get;
+
+    it('accepts an agentId request and returns an agent', () => {
+      expect(() => channel.request.parse({ agentId: 'agent-finance' })).not.toThrow();
+      expect(() => channel.response.parse(ok({ agent: validAgent }))).not.toThrow();
+    });
+
+    it('rejects unknown request keys (strict)', () => {
+      expect(() => channel.request.parse({ agentId: 'agent-finance', extra: true })).toThrow();
+    });
+
+    it('returns not_found for an unknown agent', () => {
+      expect(() =>
+        channel.response.parse({ ok: false, error: createPublicError('not_found') })
+      ).not.toThrow();
+    });
+  });
+
+  describe('agents.create', () => {
+    const channel = agents.create;
+
+    it('accepts a full creation request', () => {
+      expect(() => channel.request.parse(validCreate)).not.toThrow();
+    });
+
+    it('rejects a request that tries to assign server-owned fields', () => {
+      for (const injection of [
+        { id: 'agent-forced' },
+        { createdAt: '2026-07-22T00:00:00.000Z' },
+        { updatedAt: '2026-07-22T00:00:00.000Z' },
+        { paused: true },
+      ]) {
+        expect(() => channel.request.parse({ ...validCreate, ...injection })).toThrow();
+      }
+    });
+
+    it('enforces the tight string bounds', () => {
+      expect(() => channel.request.parse({ ...validCreate, name: '' })).toThrow();
+      expect(() => channel.request.parse({ ...validCreate, name: 'n'.repeat(61) })).toThrow();
+      expect(() => channel.request.parse({ ...validCreate, name: 'line\nbreak' })).toThrow();
+      expect(() =>
+        channel.request.parse({ ...validCreate, description: 'd'.repeat(201) })
+      ).toThrow();
+      expect(() =>
+        channel.request.parse({ ...validCreate, description: 'has\nnewline' })
+      ).toThrow();
+      expect(() => channel.request.parse({ ...validCreate, persona: 'p'.repeat(2_001) })).toThrow();
+      // A persona may span multiple lines up to its cap.
+      expect(() =>
+        channel.request.parse({ ...validCreate, persona: 'Line one.\nLine two.' })
+      ).not.toThrow();
+    });
+
+    it('rejects a malformed accent colour and empty defaults', () => {
+      expect(() => channel.request.parse({ ...validCreate, accentColor: 'green' })).toThrow();
+      expect(() => channel.request.parse({ ...validCreate, defaultModelId: '' })).toThrow();
+      expect(() => channel.request.parse({ ...validCreate, defaultEffort: 'turbo' })).toThrow();
+      expect(() => channel.request.parse({ ...validCreate, avatarGlyph: '' })).toThrow();
+    });
+
+    it('returns the server-assigned agent on success', () => {
+      expect(() => channel.response.parse(ok({ agent: validAgent }))).not.toThrow();
+    });
+  });
+
+  describe('agents.update', () => {
+    const channel = agents.update;
+
+    it('accepts a partial patch of the mutable fields', () => {
+      expect(() =>
+        channel.request.parse({ agentId: 'agent-finance', patch: { name: 'Finance Ops' } })
+      ).not.toThrow();
+    });
+
+    it('carries pause and resume through the paused patch', () => {
+      expect(() =>
+        channel.request.parse({ agentId: 'agent-finance', patch: { paused: true } })
+      ).not.toThrow();
+      expect(() =>
+        channel.request.parse({ agentId: 'agent-finance', patch: { paused: false } })
+      ).not.toThrow();
+    });
+
+    it('rejects an empty patch', () => {
+      expect(() => channel.request.parse({ agentId: 'agent-finance', patch: {} })).toThrow();
+    });
+
+    it('rejects patching server-owned fields', () => {
+      for (const patch of [
+        { id: 'agent-forced' },
+        { createdAt: '2026-07-22T00:00:00.000Z' },
+        { updatedAt: '2026-07-22T00:00:00.000Z' },
+      ]) {
+        expect(() => channel.request.parse({ agentId: 'agent-finance', patch })).toThrow();
+      }
+    });
+
+    it('enforces the same tight bounds inside a patch', () => {
+      expect(() =>
+        channel.request.parse({ agentId: 'agent-finance', patch: { name: 'n'.repeat(61) } })
+      ).toThrow();
+      expect(() =>
+        channel.request.parse({ agentId: 'agent-finance', patch: { persona: 'p'.repeat(2_001) } })
+      ).toThrow();
+    });
+
+    it('returns the updated agent on success', () => {
+      expect(() =>
+        channel.response.parse(ok({ agent: { ...validAgent, paused: true } }))
+      ).not.toThrow();
+    });
+
+    it('returns a conflict envelope on a stale write', () => {
+      expect(() =>
+        channel.response.parse({ ok: false, error: createPublicError('conflict') })
+      ).not.toThrow();
+    });
+  });
+});
+
 describe('models key isolation', () => {
   it('only connectProvider accepts a key field on its request', () => {
     const keyBearing = { key: 'sk-ant-a-plaintext-secret-value-123456' };

@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import {
+  agentCreateRequestSchema,
+  agentPatchSchema,
+  agentSchema,
   approvalGrantSchema,
   approvalInboxItemSchema,
   approvalPostureSchema,
@@ -266,6 +269,36 @@ export const channelMap = {
     listSchedules: defineChannel({
       request: z.undefined(),
       response: responseCap(z.array(scheduleDefSchema).max(1_000), 'Schedule-list response'),
+    }),
+  },
+
+  /**
+   * The agents roster (W5 A1). Every channel reads or writes the agents table
+   * through the utility (the single writer); main only proxies (ADDENDUM #7).
+   * `create` and `update` carry only the mutable fields under tight bounds — the
+   * server owns the id and the createdAt/updatedAt timestamps, so a caller can
+   * neither claim an identity nor forge provenance. `update` is also how
+   * pause/resume travels (a `paused` patch). Handlers land in a later slice.
+   */
+  agents: {
+    list: defineChannel({
+      request: z.undefined(),
+      response: responseCap(z.array(agentSchema).max(1_000), 'Agent-list response'),
+    }),
+    get: defineChannel({
+      request: requestCap(z.object({ agentId: runtimeIdSchema }).strict(), 'Agent-get request'),
+      response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+    }),
+    create: defineChannel({
+      request: requestCap(agentCreateRequestSchema, 'Agent-create request'),
+      response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+    }),
+    update: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema, patch: agentPatchSchema }).strict(),
+        'Agent-update request'
+      ),
+      response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
     }),
   },
 
