@@ -5,6 +5,7 @@ export * from './approval-grant.js';
 export * from './approval-request.js';
 export * from './artifact-ref.js';
 export * from './automation.js';
+export * from './channel.js';
 export * from './chat.js';
 export * from './common.js';
 export * from './connection.js';

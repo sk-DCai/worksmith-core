@@ -11,6 +11,10 @@ import {
   automationInboxItemSchema,
   automationListSchema,
   capabilityGrantsSchema,
+  channelHistoryItemSchema,
+  channelPairingInviteSchema,
+  channelPlatformSchema,
+  channelStatusSchema,
   connectionStatusSchema,
   createEventTriggerRequestSchema,
   createScheduleRequestSchema,
@@ -313,6 +317,27 @@ export const channelMap = {
     updateLifecycle: defineChannel({
       request: requestCap(taskLifecycleUpdateRequestSchema, 'Task-lifecycle request'),
       response: publicResponseSchema(z.object({ task: taskSchema }).strict()),
+    }),
+  },
+
+  /** W7 phone-channel read and pairing surface; all writes terminate in utility. */
+  channels: {
+    status: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(channelStatusSchema),
+    }),
+    createPairingInvite: defineChannel({
+      request: requestCap(
+        z.object({ platform: channelPlatformSchema, agentId: runtimeIdSchema }).strict(),
+        'Channel-pairing request'
+      ),
+      response: publicResponseSchema(channelPairingInviteSchema),
+    }),
+    listHistory: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(
+        z.object({ items: z.array(channelHistoryItemSchema).max(500) }).strict()
+      ),
     }),
   },
 
