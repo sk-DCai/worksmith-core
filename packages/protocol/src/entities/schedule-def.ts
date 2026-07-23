@@ -51,6 +51,18 @@ const isFiveFieldCron = (value: string): boolean => {
 export const cronExpressionSchema = z.string().refine(isFiveFieldCron, 'Invalid five-field cron');
 export type CronExpression = z.infer<typeof cronExpressionSchema>;
 
+const isIanaTimeZone = (value: string): boolean => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value }).format();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const ianaTimeZoneSchema = z.string().min(1).max(100).refine(isIanaTimeZone);
+export type IanaTimeZone = z.infer<typeof ianaTimeZoneSchema>;
+
 export const triggerRateCapSchema = z
   .object({
     maxRuns: nonnegativeSafeIntegerSchema.positive(),
@@ -102,6 +114,8 @@ const scheduleFields = {
   cron: cronExpressionSchema,
   /** Prompt/instructions used to seed each spawned run. */
   prompt: z.string().min(1),
+  /** IANA time zone used to interpret the expression. */
+  timeZone: ianaTimeZoneSchema.default('UTC'),
   enabled: z.boolean(),
   createdAt: isoTimestampSchema,
   nextRunAt: isoTimestampSchema.nullable(),

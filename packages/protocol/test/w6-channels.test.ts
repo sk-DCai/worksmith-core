@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import {
+  channelMap,
+  createEventTriggerRequestSchema,
+  createScheduleRequestSchema,
+  externalEventDeliverySchema,
+  triggerRateCapSchema,
+} from '../src/index.js';
+
+const schedule = {
+  title: 'Daily brief',
+  cron: '0 9 * * 1-5',
+  prompt: 'Prepare the daily brief.',
+  timeZone: 'Asia/Karachi',
+  agentId: 'assistant',
+  projectId: null,
+  executionMode: 'standalone',
+  rateCap: { maxRuns: 2, windowMs: 60_000 },
+  enabled: true,
+} as const;
+
+describe('W6 public channels', () => {
+  it('accepts bounded schedule input and rejects unknown fields and invalid zones', () => {
+    expect(channelMap.automation.createSchedule.request.parse(schedule)).toEqual(schedule);
+    expect(
+      channelMap.automation.createSchedule.request.safeParse({ ...schedule, secret: 'blocked' })
+        .success
+    ).toBe(false);
+    expect(
+      channelMap.automation.createSchedule.request.safeParse({
+        ...schedule,
+        timeZone: 'Nowhere/Invalid',
+      }).success
+    ).toBe(false);
+  });
+
+  it('keeps shared rate caps broad but rejects unsafe operational windows at W6 creates', () => {
+    const extreme = { maxRuns: 1, windowMs: Number.MAX_SAFE_INTEGER };
+    expect(triggerRateCapSchema.safeParse(extreme).success).toBe(true);
+    expect(createScheduleRequestSchema.safeParse({ ...schedule, rateCap: extreme }).success).toBe(
+      false
+    );
+    expect(
+      createEventTriggerRequestSchema.safeParse({
+        title: 'Event follow-up',
+        connectionId: 'connection-1',
+        eventName: 'meeting.ended',
+        prompt: 'Prepare a follow-up.',
+        agentId: 'assistant',
+        projectId: null,
+        executionMode: 'standalone',
+        batchEvents: true,
+        batchWindowMs: 1_000,
+        batchMaxCount: 25,
+        rateCap: extreme,
+        enabled: true,
+      }).success
+    ).toBe(false);
+  });
+
+  it('does not expose external delivery on the renderer channel map', () => {
+    expect(channelMap.automation).not.toHaveProperty('receiveEvent');
+  });
+
+  it('declares a strict completed-work inbox and mark-read action', () => {
+    const item = {
+      id: 'inbox-1',
+      taskId: 'task-1',
+      runId: 'run-1',
+      agentId: 'assistant',
+      agentName: 'Assistant',
+      title: 'Daily brief',
+      howStarted: 'schedule',
+      triggerProvenance: 'Started by: Daily brief',
+      outcome: 'completed',
+      completedAt: '2026-07-23T08:00:00.000Z',
+      readAt: null,
+      unread: true,
+    } as const;
+    expect(
+      channelMap.automation.list.response.safeParse({
+        ok: true,
+        value: { schedules: [], triggers: [], inbox: [item] },
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.automation.list.response.safeParse({
+        ok: true,
+        value: { schedules: [], triggers: [], inbox: [{ ...item, extra: true }] },
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.automation.markInboxRead.request.safeParse({ itemId: item.id, extra: true })
+        .success
+    ).toBe(false);
+    expect(
+      channelMap.automation.markInboxRead.response.safeParse({ ok: true, value: { item } }).success
+    ).toBe(true);
+  });
+
+  it('keeps trusted external deliveries flat, bounded, and strict', () => {
+    const delivery = {
+      triggerId: 'trigger-1',
+      deliveryId: 'delivery-1',
+      occurredAt: '2026-07-23T08:00:00.000Z',
+      payload: { title: 'Planning', attendeeCount: 4 },
+    };
+    expect(externalEventDeliverySchema.parse(delivery)).toEqual(delivery);
+    expect(
+      externalEventDeliverySchema.safeParse({
+        ...delivery,
+        payload: { nested: { unsafe: true } },
+      }).success
+    ).toBe(false);
+    expect(
+      externalEventDeliverySchema.safeParse({ ...delivery, signature: 'blocked' }).success
+    ).toBe(false);
+    expect(
+      externalEventDeliverySchema.safeParse({
+        ...delivery,
+        payload: { authorization: 'must-not-cross' },
+      }).success
+    ).toBe(false);
+  });
+
+  it('strictly validates lifecycle writes and analytics responses', () => {
+    expect(
+      channelMap.tasks.updateLifecycle.request.safeParse({
+        taskId: 'task-1',
+        lifecycle: 'accepted',
+        extra: true,
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.analytics.read.response.safeParse({
+        ok: true,
+        value: { generatedAt: '2026-07-23T08:00:00.000Z', agents: [], recentWork: [], extra: true },
+      }).success
+    ).toBe(false);
+  });
+});

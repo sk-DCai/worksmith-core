@@ -34,5 +34,6 @@ export * from './prompts/memory-context-prompt.js';
 export * from './prompts/prompt-fragment.js';
 export * from './prompts/prompt-registry.js';
 export * from './shared/result.js';
+export * from './task-promotion/index.js';
 export * from './tools/fs/index.js';
 export * from './turn-loop/index.js';

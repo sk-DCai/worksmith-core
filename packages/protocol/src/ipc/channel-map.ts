@@ -3,22 +3,30 @@ import {
   agentCreateRequestSchema,
   agentPatchSchema,
   agentSchema,
+  analyticsReadModelSchema,
   approvalGrantSchema,
   approvalInboxItemSchema,
   approvalPostureSchema,
   approvalRequestSchema,
+  automationInboxItemSchema,
+  automationListSchema,
   capabilityGrantsSchema,
   connectionStatusSchema,
+  createEventTriggerRequestSchema,
+  createScheduleRequestSchema,
   folderGrantSchema,
   footprintSchema,
   grantModeSchema,
   idSchema,
   isoTimestampSchema,
+  markAutomationInboxReadRequestSchema,
   nonnegativeSafeIntegerSchema,
   projectSchema,
   providerConnectionSchema,
   scheduleDefSchema,
+  taskLifecycleUpdateRequestSchema,
   taskSchema,
+  triggerDefSchema,
 } from '../entities/index.js';
 import {
   localModelDiscoverySchema,
@@ -269,6 +277,42 @@ export const channelMap = {
     listSchedules: defineChannel({
       request: z.undefined(),
       response: responseCap(z.array(scheduleDefSchema).max(1_000), 'Schedule-list response'),
+    }),
+  },
+
+  /** W6 durable scheduler and hermetic external-event ingress surface. */
+  automation: {
+    list: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(automationListSchema),
+    }),
+    createSchedule: defineChannel({
+      request: requestCap(createScheduleRequestSchema, 'Create-schedule request'),
+      response: publicResponseSchema(z.object({ schedule: scheduleDefSchema }).strict()),
+    }),
+    createEventTrigger: defineChannel({
+      request: requestCap(createEventTriggerRequestSchema, 'Create-event-trigger request'),
+      response: publicResponseSchema(z.object({ trigger: triggerDefSchema }).strict()),
+    }),
+    markInboxRead: defineChannel({
+      request: requestCap(markAutomationInboxReadRequestSchema, 'Mark-work-read request'),
+      response: publicResponseSchema(z.object({ item: automationInboxItemSchema }).strict()),
+    }),
+  },
+
+  /** W6 accounting read model over authoritative tasks/runs/usage/footprints. */
+  analytics: {
+    read: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(analyticsReadModelSchema),
+    }),
+  },
+
+  /** Task lifecycle mutations stay utility-owned and independently validated. */
+  tasks: {
+    updateLifecycle: defineChannel({
+      request: requestCap(taskLifecycleUpdateRequestSchema, 'Task-lifecycle request'),
+      response: publicResponseSchema(z.object({ task: taskSchema }).strict()),
     }),
   },
 
