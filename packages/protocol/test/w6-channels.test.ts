@@ -98,6 +98,87 @@ describe('W6 public channels', () => {
     ).toBe(true);
   });
 
+  it('carries last-run outcomes on the list additively, defaulting to none', () => {
+    const lastRun = {
+      arrangementId: 'schedule-1',
+      arrangementKind: 'schedule',
+      state: 'refused',
+      dispositionCode: 'credential_unavailable',
+      occurredAt: '2026-07-23T08:00:00.000Z',
+      runtimeRunId: null,
+      taskId: 'task-1',
+    } as const;
+    // A caller that predates the enrichment still parses, and reads an empty list.
+    const withoutLastRuns = channelMap.automation.list.response.parse({
+      ok: true,
+      value: { schedules: [], triggers: [], inbox: [] },
+    });
+    expect(withoutLastRuns).toEqual({
+      ok: true,
+      value: { schedules: [], triggers: [], inbox: [], lastRuns: [] },
+    });
+    expect(
+      channelMap.automation.list.response.safeParse({
+        ok: true,
+        value: { schedules: [], triggers: [], inbox: [], lastRuns: [lastRun] },
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.automation.list.response.safeParse({
+        ok: true,
+        value: { schedules: [], triggers: [], inbox: [], lastRuns: [{ ...lastRun, extra: true }] },
+      }).success
+    ).toBe(false);
+    expect(
+      channelMap.automation.list.response.safeParse({
+        ok: true,
+        value: {
+          schedules: [],
+          triggers: [],
+          inbox: [],
+          lastRuns: [{ ...lastRun, dispositionCode: 'not-a-code' }],
+        },
+      }).success
+    ).toBe(false);
+  });
+
+  it('declares strict pause/resume and delete actions for one arrangement', () => {
+    expect(
+      channelMap.automation.setEnabled.request.parse({ id: 'schedule-1', enabled: false })
+    ).toEqual({ id: 'schedule-1', enabled: false });
+    expect(
+      channelMap.automation.setEnabled.request.safeParse({
+        id: 'schedule-1',
+        enabled: false,
+        extra: true,
+      }).success
+    ).toBe(false);
+    expect(channelMap.automation.setEnabled.request.safeParse({ id: 'schedule-1' }).success).toBe(
+      false
+    );
+    expect(
+      channelMap.automation.setEnabled.response.safeParse({
+        ok: true,
+        value: { schedule: null, trigger: null },
+      }).success
+    ).toBe(true);
+    expect(channelMap.automation.delete.request.parse({ id: 'trigger-1' })).toEqual({
+      id: 'trigger-1',
+    });
+    expect(
+      channelMap.automation.delete.response.safeParse({
+        ok: true,
+        value: { deletedScheduleId: 'schedule-1', deletedTriggerId: 'trigger-1' },
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.automation.delete.response.safeParse({
+        ok: true,
+        value: { deletedScheduleId: 'schedule-1' },
+      }).success
+    ).toBe(false);
+  });
+
   it('keeps trusted external deliveries flat, bounded, and strict', () => {
     const delivery = {
       triggerId: 'trigger-1',

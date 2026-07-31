@@ -100,14 +100,76 @@ export type AutomationInboxItem = z.infer<typeof automationInboxItemSchema>;
 export const markAutomationInboxReadRequestSchema = z.object({ itemId: idSchema }).strict();
 export type MarkAutomationInboxReadRequest = z.infer<typeof markAutomationInboxReadRequestSchema>;
 
+/** Durable disposition recorded by the W6 admission path when work is not admitted. */
+export const automationDispositionCodeSchema = z.enum([
+  'rate_cap',
+  'trigger_disabled',
+  'agent_unavailable',
+  'agent_unknown',
+  'agent_paused',
+  'credential_unavailable',
+  'model_unavailable',
+]);
+export type AutomationDispositionCode = z.infer<typeof automationDispositionCodeSchema>;
+
+/** Durable state of one fired occurrence (a schedule claim or an event batch). */
+export const automationRunStateSchema = z.enum(['claimed', 'admitted', 'deferred', 'refused']);
+export type AutomationRunState = z.infer<typeof automationRunStateSchema>;
+
+/**
+ * The newest durable outcome for one arrangement, so a fired-then-refused
+ * occurrence (for example `refused` + `credential_unavailable`) is visible to
+ * the renderer instead of being silently swallowed. `arrangementId` is the
+ * schedule id for schedule work and the trigger id for event work — the same
+ * identity the arrangement carries in {@link automationListSchema}.
+ */
+export const automationLastRunSchema = z
+  .object({
+    arrangementId: idSchema,
+    arrangementKind: z.enum(['schedule', 'event']),
+    state: automationRunStateSchema,
+    dispositionCode: automationDispositionCodeSchema.nullable(),
+    /** When the outcome was recorded: admission time, else the claim/open time. */
+    occurredAt: isoTimestampSchema,
+    runtimeRunId: idSchema.nullable(),
+    taskId: idSchema,
+  })
+  .strict();
+export type AutomationLastRun = z.infer<typeof automationLastRunSchema>;
+
 export const automationListSchema = z
   .object({
     schedules: z.array(scheduleDefSchema).max(1_000),
     triggers: z.array(triggerDefSchema).max(1_000),
     inbox: z.array(automationInboxItemSchema).max(1_000),
+    /** Additive: absent input still parses so pre-existing callers keep working. */
+    lastRuns: z.array(automationLastRunSchema).max(2_000).default([]),
   })
   .strict();
 export type AutomationList = z.infer<typeof automationListSchema>;
+
+/**
+ * Pause/resume for one arrangement. `id` addresses either a schedule or an
+ * event trigger; both the schedule row and its paired trigger row move together
+ * so the scheduler's claim filter and its admission gate agree.
+ */
+export const setAutomationEnabledRequestSchema = z
+  .object({ id: idSchema, enabled: z.boolean() })
+  .strict();
+export type SetAutomationEnabledRequest = z.infer<typeof setAutomationEnabledRequestSchema>;
+
+export const setAutomationEnabledResultSchema = z
+  .object({ schedule: scheduleDefSchema.nullable(), trigger: triggerDefSchema.nullable() })
+  .strict();
+export type SetAutomationEnabledResult = z.infer<typeof setAutomationEnabledResultSchema>;
+
+export const deleteAutomationRequestSchema = z.object({ id: idSchema }).strict();
+export type DeleteAutomationRequest = z.infer<typeof deleteAutomationRequestSchema>;
+
+export const deleteAutomationResultSchema = z
+  .object({ deletedScheduleId: idSchema.nullable(), deletedTriggerId: idSchema.nullable() })
+  .strict();
+export type DeleteAutomationResult = z.infer<typeof deleteAutomationResultSchema>;
 
 export const taskLifecycleUpdateRequestSchema = z
   .object({ taskId: idSchema, lifecycle: z.enum(['accepted', 'abandoned']) })

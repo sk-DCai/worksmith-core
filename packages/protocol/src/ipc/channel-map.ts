@@ -18,6 +18,8 @@ import {
   connectionStatusSchema,
   createEventTriggerRequestSchema,
   createScheduleRequestSchema,
+  deleteAutomationRequestSchema,
+  deleteAutomationResultSchema,
   folderGrantSchema,
   footprintSchema,
   grantModeSchema,
@@ -28,6 +30,8 @@ import {
   projectSchema,
   providerConnectionSchema,
   scheduleDefSchema,
+  setAutomationEnabledRequestSchema,
+  setAutomationEnabledResultSchema,
   taskLifecycleUpdateRequestSchema,
   taskSchema,
   triggerDefSchema,
@@ -301,6 +305,15 @@ export const channelMap = {
     markInboxRead: defineChannel({
       request: requestCap(markAutomationInboxReadRequestSchema, 'Mark-work-read request'),
       response: publicResponseSchema(z.object({ item: automationInboxItemSchema }).strict()),
+    }),
+    /** Pause/resume: the persisted flag the claim filter and admission gate read. */
+    setEnabled: defineChannel({
+      request: requestCap(setAutomationEnabledRequestSchema, 'Set-automation-enabled request'),
+      response: publicResponseSchema(setAutomationEnabledResultSchema),
+    }),
+    delete: defineChannel({
+      request: requestCap(deleteAutomationRequestSchema, 'Delete-automation request'),
+      response: publicResponseSchema(deleteAutomationResultSchema),
     }),
   },
 
