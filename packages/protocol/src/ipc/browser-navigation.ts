@@ -12,6 +12,9 @@ import { z } from 'zod';
 /** Matches typical browser URL-bar limits; also bounds every wire field below. */
 export const BROWSER_URL_MAX_LENGTH = 2_048;
 
+/** Narrow main→preload event used to mirror committed guest navigation state. */
+export const BROWSER_NAVIGATION_EVENT_CHANNEL = 'browser:navigation-state';
+
 export const browserNavigationBlockReasonSchema = z.enum(['invalid-url', 'unsupported-scheme']);
 export type BrowserNavigationBlockReason = z.infer<typeof browserNavigationBlockReasonSchema>;
 
@@ -39,6 +42,62 @@ export const browserNavigationResultSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('failed'), code: browserNavigationFailureCodeSchema }).strict(),
 ]);
 export type BrowserNavigationResult = z.infer<typeof browserNavigationResultSchema>;
+
+const browserNavigationEventSequenceSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER);
+/** Renderer acknowledgement of the last main-owned guest event it accepted. */
+export const browserNavigationAckSequenceSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(Number.MAX_SAFE_INTEGER);
+const allowedBrowserUrlSchema = z
+  .string()
+  .min(1)
+  .max(BROWSER_URL_MAX_LENGTH)
+  .refine(isAllowedBrowserNavigationUrl);
+
+/**
+ * Main-authoritative guest lifecycle pushed to the renderer. This closes the
+ * address-bar spoofing gap left by invoke-only navigation: link clicks,
+ * JavaScript navigation, redirects, in-page commits, and load failures all
+ * update (or hide) the renderer chrome from the actual WebContents state.
+ */
+export const browserGuestNavigationEventSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      sequence: browserNavigationEventSequenceSchema,
+      status: z.literal('loading'),
+      url: allowedBrowserUrlSchema,
+    })
+    .strict(),
+  z
+    .object({
+      sequence: browserNavigationEventSequenceSchema,
+      status: z.literal('ready'),
+      url: allowedBrowserUrlSchema,
+    })
+    .strict(),
+  z
+    .object({
+      sequence: browserNavigationEventSequenceSchema,
+      status: z.literal('blocked'),
+      reason: browserNavigationBlockReasonSchema,
+    })
+    .strict(),
+  z
+    .object({
+      sequence: browserNavigationEventSequenceSchema,
+      status: z.literal('failed'),
+      code: browserNavigationFailureCodeSchema,
+      url: allowedBrowserUrlSchema.optional(),
+    })
+    .strict(),
+]);
+export type BrowserGuestNavigationEvent = z.infer<typeof browserGuestNavigationEventSchema>;
 
 const viewportCoordinateSchema = z.number().int().min(0).max(1_000_000);
 
@@ -95,9 +154,12 @@ const invalid = { ok: false, reason: 'invalid-url' } as const;
  * (they are a classic phishing shape and never something a user needs here).
  */
 export function resolveBrowserNavigationTarget(input: string): BrowserNavigationTarget {
+  // Check the RAW form first. WHATWG URL parsing and String#trim both discard
+  // leading/trailing ASCII controls, which would otherwise let a renderer hide
+  // protocol-smuggling characters from main's policy decision.
+  if (containsAsciiControlCharacter(input) || input.includes('\\')) return invalid;
   const trimmed = input.trim();
   if (trimmed.length === 0 || trimmed.length > BROWSER_URL_MAX_LENGTH) return invalid;
-  if (containsAsciiControlCharacter(trimmed)) return invalid;
 
   const candidate =
     SCHEME_PATTERN.test(trimmed) && !HOST_PORT_PATTERN.test(trimmed)
@@ -125,6 +187,15 @@ export function resolveBrowserNavigationTarget(input: string): BrowserNavigation
  * typed-input normalization — a guest never navigates to a bare domain.
  */
 export function isAllowedBrowserNavigationUrl(value: string): boolean {
+  if (
+    value.length === 0 ||
+    value.length > BROWSER_URL_MAX_LENGTH ||
+    value !== value.trim() ||
+    containsAsciiControlCharacter(value) ||
+    value.includes('\\')
+  ) {
+    return false;
+  }
   let url: ParsedUrl;
   try {
     url = new URL(value);
@@ -134,6 +205,8 @@ export function isAllowedBrowserNavigationUrl(value: string): boolean {
   return (
     (url.protocol === 'http:' || url.protocol === 'https:') &&
     url.username === '' &&
-    url.password === ''
+    url.password === '' &&
+    url.hostname !== '' &&
+    url.href.length <= BROWSER_URL_MAX_LENGTH
   );
 }

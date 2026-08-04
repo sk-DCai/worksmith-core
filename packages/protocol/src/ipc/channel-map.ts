@@ -72,6 +72,7 @@ import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { artifactContentSchema, artifactTargetSchema } from './artifact-content.js';
 import {
   BROWSER_URL_MAX_LENGTH,
+  browserNavigationAckSequenceSchema,
   browserNavigationResultSchema,
   browserViewportBoundsSchema,
 } from './browser-navigation.js';
@@ -502,7 +503,13 @@ export const channelMap = {
     }),
     setViewport: defineChannel({
       request: requestCap(
-        z.object({ bounds: browserViewportBoundsSchema, visible: z.boolean() }).strict(),
+        z
+          .object({
+            bounds: browserViewportBoundsSchema,
+            visible: z.boolean(),
+            navigationSequence: browserNavigationAckSequenceSchema,
+          })
+          .strict(),
         'Browser-viewport request'
       ),
       response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
