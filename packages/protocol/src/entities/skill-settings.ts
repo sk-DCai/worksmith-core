@@ -21,7 +21,9 @@ import { runtimeIdSchema } from '../runtime/limits.js';
 /** Bounds on how many decisions one settings read may carry. */
 export const SKILL_SETTINGS_LIMITS = {
   enablementRows: 512,
-  attachmentRows: 2_048,
+  // 1,024 worst-case rows (128-character agent + skill ids), together with
+  // the enablement cap, stay below the locked 512 KiB IPC response ceiling.
+  attachmentRows: 1_024,
 } as const;
 
 /**

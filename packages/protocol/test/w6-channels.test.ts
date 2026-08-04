@@ -4,6 +4,9 @@ import {
   createEventTriggerRequestSchema,
   createScheduleRequestSchema,
   externalEventDeliverySchema,
+  RUNTIME_LIMITS,
+  SKILL_SETTINGS_LIMITS,
+  serializedByteLength,
   triggerRateCapSchema,
 } from '../src/index.js';
 
@@ -218,5 +221,25 @@ describe('W6 public channels', () => {
         value: { generatedAt: '2026-07-23T08:00:00.000Z', agents: [], recentWork: [], extra: true },
       }).success
     ).toBe(false);
+  });
+
+  it('keeps the maximum skill-settings decision set inside the response byte cap', () => {
+    const maxId = (prefix: string, index: number) =>
+      `${prefix}${String(index).padStart(RUNTIME_LIMITS.idCharacters - 1, '0')}`;
+    const settings = {
+      enablement: Array.from({ length: SKILL_SETTINGS_LIMITS.enablementRows }, (_, index) => ({
+        skillKey: maxId('e', index),
+        enabled: true,
+      })),
+      attachments: Array.from({ length: SKILL_SETTINGS_LIMITS.attachmentRows }, (_, index) => ({
+        agentId: maxId('a', index),
+        skillKey: maxId('s', index),
+        attached: true,
+      })),
+    };
+    const response = { ok: true as const, value: { settings } };
+
+    expect(serializedByteLength(response)).toBeLessThanOrEqual(RUNTIME_LIMITS.responseBytes);
+    expect(channelMap.skills.setAgentAttachment.response.safeParse(response).success).toBe(true);
   });
 });
