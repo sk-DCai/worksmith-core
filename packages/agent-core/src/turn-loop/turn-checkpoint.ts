@@ -1,5 +1,5 @@
 import { providerDescriptorSchema } from '@worksmith/protocol';
-import type { ModelMessage, ToolSet } from 'ai';
+import { asSchema, type FlexibleSchema, type ModelMessage, type ToolSet } from 'ai';
 
 import { err, ok, type Result } from '../shared/result.js';
 import { canonicalHash } from './canonical-hash.js';
@@ -198,22 +198,48 @@ export function hasErroredToolCalls(step: StepSnapshot): boolean {
 
 export async function fingerprintTools(tools: ToolSet): Promise<string> {
   return canonicalHash(
-    Object.entries(tools)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([name, definition]) => {
-        const record = definition as Record<string, unknown>;
-        return {
-          name,
-          description: record.description ?? null,
-          execute:
-            originalToolExecuteSource(definition as object) ??
-            (typeof record.execute === 'function' ? String(record.execute) : null),
-          inputSchema: fingerprintUnknown(record.inputSchema, 0, new Set<object>()),
-          outputSchema: fingerprintUnknown(record.outputSchema, 0, new Set<object>()),
-          providerOptions: fingerprintUnknown(record.providerOptions, 0, new Set<object>()),
-        };
-      })
+    await Promise.all(
+      Object.entries(tools)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(async ([name, definition]) => {
+          const record = definition as Record<string, unknown>;
+          return {
+            name,
+            description: record.description ?? null,
+            execute:
+              originalToolExecuteSource(definition as object) ??
+              (typeof record.execute === 'function' ? String(record.execute) : null),
+            inputSchema: await fingerprintToolSchema(record.inputSchema),
+            outputSchema: await fingerprintToolSchema(record.outputSchema),
+            providerOptions: fingerprintUnknown(record.providerOptions, 0, new Set<object>()),
+          };
+        })
+    )
   );
+}
+
+/**
+ * Fingerprint a tool schema by the JSON schema the SDK dispatches and validates
+ * against — never by walking the schema object itself. A zod schema MUTATES on
+ * first use (lazy internal caches populate on the first parse), so a structural
+ * walk hashes the SAME definition differently before and after the SDK
+ * validates a tool call with it. Observed live: an approved fs.write resumed in
+ * the same session, the rebuilt identical toolset re-hashed differently, and
+ * the resume was refused as a tool-definition change before any dispatch — no
+ * file, no footprint, and the user saw only the opaque boundary error.
+ */
+async function fingerprintToolSchema(value: unknown): Promise<unknown> {
+  if (value === undefined || value === null) return null;
+  try {
+    const jsonSchema = await asSchema(value as FlexibleSchema<unknown>).jsonSchema;
+    // canonicalHash rejects undefined values and non-plain objects; the JSON
+    // round trip normalizes them away deterministically (and throws into the
+    // fallback for anything unserializable, e.g. a cyclic user-supplied schema).
+    return JSON.parse(JSON.stringify(jsonSchema)) as unknown;
+  } catch {
+    // Not a convertible schema: fall back to the structural walk.
+    return fingerprintUnknown(value, 0, new Set<object>());
+  }
 }
 
 function fingerprintUnknown(value: unknown, depth: number, seen: Set<object>): unknown {

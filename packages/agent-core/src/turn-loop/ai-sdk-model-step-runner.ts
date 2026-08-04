@@ -123,6 +123,13 @@ interface RunLifecycleState {
   started: boolean;
   terminal: boolean;
   approvalPending: boolean;
+  /**
+   * The durable stream already holds an unclosed `start-step` from the
+   * suspended generation (approval resume). The resumed generation CONTINUES
+   * that step: its own `start-step` is dropped once, while its `finish-step`
+   * must go through to close the durable step before the terminal chunk.
+   */
+  stepAlreadyOpen: boolean;
 }
 
 function totalTokenCount(value: unknown): number | undefined {
@@ -213,7 +220,15 @@ function normalizeRunLifecycleChunk(
     state.started = true;
     return chunk;
   }
-  if (chunk.type === 'start-step' && state.approvalPending) return null;
+  if (chunk.type === 'start-step') {
+    if (state.approvalPending) return null;
+    if (state.stepAlreadyOpen) {
+      // The resumed generation continues the durable open step exactly once.
+      state.stepAlreadyOpen = false;
+      return null;
+    }
+    return chunk;
+  }
   if (chunk.type === 'tool-approval-request') state.approvalPending = true;
   if (chunk.type === 'tool-approval-response') state.approvalPending = false;
   if (chunk.type === 'finish-step' && state.approvalPending) return null;
@@ -376,7 +391,20 @@ export function createAiSdkModelStepRunner(
         started: false,
         terminal: false,
         approvalPending: false,
+        stepAlreadyOpen: false,
       };
+      if (input.resumeUiMessage) {
+        // An approval resume dispatches against a durable stream that already
+        // holds the run's `start`, an unclosed `start-step`, and the resolved
+        // approval response (appended by the resolution transaction, never
+        // through this runner). Seed the normalization state with that durable
+        // truth — for BOTH a same-process resume (whose in-memory state still
+        // says the approval is pending) and a restarted process (whose fresh
+        // state would otherwise re-emit `start` into the run's stream).
+        lifecycle.started = true;
+        lifecycle.approvalPending = false;
+        lifecycle.stepAlreadyOpen = true;
+      }
       lifecycleByGeneration.set(lifecycleKey, lifecycle);
       // Stall watchdog: armed across provider-facing stream consumption
       // (the pre-first-chunk connect/load/think phase gets its own, longer
@@ -413,6 +441,14 @@ export function createAiSdkModelStepRunner(
         for await (const message of readUIMessageStream({
           stream: collectStream,
           terminateOnError: true,
+          // An approved-resume dispatch CONTINUES the suspended assistant
+          // message: its tool part exists only in that prior state, and the
+          // stream's tool-output chunk fails with "No tool invocation found"
+          // against a fresh message. Cloned because the checkpoint snapshot is
+          // immutable and the stream reader mutates its seed in place.
+          ...(input.resumeUiMessage
+            ? { message: structuredClone(input.resumeUiMessage) as UIMessage }
+            : {}),
         })) {
           responseMessage = message;
         }

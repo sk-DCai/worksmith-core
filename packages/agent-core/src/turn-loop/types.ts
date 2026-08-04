@@ -160,6 +160,14 @@ export interface ModelStepInput {
   readonly toolsContext: Readonly<Record<string, RuntimeIdentityContext>>;
   readonly abortSignal: AbortSignal;
   readonly persistChunk?: (chunk: UIMessageChunk) => Promise<void>;
+  /**
+   * The suspended assistant UI message this dispatch CONTINUES. Set only when
+   * the checkpoint resumes a resolved tool approval: the SDK's UI stream then
+   * emits the executed call's output against a message whose tool part exists
+   * only in this prior state — without the seed the stream reader fails with
+   * "No tool invocation found" and the approved effect's result never lands.
+   */
+  readonly resumeUiMessage?: UIMessage;
 }
 
 export interface StepSnapshot {

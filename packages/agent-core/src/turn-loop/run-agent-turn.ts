@@ -1,5 +1,5 @@
 import { runtimeIdSchema, uiMessageChunkSchema } from '@worksmith/protocol';
-import type { ModelMessage, ToolSet, UIMessageChunk } from 'ai';
+import type { ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
 
 import { err, ok, type Result } from '../shared/result.js';
@@ -223,6 +223,7 @@ export async function runAgentTurn(
 
     let stepResult: ModelStepResult | undefined;
     let completedAttempt: ModelAttempt | undefined;
+    const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     for (let dispatch = 0; dispatch < maxAttempts.value; dispatch += 1) {
       const beforeDispatch = await checkCancellation(ports);
       if (beforeDispatch) return ok(beforeDispatch);
@@ -260,6 +261,7 @@ export async function runAgentTurn(
               Object.keys(tools).map((toolName) => [toolName, currentCheckpoint.runtimeContext])
             ),
             abortSignal: ports.cancellation.abortSignal,
+            ...(resumeUiMessage ? { resumeUiMessage } : {}),
             ...(ports.turnDurability.writeChunk
               ? {
                   persistChunk: (chunk) => {
@@ -388,7 +390,13 @@ export async function runAgentTurn(
     }
 
     const steps = [...currentCheckpoint.steps, stepResult.step];
-    const uiMessages = [...currentCheckpoint.uiMessages, ...stepResult.uiMessages];
+    // A resumed approval CONTINUED the suspended assistant message (see
+    // ModelStepInput.resumeUiMessage): its completed snapshot REPLACES the
+    // suspended one instead of appending a second copy of the same message.
+    const uiMessages =
+      resumeUiMessage && stepResult.uiMessages.length > 0
+        ? [...currentCheckpoint.uiMessages.slice(0, -1), ...stepResult.uiMessages]
+        : [...currentCheckpoint.uiMessages, ...stepResult.uiMessages];
     const messages = [...currentCheckpoint.messages, ...stepResult.responseMessages];
     const execution: TurnExecutionResult = {
       uiMessages,
@@ -532,6 +540,28 @@ function interruptionReason(input: {
   }
   if (input.streamStalled) return 'model stream inactivity watchdog fired';
   return 'model generation interrupted';
+}
+
+/**
+ * The suspended assistant UI message a resumed-approval dispatch continues.
+ * Present exactly when the checkpoint's LAST model message is the durable
+ * tool-approval response — the state the SDK re-executes the paused call from.
+ * (Live regression: without this seed the resumed stream's tool output had no
+ * invocation to land on, the read failed, and the approved effect's result —
+ * file, footprint, receipt — was reported as a run failure instead.)
+ */
+function approvalResumeUiMessage(checkpoint: TurnCheckpoint): UIMessage | undefined {
+  const lastMessage = checkpoint.messages.at(-1);
+  if (lastMessage?.role !== 'tool' || !Array.isArray(lastMessage.content)) return undefined;
+  const hasApprovalResponse = lastMessage.content.some(
+    (part) =>
+      typeof part === 'object' &&
+      part !== null &&
+      (part as { readonly type?: unknown }).type === 'tool-approval-response'
+  );
+  if (!hasApprovalResponse) return undefined;
+  const lastUiMessage = checkpoint.uiMessages.at(-1);
+  return lastUiMessage?.role === 'assistant' ? lastUiMessage : undefined;
 }
 
 async function resumeApprovalIfResolved(
