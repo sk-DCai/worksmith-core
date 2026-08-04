@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractTeachCandidates } from '../teach-signal.js';
+import {
+  EXPLICIT_TEACH_PERSISTENCE_LIMIT,
+  extractEligibleTeachCandidates,
+  extractPersistableTeachCandidates,
+  extractTeachCandidates,
+} from '../teach-signal.js';
 
 describe('extractTeachCandidates', () => {
   it('extracts explicit Remember: facts', () => {
@@ -77,6 +82,124 @@ describe('extractTeachCandidates', () => {
       const prompt = 'Actually, remember that the office is in Berlin';
       expect(extractTeachCandidates(prompt)).toEqual([
         { content: 'the office is in Berlin', correction: true },
+      ]);
+    });
+  });
+
+  describe('response-directive bounding', () => {
+    // QA 2026-08-04: `remember that our test fiscal year ends in March. Reply
+    // briefly.` persisted the response instruction inside the durable memory row
+    // (runtime db item memory-acbd7e93). The fact must stop before a trailing
+    // sentence that tells the assistant HOW to respond.
+    it('bounds the QA-reproduced natural teach before "Reply briefly."', () => {
+      expect(
+        extractTeachCandidates('remember that our test fiscal year ends in March. Reply briefly.')
+      ).toEqual([{ content: 'our test fiscal year ends in March', correction: false }]);
+    });
+
+    it.each([
+      ['Remember: the office is in Berlin. Respond in one sentence.', 'the office is in Berlin'],
+      ['remember the fiscal year ends in March. Keep it short.', 'the fiscal year ends in March'],
+      ["don't forget the office is in Berlin. No need to reply.", 'the office is in Berlin'],
+      ['remember that we ship on Fridays. Please answer briefly.', 'we ship on Fridays'],
+      ['remember that clients like fast replies. Reply briefly', 'clients like fast replies'],
+      ['remember that X is true. Be concise.', 'X is true'],
+      [
+        'remember that our slogan is Do it right. Reply briefly. Thanks.',
+        'our slogan is Do it right',
+      ],
+    ])('bounds %j to %j', (prompt, expected) => {
+      expect(extractTeachCandidates(prompt).map((candidate) => candidate.content)).toEqual([
+        expected,
+      ]);
+    });
+
+    it('bounds a correction before a response directive', () => {
+      expect(extractTeachCandidates('Actually, we ship on Thursdays. Answer briefly.')).toEqual([
+        { content: 'we ship on Thursdays', correction: true },
+      ]);
+    });
+
+    it.each([
+      // A second factual sentence is part of the fact, not a directive.
+      ['remember that Alice runs sales. Bob runs support.', 'Alice runs sales. Bob runs support'],
+      // Directive verbs can also be attributive nouns. These sentences describe
+      // durable facts; they do not tell the assistant how to answer this turn.
+      [
+        'Remember: the support portal is in Notion. Reply rates are reviewed monthly',
+        'the support portal is in Notion. Reply rates are reviewed monthly',
+      ],
+      [
+        'remember that the answer key is private. Answer keys rotate quarterly',
+        'the answer key is private. Answer keys rotate quarterly',
+      ],
+      // A semicolon can join one durable policy; it is not a safe boundary for
+      // stripping what merely looks like a response directive.
+      [
+        'Remember: Our support policy is urgent tickets; reply within one hour.',
+        'Our support policy is urgent tickets; reply within one hour.',
+      ],
+      // A comma-joined clause can BE the fact (a standing rule); commas are not
+      // sentence boundaries for directive bounding.
+      ['remember that when emailing Bob, reply briefly', 'when emailing Bob, reply briefly'],
+      // A directive-only teach is deliberate: the user asked to remember it.
+      ['remember that you should reply briefly', 'you should reply briefly'],
+      // Noun uses of directive verbs stay part of the fact.
+      [
+        'Remember: the office is in Berlin. Answers are due Friday',
+        'the office is in Berlin. Answers are due Friday',
+      ],
+      ['remember that X holds. Confirmation is automatic', 'X holds. Confirmation is automatic'],
+    ])('keeps %j whole', (prompt, expected) => {
+      expect(extractTeachCandidates(prompt).map((candidate) => candidate.content)).toEqual([
+        expected,
+      ]);
+    });
+
+    it.each([
+      [
+        'remember that our fiscal year ends in March. Keep your reply under ten words.',
+        'our fiscal year ends in March',
+      ],
+      [
+        'remember that our fiscal year ends in March. Provide a one-sentence answer.',
+        'our fiscal year ends in March',
+      ],
+    ])('bounds the common response directive in %j', (prompt, expected) => {
+      expect(extractTeachCandidates(prompt).map((candidate) => candidate.content)).toEqual([
+        expected,
+      ]);
+    });
+  });
+
+  describe('extractEligibleTeachCandidates', () => {
+    it('keeps only candidates whose content passes the memory quality guard', () => {
+      const prompt = [
+        `Remember: ${'x'.repeat(1_201)}`,
+        'Remember: the fiscal year starts in July',
+      ].join('\n');
+      expect(extractEligibleTeachCandidates(prompt).map((candidate) => candidate.content)).toEqual([
+        'the fiscal year starts in July',
+      ]);
+    });
+
+    it('is empty when the prompt carries no teach signal', () => {
+      expect(extractEligibleTeachCandidates('what is the weather today?')).toEqual([]);
+      expect(extractEligibleTeachCandidates('remember to buy milk')).toEqual([]);
+    });
+  });
+
+  describe('extractPersistableTeachCandidates', () => {
+    it('caps the shared prompt-disclosure and inline-write candidate set', () => {
+      const prompt = Array.from(
+        { length: EXPLICIT_TEACH_PERSISTENCE_LIMIT + 1 },
+        (_, index) => `Remember: durable fact ${index + 1}`
+      ).join('\n');
+
+      expect(extractPersistableTeachCandidates(prompt).map(({ content }) => content)).toEqual([
+        'durable fact 1',
+        'durable fact 2',
+        'durable fact 3',
       ]);
     });
   });

@@ -51,6 +51,16 @@ describe('curateEvidence', () => {
     expect(promotion.provenance).toEqual({ conversationId: 'conv-1', messageId: 'msg-1' });
   });
 
+  it('curates the QA teach without its trailing response instruction', () => {
+    const result = curateEvidence([
+      userMessage({
+        text: 'User said: remember that our test fiscal year ends in March. Reply briefly.',
+      }),
+    ]);
+
+    expect(firstPromotion(result).draft.content).toBe('our test fiscal year ends in March');
+  });
+
   it('flags correction signals so the write authority can supersede', () => {
     const result = curateEvidence([
       userMessage({
