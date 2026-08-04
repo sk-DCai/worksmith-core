@@ -70,6 +70,11 @@ import {
 } from '../runtime/index.js';
 import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { artifactContentSchema, artifactTargetSchema } from './artifact-content.js';
+import {
+  BROWSER_URL_MAX_LENGTH,
+  browserNavigationResultSchema,
+  browserViewportBoundsSchema,
+} from './browser-navigation.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -474,6 +479,33 @@ export const channelMap = {
         'Local-model-list request'
       ),
       response: publicResponseSchema(localModelDiscoverySchema),
+    }),
+  },
+
+  /**
+   * The built-in browser side panel (spec 04 §5c; QA remediation #4). Both
+   * channels terminate in MAIN, which owns the isolated guest surface and the
+   * navigation policy: the renderer sends the raw typed input, main normalizes
+   * and validates it (http/https only, `resolveBrowserNavigationTarget`) and
+   * answers with the honest outcome — loaded, blocked, or failed. The renderer
+   * never gets to claim a navigation happened; only main's verdict does.
+   * `setViewport` mirrors the panel's content-area geometry so main can place
+   * the guest view; no page content crosses in either direction.
+   */
+  browser: {
+    navigate: defineChannel({
+      request: requestCap(
+        z.object({ url: z.string().min(1).max(BROWSER_URL_MAX_LENGTH) }).strict(),
+        'Browser-navigate request'
+      ),
+      response: publicResponseSchema(browserNavigationResultSchema),
+    }),
+    setViewport: defineChannel({
+      request: requestCap(
+        z.object({ bounds: browserViewportBoundsSchema, visible: z.boolean() }).strict(),
+        'Browser-viewport request'
+      ),
+      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
     }),
   },
 
