@@ -187,6 +187,15 @@ describe('channelMap.browser', () => {
     expect(
       browserNavigationResultSchema.safeParse({ outcome: 'failed', code: 'lower case!' }).success
     ).toBe(false);
+    for (const url of [
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'https://user:pass@example.com/',
+    ]) {
+      expect(browserNavigationResultSchema.safeParse({ outcome: 'loaded', url }).success).toBe(
+        false
+      );
+    }
   });
 
   it('bounds the viewport request to nonnegative integers (strict)', () => {

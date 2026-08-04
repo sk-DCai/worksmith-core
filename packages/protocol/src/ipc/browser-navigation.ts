@@ -29,15 +29,19 @@ export const browserNavigationFailureCodeSchema = z
   .max(64)
   .regex(/^[A-Z][A-Z0-9_]*$/u);
 
+const allowedBrowserUrlSchema = z
+  .string()
+  .min(1)
+  .max(BROWSER_URL_MAX_LENGTH)
+  .refine(isAllowedBrowserNavigationUrl);
+
 /**
  * The honest outcome of one navigation attempt. `loaded` carries the guest's
  * final URL (redirects included) so the renderer never has to guess; `blocked`
  * is main's policy verdict; `failed` is a real load failure the user can retry.
  */
 export const browserNavigationResultSchema = z.discriminatedUnion('outcome', [
-  z
-    .object({ outcome: z.literal('loaded'), url: z.string().min(1).max(BROWSER_URL_MAX_LENGTH) })
-    .strict(),
+  z.object({ outcome: z.literal('loaded'), url: allowedBrowserUrlSchema }).strict(),
   z.object({ outcome: z.literal('blocked'), reason: browserNavigationBlockReasonSchema }).strict(),
   z.object({ outcome: z.literal('failed'), code: browserNavigationFailureCodeSchema }).strict(),
 ]);
@@ -54,11 +58,6 @@ export const browserNavigationAckSequenceSchema = z
   .int()
   .nonnegative()
   .max(Number.MAX_SAFE_INTEGER);
-const allowedBrowserUrlSchema = z
-  .string()
-  .min(1)
-  .max(BROWSER_URL_MAX_LENGTH)
-  .refine(isAllowedBrowserNavigationUrl);
 
 /**
  * Main-authoritative guest lifecycle pushed to the renderer. This closes the
