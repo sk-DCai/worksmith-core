@@ -81,3 +81,41 @@ export const footprintSchema = z
     }
   });
 export type Footprint = z.infer<typeof footprintSchema>;
+
+/**
+ * One memory line on a run receipt (INTENT §"Memory extraction is a consequence,
+ * so it appears on the task receipt", amendment 2: "Scope is visible on that
+ * receipt line"). A read-model projection of a durable memory item — never a
+ * handle the receipt can write through.
+ */
+export const memoryReceiptScopeSchema = z.enum([
+  'user',
+  'agent',
+  'project',
+  'conversation',
+  'task',
+]);
+export type MemoryReceiptScope = z.infer<typeof memoryReceiptScopeSchema>;
+
+/** One line of receipt copy; the ledger holds the full item. */
+export const MEMORY_RECEIPT_TEXT_MAX = 200;
+
+export const memoryReceiptEntrySchema = z
+  .object({
+    id: idSchema,
+    scope: memoryReceiptScopeSchema,
+    text: z.string().min(1).max(MEMORY_RECEIPT_TEXT_MAX),
+    /**
+     * True when this run RE-CONFIRMED a fact the agent already held rather than
+     * learning a new one — curation classifies a near-identical restatement as
+     * `reinforce`, which writes no new row (W4 §D2).
+     *
+     * Optional and additive: a producer that omits it is stating "learned", and
+     * every reader defaults it. Without the distinction, re-teaching a fact
+     * produced NO receipt line at all and the app looked like it had ignored
+     * the user (live E2E 2026-08-01).
+     */
+    reaffirmed: z.boolean().optional(),
+  })
+  .strict();
+export type MemoryReceiptEntry = z.infer<typeof memoryReceiptEntrySchema>;

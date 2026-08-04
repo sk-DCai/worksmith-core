@@ -10,6 +10,7 @@ import { createInMemoryApprovalResolution } from '../in-memory-approval-resoluti
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-error.js';
+import { DEFAULT_MAX_OUTPUT_TOKENS, resolveMaxOutputTokens } from '../model-output-limits.js';
 import { runAgentTurn } from '../run-agent-turn.js';
 import { toolOperationId } from '../tool-operation-identity.js';
 import type {
@@ -182,8 +183,10 @@ describe('runAgentTurn resumable coordinator', () => {
       instructions: expect.any(String),
       runtimeContext: { agentId: 'agent-1', conversationId: 'conv-1' },
       toolDefinitionHash: expect.stringMatching(/^sha256:/u),
-      maxOutputTokens: 2_048,
-      maxSteps: 50,
+      // 'test/model' is not in the curated catalog, so the conservative
+      // unknown-model fallback applies rather than a frontier ceiling.
+      maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      maxSteps: 120,
     });
     expect(durability.checkpoints[0]?.inputHash).toMatch(/^sha256:[a-f0-9]{64}$/u);
     expect(Object.isFrozen(durability.checkpoints[0]?.messages)).toBe(true);
@@ -1109,6 +1112,105 @@ describe('runAgentTurn resumable coordinator', () => {
     ).toHaveLength(1);
   });
 
+  it('replays an approved tool call with its original arguments', async () => {
+    // Live regression: the durable sanitizer rewrote the paused call's `path`
+    // to a placeholder, so the resumed run re-dispatched a corrupted input,
+    // failed validation, and never performed the write the user approved.
+    const target = '/Users/tester/Design/hero.md';
+    const originalInput = { path: target, contents: 'hello' } as const;
+    const inputSchema = z
+      .object({ path: z.string().startsWith('/'), contents: z.string() })
+      .strict();
+    const executedWith: unknown[] = [];
+    const toolRegistry = {
+      buildTools: async () => ({
+        'fs.write': tool({
+          description: 'write a file',
+          inputSchema,
+          execute: async (received: unknown) => {
+            executedWith.push(received);
+            return { ok: true, path: (received as { path: string }).path };
+          },
+        }),
+      }),
+    };
+    const durability = createInMemoryTurnDurability();
+    const approvalResolution = createInMemoryApprovalResolution();
+    const suspendingModel = runner(() => ({
+      ...stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'approval-call', toolName: 'fs.write', input: originalInput }],
+        toolResults: [],
+        responseMessages: [
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool-call',
+                toolCallId: 'approval-call',
+                toolName: 'fs.write',
+                input: originalInput,
+              },
+            ],
+          },
+        ] as ModelMessage[],
+      }),
+      suspension: {
+        kind: 'approval' as const,
+        approvalId: APPROVAL_ID,
+        toolName: 'fs.write',
+        toolCallId: 'approval-call',
+      },
+    }));
+    await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: suspendingModel,
+        turnDurability: durability,
+        toolRegistry,
+      })
+    );
+    approvalResolution.setResolution({
+      resolutionId: 'resolution-yes',
+      approvalId: APPROVAL_ID,
+      toolCallId: 'approval-call',
+      approved: true,
+    });
+
+    // Mirrors the SDK's approved-resume: the paused call is re-dispatched from
+    // the DURABLE messages, not from anything the runner kept in memory.
+    const resumedModel = runner(async (input) => {
+      const parts: unknown[] = input.messages.flatMap((message) =>
+        Array.isArray(message.content) ? [...message.content] : []
+      );
+      const call = parts.find(
+        (part): part is { toolCallId: string; input: unknown } =>
+          typeof part === 'object' && part !== null && 'toolCallId' in part && 'input' in part
+      );
+      if (!call) throw new Error('the paused tool call is missing from the resumed messages');
+      const output = await executeTool(input.tools, 'fs.write', call.input, call.toolCallId);
+      return stepResult({ text: JSON.stringify(output) });
+    });
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: resumedModel,
+        turnDurability: durability,
+        toolRegistry,
+        approvalResolution,
+      })
+    );
+
+    expect(resumed.ok).toBe(true);
+    expect(executedWith).toEqual([originalInput]);
+    expect(inputSchema.safeParse(executedWith[0]).success).toBe(true);
+    expect(
+      durability.checkpoints
+        .at(-1)
+        ?.messages.some((message) => JSON.stringify(message).includes(target))
+    ).toBe(true);
+  });
+
   it('enforces the outer coordinator step limit after a resolved tool batch', async () => {
     const durability = createInMemoryTurnDurability();
     const model = runner(() =>
@@ -1420,5 +1522,275 @@ describe('runAgentTurn resumable coordinator', () => {
       'second normal durable fact',
       'third normal durable fact',
     ]);
+  });
+  // --- pre-generation provider refusals (live Bedrock regression) ------------
+  //
+  // A deterministic 4xx answered to a streaming request means the request was
+  // rejected whole: nothing generated, nothing billed. It must terminalize the
+  // run as FAILED and leave the task retryable — not park it in outcome_unknown,
+  // where the task UI dead-ends on "the result needs confirmation".
+
+  /** The AI SDK's error shape for a provider that answered with an HTTP error. */
+  function apiCallError(statusCode: number, message: string): Error {
+    return Object.assign(new Error(message), {
+      name: 'AI_APICallError',
+      url: 'https://bedrock-runtime.us-east-1.amazonaws.com/model/x/converse-stream',
+      statusCode,
+      isRetryable: false,
+    });
+  }
+
+  it('fails the run on a pre-stream ValidationException instead of parking it unknown', async () => {
+    const durability = createInMemoryTurnDurability();
+    const cost = createInMemoryCostMeter();
+    const model = runner(() => {
+      throw new ModelDispatchError(
+        'unknown',
+        'model dispatch failed',
+        apiCallError(400, 'ValidationException: toolName must satisfy [a-zA-Z0-9_-]{1,64}')
+      );
+    });
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability, costMeter: cost })
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    expect(durability.attempts.map((attempt) => attempt.certainty)).toEqual([
+      'pre_acceptance',
+      'pre_acceptance',
+    ]);
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      reason: 'model provider rejected the request before generation',
+      billing: { status: 'none' },
+    });
+    // No spend was reported for either doomed dispatch.
+    expect(cost.records.map((record) => record.billingStatus)).toEqual(['none', 'none']);
+    // And nothing of the provider's message reached the durable record.
+    expect(JSON.stringify(durability.attempts)).not.toContain('ValidationException');
+
+    // A crash before the coordinator persists the failure must not block resume:
+    // a no-spend refusal is not an outcome that needs human reconciliation.
+    const afterCrash = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: afterCrash, turnDurability: durability })
+    );
+    expect(resumed.ok).toBe(true);
+    expect(afterCrash.calls).toHaveLength(1);
+  });
+
+  it('fails the run on a pre-stream credential refusal (401/403)', async () => {
+    for (const statusCode of [401, 403]) {
+      const durability = createInMemoryTurnDurability();
+      const model = runner(() => {
+        throw new ModelDispatchError(
+          'unknown',
+          'model dispatch failed',
+          apiCallError(statusCode, 'the security token is expired')
+        );
+      });
+
+      const result = await runAgentTurn(
+        baseInput(),
+        basePorts({ modelStepRunner: model, turnDurability: durability }),
+        { maxModelAttempts: 1 }
+      );
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+      expect(durability.attempts[0]).toMatchObject({
+        status: 'interrupted',
+        certainty: 'pre_acceptance',
+        reason: 'model provider refused the credential before generation',
+        billing: { status: 'none' },
+      });
+      expect(JSON.stringify(durability.attempts)).not.toContain('security token');
+    }
+  });
+
+  it('keeps a genuine mid-stream interrupt outcome-unknown even with a 4xx cause', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(async (input) => {
+      await input.persistChunk?.({ type: 'start' });
+      await input.persistChunk?.({ type: 'start-step' });
+      // The provider generated real content before the connection died.
+      await input.persistChunk?.({
+        type: 'text-delta',
+        id: 'T'.repeat(40),
+        delta: 'partial answer',
+      });
+      throw new ModelDispatchError(
+        'unknown',
+        'model dispatch failed',
+        apiCallError(400, 'stream terminated')
+      );
+    });
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(model.calls).toHaveLength(1);
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      certainty: 'unknown',
+      reason: 'model generation interrupted',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+
+    // The unresolved provider request still blocks a redispatch on resume.
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('model_outcome_unknown');
+    expect(shouldNotRun.calls).toHaveLength(0);
+  });
+
+  it('leaves a 5xx and a plain transport failure outcome-unknown', async () => {
+    for (const cause of [apiCallError(503, 'service unavailable'), new Error('socket hang up')]) {
+      const durability = createInMemoryTurnDurability();
+      const model = runner(() => {
+        throw new ModelDispatchError('unknown', 'model dispatch failed', cause);
+      });
+
+      const result = await runAgentTurn(
+        baseInput(),
+        basePorts({ modelStepRunner: model, turnDurability: durability })
+      );
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+      expect(durability.attempts[0]).toMatchObject({
+        certainty: 'unknown',
+        billing: { status: 'unknown_after_interrupt' },
+      });
+    }
+  });
+
+  it('does not downgrade a provider-reported accepted failure carrying a 4xx cause', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => {
+      throw new ModelDispatchError(
+        'accepted',
+        'request accepted but response unavailable',
+        apiCallError(409, 'conflict')
+      );
+    });
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(durability.attempts[0]).toMatchObject({ certainty: 'accepted' });
+  });
+});
+
+describe('runAgentTurn output-token ceiling', () => {
+  const CATALOG_MODEL = { providerId: 'bedrock' as const, modelId: 'us.anthropic.claude-opus-5' };
+
+  const catalogInput = () => baseInput({ modelId: CATALOG_MODEL.modelId });
+
+  function catalogPorts(model: ModelStepRunner) {
+    return basePorts({
+      modelStepRunner: model,
+      providerDescriptor: {
+        describe: async ({ modelId }) => ({
+          providerId: CATALOG_MODEL.providerId,
+          modelId,
+          keyReference: 'keychain:provider:test',
+          options: {},
+        }),
+      },
+      modelRouting: {
+        defaultModelByTask: {
+          chat: CATALOG_MODEL.modelId,
+          plan: CATALOG_MODEL.modelId,
+          summary: CATALOG_MODEL.modelId,
+          tool_assist: CATALOG_MODEL.modelId,
+        },
+        candidateModelIds: [CATALOG_MODEL.modelId],
+        capabilitiesByModelId: {
+          [CATALOG_MODEL.modelId]: { image: true, file: true, audio: false },
+        },
+      },
+    });
+  }
+
+  it('sizes a known model from the catalog rather than one global constant', async () => {
+    let seen: number | undefined;
+    const model = runner((input) => {
+      seen = input.maxOutputTokens;
+      return stepResult();
+    });
+
+    const result = await runAgentTurn(catalogInput(), catalogPorts(model));
+
+    expect(result.ok).toBe(true);
+    expect(seen).toBe(resolveMaxOutputTokens(CATALOG_MODEL));
+    // The whole point of the per-model value: a genuinely long answer must not
+    // be truncated by a ceiling picked for the smallest model in the catalog.
+    expect(seen).toBeGreaterThan(DEFAULT_MAX_OUTPUT_TOKENS);
+  });
+
+  it('freezes the resolved ceiling into the checkpoint so a resumed run keeps it', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => stepResult());
+
+    await runAgentTurn(catalogInput(), {
+      ...catalogPorts(model),
+      turnDurability: durability,
+    });
+
+    expect(durability.checkpoints[0]).toMatchObject({
+      maxOutputTokens: resolveMaxOutputTokens(CATALOG_MODEL),
+    });
+  });
+
+  it('lets an explicit caller option override the catalog value', async () => {
+    let seen: number | undefined;
+    const model = runner((input) => {
+      seen = input.maxOutputTokens;
+      return stepResult();
+    });
+
+    await runAgentTurn(catalogInput(), catalogPorts(model), { maxOutputTokens: 1_234 });
+
+    expect(seen).toBe(1_234);
+  });
+});
+
+describe('resolveMaxOutputTokens', () => {
+  it('keys on the provider/model pair, not the bare model id', () => {
+    // The same model id under a provider that does not serve it is unknown.
+    expect(
+      resolveMaxOutputTokens({ providerId: 'ollama', modelId: 'us.anthropic.claude-opus-5' })
+    ).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect(
+      resolveMaxOutputTokens({ providerId: 'bedrock', modelId: 'us.anthropic.claude-opus-5' })
+    ).toBeGreaterThan(DEFAULT_MAX_OUTPUT_TOKENS);
+  });
+
+  it('falls back conservatively for a model the catalog does not carry', () => {
+    expect(resolveMaxOutputTokens({ providerId: 'openai', modelId: 'test/model' })).toBe(
+      DEFAULT_MAX_OUTPUT_TOKENS
+    );
+  });
+
+  it('never returns a ceiling the smallest catalog context window could not hold', () => {
+    // A local 32K-context model must not be handed a frontier-sized max_tokens.
+    expect(resolveMaxOutputTokens({ providerId: 'ollama', modelId: 'qwen2.5-coder' })).toBe(8_192);
   });
 });

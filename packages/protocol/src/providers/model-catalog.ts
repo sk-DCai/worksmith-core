@@ -24,6 +24,13 @@ import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provid
  * mapping (see runtime/effort-capability.ts) and `allowedEfforts` is the subset
  * of the 5-level effort vocabulary the picker may show for this model — the
  * picker must not offer an effort absent from this list.
+ *
+ * `maxOutputTokens` is the per-generation output ceiling the runtime sends to
+ * the provider. It is a CAP, not a reservation: a short answer bills short. It
+ * exists per model because the safe ceiling differs by an order of magnitude
+ * across the catalog (a 128K-output frontier model vs a 32K-context local one),
+ * and because exceeding a model's own limit is a provider-side 400 while
+ * undershooting truncates a long answer mid-step.
  */
 export const modelCatalogEntrySchema = z
   .object({
@@ -31,6 +38,7 @@ export const modelCatalogEntrySchema = z
     modelId: runtimeModelIdSchema,
     displayName: z.string().min(1).max(128),
     contextLimit: z.number().int().positive().max(100_000_000).optional(),
+    maxOutputTokens: z.number().int().positive().max(1_000_000).optional(),
     reasoningControl: reasoningControlSchema,
     allowedEfforts: z.array(effortIdSchema).readonly(),
     image: z.boolean(),
@@ -39,6 +47,17 @@ export const modelCatalogEntrySchema = z
   })
   .strict()
   .superRefine((entry, context) => {
+    if (
+      entry.contextLimit !== undefined &&
+      entry.maxOutputTokens !== undefined &&
+      entry.maxOutputTokens > entry.contextLimit
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['maxOutputTokens'],
+        message: 'maxOutputTokens must not exceed the model context limit',
+      });
+    }
     if (entry.reasoningControl === 'none') {
       if (entry.allowedEfforts.length > 0) {
         context.addIssue({
@@ -78,6 +97,7 @@ const modelCatalogData = [
     modelId: 'claude-opus-4-1',
     displayName: 'Claude Opus 4.1',
     contextLimit: 200_000,
+    maxOutputTokens: 32_000,
     reasoningControl: 'anthropic-budget',
     allowedEfforts: ALL_EFFORTS,
     image: true,
@@ -89,6 +109,7 @@ const modelCatalogData = [
     modelId: 'claude-sonnet-4-5',
     displayName: 'Claude Sonnet 4.5',
     contextLimit: 200_000,
+    maxOutputTokens: 64_000,
     reasoningControl: 'anthropic-budget',
     allowedEfforts: ALL_EFFORTS,
     image: true,
@@ -100,10 +121,49 @@ const modelCatalogData = [
     modelId: 'claude-haiku-4-5',
     displayName: 'Claude Haiku 4.5',
     contextLimit: 200_000,
+    maxOutputTokens: 64_000,
     reasoningControl: 'none',
     allowedEfforts: [],
     image: true,
     file: true,
+    audio: false,
+  },
+  {
+    // AWS Bedrock hosts other vendors' models behind ONE runtime provider id, so
+    // its option profile is per-PROVIDER while its models come from several
+    // families. providerOptionProfile('bedrock') resolves to the common schema,
+    // which carries NO reasoning field — the same tradeoff OpenRouter documents
+    // below. Declaring 'anthropic-budget' here would make every effort selection
+    // rejected in admission even though the underlying model supports one, so
+    // the control is 'none' and effort is simply not threaded for Bedrock. A
+    // per-model profile (rather than per-provider) is what would unlock it.
+    providerId: 'bedrock',
+    modelId: 'us.anthropic.claude-opus-5',
+    // Host-suffixed per the catalog convention ('Llama 3.1 (Ollama)', 'GPT-5
+    // (OpenRouter)'). Load-bearing here: the agent Configure "Main" select is a
+    // FLAT list rendering displayName alone, with no provider group header, so
+    // an unsuffixed 'Claude Opus 5' would be indistinguishable from a native
+    // Anthropic entry of the same name.
+    displayName: 'Claude Opus 5 (Bedrock)',
+    contextLimit: 200_000,
+    maxOutputTokens: 64_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: true,
+    audio: false,
+  },
+  {
+    // The only OpenAI-family chat models on Bedrock are the gpt-oss weights.
+    providerId: 'bedrock',
+    modelId: 'openai.gpt-oss-120b-1:0',
+    displayName: 'GPT-OSS 120B (Bedrock)',
+    contextLimit: 128_000,
+    maxOutputTokens: 32_768,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: false,
+    file: false,
     audio: false,
   },
   {
@@ -113,6 +173,7 @@ const modelCatalogData = [
     modelId: 'llama3.1',
     displayName: 'Llama 3.1 (Ollama)',
     contextLimit: 128_000,
+    maxOutputTokens: 16_384,
     reasoningControl: 'none',
     allowedEfforts: [],
     image: false,
@@ -124,6 +185,7 @@ const modelCatalogData = [
     modelId: 'qwen2.5-coder',
     displayName: 'Qwen2.5 Coder (Ollama)',
     contextLimit: 32_768,
+    maxOutputTokens: 8_192,
     reasoningControl: 'none',
     allowedEfforts: [],
     image: false,
@@ -143,6 +205,7 @@ const modelCatalogData = [
     modelId: 'openai/gpt-5',
     displayName: 'GPT-5 (OpenRouter)',
     contextLimit: 400_000,
+    maxOutputTokens: 64_000,
     reasoningControl: 'none',
     allowedEfforts: [],
     image: true,
@@ -158,6 +221,7 @@ const modelCatalogData = [
     modelId: 'anthropic/claude-sonnet-4.5',
     displayName: 'Claude Sonnet 4.5 (OpenRouter)',
     contextLimit: 200_000,
+    maxOutputTokens: 64_000,
     reasoningControl: 'none',
     allowedEfforts: [],
     image: true,

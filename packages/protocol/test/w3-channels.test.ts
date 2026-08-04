@@ -156,4 +156,37 @@ describe('footprints namespace', () => {
       })
     ).not.toThrow();
   });
+
+  it('summaryForRun carries the receipt memory lines with their scope', () => {
+    const channel = channelMap.footprints.summaryForRun;
+    const parsed = channel.response.parse({
+      outputs: [],
+      sources: [],
+      counts: { approvalsAsked: 0, approvalsGranted: 0 },
+      memory: [{ id: 'memory-1', scope: 'agent', text: 'my favorite color is teal' }],
+    });
+    expect(parsed.memory).toEqual([
+      { id: 'memory-1', scope: 'agent', text: 'my favorite color is teal' },
+    ]);
+  });
+
+  it('summaryForRun leaves memory absent when the producer omits it (additive field)', () => {
+    const parsed = channelMap.footprints.summaryForRun.response.parse({
+      outputs: [],
+      sources: [],
+      counts: { approvalsAsked: 0, approvalsGranted: 0 },
+    });
+    expect(parsed.memory).toBeUndefined();
+  });
+
+  it('summaryForRun rejects a memory line with an unknown scope', () => {
+    expect(() =>
+      channelMap.footprints.summaryForRun.response.parse({
+        outputs: [],
+        sources: [],
+        counts: { approvalsAsked: 0, approvalsGranted: 0 },
+        memory: [{ id: 'memory-1', scope: 'business', text: 'not a memory scope' }],
+      })
+    ).toThrow();
+  });
 });

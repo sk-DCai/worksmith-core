@@ -33,6 +33,54 @@ describe('extractTeachCandidates', () => {
     expect(extractTeachCandidates('I would never actually do that mid sentence')).toEqual([]);
   });
 
+  describe('natural imperative teach phrasing', () => {
+    const contents = (prompt: string): readonly string[] =>
+      extractTeachCandidates(prompt).map((candidate) => candidate.content);
+
+    it.each([
+      ['remember that my favorite color is teal', 'my favorite color is teal'],
+      ['Remember my favorite color is teal', 'my favorite color is teal'],
+      ['remember, my favorite color is teal', 'my favorite color is teal'],
+      ['please remember my favorite color is teal', 'my favorite color is teal'],
+      ['E2E-live: remember that my favorite color is teal', 'my favorite color is teal'],
+      ['Hi, remember that Alice runs sales.', 'Alice runs sales'],
+      ["don't forget the office is in Berlin", 'the office is in Berlin'],
+      ['Do not forget that we ship on Fridays!', 'we ship on Fridays'],
+      ['Also, please remember about the Net 30 terms', 'the Net 30 terms'],
+    ])('extracts %j', (prompt, expected) => {
+      expect(extractTeachCandidates(prompt)).toEqual([{ content: expected, correction: false }]);
+    });
+
+    it.each([
+      'I remember when we shipped v1',
+      'Do you remember my favorite color?',
+      'Can you remember that my favorite color is teal?',
+      'The agent will remember that setting',
+      "I don't remember what you said",
+      'remember to buy milk',
+      "don't forget to call Alice",
+      'Please remind me to remember that thing',
+    ])('ignores %j', (prompt) => {
+      expect(extractTeachCandidates(prompt)).toEqual([]);
+    });
+
+    it('does not double-promote the same fact taught twice', () => {
+      const prompt = [
+        'Remember: the office is in Berlin.',
+        'remember that the office is in Berlin',
+      ].join('\n');
+      // The canonical spelling is first-seen, so it is the one kept.
+      expect(contents(prompt)).toEqual(['the office is in Berlin.']);
+    });
+
+    it('keeps a natural correction flagged as a correction', () => {
+      const prompt = 'Actually, remember that the office is in Berlin';
+      expect(extractTeachCandidates(prompt)).toEqual([
+        { content: 'the office is in Berlin', correction: true },
+      ]);
+    });
+  });
+
   it('de-duplicates by content, correction winning over plain remember', () => {
     const prompt = [
       'Remember: the office is in Berlin',

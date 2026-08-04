@@ -9,8 +9,20 @@ import {
   ToolLifecycleFailureError,
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
-import { dispatchError, isModelStreamStallError, isSafeToRetry } from './model-dispatch-error.js';
+import {
+  dispatchError,
+  isModelStreamStallError,
+  isSafeToRetry,
+  ModelDispatchError,
+} from './model-dispatch-error.js';
+import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
+import {
+  classifyPreAcceptanceRejection,
+  isModelContentChunk,
+  PRE_ACCEPTANCE_REJECTION_REASON,
+  type PreAcceptanceRejection,
+} from './pre-acceptance-rejection.js';
 import { safeTurnError } from './safe-errors.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
 import {
@@ -40,8 +52,28 @@ import type {
 } from './types.js';
 import { RunAgentTurnInputSchema } from './types.js';
 
-const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
-const DEFAULT_MAX_STEPS = 50;
+/**
+ * Step ceiling for one turn. A step is one provider generation plus that
+ * generation's tool batch, so this bounds how many times a run may loop through
+ * the model — the runaway-cost guard. Raised from 50 for genuinely long agentic
+ * work: hitting it is a HARD failure (`step_limit_exceeded` terminalizes the
+ * turn and discards the work), so a ceiling low enough to be reached by real
+ * multi-file work is a bug, not a safety net. Cost is bounded by three other
+ * controls that fire long before this one — per-step `maxOutputTokens`, the
+ * inactivity watchdog, and user cancellation — and typical turns settle in well
+ * under twenty steps, so raising the ceiling changes worst-case spend only for
+ * runs that are already pathological.
+ */
+const DEFAULT_MAX_STEPS = 120;
+/**
+ * Dispatch attempts per step. One retry only, and only for failures classified
+ * safe to retry (`isSafeToRetry`): a retry replays the ENTIRE step against the
+ * provider and is billed again, and a mid-stream failure discards the partial
+ * generation. Watchdog stalls and outcome-unknown failures are deliberately not
+ * retried at all. Two is the right number for a long run: it absorbs a single
+ * transient connect failure without turning a flapping provider into an
+ * unbounded, billed retry loop.
+ */
 const DEFAULT_MAX_MODEL_ATTEMPTS = 2;
 const DEFAULT_DIGEST_LIMIT = 5;
 
@@ -167,7 +199,9 @@ export async function runAgentTurn(
       instructions: prepared.value.instructions,
       runtimeContext: prepared.value.identity,
       toolDefinitionHash,
-      maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      // Per-model, resolved once and frozen into the checkpoint so a resumed run
+      // keeps the ceiling it started with even if the catalog later changes.
+      maxOutputTokens: options.maxOutputTokens ?? resolveMaxOutputTokens(provider.value),
       maxSteps: maxSteps.value,
       messages: initialMessages,
       steps: [],
@@ -199,6 +233,10 @@ export async function runAgentTurn(
         inputHash: currentCheckpoint.inputHash,
       });
       let dispatchRecorded = false;
+      // Whether the provider streamed anything the model actually generated.
+      // A failure that arrives before this flips can still be a whole-request
+      // refusal; one that arrives after it is a mid-stream interrupt.
+      let modelContentStreamed = false;
       try {
         await ports.turnDurability.recordModelDispatch(attempt.attemptId, {
           stage: 'dispatched',
@@ -224,13 +262,17 @@ export async function runAgentTurn(
             abortSignal: ports.cancellation.abortSignal,
             ...(ports.turnDurability.writeChunk
               ? {
-                  persistChunk: (chunk) =>
-                    ports.turnDurability.writeChunk?.({
-                      runId,
-                      generation: currentCheckpoint.generation,
-                      attemptId: attempt.attemptId,
-                      chunk,
-                    }) ?? Promise.resolve(),
+                  persistChunk: (chunk) => {
+                    if (isModelContentChunk(chunk)) modelContentStreamed = true;
+                    return (
+                      ports.turnDurability.writeChunk?.({
+                        runId,
+                        generation: currentCheckpoint.generation,
+                        attemptId: attempt.attemptId,
+                        chunk,
+                      }) ?? Promise.resolve()
+                    );
+                  },
                 }
               : {}),
           })
@@ -244,7 +286,8 @@ export async function runAgentTurn(
           cause instanceof AmbiguousToolEffectError ||
           cause instanceof ToolLifecycleFailureError ||
           cause instanceof ToolOperationConflictError;
-        const modelFailure = dispatchError(
+        const streamStalled = isModelStreamStallError(cause);
+        const reportedFailure = dispatchError(
           cause,
           interruptedDelivery || lifecycleFailure
             ? 'accepted'
@@ -252,20 +295,32 @@ export async function runAgentTurn(
               ? 'unknown'
               : 'pre_acceptance'
         );
-        const streamStalled = isModelStreamStallError(cause);
+        // The dispatch marker is stamped `unknown` BEFORE the provider is called
+        // and is never revised, so a deterministic pre-generation refusal used to
+        // terminalize the run as outcome_unknown — a dead end in the UI for a
+        // failure that provably generated and billed nothing. Downgrade it here:
+        // the attempt becomes a no-spend pre-acceptance failure, so the run ends
+        // FAILED and the task stays retryable.
+        const preAcceptanceRejection =
+          reportedFailure.certainty === 'unknown' &&
+          !streamStalled &&
+          !duringCallCancellation &&
+          !modelContentStreamed
+            ? classifyPreAcceptanceRejection(cause)
+            : undefined;
+        const modelFailure = preAcceptanceRejection
+          ? new ModelDispatchError('pre_acceptance', reportedFailure.message, cause)
+          : reportedFailure;
         const interruption = {
           attemptId: attempt.attemptId,
-          reason: interruptedDelivery
-            ? 'tool delivery ownership ended before effect execution'
-            : lifecycleFailure
-              ? 'mandatory tool lifecycle interrupted'
-              : !dispatchRecorded
-                ? 'model dispatch marker failed'
-                : duringCallCancellation
-                  ? 'model attempt cancelled'
-                  : streamStalled
-                    ? 'model stream inactivity watchdog fired'
-                    : 'model generation interrupted',
+          reason: interruptionReason({
+            interruptedDelivery,
+            lifecycleFailure,
+            dispatchRecorded,
+            duringCallCancellation: duringCallCancellation !== null,
+            preAcceptanceRejection,
+            streamStalled,
+          }),
           certainty: modelFailure.certainty,
           billing: modelFailure.billing,
         };
@@ -453,6 +508,30 @@ export async function runAgentTurn(
         return err(safeTurnError('model_stream_failed'));
     }
   }
+}
+
+/**
+ * The durable interruption reason for a failed model attempt. Every branch is a
+ * fixed string from a closed vocabulary — the durable record and the audit trail
+ * must never carry provider or adapter detail.
+ */
+function interruptionReason(input: {
+  readonly interruptedDelivery: boolean;
+  readonly lifecycleFailure: boolean;
+  readonly dispatchRecorded: boolean;
+  readonly duringCallCancellation: boolean;
+  readonly preAcceptanceRejection: PreAcceptanceRejection | undefined;
+  readonly streamStalled: boolean;
+}): string {
+  if (input.interruptedDelivery) return 'tool delivery ownership ended before effect execution';
+  if (input.lifecycleFailure) return 'mandatory tool lifecycle interrupted';
+  if (!input.dispatchRecorded) return 'model dispatch marker failed';
+  if (input.duringCallCancellation) return 'model attempt cancelled';
+  if (input.preAcceptanceRejection) {
+    return PRE_ACCEPTANCE_REJECTION_REASON[input.preAcceptanceRejection.kind];
+  }
+  if (input.streamStalled) return 'model stream inactivity watchdog fired';
+  return 'model generation interrupted';
 }
 
 async function resumeApprovalIfResolved(

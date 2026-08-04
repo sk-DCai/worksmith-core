@@ -20,6 +20,7 @@ import {
   ModelStreamStallError,
 } from './model-dispatch-error.js';
 import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
+import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import type {
   ModelStepInput,
   ModelStepResult,
@@ -80,15 +81,35 @@ export interface CreateAiSdkModelStepRunnerOptions {
    * Inactivity watchdog: when the provider stream produces no chunk for this
    * long, the attempt is aborted and surfaced as a ModelDispatchError instead
    * of waiting forever on a dead connection (observed live: a local provider
-   * closed mid-stream and the run sat "working" indefinitely). The window also
-   * covers the pre-first-chunk phase, so it must absorb provider connect and
-   * local model load time.
+   * closed mid-stream and the run sat "working" indefinitely).
+   *
+   * This is a SILENCE window, re-armed on every chunk — it is never a cap on
+   * total generation time. A run that keeps producing chunks for ten minutes is
+   * never killed by it.
    */
   readonly stallTimeoutMs?: number;
+  /**
+   * The silence window that applies BEFORE the first chunk of a generation. It
+   * covers provider connect, cold local-model load, and — the reason it is
+   * separate — a long pre-first-token reasoning phase: a frontier model at high
+   * effort can think for minutes and emit nothing, and reasoning summaries are
+   * off by default, so there is genuinely no chunk to re-arm on. Once tokens
+   * are flowing a much shorter gap is already conclusive evidence of a dead
+   * connection, which is why the two windows differ.
+   */
+  readonly firstChunkTimeoutMs?: number;
 }
 
 /** Generous default: any live generation emits chunks far more often. */
 export const DEFAULT_STALL_TIMEOUT_MS = 120_000;
+
+/**
+ * Pre-first-chunk default. Deliberately much larger than the between-chunk
+ * window: nothing has been observed yet, so silence here is expected rather
+ * than diagnostic, while a dead socket is still bounded instead of hanging the
+ * run forever.
+ */
+export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 300_000;
 
 /** Locked to the protocol's canonical, non-reflective UI error strings. */
 export const SAFE_UI_CHUNK_ERROR_TEXT = {
@@ -146,12 +167,12 @@ function persistBeforeCollection(
   lifecycle: RunLifecycleState,
   abortController: AbortController,
   onDurableFailure: (cause: unknown) => void,
-  onChunkActivity?: () => void
+  onChunkActivity?: (rawChunk: UIMessageChunk) => void
 ): ReadableStream<UIMessageChunk> {
   return stream.pipeThrough(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       async transform(rawChunk, controller) {
-        onChunkActivity?.();
+        onChunkActivity?.(rawChunk);
         const chunk = sanitizeChunkError(rawChunk);
         const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
         if (normalized) {
@@ -280,23 +301,29 @@ export function createAiSdkModelStepRunner(
       let trustedLifecycleFailure: Error | null = null;
       const toolApproval = buildToolApprovalOption(options.toolApproval, input);
       const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
+      const firstChunkTimeoutMs = options.firstChunkTimeoutMs ?? DEFAULT_FIRST_CHUNK_TIMEOUT_MS;
       let stallFailure: ModelDispatchError | null = null;
       let stallTimer: ReturnType<typeof setTimeout> | null = null;
       let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
       let activeToolExecutions = 0;
+      let sawChunk = false;
       const stalled = new Promise<never>((_, reject) => {
         rejectOnStall = (failure) => reject(failure);
       });
       const armStallTimer = () => {
         if (stallFailure !== null || activeToolExecutions > 0) return;
         if (stallTimer !== null) clearTimeout(stallTimer);
+        // Every arm re-reads the window. `sawChunk` is a one-way latch set by
+        // the first chunk of real model output, so the long allowance covers
+        // the pre-first-token phase and can never extend a mid-stream gap.
+        const windowMs = sawChunk ? stallTimeoutMs : firstChunkTimeoutMs;
         stallTimer = setTimeout(() => {
           stallTimer = null;
-          const failure = new ModelStreamStallError(stallTimeoutMs);
+          const failure = new ModelStreamStallError(windowMs);
           stallFailure = failure;
           attemptAbortController.abort(failure);
           rejectOnStall?.(failure);
-        }, stallTimeoutMs);
+        }, windowMs);
       };
       const pauseStallTimerForTool = () => {
         activeToolExecutions += 1;
@@ -352,8 +379,10 @@ export function createAiSdkModelStepRunner(
       };
       lifecycleByGeneration.set(lifecycleKey, lifecycle);
       // Stall watchdog: armed across provider-facing stream consumption
-      // (including the pre-first-chunk connect/model-load phase), re-armed on
-      // every chunk, and paused while one or more SDK tools are executing.
+      // (the pre-first-chunk connect/load/think phase gets its own, longer
+      // window), re-armed on every chunk, and paused while one or more SDK
+      // tools are executing. It measures SILENCE only — a generation that keeps
+      // emitting chunks runs as long as it needs to.
       // A fire aborts the attempt AND rejects the race below — abort alone is
       // not enough, because a dead provider stream's pending read never
       // resolves and abort propagation cannot be assumed for every adapter.
@@ -368,8 +397,16 @@ export function createAiSdkModelStepRunner(
         (cause) => {
           durableFailure = cause;
         },
-        () => {
-          if (stallFailure === null) armStallTimer();
+        (rawChunk) => {
+          if (stallFailure !== null) return;
+          // Only MODEL OUTPUT ends the pre-first-chunk phase. Stream scaffolding
+          // does not: the SDK enqueues `{type:'start'}` in the UI stream's own
+          // `start()`, before the provider request even resolves, so treating
+          // any chunk as "tokens are flowing" discarded the entire pre-first-
+          // token allowance at t≈0 and ran a minutes-long thinking phase on the
+          // between-chunk window (STREAMING-FEEL §7).
+          if (isModelContentChunk(rawChunk)) sawChunk = true;
+          armStallTimer();
         }
       );
       const consume = async () => {

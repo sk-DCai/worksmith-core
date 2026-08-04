@@ -896,20 +896,27 @@ describe('W1 sequenced stream envelopes', () => {
     expect(lifecycleTransitions).toBe(chunks.length);
     expect(checkpointMaterializations).toBe(0);
 
+    // 4,096 chunks used to be the retention ceiling, so this used to be the
+    // first append over the line. It is now well inside the budget (the ceiling
+    // is RUN_STREAM_UI_CHUNK_LIMIT, with RUNTIME_LIMITS.unacknowledgedBytes as
+    // the real bound), and the point of THIS test is the transition accounting
+    // above — one lifecycle transition per chunk, no checkpoint materialized.
+    // The retention boundary itself is owned by test/run-stream-retention.ts,
+    // which pins both the count headroom and the byte cap.
     expect(
       validator.acceptIncremental({
         runId: 'run-linear',
         sequence: chunks.length,
         generation: 0,
         op: 'append',
-        chunk: { type: 'text-delta', id: 'text-1', delta: 'over-limit' },
+        chunk: { type: 'text-delta', id: 'text-1', delta: 'still-within-budget' },
       })
-    ).toMatchObject({ success: false });
-    expect(lifecycleTransitions).toBe(chunks.length);
+    ).toMatchObject({ success: true, disposition: 'applied' });
+    expect(lifecycleTransitions).toBe(chunks.length + 1);
     expect(checkpointMaterializations).toBe(0);
 
     const checkpoint = validator.snapshot();
-    expect(checkpoint.uiChunks).toHaveLength(chunks.length);
+    expect(checkpoint.uiChunks).toHaveLength(chunks.length + 1);
     expect(checkpointMaterializations).toBe(1);
   });
 

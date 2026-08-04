@@ -4,6 +4,7 @@ import {
   agentPatchSchema,
   agentSchema,
   analyticsReadModelSchema,
+  appendTaskTurnRequestSchema,
   approvalGrantSchema,
   approvalInboxItemSchema,
   approvalPostureSchema,
@@ -26,14 +27,17 @@ import {
   idSchema,
   isoTimestampSchema,
   markAutomationInboxReadRequestSchema,
+  memoryReceiptEntrySchema,
   nonnegativeSafeIntegerSchema,
   projectSchema,
   providerConnectionSchema,
   scheduleDefSchema,
   setAutomationEnabledRequestSchema,
   setAutomationEnabledResultSchema,
+  TASK_TURN_LIMITS,
   taskLifecycleUpdateRequestSchema,
   taskSchema,
+  taskTurnSchema,
   triggerDefSchema,
 } from '../entities/index.js';
 import {
@@ -65,6 +69,7 @@ import {
   withSerializedByteCap,
 } from '../runtime/index.js';
 import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+import { artifactContentSchema, artifactTargetSchema } from './artifact-content.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -325,11 +330,37 @@ export const channelMap = {
     }),
   },
 
-  /** Task lifecycle mutations stay utility-owned and independently validated. */
+  /**
+   * Task lifecycle mutations stay utility-owned and independently validated.
+   *
+   * `list`, `listTurns`, and `appendTurn` are the DURABLE task read path. The
+   * renderer used to re-seed its task list from the recorded fixtures on every
+   * boot, so a live task disappeared on restart and deep-linking its id landed
+   * on "This task can't be opened right now" even though the run was durable
+   * (live E2E 2026-07-31). These read the same utility-owned tables every other
+   * surface reads; main only proxies (ADDENDUM #7).
+   */
   tasks: {
     updateLifecycle: defineChannel({
       request: requestCap(taskLifecycleUpdateRequestSchema, 'Task-lifecycle request'),
       response: publicResponseSchema(z.object({ task: taskSchema }).strict()),
+    }),
+    list: defineChannel({
+      request: requestCap(
+        z.object({ projectId: runtimeIdSchema.nullable() }).strict(),
+        'Task-list request'
+      ),
+      response: publicResponseSchema(z.object({ tasks: z.array(taskSchema).max(1_000) }).strict()),
+    }),
+    listTurns: defineChannel({
+      request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-turn-list request'),
+      response: publicResponseSchema(
+        z.object({ turns: z.array(taskTurnSchema).max(TASK_TURN_LIMITS.turnsPerTask) }).strict()
+      ),
+    }),
+    appendTurn: defineChannel({
+      request: requestCap(appendTaskTurnRequestSchema, 'Task-turn-append request'),
+      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
     }),
   },
 
@@ -616,9 +647,23 @@ export const channelMap = {
   /**
    * The footprint read models (W3 §D9): the per-task Files ledger and the
    * per-run Outputs/Sources summary. Read-only; utility-backed like the rest.
-   * Handlers land in a later slice.
+   *
+   * `readArtifact` extends the namespace from "what did this task touch" to
+   * "and what does that file SAY" (E2E-SCENARIOS §D2). It lives here, beside
+   * `listForTask`, because a footprint of the requested task is the only thing
+   * it will read: the authorization subject is the footprint, not the path.
+   * Unlike its neighbours it is NOT a plain relay — main authorizes it against
+   * the run's own folder grants and canonicalizes the path before reading (see
+   * main/artifact-content-relay.ts).
    */
   footprints: {
+    readArtifact: defineChannel({
+      request: requestCap(
+        z.object({ taskId: runtimeIdSchema, target: artifactTargetSchema }).strict(),
+        'Artifact-read request'
+      ),
+      response: publicResponseSchema(artifactContentSchema),
+    }),
     listForTask: defineChannel({
       request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Footprint-list request'),
       response: responseCap(
@@ -642,6 +687,13 @@ export const channelMap = {
                 approvalsGranted: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
               })
               .strict(),
+            /**
+             * Memory the run's curation produced or reinforced (INTENT: "Memory
+             * extraction is a consequence, so it appears on the task receipt").
+             * OPTIONAL and additive: a producer without a memory runtime wired
+             * omits it and the receipt renders exactly as before.
+             */
+            memory: z.array(memoryReceiptEntrySchema).max(16).optional(),
           })
           .strict(),
         'Footprint-summary response'

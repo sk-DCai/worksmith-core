@@ -1,6 +1,8 @@
 export {
   type CreateAiSdkModelStepRunnerOptions,
   createAiSdkModelStepRunner,
+  DEFAULT_FIRST_CHUNK_TIMEOUT_MS,
+  DEFAULT_STALL_TIMEOUT_MS,
   SAFE_UI_CHUNK_ERROR_TEXT,
   type ToolApprovalQuery,
   type ToolApprovalResolver,
@@ -49,6 +51,7 @@ export {
   ModelDispatchError,
   ModelStreamStallError,
 } from './model-dispatch-error.js';
+export { DEFAULT_MAX_OUTPUT_TOKENS, resolveMaxOutputTokens } from './model-output-limits.js';
 export {
   SAFE_DURABLE_MODEL_ERROR_TEXT,
   sanitizeDurableModelValue,

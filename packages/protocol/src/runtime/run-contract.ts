@@ -373,7 +373,28 @@ export const runStreamEnvelopeBatchSchema = z
   });
 export type RunStreamEnvelopeBatch = z.infer<typeof runStreamEnvelopeBatchSchema>;
 
-const RUN_STREAM_UI_CHUNK_LIMIT = 4_096;
+/**
+ * Retained UI chunks per run generation. This is a runaway guard, NOT the real
+ * resource bound — `RUNTIME_LIMITS.unacknowledgedBytes` (4 MiB) is, and it is
+ * checked alongside this count on every append.
+ *
+ * Sized so that bytes, not count, decide. A measured live Bedrock run emits
+ * ~10 characters per `text-delta` (a 620-word answer produced 409 chunks), so
+ * one retained chunk serializes to ~78 bytes and 4 MiB buys ~53,000 of them.
+ * The old value of 4,096 sat far below that and became the effective governor:
+ * it tripped at roughly a 6,000-word answer, and sooner across a multi-step
+ * agentic run, because the count accumulates over the WHOLE generation rather
+ * than per message. That was unreachable while a step could only emit 2,048
+ * output tokens, but the catalog now allows up to 64,000 per step and up to
+ * 120 steps, which puts it well inside normal use.
+ *
+ * Breaching is not a soft failure: `RunStreamEnvelopeLifecycleValidator` returns
+ * a failed transition, and the renderer turns that into `session.markError` plus
+ * a detach — the transcript freezes and the task reads as errored while the
+ * model is still happily generating. Keeping this above the byte cap means the
+ * byte cap is what fires, which is the bound we actually intend to enforce.
+ */
+const RUN_STREAM_UI_CHUNK_LIMIT = 65_536;
 
 export const runStreamLifecycleCheckpointSchema = z
   .object({

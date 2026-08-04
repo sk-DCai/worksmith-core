@@ -53,6 +53,26 @@ describe('MODEL_CATALOG', () => {
     }
   });
 
+  // A per-generation output ceiling is what keeps a long answer from being
+  // truncated mid-step, and it has to be per model: sending a frontier-sized
+  // max_tokens to a 32K-context local model is a provider-side rejection.
+  it('carries a per-model output ceiling that fits inside that model context window', () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(
+        entry.maxOutputTokens,
+        `${entry.providerId}/${entry.modelId} has no maxOutputTokens`
+      ).toBeTypeOf('number');
+      if (entry.contextLimit === undefined || entry.maxOutputTokens === undefined) continue;
+      expect(entry.maxOutputTokens).toBeLessThanOrEqual(entry.contextLimit);
+    }
+  });
+
+  it('never leaves a catalog model on a ceiling too small for a long answer', () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(entry.maxOutputTokens ?? 0).toBeGreaterThanOrEqual(8_192);
+    }
+  });
+
   it('every allowedEffort produces a valid per-family option', () => {
     for (const entry of MODEL_CATALOG) {
       for (const effort of entry.allowedEfforts) {
@@ -175,6 +195,18 @@ describe('modelCatalogEntrySchema', () => {
 
   it('rejects a non-integer contextLimit', () => {
     expect(() => modelCatalogEntrySchema.parse({ ...base, contextLimit: 1.5 })).toThrow();
+  });
+
+  it('rejects a maxOutputTokens larger than the context window', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({ ...base, contextLimit: 32_768, maxOutputTokens: 64_000 })
+    ).toThrow();
+  });
+
+  it('accepts a maxOutputTokens within the context window', () => {
+    expect(() =>
+      modelCatalogEntrySchema.parse({ ...base, contextLimit: 200_000, maxOutputTokens: 64_000 })
+    ).not.toThrow();
   });
 });
 

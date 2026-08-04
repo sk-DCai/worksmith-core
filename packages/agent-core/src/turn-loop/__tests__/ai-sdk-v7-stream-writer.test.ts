@@ -130,6 +130,41 @@ function lifecycleTools(
   );
 }
 
+/**
+ * A generation that keeps producing text for `deltas * gapMs` before finishing
+ * — the shape of a genuinely long answer. Every gap is shorter than the stall
+ * window; the total run time is many times longer than it.
+ */
+function pacedTextStream(input: {
+  readonly deltas: number;
+  readonly gapMs: number;
+  readonly id?: string;
+  readonly goSilentAfter?: number;
+}) {
+  const id = input.id ?? 'paced-text';
+  return async () => ({
+    stream: new ReadableStream({
+      async start(controller) {
+        controller.enqueue({ type: 'stream-start' as const, warnings: [] });
+        controller.enqueue({ type: 'text-start' as const, id });
+        const emitted = input.goSilentAfter ?? input.deltas;
+        for (let index = 0; index < emitted; index += 1) {
+          await new Promise((resolve) => setTimeout(resolve, input.gapMs));
+          controller.enqueue({ type: 'text-delta' as const, id, delta: `${index} ` });
+        }
+        if (input.goSilentAfter !== undefined) return; // dead connection mid-answer
+        controller.enqueue({ type: 'text-end' as const, id });
+        controller.enqueue({
+          type: 'finish' as const,
+          finishReason: STOP_REASON,
+          usage: usage(),
+        });
+        controller.close();
+      },
+    }),
+  });
+}
+
 /** A provider stream that emits partial text and then never closes. */
 function stalledStream() {
   return {
@@ -178,6 +213,104 @@ describe('createAiSdkModelStepRunner', () => {
     expect(result.uiMessages[0]?.parts).toContainEqual(
       expect.objectContaining({ type: 'text', text: 'Quick reply' })
     );
+  });
+
+  // The watchdog must key on SILENCE, never on elapsed time. A long answer that
+  // keeps streaming outlives its stall window many times over and must survive.
+  it('never kills a long generation that keeps producing chunks past the stall window', async () => {
+    let providerSignal: AbortSignal | undefined;
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        providerSignal = options.abortSignal;
+        return await pacedTextStream({ deltas: 20, gapMs: 15 })();
+      },
+    });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      // Total generation is ~300ms — six times this window — but no single gap
+      // reaches it, so the re-arm on every chunk keeps the attempt alive.
+      stallTimeoutMs: 50,
+      firstChunkTimeoutMs: 50,
+    });
+
+    const result = await runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
+
+    expect(result.finishReason).toBe('stop');
+    expect(providerSignal?.aborted).toBe(false);
+    expect(result.uiMessages[0]?.parts).toContainEqual(
+      expect.objectContaining({ type: 'text', text: expect.stringContaining('19') })
+    );
+  });
+
+  it('still trips the watchdog when a long active generation goes silent mid-answer', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: pacedTextStream({ deltas: 20, gapMs: 15, goSilentAfter: 8 }),
+    });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      stallTimeoutMs: 60,
+      firstChunkTimeoutMs: 60,
+    });
+
+    const rejected = runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
+    await expect(rejected).rejects.toBeInstanceOf(ModelStreamStallError);
+    await expect(rejected).rejects.toThrow('no data for 60ms');
+  });
+
+  // A frontier model at high effort can think for minutes before the first
+  // token, with reasoning summaries off by default — so the pre-first-chunk
+  // window is separate from, and much longer than, the between-chunk window.
+  //
+  // The provider is silent for the WHOLE thinking phase, which is the only
+  // shape that can tell the two windows apart: the AI SDK enqueues `{type:
+  // 'start'}` in the UI stream's own `start()`, before the provider request
+  // even resolves, so a watchdog that treats any chunk as model output spends
+  // the long allowance at t≈0 and runs the entire pre-first-token phase on the
+  // short one (STREAMING-FEEL §7 — stall detection keys on SILENCE).
+  it('survives a long silent pre-first-token phase on the first-chunk window', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return textStream('worth the wait', 'text-1');
+      },
+    });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      // 300ms of thinking is twelve times the between-chunk window and a
+      // fraction of the pre-first-chunk one.
+      stallTimeoutMs: 25,
+      firstChunkTimeoutMs: 10_000,
+    });
+
+    const result = await runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
+
+    expect(result.finishReason).toBe('stop');
+    expect(result.uiMessages[0]?.parts).toContainEqual(
+      expect.objectContaining({ type: 'text', text: 'worth the wait' })
+    );
+  });
+
+  it('falls back to the short stall window once model content is flowing', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return await pacedTextStream({ deltas: 3, gapMs: 5, goSilentAfter: 1 })();
+      },
+    });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      stallTimeoutMs: 25,
+      firstChunkTimeoutMs: 5_000,
+    });
+
+    const startedAt = Date.now();
+    const rejected = runner.runModelStep(baseStepInput({ persistChunk: async () => {} }));
+    // Failure names the 25ms between-chunk window, proving the long allowance
+    // was spent once on the pre-first-chunk phase and never re-applied…
+    await expect(rejected).rejects.toThrow('no data for 25ms');
+    // …and the attempt outlived that short window while the provider was still
+    // thinking, which is what the long allowance is FOR.
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
   });
 
   it('pauses the stall watchdog while a legitimate slow tool executes', async () => {

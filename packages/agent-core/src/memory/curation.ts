@@ -25,6 +25,7 @@
 import { isMemoryContentEligible } from './content-quality.js';
 import type { MemoryItemDraft } from './memory-store-port.js';
 import type { MemoryScope } from './scope.js';
+import { teachDraftFacets } from './teach-shape.js';
 import { extractTeachCandidates } from './teach-signal.js';
 
 /** Curation status an evidence row can hold (mirrors the store's enum). */
@@ -114,14 +115,14 @@ function messageIdFromRefs(record: CurationEvidenceRecord): string | undefined {
 function promotionDraft(record: CurationEvidenceRecord, content: string): MemoryItemDraft {
   return {
     scope: evidenceScope(record.agentId),
-    type: 'fact',
-    category: null,
+    // A stated preference is filed as one (type + category + modality); anything
+    // else keeps the conservative fact defaults.
+    ...teachDraftFacets(content, { type: 'fact', modality: 'fact' }),
     content,
     source: `curation:evidence:${record.id}`,
     confidence: CURATION_PROMOTE_CONFIDENCE,
     isActive: true,
     entity: null,
-    modality: 'fact',
     // The durable fact is authored intentionally by the user; curation merely
     // transports it. Keeping this attribution matters when run outcome is poor.
     writtenBy: 'user',
