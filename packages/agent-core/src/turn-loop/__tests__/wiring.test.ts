@@ -156,6 +156,42 @@ describe('default prompt builder', () => {
     expect(prompt).toContain('Acme prefers spreadsheets');
     expect(prompt.indexOf('Available skills:')).toBeLessThan(prompt.indexOf('You are an AI agent'));
   });
+
+  // QA 2026-08-04: Worksmith deterministically persisted an explicit teach while
+  // the model, told nothing about that behavior, claimed it could not guarantee
+  // persistence. The disclosure is scoped to turns that actually carry an
+  // eligible explicit teach — it never advertises a general memory-writing tool.
+  describe('explicit-teach disclosure', () => {
+    const build = (userPrompt: string) =>
+      createDefaultPromptBuilder().build({
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        userPrompt,
+        digestSnippets: [],
+        designSystem: null,
+        skillContextSection: null,
+      });
+
+    it('discloses deterministic persistence when the turn carries an eligible teach', async () => {
+      const prompt = await build(
+        'remember that our test fiscal year ends in March. Reply briefly.'
+      );
+      expect(prompt).toContain('Worksmith itself saves');
+      expect(prompt).toContain('durable agent memory');
+      // Scoped honestly: no claim of a callable memory tool.
+      expect(prompt).not.toContain('memory tool');
+    });
+
+    it.each([
+      ['plain prompt', 'Hello, how are you?'],
+      ['task reminder, not a teach', 'remember to buy milk'],
+      ['question, not a teach', 'Do you remember my favorite color?'],
+      ['junk teach fails the quality guard', `Remember: ${'x'.repeat(1_201)}`],
+    ])('stays silent for a %s', async (_label, userPrompt) => {
+      const prompt = await build(userPrompt);
+      expect(prompt).not.toContain('Worksmith itself saves');
+    });
+  });
 });
 
 describe('model resolution', () => {

@@ -2,11 +2,10 @@ import type { UIMessage } from 'ai';
 
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionDecision } from '../artifact-promotion/artifact-promotion-policy.js';
-import { isMemoryContentEligible } from '../memory/content-quality.js';
 import { CURATION_MAX_PROMOTIONS_PER_CONVERSATION } from '../memory/curation.js';
 import type { MemoryItemDraft } from '../memory/memory-store-port.js';
 import { teachDraftFacets } from '../memory/teach-shape.js';
-import { extractTeachCandidates, type TeachCandidate } from '../memory/teach-signal.js';
+import { extractEligibleTeachCandidates, type TeachCandidate } from '../memory/teach-signal.js';
 import { buildIdempotencyKey } from '../projection/timeline-projection.js';
 import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
@@ -210,9 +209,13 @@ async function writeMemories(input: FinalizationInput): Promise<void> {
   // through `memoryWrite.upsert`, which is the write-authority seam — the
   // authority classifies each draft as create/reinforce/supersede/coexist
   // against active same-namespace items (no direct-to-store bypass).
-  const candidates = extractTeachCandidates(input.turn.prompt)
-    .filter((candidate) => isMemoryContentEligible(candidate.content))
-    .slice(0, CURATION_MAX_PROMOTIONS_PER_CONVERSATION);
+  // `extractEligibleTeachCandidates` is the SAME predicate the prompt builder
+  // uses for the explicit-teach disclosure, so the model is only ever told
+  // about saves this path will actually attempt.
+  const candidates = extractEligibleTeachCandidates(input.turn.prompt).slice(
+    0,
+    CURATION_MAX_PROMOTIONS_PER_CONVERSATION
+  );
   for (const candidate of candidates) {
     const draft = teachCandidateDraft(candidate, input);
     try {

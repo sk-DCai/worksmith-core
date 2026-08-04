@@ -1493,6 +1493,27 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(writes[0]).toMatchObject({ draft: { writtenBy: 'user' } });
   });
 
+  it('bounds a natural teach before a response instruction when writing memory', async () => {
+    // QA 2026-08-04: this exact prompt persisted `our test fiscal year ends in
+    // March. Reply briefly` into the durable memory row (memory-acbd7e93).
+    const writes: Array<{ readonly draft: { readonly content: string } }> = [];
+    const result = await runAgentTurn(
+      baseInput({ prompt: 'remember that our test fiscal year ends in March. Reply briefly.' }),
+      basePorts({
+        memoryWrite: {
+          upsert: async (input) => {
+            writes.push(input);
+            return ok(undefined);
+          },
+        },
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(writes.map(({ draft }) => draft.content)).toEqual([
+      'our test fiscal year ends in March',
+    ]);
+  });
+
   it('quality-filters and caps inline Remember directives before writing', async () => {
     const writes: Array<{ readonly draft: { readonly content: string } }> = [];
     const repetitive = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
