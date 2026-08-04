@@ -32,8 +32,11 @@ import {
   projectSchema,
   providerConnectionSchema,
   scheduleDefSchema,
+  setAgentSkillAttachmentRequestSchema,
   setAutomationEnabledRequestSchema,
   setAutomationEnabledResultSchema,
+  setSkillEnabledRequestSchema,
+  skillSettingsSchema,
   TASK_TURN_LIMITS,
   taskLifecycleUpdateRequestSchema,
   taskSchema,
@@ -412,6 +415,33 @@ export const channelMap = {
         'Agent-update request'
       ),
       response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+    }),
+  },
+
+  /**
+   * Durable skill decisions (QA 2026-08-04 #6). The plugin-detail switch is
+   * the GLOBAL availability of an installed plugin skill; the agent Skills
+   * switch is that agent's PER-AGENT attachment of an available skill. Both
+   * surfaces read these channels instead of component-local state, and every
+   * write terminates in the utility's skill-settings store — main only
+   * proxies (ADDENDUM #7). Writes answer with the full updated decision set
+   * so every open surface reconciles from one authoritative response.
+   */
+  skills: {
+    getSettings: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(skillSettingsSchema),
+    }),
+    setSkillEnabled: defineChannel({
+      request: requestCap(setSkillEnabledRequestSchema, 'Set-skill-enabled request'),
+      response: publicResponseSchema(z.object({ settings: skillSettingsSchema }).strict()),
+    }),
+    setAgentAttachment: defineChannel({
+      request: requestCap(
+        setAgentSkillAttachmentRequestSchema,
+        'Set-agent-skill-attachment request'
+      ),
+      response: publicResponseSchema(z.object({ settings: skillSettingsSchema }).strict()),
     }),
   },
 
