@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
-import { ok } from '../../shared/result.js';
+import { err, ok } from '../../shared/result.js';
 import { canonicalSha256Hex } from '../canonical-hash.js';
 import { createInMemoryApprovalResolution } from '../in-memory-approval-resolution.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
@@ -1512,6 +1512,31 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(writes.map(({ draft }) => draft.content)).toEqual([
       'our test fiscal year ends in March',
     ]);
+  });
+
+  it('keeps the pre-write model disclosure conditional when persistence later fails', async () => {
+    const model = runner((input) => {
+      expect(input.instructions).toContain('Worksmith will attempt');
+      expect(input.instructions).toContain('Persistence can fail');
+      expect(input.instructions).toContain('receipt is the authority');
+      expect(input.instructions).not.toContain('will be remembered');
+      expect(input.instructions).not.toContain('confirms the save');
+      return stepResult({ text: 'I have noted your request; check the task receipt.' });
+    });
+    const result = await runAgentTurn(
+      baseInput({ prompt: 'remember that our test fiscal year ends in March. Reply briefly.' }),
+      basePorts({
+        modelStepRunner: model,
+        memoryWrite: {
+          upsert: async () => err({ kind: 'memory_failed', message: 'persistence unavailable' }),
+        },
+      })
+    );
+
+    // Memory persistence is deliberately best-effort for turn settlement; the
+    // prompt therefore must not turn the successful model response into a lie.
+    expect(result.ok).toBe(true);
+    expect(model.calls).toHaveLength(1);
   });
 
   it('quality-filters and caps inline Remember directives before writing', async () => {

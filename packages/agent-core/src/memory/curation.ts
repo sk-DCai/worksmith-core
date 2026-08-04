@@ -26,7 +26,7 @@ import { isMemoryContentEligible } from './content-quality.js';
 import type { MemoryItemDraft } from './memory-store-port.js';
 import type { MemoryScope } from './scope.js';
 import { teachDraftFacets } from './teach-shape.js';
-import { extractTeachCandidates } from './teach-signal.js';
+import { EXPLICIT_TEACH_PERSISTENCE_LIMIT, extractTeachCandidates } from './teach-signal.js';
 
 /** Curation status an evidence row can hold (mirrors the store's enum). */
 export type EvidenceCurationStatus = 'uncurated' | 'promoted' | 'ignored';
@@ -97,7 +97,7 @@ export interface CurationResult {
 // below a user page-create (implicitly 1.0) but above ambient chatter.
 export const CURATION_PROMOTE_CONFIDENCE = 0.7;
 /** Bounded synthesis until model-backed curation can consolidate a conversation. */
-export const CURATION_MAX_PROMOTIONS_PER_CONVERSATION = 3;
+export const CURATION_MAX_PROMOTIONS_PER_CONVERSATION = EXPLICIT_TEACH_PERSISTENCE_LIMIT;
 
 // The evidence-capture user projection prefixes the prompt with "User said: ".
 // Strip it so the teach grammar sees the raw prompt line.

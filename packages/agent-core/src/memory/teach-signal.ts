@@ -53,15 +53,20 @@ const TRAILING_SENTENCE_PUNCTUATION_RE = /[.!]+\s*$/u;
 // the taught fact: "remember that our test fiscal year ends in March. Reply
 // briefly." stored the response instruction inside the durable memory row
 // (QA 2026-08-04). Precision is held three ways: the directive must OPEN its
-// own sentence (after ./!/?/; — a comma-joined clause can BE the fact, e.g.
-// "when emailing Bob, reply briefly"), it must run to end of line, and verbs
-// that double as nouns are rejected when followed by a copula ("Answers are
-// due Friday", "Confirmation is automatic" stay part of the fact).
-const RESPONSE_DIRECTIVE_SOURCE = String.raw`(?:(?:please|and|then|just|also|now|kindly)\s+)*(?:(?:reply|respond|answer|acknowledge|confirm)\b(?!\s+(?:is|are|was|were)\b)|be\s+(?:brief|concise|short|terse)\b|keep\s+(?:it|this|that|your\s+(?:answer|reply|response))\s+(?:short|brief|concise)\b|no\s+need\s+to\s+(?:reply|respond|answer)\b)`;
+// own sentence (after ./!/? only — comma/semicolon-joined clauses can BE the
+// fact, e.g. "urgent tickets; reply within one hour"), and it must run to end
+// of line. Bare directive verbs use a complement lookahead so attributive nouns
+// such as "Reply rates" and "Answer keys" remain durable facts.
+const RESPONSE_VERB_COMPLEMENT_SOURCE = String.raw`(?=\s*(?:[.!?]|$)|\s+(?:briefly|concisely|shortly|tersely|in|with|using|only|just|once|to|within|the|my|this|that|your|yes|no)\b)`;
+const ACKNOWLEDGEMENT_COMPLEMENT_SOURCE = String.raw`(?=\s*(?:[.!?]|$)|\s+(?:briefly|this|that|the|my|your|receipt|request)\b)`;
+const RESPONSE_DIRECTIVE_SOURCE = String.raw`(?:(?:please|and|then|just|also|now|kindly)\s+)*(?:(?:reply|respond|answer)\b${RESPONSE_VERB_COMPLEMENT_SOURCE}|(?:acknowledge|confirm)\b${ACKNOWLEDGEMENT_COMPLEMENT_SOURCE}|be\s+(?:brief|concise|short|terse)\b|keep\s+(?:it|this|that|your\s+(?:answer|reply|response))\s+(?:short|brief|concise|under\b|to\b)|(?:provide|give|write)\s+(?:a\s+)?(?:brief|concise|short|one[- ]sentence)\s+(?:answer|reply|response)\b|limit\s+your\s+(?:answer|reply|response)\s+to\b|no\s+need\s+to\s+(?:reply|respond|answer)\b)`;
 const TRAILING_RESPONSE_DIRECTIVE_RE = new RegExp(
-  String.raw`[.!?;]\s+${RESPONSE_DIRECTIVE_SOURCE}.*$`,
+  String.raw`[.!?]\s+${RESPONSE_DIRECTIVE_SOURCE}.*$`,
   'iu'
 );
+
+/** One turn attempts at most this many deterministic explicit-teach writes. */
+export const EXPLICIT_TEACH_PERSISTENCE_LIMIT = 3;
 
 // Explicit correction openers that carry a fact to record. Each captures the
 // corrected fact text. Anchored to line starts so incidental mid-sentence uses
@@ -169,5 +174,16 @@ export function extractTeachCandidates(prompt: string): readonly TeachCandidate[
 export function extractEligibleTeachCandidates(prompt: string): readonly TeachCandidate[] {
   return Object.freeze(
     extractTeachCandidates(prompt).filter((candidate) => isMemoryContentEligible(candidate.content))
+  );
+}
+
+/**
+ * The exact candidate set the inline finalizer will attempt to persist. Prompt
+ * disclosure consumes this same capped helper, so it never describes a fourth
+ * candidate that the deterministic write path will skip.
+ */
+export function extractPersistableTeachCandidates(prompt: string): readonly TeachCandidate[] {
+  return Object.freeze(
+    extractEligibleTeachCandidates(prompt).slice(0, EXPLICIT_TEACH_PERSISTENCE_LIMIT)
   );
 }

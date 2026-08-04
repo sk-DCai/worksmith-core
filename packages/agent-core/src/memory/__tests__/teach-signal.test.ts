@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractEligibleTeachCandidates, extractTeachCandidates } from '../teach-signal.js';
+import {
+  EXPLICIT_TEACH_PERSISTENCE_LIMIT,
+  extractEligibleTeachCandidates,
+  extractPersistableTeachCandidates,
+  extractTeachCandidates,
+} from '../teach-signal.js';
 
 describe('extractTeachCandidates', () => {
   it('extracts explicit Remember: facts', () => {
@@ -118,6 +123,22 @@ describe('extractTeachCandidates', () => {
     it.each([
       // A second factual sentence is part of the fact, not a directive.
       ['remember that Alice runs sales. Bob runs support.', 'Alice runs sales. Bob runs support'],
+      // Directive verbs can also be attributive nouns. These sentences describe
+      // durable facts; they do not tell the assistant how to answer this turn.
+      [
+        'Remember: the support portal is in Notion. Reply rates are reviewed monthly',
+        'the support portal is in Notion. Reply rates are reviewed monthly',
+      ],
+      [
+        'remember that the answer key is private. Answer keys rotate quarterly',
+        'the answer key is private. Answer keys rotate quarterly',
+      ],
+      // A semicolon can join one durable policy; it is not a safe boundary for
+      // stripping what merely looks like a response directive.
+      [
+        'Remember: Our support policy is urgent tickets; reply within one hour.',
+        'Our support policy is urgent tickets; reply within one hour.',
+      ],
       // A comma-joined clause can BE the fact (a standing rule); commas are not
       // sentence boundaries for directive bounding.
       ['remember that when emailing Bob, reply briefly', 'when emailing Bob, reply briefly'],
@@ -130,6 +151,21 @@ describe('extractTeachCandidates', () => {
       ],
       ['remember that X holds. Confirmation is automatic', 'X holds. Confirmation is automatic'],
     ])('keeps %j whole', (prompt, expected) => {
+      expect(extractTeachCandidates(prompt).map((candidate) => candidate.content)).toEqual([
+        expected,
+      ]);
+    });
+
+    it.each([
+      [
+        'remember that our fiscal year ends in March. Keep your reply under ten words.',
+        'our fiscal year ends in March',
+      ],
+      [
+        'remember that our fiscal year ends in March. Provide a one-sentence answer.',
+        'our fiscal year ends in March',
+      ],
+    ])('bounds the common response directive in %j', (prompt, expected) => {
       expect(extractTeachCandidates(prompt).map((candidate) => candidate.content)).toEqual([
         expected,
       ]);
@@ -150,6 +186,21 @@ describe('extractTeachCandidates', () => {
     it('is empty when the prompt carries no teach signal', () => {
       expect(extractEligibleTeachCandidates('what is the weather today?')).toEqual([]);
       expect(extractEligibleTeachCandidates('remember to buy milk')).toEqual([]);
+    });
+  });
+
+  describe('extractPersistableTeachCandidates', () => {
+    it('caps the shared prompt-disclosure and inline-write candidate set', () => {
+      const prompt = Array.from(
+        { length: EXPLICIT_TEACH_PERSISTENCE_LIMIT + 1 },
+        (_, index) => `Remember: durable fact ${index + 1}`
+      ).join('\n');
+
+      expect(extractPersistableTeachCandidates(prompt).map(({ content }) => content)).toEqual([
+        'durable fact 1',
+        'durable fact 2',
+        'durable fact 3',
+      ]);
     });
   });
 

@@ -176,8 +176,11 @@ describe('default prompt builder', () => {
       const prompt = await build(
         'remember that our test fiscal year ends in March. Reply briefly.'
       );
-      expect(prompt).toContain('Worksmith itself saves');
+      expect(prompt).toContain('Worksmith will attempt');
       expect(prompt).toContain('durable agent memory');
+      expect(prompt).toContain('receipt is the authority');
+      expect(prompt).not.toContain('will be remembered');
+      expect(prompt).not.toContain('confirms the save');
       // Scoped honestly: no claim of a callable memory tool.
       expect(prompt).not.toContain('memory tool');
     });
@@ -189,7 +192,20 @@ describe('default prompt builder', () => {
       ['junk teach fails the quality guard', `Remember: ${'x'.repeat(1_201)}`],
     ])('stays silent for a %s', async (_label, userPrompt) => {
       const prompt = await build(userPrompt);
-      expect(prompt).not.toContain('Worksmith itself saves');
+      expect(prompt).not.toContain('Worksmith will attempt');
+    });
+
+    it('discloses only the capped candidate set when more than three facts are taught', async () => {
+      const prompt = await build(
+        [
+          'Remember: durable fact one',
+          'Remember: durable fact two',
+          'Remember: durable fact three',
+          'Remember: durable fact four',
+        ].join('\n')
+      );
+      expect(prompt).toContain('the first 3 eligible facts');
+      expect(prompt).toContain('Persistence can fail');
     });
   });
 });
