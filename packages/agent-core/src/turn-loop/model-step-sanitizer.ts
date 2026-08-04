@@ -45,12 +45,12 @@ const OMITTED_METADATA_KEYS = new Set([
  *     `state`/…) are skipped, since a tool's own vocabulary is not the
  *     runtime's and a valid argument must not become `[REDACTED_ID]`.
  *
- * Everything that guards a CREDENTIAL still applies inside a replay payload:
+ * Everything that guards a CREDENTIAL FIELD still applies inside a replay payload:
  * the credential field-name rule and the URL rule run exactly as they do
- * outside one. A durable payload is not a display projection — it lands in
- * SQLite (attempt ledger + turn checkpoints) and is streamed to the renderer
- * verbatim — so an `apiKey` nested in a tool input must never be stored as the
- * model produced it.
+ * outside one. The private durable payload lands in SQLite (attempt ledger +
+ * turn checkpoints), so an `apiKey` nested in a tool input must never be stored
+ * as the model produced it. Renderer-facing chunks/UI messages take the stricter
+ * public pass below and never reuse this replay exemption.
  *
  * Structural safety also still applies: an error-shaped payload
  * (`type: 'error-text'`, `state: 'output-error'`, an `error`/`errorText`
@@ -58,6 +58,8 @@ const OMITTED_METADATA_KEYS = new Set([
  * failure's text never becomes durable through a tool result.
  */
 const REPLAY_PAYLOAD_KEYS = new Set(['input', 'output']);
+/** Bulk content fields stay private even when the surrounding tool part is rendered. */
+const PUBLIC_PRIVATE_PAYLOAD_KEYS = new Set(['body', 'contents', 'data', 'raw']);
 
 /** Field names whose value is a credential wherever it appears. */
 const CREDENTIAL_FIELD_PATTERN = /(?:authorization|credential|password|secret|token|apiKey)/iu;
@@ -73,22 +75,33 @@ const CREDENTIAL_FIELD_PATTERN = /(?:authorization|credential|password|secret|to
  */
 export function sanitizeModelStepResult(result: ModelStepResult): ModelStepResult {
   const sanitized = sanitizeDurableModelValue(result) as ModelStepResult;
-  return Object.freeze(sanitized);
+  return Object.freeze({
+    ...sanitized,
+    // Model messages are the private replay payload; UI messages cross the
+    // renderer/public transcript boundary and must receive the stricter pass.
+    uiMessages: sanitizePublicModelValue(result.uiMessages) as ModelStepResult['uiMessages'],
+  });
 }
 
 export function sanitizeDurableModelValue(value: unknown): unknown {
-  return sanitizeUnknown(value, new WeakSet<object>());
+  return sanitizeUnknown(value, new WeakSet<object>(), undefined, false, true);
+}
+
+/** Renderer/public projection: never preserve replay-payload string contents. */
+export function sanitizePublicModelValue(value: unknown): unknown {
+  return sanitizeUnknown(value, new WeakSet<object>(), undefined, false, false);
 }
 
 function sanitizeUnknown(
   value: unknown,
   ancestors: WeakSet<object>,
   fieldName?: string,
-  replayPayload = false
+  replayPayload = false,
+  preserveReplayPayload = true
 ): unknown {
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'string') {
-    return sanitizeStringField(value, fieldName, replayPayload);
+    return sanitizeStringField(value, fieldName, replayPayload, preserveReplayPayload);
   }
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'bigint') return value.toString(10);
@@ -101,7 +114,9 @@ function sanitizeUnknown(
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => sanitizeUnknown(item, ancestors, fieldName, replayPayload));
+      return value.map((item) =>
+        sanitizeUnknown(item, ancestors, fieldName, replayPayload, preserveReplayPayload)
+      );
     }
     const output: Record<string, unknown> = {};
     const discriminator = readOwnDataProperty(value, 'type');
@@ -131,11 +146,30 @@ function sanitizeUnknown(
         output[key] = SAFE_DURABLE_MODEL_ERROR_TEXT;
         continue;
       }
+      if (
+        !preserveReplayPayload &&
+        discriminator === 'tool-input-delta' &&
+        key === 'inputTextDelta'
+      ) {
+        // Provider streams expose the JSON argument before the validated
+        // tool-input-available chunk. Persisting those fragments would bypass
+        // the public replay-payload redaction one token at a time. The locked
+        // SDK runner suppresses these raw public deltas and synthesizes one
+        // valid JSON delta from the redacted tool-input-available value.
+        output[key] = '';
+        continue;
+      }
+      if (!preserveReplayPayload && replayPayload && PUBLIC_PRIVATE_PAYLOAD_KEYS.has(key)) {
+        output[key] = '[REDACTED]';
+        continue;
+      }
+      const childReplayPayload = replayPayload || REPLAY_PAYLOAD_KEYS.has(key);
       output[key] = sanitizeUnknown(
         child,
         ancestors,
         key,
-        replayPayload || REPLAY_PAYLOAD_KEYS.has(key)
+        childReplayPayload,
+        preserveReplayPayload
       );
     }
     return output;
@@ -149,10 +183,23 @@ function readOwnDataProperty(value: object, key: string): unknown {
   return descriptor && 'value' in descriptor ? descriptor.value : undefined;
 }
 
-function sanitizeStringField(value: string, fieldName?: string, replayPayload = false): string {
+function sanitizeStringField(
+  value: string,
+  fieldName?: string,
+  replayPayload = false,
+  preserveReplayPayload = true
+): string {
+  if (
+    !preserveReplayPayload &&
+    replayPayload &&
+    fieldName !== undefined &&
+    PUBLIC_PRIVATE_PAYLOAD_KEYS.has(fieldName)
+  ) {
+    return '[REDACTED]';
+  }
   // Structural validators speak the RUNTIME's vocabulary; a replayed argument
   // speaks the tool's, so they are skipped inside a replay payload.
-  if (!replayPayload) {
+  if (!replayPayload || !preserveReplayPayload) {
     if (fieldName && (fieldName === 'id' || fieldName.endsWith('Id'))) {
       if (fieldName === 'id' && value === '') return value;
       return runtimeIdSchema.safeParse(value).success ? value : '[REDACTED_ID]';
@@ -173,8 +220,10 @@ function sanitizeStringField(value: string, fieldName?: string, replayPayload = 
   // Credential rules apply EVERYWHERE, replay payload or not: this value is
   // durable and rendered, and nothing downstream scrubs it.
   if (fieldName && CREDENTIAL_FIELD_PATTERN.test(fieldName)) return '[REDACTED]';
-  if (fieldName === 'url') return sanitizeUrl(value, replayPayload);
-  if (replayPayload) return value;
+  if (fieldName === 'url') {
+    return sanitizeUrl(value, replayPayload && preserveReplayPayload);
+  }
+  if (replayPayload && preserveReplayPayload) return value;
   return value
     .replace(PREFIXED_SECRET_PATTERN, '[REDACTED]')
     .replace(BEARER_SECRET_PATTERN, '[REDACTED]')

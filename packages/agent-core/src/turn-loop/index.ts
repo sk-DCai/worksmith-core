@@ -56,6 +56,7 @@ export {
   SAFE_DURABLE_MODEL_ERROR_TEXT,
   sanitizeDurableModelValue,
   sanitizeModelStepResult,
+  sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
 export {
   loadedToolNamesFromSteps,
@@ -76,6 +77,7 @@ export {
   type SpawnSubagentToolInput,
   SpawnSubagentToolInputSchema,
 } from './subagent-runner.js';
+export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
 export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';
 export {
   getToolEffectExecutionContext,

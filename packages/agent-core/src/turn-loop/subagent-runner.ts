@@ -12,6 +12,7 @@ import type { TimelineProjection } from '../projection/timeline-projection.js';
 import { err, ok, type Result } from '../shared/result.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
+import { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
 import type {
   ModelStepRunner,
   RunAgentTurnError,
@@ -270,15 +271,18 @@ export function createSubagentRunner(options: CreateSubagentRunnerOptions): Suba
   };
 }
 
-export const SpawnSubagentToolInputSchema = z
-  .object({
-    instructions: z.string().min(1).max(8_000),
-    relevantContext: z.string().max(20_000).optional(),
-    expectedOutput: z.string().max(2_000).optional(),
-    allowedToolNames: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,62}$/)).max(100),
-    inheritedRefIds: z.array(z.string().min(1)).max(100).default([]),
-  })
-  .strict();
+export const SpawnSubagentToolInputSchema = registerToolSchemaSemanticIdentity(
+  z
+    .object({
+      instructions: z.string().min(1).max(8_000),
+      relevantContext: z.string().max(20_000).optional(),
+      expectedOutput: z.string().max(2_000).optional(),
+      allowedToolNames: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,62}$/)).max(100),
+      inheritedRefIds: z.array(z.string().min(1)).max(100).default([]),
+    })
+    .strict(),
+  'spawn-subagent-input:v1'
+);
 export type SpawnSubagentToolInput = z.infer<typeof SpawnSubagentToolInputSchema>;
 
 export function createSpawnSubagentTool(options: {

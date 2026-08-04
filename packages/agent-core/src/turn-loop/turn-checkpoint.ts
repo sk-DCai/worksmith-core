@@ -10,7 +10,11 @@ import {
   selectTaskActiveToolNames,
 } from './prepare-task-step.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
-import { originalToolExecuteSource } from './tool-definition-fingerprint.js';
+import {
+  opaqueToolSchemaInstanceIdentity,
+  originalToolExecuteSource,
+  toolSchemaSemanticIdentity,
+} from './tool-definition-fingerprint.js';
 import { stepToolNames } from './turn-helpers.js';
 import type {
   ProviderDescriptor,
@@ -38,6 +42,7 @@ export async function buildCheckpoint(input: {
   readonly messages: readonly ModelMessage[];
   readonly steps: readonly StepSnapshot[];
   readonly uiMessages: TurnCheckpoint['uiMessages'];
+  readonly privateUiMessage?: TurnCheckpoint['privateUiMessage'];
   readonly availableToolNames: readonly string[];
   readonly terminalFinishReason?: TurnCheckpoint['terminalFinishReason'];
   readonly terminalError?: RunAgentTurnError;
@@ -78,6 +83,7 @@ export async function buildCheckpoint(input: {
       activeTools,
       steps: input.steps,
       uiMessages: input.uiMessages,
+      ...(input.privateUiMessage ? { privateUiMessage: input.privateUiMessage } : {}),
       ...(input.terminalFinishReason ? { terminalFinishReason: input.terminalFinishReason } : {}),
       ...(input.terminalError ? { terminalError: input.terminalError } : {}),
       ...(input.terminalSuspension ? { terminalSuspension: input.terminalSuspension } : {}),
@@ -230,16 +236,90 @@ export async function fingerprintTools(tools: ToolSet): Promise<string> {
  */
 async function fingerprintToolSchema(value: unknown): Promise<unknown> {
   if (value === undefined || value === null) return null;
+  const validationIdentity = toolSchemaValidationIdentity(value);
   try {
     const jsonSchema = await asSchema(value as FlexibleSchema<unknown>).jsonSchema;
     // canonicalHash rejects undefined values and non-plain objects; the JSON
     // round trip normalizes them away deterministically (and throws into the
     // fallback for anything unserializable, e.g. a cyclic user-supplied schema).
-    return JSON.parse(JSON.stringify(jsonSchema)) as unknown;
+    return {
+      jsonSchema: JSON.parse(JSON.stringify(jsonSchema)) as unknown,
+      validationIdentity,
+    };
   } catch {
     // Not a convertible schema: fall back to the structural walk.
-    return fingerprintUnknown(value, 0, new Set<object>());
+    return {
+      structural: fingerprintUnknown(value, 0, new Set<object>()),
+      validationIdentity,
+    };
   }
+}
+
+/**
+ * JSON Schema captures provider-visible structure but deliberately erases some
+ * runtime validation semantics (for example `z.number().refine(...)`). When an
+ * opaque validator has no explicit immutable identity, use a process-unique
+ * schema-instance token so a reconstructed definition fails closed instead of
+ * silently resuming across validation or authorization changes.
+ */
+function toolSchemaValidationIdentity(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const explicit = toolSchemaSemanticIdentity(value);
+  if (explicit) return `explicit:${explicit}`;
+  return hasOpaqueRuntimeValidation(value)
+    ? `opaque:${opaqueToolSchemaInstanceIdentity(value)}`
+    : null;
+}
+
+const OPAQUE_ZOD_TYPES = new Set([
+  'ZodCatch',
+  'ZodDefault',
+  'ZodEffects',
+  'ZodFunction',
+  'ZodLazy',
+]);
+
+function hasOpaqueRuntimeValidation(value: unknown, seen = new Set<object>()): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  const record = value as Record<string, unknown>;
+  const definition = record._def;
+  if (typeof definition === 'object' && definition !== null) {
+    const def = definition as Record<string, unknown>;
+    if (typeof def.typeName === 'string' && OPAQUE_ZOD_TYPES.has(def.typeName)) return true;
+    if (def.typeName === 'ZodObject' && typeof def.shape === 'function') {
+      try {
+        const shape = def.shape();
+        if (
+          typeof shape === 'object' &&
+          shape !== null &&
+          Object.values(shape as Record<string, unknown>).some((item) =>
+            hasOpaqueRuntimeValidation(item, seen)
+          )
+        ) {
+          return true;
+        }
+      } catch {
+        return true;
+      }
+    }
+    return Object.entries(def).some(([key, item]) => {
+      if (key === 'shape' || key === 'typeName') return false;
+      if (typeof item === 'function') return true;
+      if (Array.isArray(item)) {
+        return item.some((child) => hasOpaqueRuntimeValidation(child, seen));
+      }
+      return hasOpaqueRuntimeValidation(item, seen);
+    });
+  }
+  const standard = record['~standard'];
+  return (
+    typeof record.validate === 'function' ||
+    (typeof standard === 'object' &&
+      standard !== null &&
+      typeof (standard as { readonly validate?: unknown }).validate === 'function')
+  );
 }
 
 function fingerprintUnknown(value: unknown, depth: number, seen: Set<object>): unknown {

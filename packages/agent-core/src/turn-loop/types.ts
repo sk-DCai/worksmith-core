@@ -168,6 +168,14 @@ export interface ModelStepInput {
    * "No tool invocation found" and the approved effect's result never lands.
    */
   readonly resumeUiMessage?: UIMessage;
+  /**
+   * Whether the durable UI stream still carries the suspended message's open
+   * lifecycle. A provider retry increments the stream generation and resets
+   * that lifecycle even though the SDK collector must keep the same message
+   * seed. Keeping these concerns separate prevents a reset generation from
+   * suppressing its required start/start-step prefix.
+   */
+  readonly resumeStreamMode?: 'continue' | 'reset';
 }
 
 export interface StepSnapshot {
@@ -178,6 +186,12 @@ export interface StepSnapshot {
 
 export interface ModelStepResult {
   readonly uiMessages: readonly UIMessage[];
+  /**
+   * Private collector state used only to continue a suspended approval. Unlike
+   * `uiMessages`, this retains exact tool arguments and must never be projected
+   * to the renderer or a public stream.
+   */
+  readonly privateUiMessage?: UIMessage;
   readonly responseMessages: readonly ModelMessage[];
   readonly step: StepSnapshot;
   readonly finishReason: FinishReason;
@@ -231,6 +245,8 @@ export interface TurnCheckpoint {
   readonly activeTools: readonly string[];
   readonly steps: readonly StepSnapshot[];
   readonly uiMessages: readonly UIMessage[];
+  /** Private approval-resume seed; never part of TurnExecutionResult. */
+  readonly privateUiMessage?: UIMessage;
   readonly terminalFinishReason?: FinishReason;
   readonly terminalError?: RunAgentTurnError;
   readonly terminalSuspension?: SuspensionInfo;

@@ -224,6 +224,7 @@ export async function runAgentTurn(
     let stepResult: ModelStepResult | undefined;
     let completedAttempt: ModelAttempt | undefined;
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
+    const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
     for (let dispatch = 0; dispatch < maxAttempts.value; dispatch += 1) {
       const beforeDispatch = await checkCancellation(ports);
       if (beforeDispatch) return ok(beforeDispatch);
@@ -261,7 +262,15 @@ export async function runAgentTurn(
               Object.keys(tools).map((toolName) => [toolName, currentCheckpoint.runtimeContext])
             ),
             abortSignal: ports.cancellation.abortSignal,
-            ...(resumeUiMessage ? { resumeUiMessage } : {}),
+            ...(resumeUiMessage
+              ? {
+                  resumeUiMessage,
+                  resumeStreamMode:
+                    currentCheckpoint.generation === approvalResumeGeneration
+                      ? ('continue' as const)
+                      : ('reset' as const),
+                }
+              : {}),
             ...(ports.turnDurability.writeChunk
               ? {
                   persistChunk: (chunk) => {
@@ -435,6 +444,11 @@ export async function runAgentTurn(
       messages,
       steps,
       uiMessages,
+      ...(stepResult.privateUiMessage
+        ? { privateUiMessage: stepResult.privateUiMessage }
+        : currentCheckpoint.privateUiMessage
+          ? { privateUiMessage: currentCheckpoint.privateUiMessage }
+          : {}),
       availableToolNames,
       ...(durableStepError ? { terminalError: durableStepError } : {}),
       ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
@@ -560,7 +574,7 @@ function approvalResumeUiMessage(checkpoint: TurnCheckpoint): UIMessage | undefi
       (part as { readonly type?: unknown }).type === 'tool-approval-response'
   );
   if (!hasApprovalResponse) return undefined;
-  const lastUiMessage = checkpoint.uiMessages.at(-1);
+  const lastUiMessage = checkpoint.privateUiMessage ?? checkpoint.uiMessages.at(-1);
   return lastUiMessage?.role === 'assistant' ? lastUiMessage : undefined;
 }
 

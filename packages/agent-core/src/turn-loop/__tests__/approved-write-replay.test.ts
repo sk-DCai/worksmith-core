@@ -7,7 +7,14 @@
 // against the tool's input schema before any I/O. These tests drive the REAL
 // `createAiSdkModelStepRunner` + `streamText` end to end (the scripted W3 gate
 // smoke bypassed this surface, which is how the defect escaped it).
-import { simulateReadableStream, type ToolSet, tool } from 'ai';
+import { uiMessageChunkSequenceSchema } from '@worksmith/protocol';
+import {
+  readUIMessageStream,
+  simulateReadableStream,
+  type ToolSet,
+  tool,
+  type UIMessage,
+} from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -59,6 +66,17 @@ function suspendingWriteStream(toolInput: Record<string, unknown> = WRITE_INPUT)
           delta: `Saving the report to ${TARGET_PATH} using key ${SECRET}.`,
         },
         { type: 'text-end' as const, id: 'text-1' },
+        {
+          type: 'tool-input-start' as const,
+          id: 'call-write-1',
+          toolName: 'fs.write',
+        },
+        {
+          type: 'tool-input-delta' as const,
+          id: 'call-write-1',
+          delta: JSON.stringify(toolInput),
+        },
+        { type: 'tool-input-end' as const, id: 'call-write-1' },
         {
           type: 'tool-call' as const,
           toolCallId: 'call-write-1',
@@ -209,7 +227,10 @@ interface SuspendedRun {
 
 /** Drive the real SDK to the durable approval suspension. */
 async function suspendApprovedWrite(
-  options: { readonly toolInput?: Record<string, unknown> } = {}
+  options: {
+    readonly toolInput?: Record<string, unknown>;
+    readonly failFirstResumePreAcceptance?: boolean;
+  } = {}
 ): Promise<SuspendedRun> {
   const durability = createInMemoryTurnDurability();
   const approvalResolution = createInMemoryApprovalResolution();
@@ -224,8 +245,15 @@ async function suspendApprovedWrite(
         : textStream('The report has been saved.');
     },
   });
+  let resolveCalls = 0;
   const stepRunner = createAiSdkModelStepRunner({
-    resolveModel: () => model,
+    resolveModel: () => {
+      resolveCalls += 1;
+      if (options.failFirstResumePreAcceptance === true && resolveCalls === 2) {
+        throw new Error('transient provider client reconstruction failure');
+      }
+      return model;
+    },
     toolApproval: gate.resolver,
   });
   const ports = () =>
@@ -269,6 +297,79 @@ describe('approved fs.write replay through the real SDK resume surface', () => {
     expect(serialized).not.toContain(SECRET);
   });
 
+  it('keeps a credential-bearing replay payload out of the public transcript', async () => {
+    const privateContents = `${FILE_CONTENTS}token,${SECRET}\n`;
+    const run = await suspendApprovedWrite({
+      toolInput: { path: TARGET_PATH, contents: privateContents },
+    });
+    const checkpoint = run.durability.checkpoints.at(-1);
+
+    // The private model-message checkpoint must keep exact bytes for replay.
+    expect(JSON.stringify(checkpoint?.messages)).toContain(SECRET);
+    expect(JSON.stringify(checkpoint?.privateUiMessage)).toContain(TARGET_PATH);
+    expect(JSON.stringify(checkpoint?.privateUiMessage)).toContain(
+      JSON.stringify(privateContents).slice(1, -1)
+    );
+    // Renderer-facing UI state and stream chunks are a separate projection and
+    // must never receive that private payload verbatim.
+    const publicTranscript = JSON.stringify({
+      uiMessages: checkpoint?.uiMessages,
+      chunks: run.durability.chunks,
+    });
+    expect(publicTranscript).not.toContain(SECRET);
+    expect(publicTranscript).not.toContain(privateContents);
+    expect(publicTranscript).toContain('[REDACTED]');
+    const persistedChunks = run.durability.chunks.map((record) => record.chunk);
+    expect(
+      persistedChunks
+        .filter((chunk) => chunk.type === 'tool-input-delta')
+        .map((chunk) => chunk.inputTextDelta)
+    ).toEqual([JSON.stringify({ path: '[REDACTED_PATH]', contents: '[REDACTED]' })]);
+
+    // The internal collector kept valid raw delta state even though the public
+    // bytes did not. Approving this suspended message therefore replays the
+    // exact credential-looking file contents, not a redaction placeholder.
+    run.approvalResolution.setResolution({
+      resolutionId: 'resolution-private-boundary',
+      approvalId: run.approvalId,
+      toolCallId: run.toolCallId,
+      approved: true,
+    });
+    run.gate.approved.add(run.toolCallId);
+    const resumed = await runAgentTurn(baseInput(), run.ports());
+    expect(resumed.ok).toBe(true);
+    expect(run.harness.written).toEqual([{ path: TARGET_PATH, contents: privateContents }]);
+    const terminalSequence = uiMessageChunkSequenceSchema.safeParse(
+      run.durability.chunks.map((record) => record.chunk)
+    );
+    expect(
+      terminalSequence.success,
+      terminalSequence.success ? undefined : JSON.stringify(terminalSequence.error.issues)
+    ).toBe(true);
+    let replayedPublicMessage: UIMessage | undefined;
+    const publicReplayStream = new ReadableStream({
+      start(controller) {
+        for (const record of run.durability.chunks) controller.enqueue(record.chunk);
+        controller.close();
+      },
+    });
+    for await (const message of readUIMessageStream({ stream: publicReplayStream })) {
+      replayedPublicMessage = message;
+    }
+    expect(replayedPublicMessage).toMatchObject({
+      role: 'assistant',
+      parts: expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool-fs.write',
+          state: 'output-available',
+          input: { path: '[REDACTED_PATH]', contents: '[REDACTED]' },
+        }),
+      ]),
+    });
+    expect(JSON.stringify(replayedPublicMessage)).not.toContain(SECRET);
+    expect(JSON.stringify(replayedPublicMessage)).not.toContain(privateContents);
+  });
+
   it('resumes an approved absolute-path write with the original arguments, exactly once', async () => {
     const run = await suspendApprovedWrite();
     run.approvalResolution.setResolution({
@@ -300,6 +401,58 @@ describe('approved fs.write replay through the real SDK resume surface', () => {
     // Replaying the settled turn must not re-execute the effect.
     const replay = await runAgentTurn(baseInput(), run.ports());
     expect(replay.ok).toBe(true);
+    expect(run.harness.written).toHaveLength(1);
+  });
+
+  it('retries a pre-acceptance approval resume with a self-contained reset lifecycle', async () => {
+    const run = await suspendApprovedWrite({ failFirstResumePreAcceptance: true });
+    run.approvalResolution.setResolution({
+      resolutionId: 'resolution-approve-retry',
+      approvalId: run.approvalId,
+      toolCallId: run.toolCallId,
+      approved: true,
+    });
+    run.gate.approved.add(run.toolCallId);
+
+    const resumed = await runAgentTurn(baseInput(), run.ports());
+    expect(resumed.ok).toBe(true);
+    expect(run.durability.resets).toEqual([{ runId: 'run-1', generation: 1, reason: 'retry' }]);
+    expect(run.harness.written).toEqual([{ path: TARGET_PATH, contents: FILE_CONTENTS }]);
+
+    // A provider retry resets the durable UI lifecycle to initial. The resumed
+    // message reader still needs the suspended UI-message seed, but the durable
+    // generation must independently reconstruct a complete lifecycle rather
+    // than suppressing its start/start-step as if the old generation were open.
+    const retryChunks = run.durability.chunks
+      .filter((record) => record.generation === 1)
+      .map((record) => record.chunk);
+    expect(
+      uiMessageChunkSequenceSchema.safeParse(retryChunks).success,
+      JSON.stringify({ retryChunks, uiMessages: run.durability.checkpoints[1]?.uiMessages })
+    ).toBe(true);
+    let replayedRetryMessage: UIMessage | undefined;
+    const retryReplayStream = new ReadableStream({
+      start(controller) {
+        for (const chunk of retryChunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    for await (const message of readUIMessageStream({ stream: retryReplayStream })) {
+      replayedRetryMessage = message;
+    }
+    expect(replayedRetryMessage).toMatchObject({
+      role: 'assistant',
+      parts: expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool-fs.write',
+          state: 'output-available',
+          input: { path: '[REDACTED_PATH]', contents: '[REDACTED]' },
+        }),
+      ]),
+    });
+
+    // Settled replay remains idle: the approved effect was not duplicated.
+    await expect(runAgentTurn(baseInput(), run.ports())).resolves.toMatchObject({ ok: true });
     expect(run.harness.written).toHaveLength(1);
   });
 

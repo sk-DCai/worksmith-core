@@ -1,3 +1,4 @@
+import { uiMessageChunkSchema } from '@worksmith/protocol';
 import {
   type LanguageModel,
   type ModelMessage,
@@ -19,7 +20,7 @@ import {
   type ModelDispatchError,
   ModelStreamStallError,
 } from './model-dispatch-error.js';
-import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
+import { sanitizeModelStepResult, sanitizePublicModelValue } from './model-step-sanitizer.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import type {
   ModelStepInput,
@@ -174,28 +175,87 @@ function persistBeforeCollection(
   lifecycle: RunLifecycleState,
   abortController: AbortController,
   onDurableFailure: (cause: unknown) => void,
+  resetApprovalPrefix: readonly UIMessageChunk[],
   onChunkActivity?: (rawChunk: UIMessageChunk) => void
 ): ReadableStream<UIMessageChunk> {
+  let resetApprovalPrefixPersisted = false;
+  const openPublicToolInputs = new Set<string>();
+  const persistPrepared = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
+    const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
+    if (!normalized) return null;
+    try {
+      await input.persistChunk?.(normalized);
+    } catch (cause) {
+      const failure = new DurableChunkPersistenceError(cause);
+      onDurableFailure(failure);
+      abortController.abort(failure);
+      throw failure;
+    }
+    publishDetached(normalized, input, options);
+    return normalized;
+  };
+  const persist = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
+    // Raw provider deltas are private collector input. Replaying empty deltas
+    // happens to satisfy the structural lifecycle schema but does not provide a
+    // reconstructable JSON argument to every UI replay path. Suppress them and,
+    // once validation has produced tool-input-available, publish one complete
+    // JSON delta synthesized from that already-redacted public input.
+    if (chunk.type === 'tool-input-delta') return null;
+    const projected = sanitizePublicChunk(chunk);
+    if (projected.type === 'tool-input-start') {
+      const persisted = await persistPrepared(projected);
+      if (persisted) openPublicToolInputs.add(projected.toolCallId);
+      return persisted;
+    }
+    if (projected.type === 'tool-input-available') {
+      if (!openPublicToolInputs.has(projected.toolCallId)) {
+        await persistPrepared({
+          type: 'tool-input-start',
+          toolCallId: projected.toolCallId,
+          toolName: projected.toolName,
+        });
+      }
+      await persistPrepared({
+        type: 'tool-input-delta',
+        toolCallId: projected.toolCallId,
+        inputTextDelta: JSON.stringify(projected.input),
+      });
+      const persisted = await persistPrepared(projected);
+      openPublicToolInputs.delete(projected.toolCallId);
+      return persisted;
+    }
+    const persisted = await persistPrepared(projected);
+    if (projected.type === 'tool-input-error') openPublicToolInputs.delete(projected.toolCallId);
+    return persisted;
+  };
   return stream.pipeThrough(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       async transform(rawChunk, controller) {
         onChunkActivity?.(rawChunk);
-        const chunk = sanitizeChunkError(rawChunk);
-        const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
-        if (normalized) {
-          try {
-            await input.persistChunk?.(normalized);
-          } catch (cause) {
-            const failure = new DurableChunkPersistenceError(cause);
-            onDurableFailure(failure);
-            abortController.abort(failure);
-            throw failure;
-          }
-          publishDetached(normalized, input, options);
+        const normalized = await persist(rawChunk);
+        if (
+          normalized?.type === 'start' &&
+          !resetApprovalPrefixPersisted &&
+          resetApprovalPrefix.length > 0
+        ) {
+          // The SDK collector continues a seeded assistant message and emits
+          // only the resumed call's output. A reset durable generation has no
+          // such seed, so replay the already-resolved call state privately to
+          // the durable/public chunk stream before that output arrives.
+          resetApprovalPrefixPersisted = true;
+          for (const prefixChunk of resetApprovalPrefix) await persist(prefixChunk);
+          // The SDK may emit its generation-local start-step after the resumed
+          // tool output. The synthetic prefix already opened the durable step,
+          // so suppress that one later duplicate without suppressing finish-step.
+          lifecycle.stepAlreadyOpen = true;
         }
         // The collector needs the SDK's complete per-step lifecycle. It only
         // sees a chunk after its durable run-level representation succeeds.
-        controller.enqueue(chunk);
+        // The SDK collector is an internal replay surface, not a renderer
+        // projection. It must receive the original tool-input deltas so it can
+        // assemble a valid suspended UI message. Only error prose is replaced
+        // here; persistence/publication above receives the stricter sanitizer.
+        controller.enqueue(sanitizeCollectorChunkError(rawChunk));
       },
     }),
     // A watchdog or durable-write abort must cancel the pipe itself, not only
@@ -249,8 +309,8 @@ class DurableChunkPersistenceError extends Error {
   }
 }
 
-function sanitizeChunkError(chunk: UIMessageChunk): UIMessageChunk {
-  const safeChunk = sanitizeDurableModelValue(chunk) as UIMessageChunk;
+function sanitizePublicChunk(chunk: UIMessageChunk): UIMessageChunk {
+  const safeChunk = sanitizePublicModelValue(chunk) as UIMessageChunk;
   switch (safeChunk.type) {
     case 'error':
       return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.model };
@@ -262,6 +322,21 @@ function sanitizeChunkError(chunk: UIMessageChunk): UIMessageChunk {
       return { ...safeChunk, reason: SAFE_UI_CHUNK_ERROR_TEXT.abort };
     default:
       return safeChunk;
+  }
+}
+
+function sanitizeCollectorChunkError(chunk: UIMessageChunk): UIMessageChunk {
+  switch (chunk.type) {
+    case 'error':
+      return { ...chunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.model };
+    case 'tool-input-error':
+      return { ...chunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolInput };
+    case 'tool-output-error':
+      return { ...chunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolOutput };
+    case 'abort':
+      return { ...chunk, reason: SAFE_UI_CHUNK_ERROR_TEXT.abort };
+    default:
+      return chunk;
   }
 }
 
@@ -313,6 +388,14 @@ export function createAiSdkModelStepRunner(
         throw dispatchError(cause, 'pre_acceptance');
       }
       const tools = attachIdentityContext(input.tools, dispatchSignal);
+      let resetApprovalPrefix: readonly UIMessageChunk[] = [];
+      if (input.resumeUiMessage && input.resumeStreamMode === 'reset') {
+        try {
+          resetApprovalPrefix = approvalResetLifecyclePrefix(input);
+        } catch (cause) {
+          throw dispatchError(cause, 'pre_acceptance');
+        }
+      }
       let trustedLifecycleFailure: Error | null = null;
       const toolApproval = buildToolApprovalOption(options.toolApproval, input);
       const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
@@ -393,7 +476,7 @@ export function createAiSdkModelStepRunner(
         approvalPending: false,
         stepAlreadyOpen: false,
       };
-      if (input.resumeUiMessage) {
+      if (input.resumeUiMessage && input.resumeStreamMode !== 'reset') {
         // An approval resume dispatches against a durable stream that already
         // holds the run's `start`, an unclosed `start-step`, and the resolved
         // approval response (appended by the resolution transaction, never
@@ -425,6 +508,7 @@ export function createAiSdkModelStepRunner(
         (cause) => {
           durableFailure = cause;
         },
+        resetApprovalPrefix,
         (rawChunk) => {
           if (stallFailure !== null) return;
           // Only MODEL OUTPUT ends the pre-first-chunk phase. Stream scaffolding
@@ -488,6 +572,7 @@ export function createAiSdkModelStepRunner(
       const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
       return sanitizeModelStepResult({
         uiMessages: responseMessage ? [responseMessage] : [],
+        ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
         responseMessages: responseMessages as ModelMessage[],
         step: {
           callId: step.callId,
@@ -522,6 +607,88 @@ export function createAiSdkModelStepRunner(
       });
     },
   };
+}
+
+/**
+ * Rebuild the approval/tool prefix a reset stream generation needs before the
+ * SDK's resumed tool-output chunk. The collector receives none of these chunks:
+ * it already has the suspended UIMessage seed. They exist only to make the new
+ * durable/public generation self-contained after a provider retry reset.
+ */
+function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessageChunk[] {
+  const response = [...input.messages]
+    .reverse()
+    .flatMap((message) =>
+      message.role === 'tool' && Array.isArray(message.content) ? message.content : []
+    )
+    .find(
+      (
+        part
+      ): part is {
+        readonly type: 'tool-approval-response';
+        readonly approvalId: string;
+        readonly approved: boolean;
+        readonly reason?: string;
+      } =>
+        typeof part === 'object' &&
+        part !== null &&
+        part.type === 'tool-approval-response' &&
+        typeof part.approvalId === 'string' &&
+        typeof part.approved === 'boolean'
+    );
+  if (!response) throw new TypeError('Approval resume response is missing');
+
+  const toolPart = input.resumeUiMessage?.parts.find((part) => {
+    if (typeof part !== 'object' || part === null) return false;
+    const record = part as Record<string, unknown>;
+    const approval = record.approval;
+    return (
+      typeof record.toolCallId === 'string' &&
+      typeof approval === 'object' &&
+      approval !== null &&
+      (approval as { readonly id?: unknown }).id === response.approvalId &&
+      Object.hasOwn(record, 'input')
+    );
+  }) as Record<string, unknown> | undefined;
+  if (!toolPart) throw new TypeError('Approval resume tool state is missing');
+  const type = toolPart.type;
+  const toolName =
+    type === 'dynamic-tool'
+      ? toolPart.toolName
+      : typeof type === 'string' && type.startsWith('tool-')
+        ? type.slice('tool-'.length)
+        : undefined;
+  if (typeof toolName !== 'string' || toolName.length === 0) {
+    throw new TypeError('Approval resume tool name is missing');
+  }
+  const toolCallId = toolPart.toolCallId;
+  if (typeof toolCallId !== 'string') throw new TypeError('Approval resume call ID is missing');
+
+  return [
+    uiMessageChunkSchema.parse({ type: 'start-step' }),
+    uiMessageChunkSchema.parse({
+      type: 'tool-input-start',
+      toolCallId,
+      toolName,
+    }),
+    uiMessageChunkSchema.parse({
+      type: 'tool-input-available',
+      toolCallId,
+      toolName,
+      input: toolPart.input,
+    }),
+    uiMessageChunkSchema.parse({
+      type: 'tool-approval-request',
+      approvalId: response.approvalId,
+      toolCallId,
+    }),
+    uiMessageChunkSchema.parse({
+      type: 'tool-approval-response',
+      approvalId: response.approvalId,
+      approved: response.approved,
+      ...(response.reason === undefined ? {} : { reason: response.reason }),
+    }),
+  ];
 }
 
 /**

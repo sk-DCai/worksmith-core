@@ -8,6 +8,7 @@ import { tool } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { registerToolSchemaSemanticIdentity } from '../tool-definition-fingerprint.js';
 import { fingerprintTools } from '../turn-checkpoint.js';
 
 function buildWriteTool(overrides: { readonly maxPath?: number } = {}) {
@@ -64,5 +65,39 @@ describe('fingerprintTools', () => {
     });
     expect(changedSchema).not.toBe(base);
     expect(changedExecute).not.toBe(base);
+  });
+
+  it('refuses materially different runtime refinements erased from JSON Schema', async () => {
+    const positive = await fingerprintTools({
+      refined: tool({
+        inputSchema: z.object({ n: z.number().refine((value) => value > 0) }),
+        execute: async () => ({ ok: true }),
+      }),
+    });
+    const greaterThanTen = await fingerprintTools({
+      refined: tool({
+        inputSchema: z.object({ n: z.number().refine((value) => value > 10) }),
+        execute: async () => ({ ok: true }),
+      }),
+    });
+
+    // `asSchema(...).jsonSchema` is byte-identical for these schemas, but the
+    // validator accepts different inputs. Resume must fail closed across that
+    // semantic change instead of trusting the lossy provider-facing schema.
+    expect(greaterThanTen).not.toBe(positive);
+  });
+
+  it('keeps rebuilt opaque validators stable only with an explicit semantic identity', async () => {
+    const build = () => ({
+      refined: tool({
+        inputSchema: registerToolSchemaSemanticIdentity(
+          z.object({ n: z.number().refine((value) => value > 0) }),
+          'refined-positive-number:v1'
+        ),
+        execute: async () => ({ ok: true }),
+      }),
+    });
+
+    expect(await fingerprintTools(build())).toBe(await fingerprintTools(build()));
   });
 });
