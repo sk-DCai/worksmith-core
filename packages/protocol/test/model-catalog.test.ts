@@ -4,11 +4,13 @@ import {
   EFFORT_IDS,
   effortIdSchema,
   googleProviderOptionsSchema,
+  localModelIdCollidesWithCloudCatalog,
   MODEL_CATALOG,
   mapEffortToProviderOption,
   modelCatalogEntrySchema,
   modelCatalogSchema,
   openAIProviderOptionsSchema,
+  PROVIDER_REGISTRY,
   providerSelectionSchema,
   RUNTIME_PROVIDER_IDS,
   reasoningControlSchema,
@@ -51,6 +53,43 @@ describe('MODEL_CATALOG', () => {
       expect(typeof entry.file).toBe('boolean');
       expect(typeof entry.audio).toBe('boolean');
     }
+  });
+
+  it('keeps non-local model ids globally unique for model-only capability maps', () => {
+    const local = new Set(
+      PROVIDER_REGISTRY.filter((provider) => provider.localOnly).map((provider) => provider.id)
+    );
+    const cloudIds = MODEL_CATALOG.filter((entry) => !local.has(entry.providerId)).map(
+      (entry) => entry.modelId
+    );
+    expect(new Set(cloudIds).size).toBe(cloudIds.length);
+  });
+
+  it('identifies only local/cloud model-id collisions as unroutable', () => {
+    expect(
+      localModelIdCollidesWithCloudCatalog(
+        'ollama',
+        'claude-sonnet-4-5',
+        MODEL_CATALOG,
+        PROVIDER_REGISTRY
+      )
+    ).toBe(true);
+    expect(
+      localModelIdCollidesWithCloudCatalog(
+        'llamacpp',
+        'shared-local-model',
+        MODEL_CATALOG,
+        PROVIDER_REGISTRY
+      )
+    ).toBe(false);
+    expect(
+      localModelIdCollidesWithCloudCatalog(
+        'anthropic',
+        'claude-sonnet-4-5',
+        MODEL_CATALOG,
+        PROVIDER_REGISTRY
+      )
+    ).toBe(false);
   });
 
   // A per-generation output ceiling is what keeps a long answer from being

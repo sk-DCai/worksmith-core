@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { idSchema, isoTimestampSchema } from './common.js';
 
 export const DEFAULT_AGENT_ID = 'assistant' as const;
@@ -23,6 +24,14 @@ export const agentSchema = z.object({
     .min(1)
     .regex(/^[^\r\n]+$/),
   persona: z.string().min(1),
+  /**
+   * Null only for a legacy row whose provider could not be backfilled honestly.
+   * Every new write carries an exact provider/model pair.
+   */
+  defaultProviderId: runtimeProviderIdSchema.nullable(),
+  // Legacy rows predate the runtime model-id alphabet. Keep reads permissive so
+  // an old/off-catalog literal remains visible and repairable; new writes below
+  // still require runtimeModelIdSchema.
   defaultModelId: z.string().min(1),
   defaultEffort: modelEffortSchema,
   approvalPosture: approvalPostureSchema,
@@ -58,7 +67,8 @@ const agentMutableFields = {
   accentColor: z.string().regex(/^#[\da-f]{6}$/i),
   description: agentDescriptionSchema,
   persona: agentPersonaSchema,
-  defaultModelId: z.string().min(1).max(256),
+  defaultProviderId: runtimeProviderIdSchema,
+  defaultModelId: runtimeModelIdSchema,
   defaultEffort: modelEffortSchema,
   approvalPosture: approvalPostureSchema,
 } as const;
@@ -80,5 +90,12 @@ export const agentPatchSchema = z
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
     message: 'A patch must change at least one field',
-  });
+  })
+  .refine(
+    (patch) => Object.hasOwn(patch, 'defaultProviderId') === Object.hasOwn(patch, 'defaultModelId'),
+    {
+      message: 'Default provider and model must be changed together',
+      path: ['defaultProviderId'],
+    }
+  );
 export type AgentPatch = z.infer<typeof agentPatchSchema>;

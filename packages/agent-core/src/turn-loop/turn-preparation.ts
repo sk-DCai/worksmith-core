@@ -165,6 +165,9 @@ async function resolveModelHint(turn: RunAgentTurnInput, ports: RunAgentTurnPort
   if (turn.modelId) return { ok: true as const, value: turn.modelId };
   try {
     const agent = await ports.agent.loadAgentRuntimeConfig({ agentId: turn.agentId });
+    // This is only a model hint inside an already-selected provider runtime; it
+    // never infers or changes providers. Production start paths always supply
+    // turn.modelId from the validated exact provider/model selection upstream.
     if (agent.defaultModelId) {
       return { ok: true as const, value: agent.defaultModelId };
     }

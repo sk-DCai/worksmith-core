@@ -234,6 +234,7 @@ describe('Phase 2 agent, keyring, and permission schemas', () => {
       accentColor: '#d97757',
       description: 'A capable general-purpose assistant',
       persona: 'Be practical, direct, and careful with user data.',
+      defaultProviderId: 'anthropic',
       defaultModelId: 'anthropic/claude-sonnet',
       defaultEffort: 'high',
       approvalPosture: 'ask-before-changes',
