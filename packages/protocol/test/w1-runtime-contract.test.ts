@@ -1692,9 +1692,17 @@ describe('W1 MessagePort and legacy channel declarations', () => {
       createdAt: timestamp,
       updatedAt: timestamp,
     } as const;
-    expect(channelMap.store.listProjects.response.safeParse([project]).success).toBe(true);
     expect(
-      channelMap.store.listProjects.response.safeParse([{ ...project, extra: true }]).success
+      channelMap.store.listProjects.response.safeParse({
+        ok: true,
+        value: { projects: [project] },
+      }).success
+    ).toBe(true);
+    expect(
+      channelMap.store.listProjects.response.safeParse({
+        ok: true,
+        value: { projects: [{ ...project, extra: true }] },
+      }).success
     ).toBe(false);
 
     const task = {

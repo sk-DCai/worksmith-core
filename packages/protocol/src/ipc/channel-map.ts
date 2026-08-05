@@ -290,7 +290,9 @@ export const channelMap = {
   store: {
     listProjects: defineChannel({
       request: z.undefined(),
-      response: responseCap(z.array(projectSchema).max(1_000), 'Project-list response'),
+      response: publicResponseSchema(
+        z.object({ projects: z.array(projectSchema).max(1_000) }).strict()
+      ),
     }),
     listTasks: defineChannel({
       request: z.object({ projectId: runtimeIdSchema.nullable() }).strict(),
