@@ -9,6 +9,7 @@ const TURN_ERROR_MESSAGES = {
   tool_lifecycle_failed: 'A tool could not be completed safely.',
   model_outcome_unknown: 'The model result could not be confirmed.',
   model_stream_failed: 'The model stream did not complete.',
+  content_filtered: 'The model’s safety filter blocked the reply.',
   output_limit_exceeded: 'The model output limit was reached.',
   step_limit_exceeded: 'The model step limit was reached.',
   projection_failed: 'The result could not be saved.',

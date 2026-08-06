@@ -104,6 +104,7 @@ export type RunAgentTurnErrorKind =
   | 'tool_lifecycle_failed'
   | 'model_outcome_unknown'
   | 'model_stream_failed'
+  | 'content_filtered'
   | 'output_limit_exceeded'
   | 'step_limit_exceeded'
   | 'projection_failed'
