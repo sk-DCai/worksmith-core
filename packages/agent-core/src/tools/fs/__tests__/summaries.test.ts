@@ -31,6 +31,29 @@ describe('plain-language write summary', () => {
     expect(summary.question).toBe('Save a new file hero-copy.md in ~/Design/spring/?');
     expect(summary.riskProfile).toBe('medium');
   });
+
+  it('keeps the create wording when disk says the target does not exist', () => {
+    const summary = summarizeWrite('/Users/casey/Design/spring/hero-copy.md', home, {
+      targetExists: false,
+    });
+    expect(summary.question).toBe('Save a new file hero-copy.md in ~/Design/spring/?');
+    expect(summary.riskProfile).toBe('medium');
+    expect(summary.permissionKey).toBeUndefined();
+  });
+
+  // F-11: the card said "Save a NEW file" while the write destroyed an existing
+  // one. The wording is authored from disk truth, and the call is judged under
+  // the destructive permission key so the ruleset can govern it separately.
+  it('says the existing file is replaced, raises the risk, and reclassifies', () => {
+    const summary = summarizeWrite('/Users/casey/Design/spring/hero-copy.md', home, {
+      targetExists: true,
+    });
+    expect(summary.question).toBe(
+      'Replace the existing file hero-copy.md in ~/Design/spring/? Its current contents will be lost.'
+    );
+    expect(summary.riskProfile).toBe('high');
+    expect(summary.permissionKey).toBe('fs.overwrite');
+  });
 });
 
 describe('plain-language edit summary', () => {
@@ -38,6 +61,29 @@ describe('plain-language edit summary', () => {
     const summary = summarizeEdit('/Users/casey/Design/spring/hero-copy.md', home);
     expect(summary.question).toBe('Change hero-copy.md in ~/Design/spring/?');
     expect(summary.riskProfile).toBe('medium');
+  });
+
+  // fs.edit replaces the whole file, so it is exactly as destructive as a write
+  // over an existing file. It must reclassify identically or it becomes the
+  // bypass around the overwrite gate.
+  it('reclassifies an edit over an existing file as an overwrite', () => {
+    const summary = summarizeEdit('/Users/casey/Design/spring/hero-copy.md', home, {
+      targetExists: true,
+    });
+    expect(summary.question).toBe(
+      'Change hero-copy.md in ~/Design/spring/? Its current contents will be replaced.'
+    );
+    expect(summary.riskProfile).toBe('high');
+    expect(summary.permissionKey).toBe('fs.overwrite');
+  });
+
+  it('says a NEW file when the edit target does not exist yet', () => {
+    const summary = summarizeEdit('/Users/casey/Design/spring/hero-copy.md', home, {
+      targetExists: false,
+    });
+    expect(summary.question).toBe('Save a new file hero-copy.md in ~/Design/spring/?');
+    expect(summary.riskProfile).toBe('medium');
+    expect(summary.permissionKey).toBeUndefined();
   });
 });
 
@@ -54,7 +100,10 @@ describe('banned-vocabulary regression', () => {
   // (what our copy adds), never the user-chosen path echoed verbatim.
   const questions = [
     summarizeWrite('/Users/casey/Design/spring/hero.md', home).question,
+    summarizeWrite('/Users/casey/Design/spring/hero.md', home, { targetExists: true }).question,
     summarizeEdit('/Users/casey/Design/spring/hero.md', home).question,
+    summarizeEdit('/Users/casey/Design/spring/hero.md', home, { targetExists: true }).question,
+    summarizeEdit('/Users/casey/Design/spring/hero.md', home, { targetExists: false }).question,
     summarizeRead('/Users/casey/Design/spring/hero.md', home).question,
   ];
 

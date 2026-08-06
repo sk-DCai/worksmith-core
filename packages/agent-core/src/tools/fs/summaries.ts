@@ -4,6 +4,11 @@
 // `cron`, `webhook`, `API key`, and never a raw tool id in the question.
 
 import type { RiskProfile } from '@worksmith/protocol';
+import {
+  FS_OVERWRITE_PERMISSION_KEY,
+  type FsPermissionKey,
+  type FsTargetFacts,
+} from './permission-keys.js';
 
 /**
  * Words that must never appear in a rendered approval question. Kept lowercase;
@@ -29,6 +34,12 @@ export interface ToolSummary {
   /** Redacted, render-safe argument preview. */
   readonly redactedArgs: Readonly<Record<string, unknown>>;
   readonly riskProfile: RiskProfile;
+  /**
+   * The permission key THIS call must be judged under, when it differs from the
+   * tool's declared key. Absent means "use the tool's key". A write or edit that
+   * disk says lands on an existing file reports {@link FS_OVERWRITE_PERMISSION_KEY}.
+   */
+  readonly permissionKey?: FsPermissionKey;
 }
 
 const POSIX_SEP = '/';
@@ -55,20 +66,62 @@ function friendlyFolder(path: string, homeDir?: string): string {
   return friendly.endsWith(POSIX_SEP) ? friendly : `${friendly}${POSIX_SEP}`;
 }
 
-export function summarizeWrite(path: string, homeDir?: string): ToolSummary {
+/**
+ * The card copy for saving a file. When `facts.targetExists` is true the write
+ * DESTROYS bytes that are already there, so the question says so, the risk rises
+ * to high, and the call is reclassified onto the destructive permission key
+ * (E2E findings F-10/F-11: the card claimed "a new file" while the run replaced
+ * an irreplaceable one, and inside a writable grant no card appeared at all).
+ * `undefined` facts mean the target was never probed and preserve the original
+ * create wording.
+ */
+export function summarizeWrite(path: string, homeDir?: string, facts?: FsTargetFacts): ToolSummary {
   const { name } = splitPath(path);
+  const folder = friendlyFolder(path, homeDir);
+  const redactedArgs = { path: friendlyPath(path, homeDir) };
+  if (facts?.targetExists === true) {
+    return {
+      question: `Replace the existing file ${name} in ${folder}? Its current contents will be lost.`,
+      redactedArgs,
+      riskProfile: 'high',
+      permissionKey: FS_OVERWRITE_PERMISSION_KEY,
+    };
+  }
   return {
-    question: `Save a new file ${name} in ${friendlyFolder(path, homeDir)}?`,
-    redactedArgs: { path: friendlyPath(path, homeDir) },
+    question: `Save a new file ${name} in ${folder}?`,
+    redactedArgs,
     riskProfile: 'medium',
   };
 }
 
-export function summarizeEdit(path: string, homeDir?: string): ToolSummary {
+/**
+ * The card copy for changing a file. `fs.edit` takes the FULL replacement
+ * contents, so on an existing file it is exactly as destructive as a write and
+ * reclassifies identically — otherwise it would be the bypass around the
+ * overwrite gate. On a missing target it is a create, and says so.
+ */
+export function summarizeEdit(path: string, homeDir?: string, facts?: FsTargetFacts): ToolSummary {
   const { name } = splitPath(path);
+  const folder = friendlyFolder(path, homeDir);
+  const redactedArgs = { path: friendlyPath(path, homeDir) };
+  if (facts?.targetExists === true) {
+    return {
+      question: `Change ${name} in ${folder}? Its current contents will be replaced.`,
+      redactedArgs,
+      riskProfile: 'high',
+      permissionKey: FS_OVERWRITE_PERMISSION_KEY,
+    };
+  }
+  if (facts?.targetExists === false) {
+    return {
+      question: `Save a new file ${name} in ${folder}?`,
+      redactedArgs,
+      riskProfile: 'medium',
+    };
+  }
   return {
-    question: `Change ${name} in ${friendlyFolder(path, homeDir)}?`,
-    redactedArgs: { path: friendlyPath(path, homeDir) },
+    question: `Change ${name} in ${folder}?`,
+    redactedArgs,
     riskProfile: 'medium',
   };
 }
