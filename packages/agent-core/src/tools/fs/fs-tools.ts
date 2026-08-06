@@ -6,7 +6,7 @@
 // declares a permissionKey, riskProfile, and a `summarize(input)` that authors
 // the plain-language approval card.
 
-import type { RiskProfile } from '@worksmith/protocol';
+import { createSafeToolError, type RiskProfile } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import type { FsToolContext } from './file-workspace-port.js';
@@ -76,10 +76,7 @@ type EditInput = z.infer<typeof editInputSchema>;
 
 const OUT_OF_GRANT = {
   ok: false as const,
-  error: {
-    code: 'out_of_grant' as const,
-    message: 'That location is outside the folders this agent may use.',
-  },
+  error: createSafeToolError('out_of_grant'),
 };
 
 /** Line-based diffstat via an LCS: how many lines were added vs removed. */

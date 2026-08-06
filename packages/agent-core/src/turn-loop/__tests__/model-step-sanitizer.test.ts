@@ -3,11 +3,13 @@
 // run replays. A live approval resume died here — the tool input's `path` was
 // rewritten to `[REDACTED_PATH]`, so the approved write never happened.
 
+import { createSafeToolError, SAFE_TOOL_ERROR_KIND } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
   SAFE_DURABLE_MODEL_ERROR_TEXT,
   sanitizeDurableModelValue,
+  sanitizePublicModelValue,
 } from '../model-step-sanitizer.js';
 
 const PATH = '/Users/tester/Design/hero.md';
@@ -156,5 +158,100 @@ describe('sanitizeDurableModelValue error and secret boundaries', () => {
     }) as Record<string, unknown>;
 
     expect(sanitized).toEqual({ text: 'ok' });
+  });
+});
+
+/**
+ * The app's OWN refusals are the one thing the error rule was never meant to
+ * eat. Four structurally different filesystem failures used to reach the user
+ * as one causeless sentence, so the agent guessed — and a blocked permission
+ * boundary was indistinguishable from an I/O error.
+ */
+describe('sanitizeDurableModelValue app-authored tool errors', () => {
+  const toolResult = (error: unknown) => ({
+    type: 'tool-result',
+    toolCallId: 'call-1',
+    toolName: 'fs.read',
+    output: { type: 'json', value: { ok: false, error } },
+  });
+
+  const readError = (sanitized: unknown): unknown =>
+    (sanitized as { readonly output: { readonly value: { readonly error: unknown } } }).output.value
+      .error;
+
+  it('keeps the marked, canonical failure with its code and message intact', () => {
+    expect(
+      readError(sanitizeDurableModelValue(toolResult(createSafeToolError('not_found'))))
+    ).toEqual({ kind: SAFE_TOOL_ERROR_KIND, code: 'not_found', message: 'No such file.' });
+  });
+
+  it('lets each of the four live failures reach the transcript distinguishably', () => {
+    const messages = (['not_found', 'not_a_file', 'write_failed', 'out_of_grant'] as const).map(
+      (reason) =>
+        (
+          readError(sanitizeDurableModelValue(toolResult(createSafeToolError(reason)))) as {
+            readonly message: string;
+          }
+        ).message
+    );
+
+    expect(messages).toEqual([
+      'No such file.',
+      'That path is not a file.',
+      'The file could not be saved.',
+      'That location is outside the folders this agent may use.',
+    ]);
+    expect(messages).not.toContain(SAFE_DURABLE_MODEL_ERROR_TEXT);
+  });
+
+  it('survives the public renderer projection too', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'tool-output-available',
+      toolCallId: 'call-1',
+      output: { ok: false, error: createSafeToolError('out_of_grant') },
+    }) as { readonly output: { readonly error: { readonly message: string } } };
+
+    expect(sanitized.output.error.message).toBe(
+      'That location is outside the folders this agent may use.'
+    );
+  });
+
+  it('is idempotent, so the second sanitization pass does not blank it', () => {
+    const once = sanitizeDurableModelValue(toolResult(createSafeToolError('not_a_file')));
+
+    expect(readError(sanitizeDurableModelValue(once))).toEqual(readError(once));
+  });
+
+  // The security property. The marker is an ASK, not a bypass: only a byte-for-byte
+  // canonical catalog entry is honoured, so provider output cannot ride through it.
+  it('still blanks untrusted error payloads, marked or not', () => {
+    const untrusted: readonly unknown[] = [
+      new Error(`EACCES ${PATH}`),
+      `EACCES: permission denied, open ${PATH}`,
+      { code: 'ENOENT', message: `ENOENT: no such file or directory, open ${PATH}` },
+      { name: 'Error', message: 'provider exploded', stack: `at ${PATH}` },
+      // Marker present, message the app never authored.
+      { kind: SAFE_TOOL_ERROR_KIND, code: 'io_error', message: `EACCES ${PATH}` },
+      // Marker + canonical message, plus a smuggled property.
+      { ...createSafeToolError('not_found'), detail: `stat failed at ${PATH}` },
+      // Canonical message, marker missing.
+      { code: 'not_found', message: 'No such file.' },
+    ];
+
+    for (const error of untrusted) {
+      expect(readError(sanitizeDurableModelValue(toolResult(error)))).toBe(
+        SAFE_DURABLE_MODEL_ERROR_TEXT
+      );
+    }
+  });
+
+  it('never lets a structured payload through the string-typed errorText field', () => {
+    const sanitized = sanitizeDurableModelValue({
+      type: 'tool-output-error',
+      toolCallId: 'call-1',
+      errorText: createSafeToolError('not_found'),
+    }) as { readonly errorText: unknown };
+
+    expect(sanitized.errorText).toBe(SAFE_DURABLE_MODEL_ERROR_TEXT);
   });
 });

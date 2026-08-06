@@ -1,0 +1,113 @@
+import { z } from 'zod';
+import { RUNTIME_LIMITS } from './limits.js';
+
+/**
+ * The opt-in contract for an APP-AUTHORED tool failure.
+ *
+ * The durable sanitizer blanks every `error` field it meets, because a tool
+ * failure is normally raw provider text (an exception message, a stack, a host
+ * path) that must never become durable, model-visible, rendered text. That rule
+ * also ate the fs tools' OWN hand-written refusals — `No such file.` never
+ * reached the transcript, so the agent guessed at the cause and the user could
+ * not tell an I/O error from a blocked permission boundary.
+ *
+ * A value carrying {@link SAFE_TOOL_ERROR_KIND} asks the sanitizer to keep it.
+ * The ask is honoured only when the value is byte-for-byte one of the canonical
+ * pairs in {@link SAFE_TOOL_ERROR_DEFINITIONS} — same shape as
+ * `publicErrorSchema`: the code must be in this enum and the message must be a
+ * compile-time constant this repo authored. Provider output therefore cannot
+ * smuggle anything through the marker: the best a spoofed payload can achieve
+ * is to reproduce one of our own sentences. Everything else — a raw string, an
+ * `Error`, a Node errno (`{ code: 'ENOENT', message: 'ENOENT: … /Users/…' }`),
+ * a canonical message with an extra key — fails closed to the generic text.
+ */
+export const SAFE_TOOL_ERROR_KIND = 'worksmith.tool-error';
+
+/** Why a tool operation could not be performed. */
+export const safeToolErrorCodeSchema = z.enum([
+  'out_of_grant',
+  'not_found',
+  'not_a_file',
+  'already_exists',
+  'io_error',
+]);
+export type SafeToolErrorCode = z.infer<typeof safeToolErrorCodeSchema>;
+
+type SafeToolErrorDefinition = {
+  readonly code: SafeToolErrorCode;
+  readonly message: string;
+};
+
+/**
+ * The closed catalog of app-authored refusals. A reason is finer-grained than a
+ * code on purpose: three different `io_error` situations read very differently
+ * to a user, and naming the difference is the whole point of this contract.
+ */
+export const SAFE_TOOL_ERROR_DEFINITIONS = {
+  out_of_grant: {
+    code: 'out_of_grant',
+    message: 'That location is outside the folders this agent may use.',
+  },
+  not_found: { code: 'not_found', message: 'No such file.' },
+  not_a_file: { code: 'not_a_file', message: 'That path is not a file.' },
+  already_exists: { code: 'already_exists', message: 'That file already exists.' },
+  read_failed: { code: 'io_error', message: 'The file could not be read.' },
+  write_failed: { code: 'io_error', message: 'The file could not be saved.' },
+  stat_failed: { code: 'io_error', message: 'The file could not be inspected.' },
+  link_not_readable: { code: 'io_error', message: 'That path is a link and cannot be read.' },
+  link_not_writable: { code: 'io_error', message: 'That path is a link and cannot be written.' },
+} as const satisfies Record<string, SafeToolErrorDefinition>;
+
+/** Catalog key naming one authored refusal. */
+export type SafeToolErrorReason = keyof typeof SAFE_TOOL_ERROR_DEFINITIONS;
+
+export interface SafeToolError {
+  readonly kind: typeof SAFE_TOOL_ERROR_KIND;
+  readonly code: SafeToolErrorCode;
+  readonly message: string;
+}
+
+const safeToolErrorObjectSchema = z
+  .object({
+    kind: z.literal(SAFE_TOOL_ERROR_KIND),
+    code: safeToolErrorCodeSchema,
+    message: z.string().min(1).max(RUNTIME_LIMITS.errorTextBytes),
+  })
+  .strict();
+
+const CANONICAL_PAIRS: ReadonlySet<string> = new Set(
+  Object.values(SAFE_TOOL_ERROR_DEFINITIONS).map(
+    (definition) => `${definition.code}\x00${definition.message}`
+  )
+);
+
+/** Only canonical, non-reflective authored messages are allowed to survive. */
+export const safeToolErrorSchema = safeToolErrorObjectSchema.superRefine((value, context) => {
+  if (!CANONICAL_PAIRS.has(`${value.code}\x00${value.message}`)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Safe tool errors must use a canonical catalog definition',
+    });
+  }
+});
+
+/** Build the marked, canonical failure a tool returns as `{ ok: false, error }`. */
+export function createSafeToolError(reason: SafeToolErrorReason): SafeToolError {
+  const definition = SAFE_TOOL_ERROR_DEFINITIONS[reason];
+  return Object.freeze({
+    kind: SAFE_TOOL_ERROR_KIND,
+    code: definition.code,
+    message: definition.message,
+  });
+}
+
+/**
+ * Narrow an untrusted value to a canonical authored failure, or null. The
+ * returned object is REBUILT from the validated parts, so no extra property
+ * from the input can ride along.
+ */
+export function readSafeToolError(value: unknown): SafeToolError | null {
+  const parsed = safeToolErrorSchema.safeParse(value);
+  if (!parsed.success) return null;
+  return { kind: SAFE_TOOL_ERROR_KIND, code: parsed.data.code, message: parsed.data.message };
+}
