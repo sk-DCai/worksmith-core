@@ -58,13 +58,21 @@ export interface FileWorkspacePort {
 }
 
 /**
+ * The run's folder grants. A fixed list snapshots them for the tool set's whole
+ * life, which is why a folder revoked mid-run used to keep working (E2E finding
+ * F-13); a provider function is re-read on EVERY tool call, so a revocation
+ * takes effect at the next one. Production passes the provider form.
+ */
+export type FolderGrantsSource = readonly FolderGrant[] | (() => readonly FolderGrant[]);
+
+/**
  * Runtime-only context threaded into {@link buildFsTools}. The folder grants are
  * set by trusted admission (model-never-sets); the port is the desktop-injected
  * filesystem boundary. `homeDir` shortens user-friendly paths in summaries.
  */
 export interface FsToolContext {
   readonly port: FileWorkspacePort;
-  readonly grants: readonly FolderGrant[];
+  readonly grants: FolderGrantsSource;
   /** Absolute home directory used to shorten paths to `~/…` in summaries. */
   readonly homeDir?: string;
 }

@@ -6,7 +6,7 @@
 // declares a permissionKey, riskProfile, and a `summarize(input)` that authors
 // the plain-language approval card.
 
-import { createSafeToolError, type RiskProfile } from '@worksmith/protocol';
+import { createSafeToolError, type FolderGrant, type RiskProfile } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import type { FsToolContext } from './file-workspace-port.js';
@@ -126,12 +126,17 @@ function longestCommonSubsequenceLength(a: readonly string[], b: readonly string
  * on a non-enumerable Symbol read by the gating layer.
  */
 export function buildFsTools(ctx: FsToolContext): ToolSet {
+  // Grants may be a LIVE source: a folder revoked mid-run must stop the very
+  // next call, so nothing here may snapshot the list (E2E finding F-13).
+  const grantsNow = (): readonly FolderGrant[] =>
+    typeof ctx.grants === 'function' ? ctx.grants() : ctx.grants;
+
   const readTool = tool({
     description:
       'Read the contents of a file the agent has been granted access to. Provide an absolute path.',
     inputSchema: readInputSchema,
     async execute(input: ReadInput) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, ctx.grants);
+      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
       const result = await ctx.port.readFile(resolved);
       return result.ok
@@ -145,7 +150,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       'Save a new file (or overwrite an existing one) inside a granted folder. Provide an absolute path and the full file contents.',
     inputSchema: writeInputSchema,
     async execute(input: WriteInput) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, ctx.grants);
+      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
       const result = await ctx.port.writeFile(resolved, input.contents);
       return result.ok
@@ -164,7 +169,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       'Change the contents of an existing file inside a granted folder. Provide an absolute path and the full replacement contents.',
     inputSchema: editInputSchema,
     async execute(input: EditInput) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, ctx.grants);
+      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
       const before = await ctx.port.readFile(resolved);
       const previousContents = before.ok ? before.value : '';
