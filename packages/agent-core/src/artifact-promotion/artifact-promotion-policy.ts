@@ -6,6 +6,8 @@ import type { ArtifactDraft } from './artifact-draft.js';
 export const ArtifactPromotionEvaluationInputSchema = z
   .object({
     resultRefId: z.string().min(1).max(128),
+    /** The file this candidate is, when it is one. See `ArtifactDraftSchema.path`. */
+    path: z.string().min(1).max(4_096).optional(),
     mimeType: z.string().trim().min(1).max(256),
     sizeBytes: z
       .number()

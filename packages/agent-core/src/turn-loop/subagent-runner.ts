@@ -118,9 +118,13 @@ function childSafePorts(
     skillContext: { loadAvailableSkillsContext: async () => null },
     designSystem: { loadDesignSystem: async () => null },
     promptBuilder: createDefaultPromptBuilder(),
+    // A child's outputs belong to the parent's run, and the child's isolated
+    // run id names no product run, so promoting from here would either write
+    // nothing or attribute the file to a run that does not exist.
     artifactPromotion: {
       policy: { evaluate: () => ({ kind: 'skip', reason: 'subagent_isolated' }) },
       promote: async () => ok(undefined),
+      promoteRunOutputs: async () => ok({ promoted: 0, unchanged: 0, skipped: 0 }),
     },
   };
 }

@@ -137,6 +137,7 @@ function basePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPort
     artifactPromotion: {
       policy: { evaluate: () => ({ kind: 'skip', reason: 'test' }) },
       promote: async () => ok(undefined),
+      promoteRunOutputs: async () => ok({ promoted: 0, unchanged: 0, skipped: 0 }),
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     ...overrides,

@@ -119,6 +119,10 @@ function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPor
     artifactPromotion: overrides.artifactPromotion ?? {
       policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
       promote: async () => ({ ok: true, value: undefined }),
+      promoteRunOutputs: async () => ({
+        ok: true,
+        value: { promoted: 0, unchanged: 0, skipped: 0 },
+      }),
     },
     logger: overrides.logger ?? { info: () => {}, warn: () => {}, error: () => {} },
     ...(overrides.assembleContextHooks
@@ -433,5 +437,52 @@ describe('subagent wiring', () => {
       })
     );
     expect(toolsWithoutSubagents).not.toContain(SPAWN_SUBAGENT_TOOL_NAME);
+  });
+});
+
+// The `<artifact …>` blocks `promoteArtifacts` scans for are a shape no
+// Worksmith prompt ever asks a model to emit, so promotion had no reachable
+// trigger at all. Finalization therefore also asks the port to promote what the
+// run demonstrably DID produce — the files its own durable footprints record.
+describe('artifact promotion wiring', () => {
+  it('asks the port to promote the run outputs exactly once per finalized turn', async () => {
+    const calls: Array<{ readonly agentRunId: string; readonly taskId?: string }> = [];
+    const ports = buildPorts({
+      artifactPromotion: {
+        policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
+        promote: async () => ({ ok: true, value: undefined }),
+        promoteRunOutputs: async (input) => {
+          calls.push({
+            agentRunId: input.agentRunId,
+            ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+          });
+          return { ok: true, value: { promoted: 1, unchanged: 0, skipped: 0 } };
+        },
+      },
+    });
+
+    const result = await runAgentTurn(baseInput({ taskId: 'task-1' }), ports);
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([{ agentRunId: 'run-1', taskId: 'task-1' }]);
+  });
+
+  it('keeps a failed promotion out of the run outcome', async () => {
+    const warnings: string[] = [];
+    const ports = buildPorts({
+      logger: { info: () => {}, warn: (message) => warnings.push(message), error: () => {} },
+      artifactPromotion: {
+        policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
+        promote: async () => ({ ok: true, value: undefined }),
+        promoteRunOutputs: async () => {
+          throw new Error('durable store unavailable');
+        },
+      },
+    });
+
+    const result = await runAgentTurn(baseInput(), ports);
+
+    expect(result.ok).toBe(true);
+    expect(warnings).toContain('artifactPromotion.promoteRunOutputs failed');
   });
 });

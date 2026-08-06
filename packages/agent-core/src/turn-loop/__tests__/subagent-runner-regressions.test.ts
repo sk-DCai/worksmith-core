@@ -82,6 +82,10 @@ function parentPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPo
     artifactPromotion: {
       policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
       promote: async () => ({ ok: true, value: undefined }),
+      promoteRunOutputs: async () => ({
+        ok: true,
+        value: { promoted: 0, unchanged: 0, skipped: 0 },
+      }),
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     promptBuilder: {
@@ -211,11 +215,19 @@ describe('subagent child boundaries', () => {
     const parentEvidenceUpsert = vi.fn(async () => ({ ok: true as const, value: undefined }));
     const parentPromote = vi.fn(async () => ({ ok: true as const, value: undefined }));
     const parentEvaluate = vi.fn(() => ({ kind: 'promote' as const }));
+    const parentPromoteRunOutputs = vi.fn(async () => ({
+      ok: true as const,
+      value: { promoted: 0, unchanged: 0, skipped: 0 },
+    }));
     let childPorts: RunAgentTurnPorts | undefined;
     const runner = createSubagentRunner({
       parentPorts: parentPorts({
         evidenceCapture: { upsert: parentEvidenceUpsert },
-        artifactPromotion: { policy: { evaluate: parentEvaluate }, promote: parentPromote },
+        artifactPromotion: {
+          policy: { evaluate: parentEvaluate },
+          promote: parentPromote,
+          promoteRunOutputs: parentPromoteRunOutputs,
+        },
       }),
       runTurn: async (_input, ports) => {
         childPorts = ports;
@@ -267,6 +279,9 @@ describe('subagent child boundaries', () => {
     expect(parentEvidenceUpsert).not.toHaveBeenCalled();
     expect(parentPromote).not.toHaveBeenCalled();
     expect(parentEvaluate).not.toHaveBeenCalled();
+    // A child never promotes into the parent's run: its outputs are the
+    // parent's, and its isolated run id names no product run.
+    expect(parentPromoteRunOutputs).not.toHaveBeenCalled();
   });
 
   it('maps a suspended child to a typed non-success result', async () => {
