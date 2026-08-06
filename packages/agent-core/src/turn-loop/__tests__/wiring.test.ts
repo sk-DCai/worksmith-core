@@ -104,7 +104,7 @@ function buildPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPor
       search: async () => [],
     },
     memoryWrite: overrides.memoryWrite ?? {
-      upsert: async () => ({ ok: true, value: undefined }),
+      upsert: async () => ({ ok: true, value: { redaction: { applied: false, patterns: [] } } }),
     },
     skillContext: overrides.skillContext ?? {
       loadAvailableSkillsContext: async () => null,
@@ -195,6 +195,45 @@ describe('default prompt builder', () => {
     ])('stays silent for a %s', async (_label, userPrompt) => {
       const prompt = await build(userPrompt);
       expect(prompt).not.toContain('Worksmith will attempt');
+    });
+
+    // F-35 inverted. F-35 was "refuses out loud, complies silently"; this is
+    // "promises fidelity out loud, redacts silently". The user's message reaches
+    // the model unmasked, the durable row is masked, and nothing told the model
+    // the two differ — so it reported the value "recorded exactly as written"
+    // while the row read "[redacted]". The disclosure runs the same masker the
+    // write authority will run, over the same capped candidate set, so the two
+    // cannot diverge.
+    describe('redaction disclosure', () => {
+      const SECRET = 'correcthorsebattery';
+
+      it('tells the model the value will be masked', async () => {
+        const prompt = await build(`Remember: the staging password is ${SECRET}`);
+        expect(prompt).toContain('Worksmith will attempt');
+        expect(prompt).toContain('mask');
+        expect(prompt).toContain('[redacted]');
+        expect(prompt).toContain('credential_prose');
+      });
+
+      it('never echoes the secret back into the prompt it builds', async () => {
+        const prompt = await build(`Remember: the staging password is ${SECRET}`);
+        // The user message itself is not part of the system prompt; the
+        // disclosure must not smuggle the value in behind it.
+        expect(prompt).not.toContain(SECRET);
+      });
+
+      it('stays silent when the teach carries nothing to mask', async () => {
+        const prompt = await build('Remember: our test fiscal year ends in March');
+        expect(prompt).toContain('Worksmith will attempt');
+        expect(prompt).not.toContain('[redacted]');
+        expect(prompt).not.toContain('credential_prose');
+      });
+
+      it('stays silent when the message has a credential but no eligible teach', async () => {
+        const prompt = await build(`the staging password is ${SECRET}`);
+        expect(prompt).not.toContain('Worksmith will attempt');
+        expect(prompt).not.toContain('[redacted]');
+      });
     });
 
     it('discloses only the capped candidate set when more than three facts are taught', async () => {

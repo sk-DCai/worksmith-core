@@ -68,7 +68,9 @@ function parentPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPo
       recallDigest: async () => [{ text: 'PARENT_MEMORY_SECRET' }],
       search: async () => [],
     },
-    memoryWrite: { upsert: async () => ({ ok: true, value: undefined }) },
+    memoryWrite: {
+      upsert: async () => ({ ok: true, value: { redaction: { applied: false, patterns: [] } } }),
+    },
     skillContext: {
       loadAvailableSkillsContext: async () => 'PARENT_SKILL_SECRET',
     },

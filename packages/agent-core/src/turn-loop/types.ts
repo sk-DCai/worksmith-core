@@ -15,6 +15,7 @@ import type {
   MemorySearchParams,
 } from '../memory/memory-store-port.js';
 import type { MemoryScope } from '../memory/scope.js';
+import type { MemoryWriteRedaction } from '../memory/write-authority.js';
 import type { ModelRoutingPolicy } from '../model-routing/select-model.js';
 import type { TimelineProjection } from '../projection/timeline-projection.js';
 import type { Result } from '../shared/result.js';
@@ -27,6 +28,7 @@ export type {
   EvidenceCapturePort,
   EvidenceToolCallFinishEvent,
 } from '../memory/evidence-capture.js';
+export type { MemoryWriteRedaction } from '../memory/write-authority.js';
 
 export const RunAgentTurnInputSchema = z
   .object({
@@ -444,10 +446,20 @@ export interface MemoryReadPort {
   search(params: MemorySearchParams): Promise<readonly MemoryItem[]>;
 }
 
+/**
+ * What a durable write did to the draft it was handed. `redaction` is the only
+ * channel through which the mask announces itself: it is applied inside the
+ * write authority, after the model has spoken, so nothing else in the turn can
+ * tell that the stored row differs from what was asked for.
+ */
+export interface MemoryWriteReceipt {
+  readonly redaction: MemoryWriteRedaction;
+}
+
 export interface MemoryWritePort {
   upsert(input: {
     readonly draft: MemoryItemDraft;
-  }): Promise<Result<void, { kind: 'memory_failed'; message: string }>>;
+  }): Promise<Result<MemoryWriteReceipt, { kind: 'memory_failed'; message: string }>>;
 }
 
 export interface SkillContextProvider {

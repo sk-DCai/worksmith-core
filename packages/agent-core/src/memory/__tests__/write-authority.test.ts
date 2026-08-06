@@ -325,3 +325,56 @@ describe('applyMemoryWrite redacts credential shapes before the row is written',
     expect(result.value.item.content).toBe('The fiscal year starts in July');
   });
 });
+
+// The mask was silent: the write succeeded, reported nothing about having
+// changed the content, and the assistant went on to tell the user the value was
+// "recorded exactly as written". A write that alters what it was handed has to
+// say so, or every caller downstream is entitled to believe the row matches the
+// request.
+describe('applyMemoryWrite reports redaction on its result', () => {
+  it('reports the pattern names when the draft was masked', async () => {
+    const store = fixedStore();
+    const result = await applyMemoryWrite(
+      store,
+      draft('the staging password is correcthorsebattery'),
+      { now: 5_000 }
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.redaction.applied).toBe(true);
+    expect(result.value.redaction.patterns).toContain('credential_prose');
+  });
+
+  it('reports no redaction when nothing was masked', async () => {
+    const store = fixedStore();
+    const result = await applyMemoryWrite(store, draft('The fiscal year starts in July'), {
+      now: 5_000,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.redaction.applied).toBe(false);
+    expect(result.value.redaction.patterns).toEqual([]);
+  });
+
+  it('never carries the secret in the reported redaction', async () => {
+    const store = fixedStore();
+    const secret = 'correcthorsebattery';
+    const result = await applyMemoryWrite(store, draft(`the staging password is ${secret}`), {
+      now: 5_000,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(JSON.stringify(result.value.redaction)).not.toContain(secret);
+  });
+
+  it('reports redaction on a reinforce, where no new row records the mask', async () => {
+    const store = fixedStore();
+    const content = 'the staging deploy password is correcthorsebattery';
+    await applyMemoryWrite(store, draft(content), { now: 5_000 });
+    const again = await applyMemoryWrite(store, draft(content), { now: 6_000 });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.value.decision.classification).toBe('reinforce');
+    expect(again.value.redaction.applied).toBe(true);
+  });
+});
