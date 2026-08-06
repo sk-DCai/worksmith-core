@@ -276,3 +276,52 @@ describe('applyMemoryWrite', () => {
     expect(result.error.message).toBe('boom');
   });
 });
+
+// A live teach ("Remember my API key is sk-live-…") persisted the credential
+// VERBATIM into the durable item row: the item write path applied no redaction,
+// so the only masking on the route was at prompt-render time — which hides the
+// leak from the model, not from the store. Redaction belongs on the write, ahead
+// of classification so a masked draft is compared against masked stored content.
+describe('applyMemoryWrite redacts credential shapes before the row is written', () => {
+  const SECRET = 'sk-live-E2Ewf230000000000';
+
+  it('masks the secret on a create', async () => {
+    const store = fixedStore();
+    const result = await applyMemoryWrite(store, draft(`my API key is ${SECRET}`), { now: 5_000 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.item.content).not.toContain(SECRET);
+    expect(result.value.item.content).toBe('my API key is [redacted]');
+
+    const rows = await store.listByScope(AGENT_SCOPE);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.content).not.toContain(SECRET);
+  });
+
+  it('masks the secret on a supersede replacement', async () => {
+    const store = fixedStore();
+    const older = 'sk-live-OLD00000000000000';
+    await applyMemoryWrite(store, draft(`my API key is ${older}`), { now: 5_000 });
+    const corrected = await applyMemoryWrite(store, draft(`Actually my API key is ${SECRET}`), {
+      now: 6_000,
+    });
+    expect(corrected.ok).toBe(true);
+    if (!corrected.ok) return;
+    expect(corrected.value.decision.classification).toBe('supersede');
+
+    for (const row of await store.listByScope(AGENT_SCOPE, { activeOnly: false })) {
+      expect(row.content).not.toContain(SECRET);
+      expect(row.content).not.toContain(older);
+    }
+  });
+
+  it('leaves ordinary prose untouched', async () => {
+    const store = fixedStore();
+    const result = await applyMemoryWrite(store, draft('The fiscal year starts in July'), {
+      now: 5_000,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.item.content).toBe('The fiscal year starts in July');
+  });
+});

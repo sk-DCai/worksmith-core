@@ -20,9 +20,16 @@
 // only genuinely novel content creates. Similarity is normalized-token overlap
 // (a symmetric Jaccard over content tokens); correction intent is detected from
 // explicit phrasing in the draft content.
+//
+// Being the one seam every conversational item write crosses, this is also where
+// §D11 redaction applies to the DURABLE ITEM (the evidence path scrubs its own
+// rows on capture). Masking happens BEFORE classification so a masked draft is
+// compared against the masked content already stored — otherwise re-teaching the
+// same credential would read as novel and mint a second row.
 
 import { err, ok, type Result } from '../shared/result.js';
 import type { MemoryItem, MemoryItemDraft, MemoryStorePort } from './memory-store-port.js';
+import { redactSensitive } from './redact-sensitive.js';
 import { memoryNamespace } from './scope.js';
 
 // Overlap at/above this threshold with no correction signal ⇒ reinforce.
@@ -214,10 +221,11 @@ export function classifyWrite(
  */
 export async function applyMemoryWrite(
   store: MemoryStorePort,
-  draft: MemoryItemDraft,
+  rawDraft: MemoryItemDraft,
   options: ApplyMemoryWriteOptions
 ): Promise<Result<WriteAuthorityResult, WriteAuthorityError>> {
   try {
+    const draft = redactDraftContent(rawDraft);
     const activeItems = options.forceCreate
       ? []
       : await store.listByScope(draft.scope, { activeOnly: true });
@@ -251,6 +259,17 @@ export async function applyMemoryWrite(
       message: cause instanceof Error ? cause.message : 'memory write failed',
     });
   }
+}
+
+/**
+ * Mask secret-like substrings in a draft's durable content (§D11). Returns the
+ * draft unchanged when nothing matched, so the common path allocates nothing.
+ * `redactSensitive` is idempotent, so a draft promoted from already-scrubbed
+ * evidence passes through untouched.
+ */
+function redactDraftContent(draft: MemoryItemDraft): MemoryItemDraft {
+  const content = redactSensitive(draft.content);
+  return content === draft.content ? draft : { ...draft, content };
 }
 
 /** Namespace of a draft (exported for callers that group by namespace). */
