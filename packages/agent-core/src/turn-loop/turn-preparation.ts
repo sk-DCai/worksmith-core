@@ -151,6 +151,8 @@ async function loadHistory(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
       value: await ports.history.loadHistory({
         conversationId: turn.conversationId,
         agentId: turn.agentId,
+        ...(turn.taskId ? { taskId: turn.taskId } : {}),
+        agentRunId: turn.agentRunId,
       }),
     };
   } catch {

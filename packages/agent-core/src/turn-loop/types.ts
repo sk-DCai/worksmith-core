@@ -116,9 +116,22 @@ export interface RunAgentTurnError {
 }
 
 export interface HistoryProvider {
+  /**
+   * The prior conversation this turn continues, oldest first, EXCLUDING the
+   * turn being prepared — `runAgentTurn` appends the current user message
+   * itself.
+   *
+   * `conversationId` names the conversation; `taskId` is the durable row the
+   * transcript actually hangs off (a Worksmith conversation is a task, and the
+   * conversation id is derived from it), and `agentRunId` identifies the
+   * in-flight run so an adapter can exclude the turn already recorded for it.
+   * Both come from the same trusted admission snapshot as `conversationId`.
+   */
   loadHistory(input: {
     readonly conversationId: string;
     readonly agentId: string;
+    readonly taskId?: string;
+    readonly agentRunId: string;
   }): Promise<readonly ModelMessage[]>;
   loadInboundAttachments(input: {
     readonly messageId: string;

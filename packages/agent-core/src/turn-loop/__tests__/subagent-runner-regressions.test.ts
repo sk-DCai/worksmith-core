@@ -103,7 +103,11 @@ describe('subagent child boundaries', () => {
     const observed: string[] = [];
     const runTurn = vi.fn(async (input, ports: RunAgentTurnPorts) => {
       const context = await Promise.all([
-        ports.history.loadHistory({ conversationId: input.conversationId, agentId: input.agentId }),
+        ports.history.loadHistory({
+          conversationId: input.conversationId,
+          agentId: input.agentId,
+          agentRunId: input.agentRunId,
+        }),
         ports.memoryRead.recallDigest({
           scope: { kind: 'agent', agentId: input.agentId },
           query: input.prompt,
