@@ -44,9 +44,13 @@ type SafeToolErrorDefinition = {
  * to a user, and naming the difference is the whole point of this contract.
  */
 export const SAFE_TOOL_ERROR_DEFINITIONS = {
+  // Names the real blocker AND where to lift it. A refusal the user cannot act
+  // on reads as a malfunction; "Access" is the agent surface that owns folder
+  // grants (E2E finding F-12).
   out_of_grant: {
     code: 'out_of_grant',
-    message: 'That location is outside the folders this agent may use.',
+    message:
+      'That location is outside the folders this agent may use. Add the folder under Access to allow it.',
   },
   not_found: { code: 'not_found', message: 'No such file.' },
   not_a_file: { code: 'not_a_file', message: 'That path is not a file.' },
