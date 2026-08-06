@@ -24,8 +24,28 @@ export interface AssembleUserContentInput {
 
 export type AssembledPart = TextPart | ImagePart | FilePart;
 
-function nativePart(attachment: InboundAttachment): ImagePart | FilePart {
-  const url = new URL(attachment.signedUrl);
+/**
+ * The attachment as provider-native content, or `null` when its URL is not one.
+ *
+ * `signedUrl` is a revsmith-era shape: it presumes a cloud file host handing
+ * out absolute signed URLs. Worksmith is a local desktop app with no such host,
+ * so the first producer to fill this field will plausibly hand over an absolute
+ * path or a bare filename — and `new URL(...)` throws a TypeError on both.
+ * Nothing between here and `runAgentTurn`'s caller catches it, so one malformed
+ * attachment used to take down the whole run.
+ *
+ * Answering `null` routes the attachment through the same disclosed text part
+ * an un-ingestible attachment already gets: the model is told a file was
+ * attached and does not receive bytes it cannot fetch, which is both true and
+ * visible to the user in the answer.
+ */
+function nativePart(attachment: InboundAttachment): ImagePart | FilePart | null {
+  let url: URL;
+  try {
+    url = new URL(attachment.signedUrl);
+  } catch {
+    return null;
+  }
   if (classifyMime(attachment.mimeType) === 'image') {
     return {
       type: 'image',
@@ -46,14 +66,16 @@ export async function assembleUserContent(
 ): Promise<AssembledPart[]> {
   return [
     ...(input.text ? [{ type: 'text' as const, text: input.text }] : []),
-    ...input.attachments.map(
-      (attachment): AssembledPart =>
-        attachmentSupportedNatively(attachment.mimeType, input.capabilities)
-          ? nativePart(attachment)
-          : {
-              type: 'text',
-              text: `A file is attached: ${attachment.filename} (fileId: ${attachment.fileId}).`,
-            }
-    ),
+    ...input.attachments.map((attachment): AssembledPart => {
+      const native = attachmentSupportedNatively(attachment.mimeType, input.capabilities)
+        ? nativePart(attachment)
+        : null;
+      return (
+        native ?? {
+          type: 'text',
+          text: `A file is attached: ${attachment.filename} (fileId: ${attachment.fileId}).`,
+        }
+      );
+    }),
   ];
 }

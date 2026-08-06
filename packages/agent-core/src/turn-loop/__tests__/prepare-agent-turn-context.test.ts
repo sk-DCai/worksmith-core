@@ -172,6 +172,191 @@ describe('prepareAgentTurn agent persona', () => {
   });
 });
 
+// -- The three turn-context ports production has not composed yet -------------
+//
+// `skillContext`, `designSystem` and `history.loadInboundAttachments` are all
+// still bootstrap-smoke doubles in shipped builds (see
+// `apps/desktop/src/agent/production-port-manifest.ts`). Each is blocked on a
+// producer that does not exist — there is no product-real skill catalog, no
+// durable design-system record, and nothing anywhere writes an attachment.
+//
+// What CAN be pinned today is the half that will be inherited unexamined the
+// day a producer arrives: whether the runtime actually CONSUMES what these
+// ports return. A port whose adapter is written against a consumption path that
+// silently drops it is the exact defect this workstream exists to end, so the
+// consumption side is proven here first, while it is still cheap.
+
+describe('prepareAgentTurn skill context', () => {
+  it('carries the skill context section into the built instructions', async () => {
+    const result = await prepare({
+      ports: ports({
+        skillContext: { loadAvailableSkillsContext: async () => 'Skills: pdf-toolkit.' },
+      }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.instructions).toContain('Skills: pdf-toolkit.');
+  });
+
+  it('addresses the port with the turn scope', async () => {
+    const loadAvailableSkillsContext = vi.fn(async () => null);
+    await prepare({ ports: ports({ skillContext: { loadAvailableSkillsContext } }) });
+
+    expect(loadAvailableSkillsContext).toHaveBeenCalledWith({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      taskId: 'task-1',
+    });
+  });
+
+  it('still prepares the turn when the skill context port throws', async () => {
+    const result = await prepare({
+      ports: ports({
+        skillContext: {
+          loadAvailableSkillsContext: async () => {
+            throw new Error('skill store is down');
+          },
+        },
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('prepareAgentTurn design system', () => {
+  it('carries the design system into the built instructions', async () => {
+    const result = await prepare({
+      ports: ports({ designSystem: { loadDesignSystem: async () => 'Spacing is a 4px grid.' } }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.instructions).toContain('Spacing is a 4px grid.');
+  });
+
+  it('still prepares the turn when the design system port throws', async () => {
+    const result = await prepare({
+      ports: ports({
+        designSystem: {
+          loadDesignSystem: async () => {
+            throw new Error('design system store is down');
+          },
+        },
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('prepareAgentTurn inbound attachments', () => {
+  const attachment = {
+    fileId: 'file-1',
+    filename: 'brief.pdf',
+    mimeType: 'application/pdf',
+    hash: 'sha256:abc',
+    signedUrl: 'https://files.example/brief.pdf',
+  };
+  const fileCapableTurn = turn({ hasAttachments: true });
+
+  function filePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
+    const base = ports(overrides);
+    return {
+      ...base,
+      modelRouting: {
+        ...base.modelRouting,
+        capabilitiesByModelId: { [MODEL_ID]: { image: false, file: true, audio: false } },
+      },
+    };
+  }
+
+  it('carries a loaded attachment into the current user message', async () => {
+    const result = await prepare({
+      turn: fileCapableTurn,
+      ports: filePorts({
+        history: { loadHistory: async () => [], loadInboundAttachments: async () => [attachment] },
+      }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.userContent).toEqual([
+      { type: 'text', text: 'hello' },
+      expect.objectContaining({ type: 'file', filename: 'brief.pdf' }),
+    ]);
+  });
+
+  it('discloses an attachment the model cannot ingest instead of dropping it', async () => {
+    const result = await prepare({
+      turn: fileCapableTurn,
+      ports: ports({
+        history: { loadHistory: async () => [], loadInboundAttachments: async () => [attachment] },
+      }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.userContent).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'text', text: 'A file is attached: brief.pdf (fileId: file-1).' },
+    ]);
+  });
+
+  /**
+   * `InboundAttachment.signedUrl` is a REVSMITH-ERA SHAPE: it presumes a cloud
+   * file host that hands out absolute signed URLs. Worksmith is a local desktop
+   * app with no such host, so the first real producer will most plausibly hand
+   * over an absolute path or a bare filename — and `new URL(...)` throws a
+   * TypeError on both. Nothing between here and `runAgentTurn`'s caller catches
+   * it, so ONE malformed attachment took down the whole run rather than costing
+   * the attachment.
+   *
+   * The already-shipped degradation for an attachment the model cannot ingest
+   * is the right answer here too: the model is TOLD a file was attached and
+   * that it does not have the bytes, which is both true and visible, rather
+   * than the turn dying or the file vanishing unmentioned.
+   */
+  it('discloses an attachment whose URL is unusable instead of failing the run', async () => {
+    const result = await prepare({
+      turn: fileCapableTurn,
+      ports: filePorts({
+        history: {
+          loadHistory: async () => [],
+          loadInboundAttachments: async () => [
+            { ...attachment, signedUrl: '/Users/someone/Documents/brief.pdf' },
+          ],
+        },
+      }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.userContent).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'text', text: 'A file is attached: brief.pdf (fileId: file-1).' },
+    ]);
+  });
+
+  it('refuses the turn when the attachment port fails, rather than answering without the file', async () => {
+    // Deliberately NOT best-effort, unlike every other context port. A user who
+    // attached a document and got an answer that silently ignored it is worse
+    // off than one who got a failure: the answer would look informed and not be.
+    const result = await prepare({
+      turn: fileCapableTurn,
+      ports: filePorts({
+        history: {
+          loadHistory: async () => [],
+          loadInboundAttachments: async () => {
+            throw new Error('attachment store is down');
+          },
+        },
+      }),
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'history_unavailable' }),
+    });
+  });
+});
+
 describe('default prompt builder persona fragment', () => {
   const build = (agentPersona: string | null) =>
     createDefaultPromptBuilder().build({
