@@ -275,6 +275,35 @@ describe('model resolution', () => {
       })
     ).toBe('local/vision');
   });
+
+  it('keeps the pinned model when nothing configured can read the attachment', () => {
+    // A text-only fleet — a local Ollama profile, say — plus a PDF. `selectModel`
+    // throws for this, and the throw used to escape `prepareAgentTurn` and
+    // `runAgentTurn` uncaught, so the run died. The turn now proceeds on the
+    // model the user pinned and `assembleUserContent` discloses the attachment
+    // as text, so the model can say it cannot read the file.
+    const textOnly = {
+      ...routingPolicy,
+      candidateModelIds: [],
+      capabilitiesByModelId: { 'local/chat': { image: false, file: false, audio: false } },
+    };
+    const pdf = {
+      fileId: 'f1',
+      filename: 'brief.pdf',
+      mimeType: 'application/pdf',
+      hash: 'h',
+      signedUrl: 'https://example.test/brief.pdf',
+    };
+
+    expect(
+      resolveTurnModelId({
+        routingPolicy: textOnly,
+        hintedModelId: 'local/chat',
+        attachments: [pdf],
+      })
+    ).toBe('local/chat');
+    expect(resolveTurnModelId({ routingPolicy: textOnly, attachments: [pdf] })).toBe('local/chat');
+  });
 });
 
 describe('context compaction', () => {
