@@ -75,16 +75,7 @@ function captureChildSteps(
 }
 
 function isolatedProjection(): TimelineProjection {
-  return {
-    writeMessageTimeline: async () => ok(undefined),
-    writeTaskOrProject: async () => ok(undefined),
-    writeArtifactMetadata: async () => ok(undefined),
-    writeResultRefMetadata: async () => ok(undefined),
-    writeApprovalOrInterrupt: async () => ok(undefined),
-    writeAuditEvent: async () => ok(undefined),
-    writeDeliveryOutbox: async () => ok(undefined),
-    writeMemoryMutation: async () => ok(undefined),
-  };
+  return { writeMessageTimeline: async () => ok(undefined) };
 }
 
 function childSafePorts(

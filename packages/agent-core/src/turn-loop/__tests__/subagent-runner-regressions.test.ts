@@ -14,13 +14,6 @@ function parentPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPo
     toolRegistry: { buildTools: async () => ({}) },
     timelineProjection: {
       writeMessageTimeline: async () => ({ ok: true, value: undefined }),
-      writeTaskOrProject: async () => ({ ok: true, value: undefined }),
-      writeArtifactMetadata: async () => ({ ok: true, value: undefined }),
-      writeResultRefMetadata: async () => ({ ok: true, value: undefined }),
-      writeApprovalOrInterrupt: async () => ({ ok: true, value: undefined }),
-      writeAuditEvent: async () => ({ ok: true, value: undefined }),
-      writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
-      writeMemoryMutation: async () => ({ ok: true, value: undefined }),
     },
     modelStepRunner: {
       runModelStep: async () => ({

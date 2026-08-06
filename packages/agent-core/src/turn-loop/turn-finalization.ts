@@ -178,6 +178,8 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
           agentId: input.turn.agentId,
           conversationId: input.turn.conversationId,
           messageId,
+          agentRunId: input.runId,
+          seq: sequence,
           role: 'assistant',
           kind: 'chat',
         },
