@@ -164,16 +164,55 @@ export function positiveOption(
     : err(safeTurnError('validation'));
 }
 
+/**
+ * The turn failure a finish reason MEANS, or `null` when it means the model
+ * finished normally (`stop`) or is mid-turn (`tool-calls`).
+ *
+ * WHY THIS IS A FUNCTION AND NOT A SWITCH AT THE END OF THE LOOP. It used to be
+ * exactly that — a switch on `stepResult.finishReason` after the step had
+ * already been committed. But the commit is what makes the run terminal: a
+ * checkpoint carrying `terminalFinishReason` is written with run status
+ * `completed`, and the switch's `err(...)` afterwards was then dropped by the
+ * coordinator, whose failure write is guarded on the run still being `running`.
+ * So every non-`stop` finish reason — `content-filter` above all (F-22: three
+ * reproductions of a blank answer with thumbs up/down and no retry) — settled
+ * as a clean success that the code one screen below believed it had failed.
+ *
+ * Classifying BEFORE the commit is the fix: the same answer now decides the
+ * durable status, the terminal envelope, and the returned error, so those three
+ * cannot disagree. `content-filter` gets its own kind because the user is
+ * entitled to know the reply was suppressed rather than lost.
+ */
+export function finishReasonError(
+  finishReason: TurnExecutionResult['finishReason']
+): RunAgentTurnError | null {
+  switch (finishReason) {
+    case 'stop':
+    case 'tool-calls':
+      return null;
+    case 'length':
+      return safeTurnError('output_limit_exceeded');
+    case 'content-filter':
+      return safeTurnError('content_filtered');
+    default:
+      // `error`, `other`, and any finish reason a future SDK adds: the stream
+      // ended without a usable answer and we cannot say more than that.
+      return safeTurnError('model_stream_failed');
+  }
+}
+
+/**
+ * The turn result for a checkpoint that was already made terminal by its finish
+ * reason. Only reachable for checkpoints written before {@link finishReasonError}
+ * became the durable classifier — those could carry a non-`stop`
+ * `terminalFinishReason` — plus the `tool-calls` step-limit shape.
+ */
 export function terminalError(
   finishReason: TurnExecutionResult['finishReason'],
   _maxSteps: number
 ): Result<RunAgentTurnResult, RunAgentTurnError> {
-  if (finishReason === 'length') {
-    return err(safeTurnError('output_limit_exceeded'));
-  }
-  return err(
-    safeTurnError(finishReason === 'tool-calls' ? 'step_limit_exceeded' : 'model_stream_failed')
-  );
+  if (finishReason === 'tool-calls') return err(safeTurnError('step_limit_exceeded'));
+  return err(finishReasonError(finishReason) ?? safeTurnError('model_stream_failed'));
 }
 
 export function hasResolvedToolCalls(step: StepSnapshot): boolean {

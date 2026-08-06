@@ -849,19 +849,29 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(resumedModel.calls).toHaveLength(0);
   });
 
+  // The CHECKPOINT assertion is the load-bearing one. Returning an error was
+  // never the problem (F-22): the step was committed first, with a plain
+  // `terminalFinishReason`, and that is what makes the durable run `completed`.
+  // A failing finish reason must reach the commit as a terminal ERROR.
   it.each([
-    'error',
-    'content-filter',
-    'other',
-  ] as const)('rejects incomplete %s generations without reporting completion', async (finishReason) => {
+    ['error', 'model_stream_failed'],
+    ['content-filter', 'content_filtered'],
+    ['other', 'model_stream_failed'],
+    ['length', 'output_limit_exceeded'],
+  ] as const)('commits an incomplete %s generation as a terminal failure, never as a completion', async (finishReason, kind) => {
+    const durability = createInMemoryTurnDurability();
     const result = await runAgentTurn(
       baseInput(),
       basePorts({
+        turnDurability: durability,
         modelStepRunner: runner(() => stepResult({ finishReason })),
       })
     );
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    if (!result.ok) expect(result.error.kind).toBe(kind);
+    const committed = durability.checkpoints.at(-1);
+    expect(committed?.terminalFinishReason).toBeUndefined();
+    expect(committed?.terminalError?.kind).toBe(kind);
   });
 
   it('rejects output truncation', async () => {

@@ -12,6 +12,7 @@ export const publicErrorCodeSchema = z.enum([
   'stream_gap',
   'outcome_unknown',
   'cancelled',
+  'content_filtered',
   'internal_boundary_error',
 ]);
 export type PublicErrorCode = z.infer<typeof publicErrorCodeSchema>;
@@ -61,6 +62,22 @@ export const PUBLIC_ERROR_DEFINITIONS = {
     action: 'resolve_outcome',
   },
   cancelled: { message: 'The run was stopped.', retryable: false },
+  /**
+   * The provider's own safety filter suppressed the generation. Distinct from
+   * `internal_boundary_error` because the two demand different things of the
+   * reader: a boundary error is ours to fix and worth retrying verbatim, while
+   * a filtered reply will be filtered again unless the request changes. Live
+   * (F-22), a filtered turn was recorded as a COMPLETED run with a blank answer
+   * and thumbs up/down — the product asserting an empty reply was the agent's
+   * work. This code is what lets every surface say otherwise. It stays
+   * retryable: the decision is the user's, and Retry is an affordance
+   * (INTENT §11), not a promise that the same words will pass.
+   */
+  content_filtered: {
+    message: 'The safety filter blocked this reply.',
+    retryable: true,
+    action: 'retry',
+  },
   internal_boundary_error: {
     message: 'A safe response could not be read.',
     retryable: true,

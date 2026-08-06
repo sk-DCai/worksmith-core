@@ -30,6 +30,7 @@ import {
   buildCheckpoint,
   describeProvider,
   fingerprintTools,
+  finishReasonError,
   hasErroredToolCalls,
   hasResolvedToolCalls,
   positiveOption,
@@ -423,11 +424,18 @@ export async function runAgentTurn(
       !pendingSuspension &&
       !unresolvedToolFailure &&
       currentCheckpoint.stepIndex + 1 >= currentCheckpoint.maxSteps;
+    // Every reason this step is terminal-and-bad, decided BEFORE the commit.
+    // A suspension is not a failure, so it wins over the finish reason; the two
+    // tool-calls shapes keep their more specific kinds. What must never happen
+    // again is a failing finish reason reaching the commit as a plain terminal
+    // finish, because that writes the run `completed` (F-22).
     const durableStepError: RunAgentTurnError | undefined = unresolvedToolFailure
       ? safeTurnError('model_stream_failed')
       : reachedStepLimit
         ? safeTurnError('step_limit_exceeded')
-        : undefined;
+        : pendingSuspension
+          ? undefined
+          : (finishReasonError(stepResult.finishReason) ?? undefined);
     const next = await buildCheckpoint({
       ports,
       runId,
@@ -510,25 +518,20 @@ export async function runAgentTurn(
       });
     }
 
-    switch (stepResult.finishReason) {
-      case 'stop':
-        return finalizeAgentTurn({
-          turn,
-          ports,
-          runId,
-          modelId: currentCheckpoint.provider.modelId,
-          stream: execution,
-        });
-      case 'tool-calls':
-        currentCheckpoint = nextCheckpoint;
-        continue;
-      case 'length':
-        return err(safeTurnError('output_limit_exceeded'));
-      case 'error':
-      case 'content-filter':
-      case 'other':
-        return err(safeTurnError('model_stream_failed'));
+    // Only the two non-failing finish reasons can reach here: `durableStepError`
+    // returned above for every other one, from the SAME classification the
+    // commit above already made durable.
+    if (stepResult.finishReason === 'tool-calls') {
+      currentCheckpoint = nextCheckpoint;
+      continue;
     }
+    return finalizeAgentTurn({
+      turn,
+      ports,
+      runId,
+      modelId: currentCheckpoint.provider.modelId,
+      stream: execution,
+    });
   }
 }
 
