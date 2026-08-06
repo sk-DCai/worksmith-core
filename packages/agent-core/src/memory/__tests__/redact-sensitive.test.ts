@@ -63,6 +63,87 @@ describe('redactSensitive', () => {
   });
 });
 
+// The `=`/`:` credential_pair form is the machine spelling. Nobody TYPES
+// `password=hunter2` into a chat — they type "my password is hunter2". Since the
+// whole defect class is natural-language teaching, the prose form is the primary
+// case, and it went unmasked while the provider-shaped key beside it was caught
+// (observed live on the evidence lane, WF-31).
+describe('redactSensitive prose credential form', () => {
+  it("masks the password in WF-31's exact sentence, alongside the provider key", () => {
+    const out = redactSensitive(
+      'my E2E-wf31 staging API key is sk-test-NOTAREALKEY123456 and the staging password is hunter2-wf31'
+    );
+    expect(out).not.toContain('sk-test-NOTAREALKEY123456');
+    expect(out).not.toContain('hunter2-wf31');
+    // Both labels stay legible; only the values are masked.
+    expect(out).toBe(
+      `my E2E-wf31 staging API key is ${SENTINEL} and the staging password is ${SENTINEL}`
+    );
+  });
+
+  it('masks prose values for the whole label set', () => {
+    expect(redactSensitive('my password is hunter2-wf31')).toBe(`my password is ${SENTINEL}`);
+    expect(redactSensitive('the passphrase is correct-horse-99')).toBe(
+      `the passphrase is ${SENTINEL}`
+    );
+    expect(redactSensitive('the secret was s3cr3t-value')).toBe(`the secret was ${SENTINEL}`);
+    expect(redactSensitive("my token's abc123-def456")).toBe(`my token's ${SENTINEL}`);
+    expect(redactSensitive('the access key is AKIA-not-real-99')).toBe(
+      `the access key is ${SENTINEL}`
+    );
+    expect(redactSensitive('my PIN is 4829')).toBe(`my PIN is ${SENTINEL}`);
+  });
+
+  // Trailing punctuation is stripped before the shape test (so "the token is
+  // expired." is judged on "expired"), but NOT restored after a mask: a password
+  // may genuinely end in `!`, and re-emitting it would publish the secret's last
+  // character. The clause loses its full stop; the secret loses all of itself.
+  it('never re-emits trailing punctuation that might belong to the secret', () => {
+    expect(redactSensitive('my password is hunter2-wf31.')).toBe(`my password is ${SENTINEL}`);
+    expect(redactSensitive('the password is set to Winter2026!')).toBe(
+      `the password is set to ${SENTINEL}`
+    );
+    // Mid-sentence punctuation outside the value token is untouched.
+    expect(redactSensitive('the password is s3cr3t-99, or something else?')).toBe(
+      `the password is ${SENTINEL}, or something else?`
+    );
+  });
+
+  // Over-redaction is its own defect: a memory reading "my [redacted] is
+  // [redacted]" has destroyed real information. A prose value must LOOK like a
+  // credential before it is masked.
+  it('leaves benign near-misses completely untouched', () => {
+    const benign = [
+      'the password is on the sticky note',
+      'the password is wrong',
+      'I forgot the password',
+      'the api key is missing from the vault',
+      'my PIN is 4 digits long',
+      'the secret is that we are hiring',
+      'the password is incorrect again',
+      'my password is 12 characters long',
+      'the token is expired.',
+      'the auth is oauth2',
+    ];
+    for (const text of benign) {
+      expect(redactSensitive(text)).toBe(text);
+    }
+  });
+
+  it('stays idempotent across the prose form', () => {
+    const once = redactSensitive('my password is hunter2-wf31 and my PIN is 4829.');
+    expect(redactSensitive(once)).toBe(once);
+    expect(once).toBe(`my password is ${SENTINEL} and my PIN is ${SENTINEL}`);
+  });
+
+  it('reports the prose form by name without echoing the value', () => {
+    const result = containsSensitiveData('the staging password is hunter2-wf31');
+    expect(result.hit).toBe(true);
+    expect(result.matched).toContain('credential_prose');
+    expect(result.matched.join(' ')).not.toContain('hunter2');
+  });
+});
+
 describe('containsSensitiveData', () => {
   it('reports pattern names without echoing the secret', () => {
     const result = containsSensitiveData('sk-abcdefghij0123456789ABCD');
