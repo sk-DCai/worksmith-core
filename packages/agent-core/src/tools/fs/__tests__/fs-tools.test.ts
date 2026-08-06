@@ -1,4 +1,4 @@
-import type { FolderGrant } from '@worksmith/protocol';
+import { createSafeToolError, type FolderGrant } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
 import { err, ok, type Result } from '../../../shared/result.js';
 import type {
@@ -46,7 +46,7 @@ function makeFakePort(seed: Record<string, string> = {}): FileWorkspacePort {
     },
     async readFile(path): Promise<Result<string, FileWorkspaceError>> {
       const file = files.get(path);
-      return file ? ok(file.contents) : err({ code: 'not_found', message: 'No such file.' });
+      return file ? ok(file.contents) : err(createSafeToolError('not_found'));
     },
     async writeFile(path, contents): Promise<Result<WriteFileOutcome, FileWorkspaceError>> {
       const created = !files.has(path);

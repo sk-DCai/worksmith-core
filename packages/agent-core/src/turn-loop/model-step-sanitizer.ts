@@ -1,4 +1,4 @@
-import { runtimeIdSchema, runtimeModelIdSchema } from '@worksmith/protocol';
+import { readSafeToolError, runtimeIdSchema, runtimeModelIdSchema } from '@worksmith/protocol';
 
 import type { ModelStepResult } from './types.js';
 
@@ -55,7 +55,9 @@ const OMITTED_METADATA_KEYS = new Set([
  * Structural safety also still applies: an error-shaped payload
  * (`type: 'error-text'`, `state: 'output-error'`, an `error`/`errorText`
  * field, a raw `Error`) is replaced exactly as it is anywhere else, so a
- * failure's text never becomes durable through a tool result.
+ * failure's text never becomes durable through a tool result. The single
+ * exception is a marked, canonical `SafeToolError` — an app-authored refusal
+ * validated against the protocol catalog, never provider text.
  */
 const REPLAY_PAYLOAD_KEYS = new Set(['input', 'output']);
 /** Bulk content fields stay private even when the surrounding tool part is rendered. */
@@ -138,7 +140,17 @@ function sanitizeUnknown(
       }
       if (child === undefined) continue;
       if (key === 'stack' || key === 'cause') continue;
-      if (key === 'error' || key === 'errorText') {
+      if (key === 'error') {
+        // A tool may ASK for its own refusal to survive by returning the marked
+        // `SafeToolError` contract. The ask is honoured only for a byte-for-byte
+        // canonical catalog entry (@worksmith/protocol safe-tool-error), so the
+        // preserved text is always one this repo authored — provider output,
+        // Error objects and Node errnos still fail closed to the generic text.
+        // `errorText` is string-typed by the chunk contract and stays blanked.
+        output[key] = readSafeToolError(child) ?? SAFE_DURABLE_MODEL_ERROR_TEXT;
+        continue;
+      }
+      if (key === 'errorText') {
         output[key] = SAFE_DURABLE_MODEL_ERROR_TEXT;
         continue;
       }

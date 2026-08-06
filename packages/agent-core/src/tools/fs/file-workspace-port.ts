@@ -3,23 +3,19 @@
 // injects a concrete `FileWorkspacePort` (apps/desktop/src/agent/fs-workspace.ts)
 // so the tools never import `node:fs`. See w3-design.md §D1.
 
-import type { FolderGrant } from '@worksmith/protocol';
+import type { FolderGrant, SafeToolError, SafeToolErrorCode } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
 
 /** Why a filesystem operation could not be performed. */
-export type FileWorkspaceErrorCode =
-  | 'out_of_grant'
-  | 'not_found'
-  | 'not_a_file'
-  | 'already_exists'
-  | 'io_error';
+export type FileWorkspaceErrorCode = SafeToolErrorCode;
 
-/** A typed, display-safe filesystem failure. Never carries raw host detail. */
-export interface FileWorkspaceError {
-  readonly code: FileWorkspaceErrorCode;
-  /** Short, plain-language reason safe to surface. */
-  readonly message: string;
-}
+/**
+ * A typed, display-safe filesystem failure. Never carries raw host detail.
+ * It is the protocol's marked {@link SafeToolError}, so the durable sanitizer
+ * keeps the authored message instead of blanking it — build one with
+ * `createSafeToolError` rather than by hand.
+ */
+export type FileWorkspaceError = SafeToolError;
 
 /** Metadata for a resolved file. */
 export interface FileStat {
