@@ -59,6 +59,12 @@ export type ArtifactPreviewEncoding = z.infer<typeof artifactPreviewEncodingSche
  *                        too: canonicalization happens BEFORE the grant check.
  * - `unsupported_kind` — we can name the file but have no reader for its format
  *                        (xlsx, pdf, docx…). The honest "can't preview" state.
+ * - `unknown_encoding` — a text format whose bytes are neither valid UTF-8 nor
+ *                        BOM-marked, so nothing in the file says which
+ *                        characters they stand for. Guessing (Latin-1,
+ *                        Windows-1252, Shift-JIS…) always DECODES, and a wrong
+ *                        guess paints wrong words with no sign they are wrong;
+ *                        the honest answer is to say we cannot tell.
  * - `too_large`        — past {@link ARTIFACT_PREVIEW_MAX_BYTES}.
  * - `not_found`        — the file is gone since the run wrote it.
  * - `not_a_file`       — a directory, device, or symlink at the leaf.
@@ -68,6 +74,7 @@ export const artifactPreviewRefusalSchema = z.enum([
   'not_in_task',
   'out_of_grant',
   'unsupported_kind',
+  'unknown_encoding',
   'too_large',
   'not_found',
   'not_a_file',
