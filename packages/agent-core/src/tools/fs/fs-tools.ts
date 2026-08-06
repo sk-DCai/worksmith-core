@@ -10,9 +10,10 @@ import { createSafeToolError, type RiskProfile } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import type { FsToolContext } from './file-workspace-port.js';
+import type { FsPermissionKey, FsTargetFacts } from './permission-keys.js';
 import { summarizeEdit, summarizeRead, summarizeWrite, type ToolSummary } from './summaries.js';
 
-export type FsPermissionKey = 'fs.read' | 'fs.write' | 'fs.edit';
+export type { FsPermissionKey } from './permission-keys.js';
 
 /**
  * Non-model-facing metadata attached to each fs tool, read by the gating layer
@@ -20,10 +21,15 @@ export type FsPermissionKey = 'fs.read' | 'fs.write' | 'fs.edit';
  * on a non-enumerable Symbol so it is invisible to the model and to JSON.
  */
 export interface FsToolMetadata {
+  /** The tool's DECLARED key; a single call may reclassify via the summary. */
   readonly permissionKey: FsPermissionKey;
   readonly riskProfile: RiskProfile;
-  /** Author the plain-language approval question from validated tool input. */
-  summarize(input: unknown): ToolSummary;
+  /**
+   * Author the plain-language approval question from validated tool input plus
+   * whatever the gate could learn about the target on disk. `facts` is optional
+   * so an un-probed caller keeps the input-only wording.
+   */
+  summarize(input: unknown, facts?: FsTargetFacts): ToolSummary;
 }
 
 const FS_TOOL_METADATA_PROPERTY = Symbol.for('worksmith.tool.fs-metadata');
@@ -178,17 +184,18 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     'fs.read': attachFsToolMetadata(readTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
+      // Reading is non-destructive; disk facts change nothing about the copy.
       summarize: (input) => summarizeRead(coercePath(input), ctx.homeDir),
     }),
     'fs.write': attachFsToolMetadata(writeTool, {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
-      summarize: (input) => summarizeWrite(coercePath(input), ctx.homeDir),
+      summarize: (input, facts) => summarizeWrite(coercePath(input), ctx.homeDir, facts),
     }),
     'fs.edit': attachFsToolMetadata(editTool, {
       permissionKey: 'fs.edit',
       riskProfile: 'medium',
-      summarize: (input) => summarizeEdit(coercePath(input), ctx.homeDir),
+      summarize: (input, facts) => summarizeEdit(coercePath(input), ctx.homeDir, facts),
     }),
   };
 }

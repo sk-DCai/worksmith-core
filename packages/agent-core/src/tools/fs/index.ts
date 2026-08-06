@@ -3,4 +3,5 @@
 // composition imports from here.
 export * from './file-workspace-port.js';
 export * from './fs-tools.js';
+export * from './permission-keys.js';
 export * from './summaries.js';
