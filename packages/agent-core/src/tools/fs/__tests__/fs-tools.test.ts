@@ -5,11 +5,20 @@ import type {
   DirectoryEntry,
   DirectoryListing,
   FileStat,
+  FileWalk,
   FileWorkspaceError,
   FileWorkspacePort,
+  WalkedFile,
   WriteFileOutcome,
 } from '../file-workspace-port.js';
-import { buildFsTools, getFsToolMetadata, MAX_LIST_ENTRIES } from '../fs-tools.js';
+import {
+  buildFsTools,
+  getFsToolMetadata,
+  MAX_LIST_ENTRIES,
+  MAX_MATCHES_PER_FILE,
+  MAX_SEARCH_FILE_BYTES,
+  MAX_SEARCH_RESULT_FILES,
+} from '../fs-tools.js';
 
 const HOME = '/Users/casey';
 
@@ -82,6 +91,30 @@ function makeFakePort(
       const sorted = [...children.values()].sort(byName);
       return ok({ entries: sorted.slice(0, limit), totalEntries: sorted.length });
     },
+    async walkFiles(path, options): Promise<Result<FileWalk, FileWorkspaceError>> {
+      if (files.has(path)) return err(createSafeToolError('not_a_directory'));
+      if (!directories.has(path)) return err(createSafeToolError('directory_not_found'));
+      const prefix = `${path}/`;
+      const walked: WalkedFile[] = [];
+      let entriesScanned = 0;
+      let truncated = false;
+      for (const filePath of [...files.keys()].filter((p) => p.startsWith(prefix)).sort()) {
+        if (filePath.slice(prefix.length).split('/').length - 1 > options.maxDepth) {
+          truncated = true;
+          continue;
+        }
+        if (entriesScanned >= options.maxEntries) {
+          truncated = true;
+          break;
+        }
+        entriesScanned += 1;
+        walked.push({
+          path: filePath,
+          sizeBytes: byteLength(files.get(filePath)?.contents ?? ''),
+        });
+      }
+      return ok({ files: walked, entriesScanned, truncated });
+    },
     async readFile(path): Promise<Result<string, FileWorkspaceError>> {
       const file = files.get(path);
       return file ? ok(file.contents) : err(createSafeToolError('not_found'));
@@ -115,7 +148,13 @@ describe('fs tool metadata', () => {
   it('declares permission keys and risk profiles', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
     const tools = buildFsTools(ctx);
-    expect(Object.keys(tools).sort()).toEqual(['fs.edit', 'fs.list', 'fs.read', 'fs.write']);
+    expect(Object.keys(tools).sort()).toEqual([
+      'fs.edit',
+      'fs.list',
+      'fs.read',
+      'fs.search',
+      'fs.write',
+    ]);
     expect(getFsToolMetadata(tools['fs.read'])).toMatchObject({ permissionKey: 'fs.read' });
     expect(getFsToolMetadata(tools['fs.write'])).toMatchObject({ permissionKey: 'fs.write' });
     expect(getFsToolMetadata(tools['fs.edit'])).toMatchObject({ permissionKey: 'fs.edit' });
@@ -151,6 +190,34 @@ describe('fs tool metadata', () => {
     const meta = getFsToolMetadata(buildFsTools(ctx)['fs.list']);
     const summary = meta?.summarize({ path: '/Users/casey/Design' });
     expect(summary?.question).toBe('List the files and folders in ~/Design?');
+    expect(summary?.riskProfile).toBe('low');
+  });
+
+  /**
+   * Same reasoning as the listing, and it survives the "but a search is bulk"
+   * objection: a search reaches no path `fs.read` cannot already open, through
+   * the identical grant boundary and the identical read port, and its bounded
+   * result discloses FEWER bytes than one `fs.read` of a large file. A private
+   * key would match nothing in the compiled defaults, fall through to the
+   * evaluator's `ask`, and put a card in front of every search — with no
+   * category, column or surface from which to grant it.
+   */
+  it('judges a search under the read key at low risk', () => {
+    const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
+    expect(getFsToolMetadata(buildFsTools(ctx)['fs.search'])).toMatchObject({
+      permissionKey: 'fs.read',
+      riskProfile: 'low',
+    });
+  });
+
+  it('summarizes a search by naming what is searched for and where', () => {
+    const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
+    const meta = getFsToolMetadata(buildFsTools(ctx)['fs.search']);
+    const summary = meta?.summarize({
+      path: '/Users/casey/Design',
+      containsText: 'launch date',
+    });
+    expect(summary?.question).toBe('Search the files in ~/Design for “launch date”?');
     expect(summary?.riskProfile).toBe('low');
   });
 });
@@ -299,6 +366,280 @@ describe('fs.list', () => {
     })) as { truncated?: boolean; notice?: string };
     expect(result.truncated).toBe(false);
     expect(result.notice).toBeUndefined();
+  });
+});
+
+describe('fs.search', () => {
+  const seeded = {
+    '/Users/casey/Design/hero.md': 'the copy\nships on Friday\n',
+    '/Users/casey/Design/notes.txt': 'nothing here\n',
+    '/Users/casey/Design/spring/brief.md': 'intro\nships on Friday too\nend\n',
+  };
+  const ctxWith = (files: Record<string, string> = seeded) => ({
+    port: makeFakePort(files),
+    grants: [grant],
+    homeDir: HOME,
+  });
+
+  type SearchFile = {
+    readonly path: string;
+    readonly sizeBytes: number;
+    readonly matches: readonly { readonly line: number; readonly text: string }[];
+    readonly totalMatches: number;
+    readonly truncated: boolean;
+  };
+  type SearchResult = {
+    readonly ok: boolean;
+    readonly path?: string;
+    readonly files?: readonly SearchFile[];
+    readonly totalFiles?: number;
+    readonly truncated?: boolean;
+    readonly skippedBinaryFiles?: number;
+    readonly skippedLargeFiles?: number;
+    readonly notice?: string;
+    readonly error?: { readonly code: string; readonly message: string };
+  };
+
+  const search = (input: unknown, files?: Record<string, string>): Promise<SearchResult> =>
+    toolOf('fs.search', ctxWith(files)).execute(input) as Promise<SearchResult>;
+
+  it('finds text across the subtree and reports the line it is on', async () => {
+    const result = await search({
+      path: '/Users/casey/Design',
+      containsText: 'ships on Friday',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.files?.map((file) => file.path)).toEqual([
+      '/Users/casey/Design/hero.md',
+      '/Users/casey/Design/spring/brief.md',
+    ]);
+    expect(result.files?.[0]?.matches).toEqual([{ line: 2, text: 'ships on Friday' }]);
+    expect(result.files?.[1]?.matches).toEqual([{ line: 2, text: 'ships on Friday too' }]);
+    expect(result.totalFiles).toBe(2);
+    expect(result.truncated).toBe(false);
+  });
+
+  // Unlike fs.list, search is recursive by contract — `spring/brief.md` is the
+  // whole point. The listing tool is the one that promises a single level.
+  it('descends into subfolders', async () => {
+    const result = await search({ path: '/Users/casey/Design', namePattern: '*.md' });
+    expect(result.files?.map((file) => file.path)).toContain('/Users/casey/Design/spring/brief.md');
+    expect(result.files?.map((file) => file.path)).not.toContain('/Users/casey/Design/notes.txt');
+  });
+
+  it('reports sizes and no matches for a name-only search', async () => {
+    const result = await search({ path: '/Users/casey/Design', namePattern: 'notes.txt' });
+    expect(result.files).toEqual([
+      {
+        path: '/Users/casey/Design/notes.txt',
+        sizeBytes: 13,
+        matches: [],
+        totalMatches: 0,
+        truncated: false,
+      },
+    ]);
+  });
+
+  /**
+   * The combination is why this is ONE tool and not two. "Where is the launch
+   * date in the markdown" is a single question; with a separate glob tool and a
+   * separate grep tool the model has to glob, then read every hit, spending a
+   * turn and a context window on what is one call here.
+   */
+  it('narrows a content search by name pattern in the same call', async () => {
+    const result = await search({
+      path: '/Users/casey/Design',
+      namePattern: 'spring/*.md',
+      containsText: 'ships on Friday',
+    });
+    expect(result.files?.map((file) => file.path)).toEqual(['/Users/casey/Design/spring/brief.md']);
+  });
+
+  it('refuses a search that says neither what to find nor what to match', async () => {
+    const result = await search({ path: '/Users/casey/Design' });
+    expect(result.ok).toBe(false);
+    expect(result.error).toEqual(createSafeToolError('search_needs_a_pattern'));
+  });
+
+  it('rejects a search rooted outside every grant', async () => {
+    const result = await search({ path: '/etc', containsText: 'root' });
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe('out_of_grant');
+  });
+
+  it('rejects a traversal path', async () => {
+    const result = await search({
+      path: '/Users/casey/Design/../Secrets',
+      containsText: 'x',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe('out_of_grant');
+  });
+
+  // F-13, the shape that matters most for a recursive tool: one search touches
+  // an entire subtree, so a revoked folder must stop it at the very next call.
+  it('refuses the next search once the grant is revoked', async () => {
+    let grants: readonly FolderGrant[] = [grant];
+    const tool = toolOf('fs.search', {
+      port: makeFakePort(seeded),
+      grants: () => grants,
+      homeDir: HOME,
+    });
+
+    expect(await tool.execute({ path: '/Users/casey/Design', containsText: 'copy' })).toMatchObject(
+      { ok: true }
+    );
+    grants = [];
+    expect(await tool.execute({ path: '/Users/casey/Design', containsText: 'copy' })).toEqual({
+      ok: false,
+      error: createSafeToolError('out_of_grant'),
+    });
+  });
+
+  /**
+   * The walk is careful, but "careful" is not a security boundary — the tool
+   * must not TRUST it. Every path a match is reported from goes back through
+   * `resolveWithinGrant` against the live grants before it is read, so a walk
+   * that strayed (a bug, a race, a link realized between the readdir and here)
+   * can leak a name but never a byte.
+   */
+  it('drops a walked path that is no longer inside the grant', async () => {
+    const port = makeFakePort(seeded);
+    const leaky: FileWorkspacePort = {
+      ...port,
+      async walkFiles() {
+        return ok({
+          files: [
+            { path: '/Users/casey/Design/hero.md', sizeBytes: 24 },
+            { path: '/Users/casey/Secrets/keys.md', sizeBytes: 10 },
+          ],
+          entriesScanned: 2,
+          truncated: false,
+        });
+      },
+      async readFile(path) {
+        if (path === '/Users/casey/Secrets/keys.md') return ok('ships on Friday');
+        return await port.readFile(path);
+      },
+    };
+    const result = (await toolOf('fs.search', {
+      port: leaky,
+      grants: [grant],
+      homeDir: HOME,
+    }).execute({
+      path: '/Users/casey/Design',
+      containsText: 'ships on Friday',
+    })) as SearchResult;
+
+    expect(result.files?.map((file) => file.path)).toEqual(['/Users/casey/Design/hero.md']);
+  });
+
+  // F-44: a PNG rendered as a grid of `\x89PNG`/`IHDR`. A binary hit is never
+  // useful to the model, and the skip is DISCLOSED so an absent result is not
+  // read as proof the text is not there.
+  it('skips binary files and says how many it skipped', async () => {
+    const result = await search(
+      { path: '/Users/casey/Design', containsText: 'IHDR' },
+      {
+        '/Users/casey/Design/logo.png': 'PNG\r\n\n\rIHDR\u0000\u0000 IHDR',
+        '/Users/casey/Design/hero.md': 'IHDR is a PNG chunk\n',
+      }
+    );
+
+    expect(result.files?.map((file) => file.path)).toEqual(['/Users/casey/Design/hero.md']);
+    expect(result.skippedBinaryFiles).toBe(1);
+    expect(result.notice).toMatch(/binar/iu);
+  });
+
+  // A 100 MB file was refused elsewhere in 858 ms from an fstat before any read.
+  // The walk already carries the size, so the skip costs nothing at all here.
+  it('skips a file past the size cap without reading it and says so', async () => {
+    const huge = 'x'.repeat(MAX_SEARCH_FILE_BYTES + 1);
+    const result = await search(
+      { path: '/Users/casey/Design', containsText: 'needle' },
+      {
+        '/Users/casey/Design/dump.log': `${huge}needle`,
+        '/Users/casey/Design/hero.md': 'needle\n',
+      }
+    );
+
+    expect(result.files?.map((file) => file.path)).toEqual(['/Users/casey/Design/hero.md']);
+    expect(result.skippedLargeFiles).toBe(1);
+    expect(result.notice).toMatch(/too large|size/iu);
+  });
+
+  it('discloses the per-file match cap alongside the true count', async () => {
+    const lines = Array.from({ length: MAX_MATCHES_PER_FILE + 7 }, () => 'needle').join('\n');
+    const result = await search(
+      { path: '/Users/casey/Design', containsText: 'needle' },
+      { '/Users/casey/Design/many.md': `${lines}\n` }
+    );
+
+    const file = result.files?.[0];
+    expect(file?.matches).toHaveLength(MAX_MATCHES_PER_FILE);
+    expect(file?.totalMatches).toBe(MAX_MATCHES_PER_FILE + 7);
+    expect(file?.truncated).toBe(true);
+    expect(result.notice).toContain(String(MAX_MATCHES_PER_FILE + 7));
+  });
+
+  it('discloses the files cap alongside the true total, deterministically', async () => {
+    const many: Record<string, string> = {};
+    for (let index = 0; index < MAX_SEARCH_RESULT_FILES + 12; index += 1) {
+      many[`/Users/casey/Design/${String(index).padStart(4, '0')}.md`] = 'needle\n';
+    }
+    const result = await search({ path: '/Users/casey/Design', containsText: 'needle' }, many);
+
+    expect(result.files).toHaveLength(MAX_SEARCH_RESULT_FILES);
+    expect(result.totalFiles).toBe(MAX_SEARCH_RESULT_FILES + 12);
+    expect(result.truncated).toBe(true);
+    expect(result.notice).toContain(String(MAX_SEARCH_RESULT_FILES + 12));
+    // Path-sorted, so the cap cuts the same place on every host and every run.
+    expect(result.files?.[0]?.path).toBe('/Users/casey/Design/0000.md');
+  });
+
+  it('carries no notice and no skip counts when nothing was cut', async () => {
+    const result = await search({ path: '/Users/casey/Design', containsText: 'the copy' });
+    expect(result.truncated).toBe(false);
+    expect(result.notice).toBeUndefined();
+    expect(result.skippedBinaryFiles).toBeUndefined();
+    expect(result.skippedLargeFiles).toBeUndefined();
+  });
+
+  /**
+   * A literal-only search has exactly one way to mislead: the model sends a
+   * regex, gets nothing, and concludes the text is absent. Saying so on an
+   * empty result turns a silently wrong answer into a self-correcting one.
+   */
+  it('tells the model the text is matched literally when a regex found nothing', async () => {
+    const result = await search({ path: '/Users/casey/Design', containsText: '.*Friday' });
+    expect(result.ok).toBe(true);
+    expect(result.files).toEqual([]);
+    expect(result.notice).toMatch(/literal/iu);
+  });
+
+  it('adds no such hint when a plain literal simply is not there', async () => {
+    const result = await search({ path: '/Users/casey/Design', containsText: 'Wednesday' });
+    expect(result.files).toEqual([]);
+    expect(result.notice).toBeUndefined();
+  });
+
+  it('answers a backtracking-bait name pattern promptly', async () => {
+    const startedAt = Date.now();
+    const result = await search({
+      path: '/Users/casey/Design',
+      namePattern: `${'a*'.repeat(40)}b`,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.files).toEqual([]);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
+
+  it('tells a missing folder apart from a file standing where one was expected', async () => {
+    const missing = await search({ path: '/Users/casey/Design/nowhere', containsText: 'x' });
+    const notADirectory = await search({ path: '/Users/casey/Design/hero.md', containsText: 'x' });
+    expect(missing.error).toEqual(createSafeToolError('directory_not_found'));
+    expect(notADirectory.error).toEqual(createSafeToolError('not_a_directory'));
   });
 });
 
