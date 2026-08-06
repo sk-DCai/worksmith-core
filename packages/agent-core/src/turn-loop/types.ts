@@ -504,6 +504,36 @@ export interface ArtifactPromotionPort {
     readonly conversationId: string;
     readonly agentRunId: string;
   }): Promise<Result<void, { kind: 'projection_failed'; message: string }>>;
+  /**
+   * Promotes the files this run demonstrably produced, once per finalized turn.
+   *
+   * `promote` alone was unreachable. Its only caller scans assistant text for
+   * `<artifact …>` blocks, a shape no Worksmith prompt asks any model to emit,
+   * and the block body is discarded before the draft is built — so the one path
+   * into the durable `artifacts` tables started from content that has no file,
+   * no size on disk and no hash. This seam starts from the run's own record of
+   * what it wrote instead, which is the only source that knows a real run
+   * produced a real file.
+   *
+   * Best-effort by contract: an implementation returns the err arm, and never
+   * throws, so a failed promotion costs the record rather than the run.
+   */
+  promoteRunOutputs(input: {
+    readonly agentId: string;
+    readonly conversationId: string;
+    readonly agentRunId: string;
+    readonly taskId?: string;
+  }): Promise<Result<ArtifactPromotionSummary, { kind: 'projection_failed'; message: string }>>;
+}
+
+/** What one pass of {@link ArtifactPromotionPort.promoteRunOutputs} settled. */
+export interface ArtifactPromotionSummary {
+  /** Outputs recorded as a new artifact version. */
+  readonly promoted: number;
+  /** Outputs already promoted at exactly these bytes, so nothing was written. */
+  readonly unchanged: number;
+  /** Outputs the pass declined to promote, each for a named reason. */
+  readonly skipped: number;
 }
 
 export interface Logger {

@@ -67,6 +67,7 @@ export async function finalizeAgentTurn(input: {
   readonly suspension?: SuspensionInfo;
 }): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
   await promoteArtifacts(input);
+  await promoteRunOutputs(input);
   const projectedIds = await projectAssistantMessages(input);
   await writeMemories(input);
 
@@ -150,6 +151,43 @@ async function promoteArtifacts(input: FinalizationInput): Promise<void> {
         });
       }
     }
+  }
+}
+
+/**
+ * Promotes what the run actually produced.
+ *
+ * `promoteArtifacts` above is gated on `<artifact …>` blocks in assistant text
+ * — a shape no Worksmith prompt asks a model to emit, and whose body is thrown
+ * away before the draft is built. That gate never opens, which is why the
+ * `artifacts` table was empty by construction in every store observed even
+ * before the policy was a bootstrap-smoke stub. This pass starts from the run's
+ * own durable record of the files it wrote instead.
+ *
+ * It runs BEFORE the suspension check, alongside the other finalization writes,
+ * so an approval-suspended turn promotes what it produced up to the gate; the
+ * port is required to be idempotent, so the resumed turn re-promoting the same
+ * bytes must not mint a second version.
+ */
+async function promoteRunOutputs(input: FinalizationInput): Promise<void> {
+  try {
+    const result = await input.ports.artifactPromotion.promoteRunOutputs({
+      agentId: input.turn.agentId,
+      conversationId: input.turn.conversationId,
+      agentRunId: input.runId,
+      ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
+    });
+    if (!result.ok) {
+      input.ports.logger.warn('artifactPromotion.promoteRunOutputs returned err', {
+        runId: input.runId,
+        ...safeLogContext('artifact_run_outputs_rejected'),
+      });
+    }
+  } catch {
+    input.ports.logger.warn('artifactPromotion.promoteRunOutputs failed', {
+      runId: input.runId,
+      ...safeLogContext('artifact_run_outputs_failed'),
+    });
   }
 }
 

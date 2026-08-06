@@ -91,6 +91,7 @@ export {
   type ApprovalResolution,
   type ApprovalResolutionPort,
   type ArtifactPromotionPort,
+  type ArtifactPromotionSummary,
   type CachedToolResult,
   type Cancellation,
   type DesignSystemProvider,
