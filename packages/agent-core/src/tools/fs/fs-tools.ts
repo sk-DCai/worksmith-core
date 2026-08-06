@@ -12,9 +12,18 @@ import { z } from 'zod';
 import type { FsToolContext } from './file-workspace-port.js';
 import type { FsPermissionKey, FsTargetFacts } from './permission-keys.js';
 import {
+  findMatchingLines,
+  type LineMatch,
+  looksBinary,
+  looksLikeARegex,
+  matchesGlob,
+} from './search-matching.js';
+import {
+  type FsSearchSummaryInput,
   summarizeEdit,
   summarizeList,
   summarizeRead,
+  summarizeSearch,
   summarizeWrite,
   type ToolSummary,
 } from './summaries.js';
@@ -74,6 +83,7 @@ function isFsToolMetadata(value: unknown): value is FsToolMetadata {
 
 const MAX_PATH_LENGTH = 4_096;
 const MAX_CONTENTS_BYTES = 1_000_000;
+const POSIX_SEP = '/';
 
 /**
  * How many entries one `fs.list` call may return.
@@ -89,6 +99,45 @@ const MAX_CONTENTS_BYTES = 1_000_000;
  */
 export const MAX_LIST_ENTRIES = 250;
 
+/*
+ * The six bounds on one `fs.search` call. Search is the only fs tool whose cost
+ * is not named by its arguments — `fs.read` costs one file, but a search costs
+ * whatever is under the folder — so every dimension that can run away has a cap,
+ * and each of these prevents a different runaway. Everything a cap cuts is
+ * DISCLOSED: a search that looks exhaustive but is not would have the model
+ * conclude the text is absent when it merely stopped looking (F-04's shape).
+ *
+ * There is deliberately NO skip-list of noisy folders (`node_modules`, `.git`).
+ * Hiding files from a search is the same defect as truncating one silently, and
+ * the entry cap plus a disclosed notice is the honest version of the same
+ * protection.
+ */
+
+/** Directory entries one walk may visit — bounds a very WIDE tree. */
+export const MAX_SEARCH_ENTRIES = 20_000;
+/** Directory levels one walk may descend — bounds a very DEEP tree. */
+export const MAX_SEARCH_DEPTH = 12;
+/**
+ * Files whose contents one search may open. The walk is cheap and the reads are
+ * not, so this — not the entry cap — is what bounds a query that matches
+ * nothing across a large tree.
+ */
+export const MAX_SEARCH_FILES_READ = 400;
+/**
+ * Largest file a search will open, checked against the size the WALK already
+ * carries so an oversized file costs nothing at all. Matched to the tools' write
+ * ceiling: search will not read a file larger than the fs tools would write.
+ */
+export const MAX_SEARCH_FILE_BYTES = MAX_CONTENTS_BYTES;
+/** Files reported with matches. */
+export const MAX_SEARCH_RESULT_FILES = 50;
+/** Matching lines reported per file — a file with 900 hits needs narrowing, not printing. */
+export const MAX_MATCHES_PER_FILE = 5;
+/** A minified bundle is one line of a million characters; an excerpt is not. */
+const MAX_MATCH_LINE_CHARS = 240;
+const MAX_SEARCH_TEXT_LENGTH = 1_000;
+const MAX_NAME_PATTERN_LENGTH = 256;
+
 const pathSchema = z.string().min(1).max(MAX_PATH_LENGTH);
 const contentsSchema = z.string().max(MAX_CONTENTS_BYTES, 'File contents exceed the maximum size.');
 
@@ -99,11 +148,34 @@ const editInputSchema = z.object({ path: pathSchema, contents: contentsSchema })
 // disk probe and the folder-grant preflight all read `input.path`, so an fs
 // tool that named its target anything else would slip past all three.
 const listInputSchema = z.object({ path: pathSchema }).strict();
+/**
+ * `path` is the search ROOT and keeps its name for the same reason the other
+ * four do — the gate's target extraction, the disk probe and the folder-grant
+ * preflight all read `input.path`.
+ *
+ * Both filters are optional in the SCHEMA and one is required by the tool: a
+ * `.refine()` would fail the call before `execute` runs, and the model would
+ * get a schema error where an authored sentence telling it what to add is worth
+ * far more (F-03's lesson about causeless failures).
+ *
+ * `containsText`, not `contentPattern`: the name has to teach that the text is
+ * matched literally, because a model that believes it has a regex sends
+ * `\bfoo\b`, gets nothing, and concludes the text is absent.
+ */
+const searchInputSchema = z
+  .object({
+    path: pathSchema,
+    containsText: z.string().min(1).max(MAX_SEARCH_TEXT_LENGTH).optional(),
+    namePattern: z.string().min(1).max(MAX_NAME_PATTERN_LENGTH).optional(),
+    caseSensitive: z.boolean().optional(),
+  })
+  .strict();
 
 type ReadInput = z.infer<typeof readInputSchema>;
 type WriteInput = z.infer<typeof writeInputSchema>;
 type EditInput = z.infer<typeof editInputSchema>;
 type ListInput = z.infer<typeof listInputSchema>;
+type SearchInput = z.infer<typeof searchInputSchema>;
 
 const OUT_OF_GRANT = {
   ok: false as const,
@@ -238,6 +310,136 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     },
   });
 
+  const searchTool = tool({
+    description:
+      'Find files inside a folder the agent has been granted access to, searching all subfolders. Give `containsText` to find files holding a piece of text (matched exactly, NOT as a regular expression or wildcard), `namePattern` to match file names as a glob (`*.md`, `src/**/*.ts`), or both to search only the files whose names match. Provide an absolute path.',
+    inputSchema: searchInputSchema,
+    async execute(input: SearchInput) {
+      // Checked before the grant on purpose: it reads no disk, discloses
+      // nothing, and saves an out-of-grant probe on a call that cannot work.
+      if (input.containsText === undefined && input.namePattern === undefined) {
+        return { ok: false as const, error: createSafeToolError('search_needs_a_pattern') };
+      }
+      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
+      if (resolved === null) return OUT_OF_GRANT;
+      const walk = await ctx.port.walkFiles(resolved, {
+        maxEntries: MAX_SEARCH_ENTRIES,
+        maxDepth: MAX_SEARCH_DEPTH,
+      });
+      if (!walk.ok) return { ok: false as const, error: walk.error };
+
+      const rootPrefix = resolved.endsWith(POSIX_SEP) ? resolved : `${resolved}${POSIX_SEP}`;
+      const caseSensitive = input.caseSensitive ?? true;
+      const named =
+        input.namePattern === undefined
+          ? walk.value.files
+          : walk.value.files.filter((file) =>
+              matchesGlob(input.namePattern ?? '', relativeTo(rootPrefix, file.path))
+            );
+
+      const files: SearchResultFile[] = [];
+      let totalFiles = 0;
+      let skippedBinaryFiles = 0;
+      let skippedLargeFiles = 0;
+      let mostMatchesInOneFile = 0;
+      let anyFileTruncated = false;
+      let filesOpened = 0;
+      let readCapHit = false;
+
+      for (const candidate of named) {
+        // The walk is careful, but it is not the boundary. Every path a match
+        // could be reported from goes back through `resolveWithinGrant` against
+        // the LIVE grants before it is opened, so a stray path — a bug, a race,
+        // a link realized after the walk saw it — can cost a name but never a
+        // byte, and a folder revoked mid-search stops the rest of it.
+        if ((await ctx.port.resolveWithinGrant(candidate.path, grantsNow())) === null) continue;
+
+        if (input.containsText === undefined) {
+          totalFiles += 1;
+          if (files.length < MAX_SEARCH_RESULT_FILES) {
+            files.push({
+              path: candidate.path,
+              sizeBytes: candidate.sizeBytes,
+              matches: [],
+              totalMatches: 0,
+              truncated: false,
+            });
+          }
+          continue;
+        }
+
+        // The size gate reads the walk's own stat, so an oversized file is
+        // refused without ever being opened.
+        if (candidate.sizeBytes > MAX_SEARCH_FILE_BYTES) {
+          skippedLargeFiles += 1;
+          continue;
+        }
+        if (filesOpened >= MAX_SEARCH_FILES_READ) {
+          readCapHit = true;
+          break;
+        }
+        filesOpened += 1;
+        const contents = await ctx.port.readFile(candidate.path);
+        // A file that vanished or refused to open is not a failed SEARCH — the
+        // rest of the tree is still a useful answer.
+        if (!contents.ok) continue;
+        if (looksBinary(contents.value)) {
+          skippedBinaryFiles += 1;
+          continue;
+        }
+        const found = findMatchingLines(contents.value, input.containsText, {
+          caseSensitive,
+          maxMatches: MAX_MATCHES_PER_FILE,
+          maxLineChars: MAX_MATCH_LINE_CHARS,
+        });
+        if (found.totalMatches === 0) continue;
+        totalFiles += 1;
+        mostMatchesInOneFile = Math.max(mostMatchesInOneFile, found.totalMatches);
+        const truncated = found.totalMatches > found.matches.length;
+        anyFileTruncated = anyFileTruncated || truncated;
+        if (files.length < MAX_SEARCH_RESULT_FILES) {
+          files.push({
+            path: candidate.path,
+            sizeBytes: candidate.sizeBytes,
+            matches: found.matches,
+            totalMatches: found.totalMatches,
+            truncated,
+          });
+        }
+      }
+
+      const truncated = totalFiles > files.length || readCapHit || walk.value.truncated;
+      const notice = buildSearchNotice({
+        shown: files.length,
+        totalFiles,
+        truncated,
+        readCapHit,
+        walkTruncated: walk.value.truncated,
+        anyFileTruncated,
+        mostMatchesInOneFile,
+        skippedBinaryFiles,
+        skippedLargeFiles,
+        literalHint:
+          totalFiles === 0 &&
+          input.containsText !== undefined &&
+          looksLikeARegex(input.containsText),
+      });
+
+      return {
+        ok: true as const,
+        path: input.path,
+        files,
+        totalFiles,
+        truncated,
+        // Omitted at zero: a skip is exceptional, and a field that is almost
+        // always `0` stops being read as a disclosure.
+        ...(skippedBinaryFiles > 0 ? { skippedBinaryFiles } : {}),
+        ...(skippedLargeFiles > 0 ? { skippedLargeFiles } : {}),
+        ...(notice === null ? {} : { notice }),
+      };
+    },
+  });
+
   return {
     'fs.read': attachFsToolMetadata(readTool, {
       permissionKey: 'fs.read',
@@ -270,6 +472,102 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       riskProfile: 'low',
       summarize: (input) => summarizeList(coercePath(input, UNKNOWN_FOLDER), ctx.homeDir),
     }),
+    // The read key again, and the "but a search is BULK" objection is worth
+    // answering rather than waving away. A search reaches no path `fs.read`
+    // cannot already open, across the identical grant boundary and through the
+    // identical read port — and its capped result carries FEWER bytes than one
+    // `fs.read` of a large file. What it changes is the number of tool calls a
+    // sweep costs, not what a sweep can reach: the model could already do this
+    // with fs.list and fs.read in a loop, so gating the efficient path while
+    // allowing the slow one would buy nothing. The folder grant is where both
+    // are actually consented to, and a private key would match nothing in the
+    // compiled defaults, default to `ask`, and put a card in front of every
+    // search with no category, column or surface to grant it from.
+    'fs.search': attachFsToolMetadata(searchTool, {
+      permissionKey: 'fs.read',
+      riskProfile: 'low',
+      summarize: (input) => summarizeSearch(coerceSearchInput(input), ctx.homeDir),
+    }),
+  };
+}
+
+/** One file a search matched, with a bounded excerpt of why. */
+interface SearchResultFile {
+  readonly path: string;
+  readonly sizeBytes: number;
+  /** Empty for a name-only search, which opens no file at all. */
+  readonly matches: readonly LineMatch[];
+  readonly totalMatches: number;
+  /** True when this file holds more matching lines than are shown. */
+  readonly truncated: boolean;
+}
+
+/**
+ * Everything a cap or a skip removed, as one sentence for the model reading
+ * prose — the counts and flags on the result say the same thing to anything
+ * reading the shape. Returns null when the search was exhaustive and clean,
+ * because a notice that is always present is a notice nobody reads.
+ */
+function buildSearchNotice(facts: {
+  readonly shown: number;
+  readonly totalFiles: number;
+  readonly truncated: boolean;
+  readonly readCapHit: boolean;
+  readonly walkTruncated: boolean;
+  readonly anyFileTruncated: boolean;
+  readonly mostMatchesInOneFile: number;
+  readonly skippedBinaryFiles: number;
+  readonly skippedLargeFiles: number;
+  readonly literalHint: boolean;
+}): string | null {
+  const clauses: string[] = [];
+  if (facts.totalFiles > facts.shown) {
+    clauses.push(
+      `Showing the first ${facts.shown} of ${facts.totalFiles} matching files; narrow the folder or the name pattern to reach the rest.`
+    );
+  }
+  if (facts.anyFileTruncated) {
+    clauses.push(
+      `Some files hold more matching lines than are shown (up to ${facts.mostMatchesInOneFile} in one file).`
+    );
+  }
+  if (facts.readCapHit) {
+    clauses.push(
+      `Only the first ${MAX_SEARCH_FILES_READ} files were opened; add a name pattern to narrow what is searched.`
+    );
+  }
+  if (facts.walkTruncated) {
+    clauses.push('This folder was too large to search completely; search a subfolder instead.');
+  }
+  if (facts.skippedBinaryFiles > 0) {
+    clauses.push(`Skipped ${facts.skippedBinaryFiles} binary file(s), which are not searchable.`);
+  }
+  if (facts.skippedLargeFiles > 0) {
+    clauses.push(
+      `Skipped ${facts.skippedLargeFiles} file(s) above the ${MAX_SEARCH_FILE_BYTES} byte size limit.`
+    );
+  }
+  if (facts.literalHint) {
+    clauses.push(
+      'The text was matched literally, not as a pattern — a regular expression will not match here.'
+    );
+  }
+  return clauses.length === 0 ? null : clauses.join(' ');
+}
+
+/** Strip the search root from an absolute path to get the glob subject. */
+function relativeTo(rootPrefix: string, path: string): string {
+  return path.startsWith(rootPrefix) ? path.slice(rootPrefix.length) : path;
+}
+
+/** Best-effort search-input extraction for summaries; never throws. */
+function coerceSearchInput(input: unknown): FsSearchSummaryInput {
+  if (typeof input !== 'object' || input === null) return {};
+  const record = input as Record<string, unknown>;
+  return {
+    path: record.path,
+    containsText: record.containsText,
+    namePattern: record.namePattern,
   };
 }
 

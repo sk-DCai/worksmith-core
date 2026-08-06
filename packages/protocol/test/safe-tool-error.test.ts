@@ -46,6 +46,26 @@ describe('createSafeToolError', () => {
     expect(createSafeToolError('not_a_directory').code).toBe('not_a_directory');
   });
 
+  /**
+   * A search that says what went wrong can be retried; one that says "No such
+   * file." about a folder, or nothing at all about a missing argument, sends
+   * the model round the same failing call again. `invalid_input` is a distinct
+   * CODE rather than a reused `io_error` because nothing went wrong on disk —
+   * the fix is in the call, and only the code says which side is at fault.
+   */
+  it('keeps a malformed search call apart from a failed one', () => {
+    expect(createSafeToolError('search_needs_a_pattern')).toEqual({
+      kind: SAFE_TOOL_ERROR_KIND,
+      code: 'invalid_input',
+      message:
+        'Say what to search for: text to find inside the files, a file-name pattern, or both.',
+    });
+    expect(createSafeToolError('search_failed').code).toBe('io_error');
+    expect(createSafeToolError('search_failed').message).not.toBe(
+      createSafeToolError('list_failed').message
+    );
+  });
+
   it('round-trips every catalog entry through the validator', () => {
     for (const reason of Object.keys(
       SAFE_TOOL_ERROR_DEFINITIONS

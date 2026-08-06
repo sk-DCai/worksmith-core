@@ -39,7 +39,7 @@ const INITIAL_READ_TOOL_NAMES = new Set([
  * filtering them out would expose an empty active-tool set to a live model and
  * make a gated write unreachable (caught by the S8 live drive).
  */
-const INITIAL_FS_TOOL_NAMES = new Set(['fs.read', 'fs.write', 'fs.edit', 'fs.list']);
+const INITIAL_FS_TOOL_NAMES = new Set(['fs.read', 'fs.write', 'fs.edit', 'fs.list', 'fs.search']);
 
 const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
 const DEPRECATED_TOOL_NAMES = new Set(['COMPOSIO_CONNECT_APP']);

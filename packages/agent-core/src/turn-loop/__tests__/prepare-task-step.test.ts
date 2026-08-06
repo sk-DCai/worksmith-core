@@ -91,11 +91,11 @@ describe('selectTaskActiveToolNames', () => {
    */
   it('keeps every shipped fs tool active from the first step', () => {
     const active = selectTaskActiveToolNames({
-      availableToolNames: ['fs.read', 'fs.write', 'fs.edit', 'fs.list'],
+      availableToolNames: ['fs.read', 'fs.write', 'fs.edit', 'fs.list', 'fs.search'],
       stepNumber: 0,
       priorToolNames: [],
       loadedToolNames: [],
     });
-    expect(active).toEqual(['fs.read', 'fs.write', 'fs.edit', 'fs.list']);
+    expect(active).toEqual(['fs.read', 'fs.write', 'fs.edit', 'fs.list', 'fs.search']);
   });
 });

@@ -30,6 +30,11 @@ export const safeToolErrorCodeSchema = z.enum([
   'not_a_file',
   'not_a_directory',
   'already_exists',
+  // Nothing went wrong on disk — the CALL was malformed in a way the schema
+  // cannot express (a tool needing at least one of several optional filters).
+  // Kept apart from `io_error` because the two imply opposite next moves: fix
+  // the arguments, or stop and tell the user the host refused.
+  'invalid_input',
   'io_error',
 ]);
 export type SafeToolErrorCode = z.infer<typeof safeToolErrorCodeSchema>;
@@ -69,6 +74,15 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   not_a_directory: { code: 'not_a_directory', message: 'That path is not a folder.' },
   list_denied: { code: 'io_error', message: 'Access to that folder was refused.' },
   list_failed: { code: 'io_error', message: 'That folder could not be listed.' },
+  // A search names WHERE to look and WHAT to look for, and the second half is
+  // two optional filters. Neither supplied is the one mistake the input schema
+  // cannot catch without turning a recoverable refusal into a schema failure
+  // the model gets no sentence for, so it is authored here instead.
+  search_needs_a_pattern: {
+    code: 'invalid_input',
+    message: 'Say what to search for: text to find inside the files, a file-name pattern, or both.',
+  },
+  search_failed: { code: 'io_error', message: 'That folder could not be searched.' },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */

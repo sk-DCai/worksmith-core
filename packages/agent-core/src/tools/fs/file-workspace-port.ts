@@ -64,6 +64,42 @@ export interface DirectoryListing {
   readonly totalEntries: number;
 }
 
+/** One regular file found by a recursive walk. */
+export interface WalkedFile {
+  /** Absolute path. Never a directory, and never a symlink — see {@link FileWorkspacePort.walkFiles}. */
+  readonly path: string;
+  /**
+   * Byte size from the walk's own stat. Present on every entry because it is
+   * what lets a caller refuse an oversized file BEFORE opening it.
+   */
+  readonly sizeBytes: number;
+}
+
+/** The regular files under a folder, bounded by the caller's caps. */
+export interface FileWalk {
+  /** Sorted by path, so a cap always cuts the same place on every host. */
+  readonly files: readonly WalkedFile[];
+  /** Directory entries visited, files and non-files alike. */
+  readonly entriesScanned: number;
+  /**
+   * True when a cap stopped the walk before the subtree was exhausted. A search
+   * that looks complete but is not would have the model conclude a file is
+   * absent when the walk merely stopped early, so this is never inferred — the
+   * walk says so.
+   */
+  readonly truncated: boolean;
+}
+
+/**
+ * The bounds a recursive walk must respect. Both are required: a tree can be
+ * pathological in either direction — very wide (a `node_modules`) or very deep
+ * — and one cap does not contain the other.
+ */
+export interface FileWalkOptions {
+  readonly maxEntries: number;
+  readonly maxDepth: number;
+}
+
 /**
  * The narrow filesystem port injected into the fs tools. Every method takes a
  * caller-supplied path that MUST be validated against the run's folder grants
@@ -93,6 +129,21 @@ export interface FileWorkspacePort {
    * the caller can say how much it is not showing.
    */
   listDirectory(path: string, limit: number): Promise<Result<DirectoryListing, FileWorkspaceError>>;
+  /**
+   * Recursively enumerate the regular files under `path`, bounded by `options`.
+   *
+   * Structural only — it finds files, it does not match them. The caller filters
+   * and reads, which keeps every matching decision pure and out of the
+   * filesystem layer.
+   *
+   * Implementations MUST NOT follow symlinks: neither descending into a
+   * symlinked directory nor reporting a symlinked file. That is what makes the
+   * walk terminate (no link can form a cycle) and what stops one call inside a
+   * grant from sweeping a tree outside it. Callers must still re-validate every
+   * returned path against the live grants — the walk is careful, not a
+   * boundary.
+   */
+  walkFiles(path: string, options: FileWalkOptions): Promise<Result<FileWalk, FileWorkspaceError>>;
 }
 
 /**

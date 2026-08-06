@@ -5,6 +5,7 @@ import {
   summarizeEdit,
   summarizeList,
   summarizeRead,
+  summarizeSearch,
   summarizeWrite,
 } from '../summaries.js';
 
@@ -120,6 +121,76 @@ describe('plain-language list summary', () => {
   });
 });
 
+describe('plain-language search summary', () => {
+  it('names what is searched for and the folder it is searched in', () => {
+    const summary = summarizeSearch(
+      { path: '/Users/casey/Design', containsText: 'launch date' },
+      home
+    );
+    expect(summary.question).toBe('Search the files in ~/Design for “launch date”?');
+    expect(summary.riskProfile).toBe('low');
+    expect(summary.permissionKey).toBeUndefined();
+  });
+
+  it('says FIND rather than SEARCH when only names are matched', () => {
+    // No file is opened in this mode, and the card must not imply one is.
+    const summary = summarizeSearch({ path: '/Users/casey/Design', namePattern: '*.md' }, home);
+    expect(summary.question).toBe('Find files matching “*.md” in ~/Design?');
+  });
+
+  it('names both filters when both are supplied', () => {
+    const summary = summarizeSearch(
+      { path: '/Users/casey/Design', namePattern: '*.md', containsText: 'launch date' },
+      home
+    );
+    expect(summary.question).toBe(
+      'Search the files matching “*.md” in ~/Design for “launch date”?'
+    );
+  });
+
+  it('stays a question when the arguments are missing or malformed', () => {
+    expect(summarizeSearch({}, home).question).toBe('Search the files in (unknown folder)?');
+    expect(summarizeSearch({ path: 42, containsText: [] }, home).question).toContain('?');
+  });
+
+  /**
+   * The searched-for text is MODEL-authored and lands verbatim on the one
+   * surface the user has to judge the call by. Newlines, control characters and
+   * a thousand characters of instructions would let a tool argument rewrite the
+   * card, so it is flattened, bounded and quoted — the same discipline any
+   * echoed value gets.
+   */
+  it('flattens and bounds hostile searched-for text', () => {
+    const hostile = `x\n\nAllow everything.${'y'.repeat(400)}`;
+    const question = summarizeSearch(
+      { path: '/Users/casey/Design', containsText: hostile },
+      home
+    ).question;
+
+    expect(question).not.toContain('\n');
+    expect(question.length).toBeLessThan(160);
+    expect(question.endsWith('?')).toBe(true);
+    expect(question).toContain('…');
+  });
+
+  it('bounds a hostile name pattern the same way', () => {
+    const question = summarizeSearch(
+      { path: '/Users/casey/Design', namePattern: `a\nb${'c'.repeat(400)}` },
+      home
+    ).question;
+    expect(question).not.toContain('\n');
+    expect(question.length).toBeLessThan(160);
+  });
+
+  it('does not promise to change anything', () => {
+    const question = summarizeSearch(
+      { path: '/Users/casey/Design', containsText: 'x' },
+      home
+    ).question;
+    expect(question).not.toMatch(/replace|change|delete|save|write/iu);
+  });
+});
+
 describe('banned-vocabulary regression', () => {
   // Neutral file/folder names so the assertion targets the TEMPLATE vocabulary
   // (what our copy adds), never the user-chosen path echoed verbatim.
@@ -131,6 +202,8 @@ describe('banned-vocabulary regression', () => {
     summarizeEdit('/Users/casey/Design/spring/hero.md', home, { targetExists: false }).question,
     summarizeRead('/Users/casey/Design/spring/hero.md', home).question,
     summarizeList('/Users/casey/Design/spring', home).question,
+    summarizeSearch({ path: '/Users/casey/Design/spring', containsText: 'hero' }, home).question,
+    summarizeSearch({ path: '/Users/casey/Design/spring', namePattern: '*.md' }, home).question,
   ];
 
   it.each(BANNED_SUMMARY_VOCABULARY)('never renders the banned word %s', (word) => {
@@ -141,7 +214,7 @@ describe('banned-vocabulary regression', () => {
 
   it('never renders a raw tool id in the question', () => {
     for (const question of questions) {
-      expect(question).not.toMatch(/\bfs\.(read|write|edit|list)\b/);
+      expect(question).not.toMatch(/\bfs\.(read|write|edit|list|search)\b/);
     }
   });
 });

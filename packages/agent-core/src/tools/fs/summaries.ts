@@ -152,3 +152,83 @@ export function summarizeList(path: string, homeDir?: string): ToolSummary {
     riskProfile: 'low',
   };
 }
+
+/** Longest echo of a model-supplied filter that may reach the card. */
+const MAX_ECHOED_PATTERN_CHARS = 40;
+
+const UNKNOWN_FOLDER = '(unknown folder)';
+
+/**
+ * C0 and DEL. Matching control characters is the point here — they are exactly
+ * what must not reach a rendered card, where a newline or a carriage return
+ * could split our sentence and let a tool argument pose as our copy.
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: removing them is the purpose.
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]+/gu;
+
+/**
+ * Bound a MODEL-authored string before it lands on the approval card.
+ *
+ * A path echoed into a card is user-chosen; a search filter is not — it is
+ * written by the model, and the card is the one surface the user has to judge
+ * the call by. Left raw, a filter could carry newlines that break the sentence
+ * apart, control characters, or several hundred characters of text shaped like
+ * instructions to whoever is reading. Flattened, bounded and quoted, it is an
+ * argument preview and can be nothing else.
+ */
+function echoFilter(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  const flattened = value.replace(CONTROL_CHARACTERS, ' ').replace(/\s+/gu, ' ').trim();
+  if (flattened.length === 0) return null;
+  return flattened.length <= MAX_ECHOED_PATTERN_CHARS
+    ? flattened
+    : `${flattened.slice(0, MAX_ECHOED_PATTERN_CHARS)}…`;
+}
+
+/** The `fs.search` input the card needs, read defensively from unknown input. */
+export interface FsSearchSummaryInput {
+  readonly path?: unknown;
+  readonly containsText?: unknown;
+  readonly namePattern?: unknown;
+}
+
+/**
+ * The card copy for searching a folder. Like a listing and unlike a write, the
+ * effect does not vary with disk state, so the wording is authored from input
+ * alone and stays true (F-11).
+ *
+ * The two filters produce three honest sentences rather than one vague one. A
+ * name-only search opens NO file, so it says "Find files matching …" — reading
+ * "Search the files … for …" over a call that never looks inside one would
+ * overstate the act, which is the F-11 mistake pointed the other way.
+ */
+export function summarizeSearch(input: FsSearchSummaryInput, homeDir?: string): ToolSummary {
+  const rawPath = typeof input.path === 'string' && input.path.length > 0 ? input.path : null;
+  const trimmed =
+    rawPath !== null && rawPath.length > 1 && rawPath.endsWith(POSIX_SEP)
+      ? rawPath.slice(0, -1)
+      : rawPath;
+  const folder = trimmed === null ? UNKNOWN_FOLDER : friendlyPath(trimmed, homeDir);
+  const containsText = echoFilter(input.containsText);
+  const namePattern = echoFilter(input.namePattern);
+  const redactedArgs = {
+    path: folder,
+    ...(containsText === null ? {} : { containsText }),
+    ...(namePattern === null ? {} : { namePattern }),
+  };
+
+  if (containsText === null && namePattern !== null) {
+    return {
+      question: `Find files matching “${namePattern}” in ${folder}?`,
+      redactedArgs,
+      riskProfile: 'low',
+    };
+  }
+  const scope = namePattern === null ? 'the files' : `the files matching “${namePattern}”`;
+  const target = containsText === null ? '' : ` for “${containsText}”`;
+  return {
+    question: `Search ${scope} in ${folder}${target}?`,
+    redactedArgs,
+    riskProfile: 'low',
+  };
+}
