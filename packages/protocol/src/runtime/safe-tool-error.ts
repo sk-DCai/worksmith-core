@@ -81,13 +81,13 @@ const safeToolErrorObjectSchema = z
 
 const CANONICAL_PAIRS: ReadonlySet<string> = new Set(
   Object.values(SAFE_TOOL_ERROR_DEFINITIONS).map(
-    (definition) => `${definition.code}\x00${definition.message}`
+    (definition) => `${definition.code}\u0000${definition.message}`
   )
 );
 
 /** Only canonical, non-reflective authored messages are allowed to survive. */
 export const safeToolErrorSchema = safeToolErrorObjectSchema.superRefine((value, context) => {
-  if (!CANONICAL_PAIRS.has(`${value.code}\x00${value.message}`)) {
+  if (!CANONICAL_PAIRS.has(`${value.code}\u0000${value.message}`)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       message: 'Safe tool errors must use a canonical catalog definition',
