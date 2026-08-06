@@ -1,4 +1,4 @@
-// The three folder-grant-scoped filesystem tools: fs.read, fs.write, fs.edit.
+// The folder-grant-scoped filesystem tools: fs.read, fs.write, fs.edit, fs.list.
 // Defined as pure AI-SDK `tool()` factories (the repo pins ai@7). agent-core is
 // electron/node:fs-free — every `execute` calls the injected FileWorkspacePort
 // only, and the *permission decision* is NOT here: it happens at the
@@ -11,7 +11,13 @@ import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import type { FsToolContext } from './file-workspace-port.js';
 import type { FsPermissionKey, FsTargetFacts } from './permission-keys.js';
-import { summarizeEdit, summarizeRead, summarizeWrite, type ToolSummary } from './summaries.js';
+import {
+  summarizeEdit,
+  summarizeList,
+  summarizeRead,
+  summarizeWrite,
+  type ToolSummary,
+} from './summaries.js';
 
 export type { FsPermissionKey } from './permission-keys.js';
 
@@ -69,16 +75,35 @@ function isFsToolMetadata(value: unknown): value is FsToolMetadata {
 const MAX_PATH_LENGTH = 4_096;
 const MAX_CONTENTS_BYTES = 1_000_000;
 
+/**
+ * How many entries one `fs.list` call may return.
+ *
+ * A folder is not a file: nothing bounds how many things are in it, and a
+ * `node_modules` or a Downloads directory would spend a large share of the
+ * model's context on names it will never open. Every real project folder fits
+ * well under this; the ones that do not are folders the model should narrow
+ * rather than read out. Whatever the cap cuts is DISCLOSED — the result carries
+ * the folder's true entry count and a notice — because a listing that looks
+ * complete but is not would have the model conclude a file is absent when it
+ * was only cut off (the silent-truncation shape of F-04).
+ */
+export const MAX_LIST_ENTRIES = 250;
+
 const pathSchema = z.string().min(1).max(MAX_PATH_LENGTH);
 const contentsSchema = z.string().max(MAX_CONTENTS_BYTES, 'File contents exceed the maximum size.');
 
 const readInputSchema = z.object({ path: pathSchema }).strict();
 const writeInputSchema = z.object({ path: pathSchema, contents: contentsSchema }).strict();
 const editInputSchema = z.object({ path: pathSchema, contents: contentsSchema }).strict();
+// `path` and nothing else, deliberately: the gate's target extraction, the
+// disk probe and the folder-grant preflight all read `input.path`, so an fs
+// tool that named its target anything else would slip past all three.
+const listInputSchema = z.object({ path: pathSchema }).strict();
 
 type ReadInput = z.infer<typeof readInputSchema>;
 type WriteInput = z.infer<typeof writeInputSchema>;
 type EditInput = z.infer<typeof editInputSchema>;
+type ListInput = z.infer<typeof listInputSchema>;
 
 const OUT_OF_GRANT = {
   ok: false as const,
@@ -185,6 +210,34 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     },
   });
 
+  const listTool = tool({
+    description:
+      'List the files and folders directly inside a folder the agent has been granted access to. One level only — it does not look inside subfolders. Provide an absolute path.',
+    inputSchema: listInputSchema,
+    async execute(input: ListInput) {
+      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
+      if (resolved === null) return OUT_OF_GRANT;
+      const result = await ctx.port.listDirectory(resolved, MAX_LIST_ENTRIES);
+      if (!result.ok) return { ok: false as const, error: result.error };
+      const { entries, totalEntries } = result.value;
+      const truncated = totalEntries > entries.length;
+      return {
+        ok: true as const,
+        path: input.path,
+        entries,
+        totalEntries,
+        truncated,
+        // Said twice on purpose: the flag and the true count for anything
+        // reading the shape, a sentence for the model reading the prose.
+        ...(truncated
+          ? {
+              notice: `Showing the first ${entries.length} of ${totalEntries} entries, sorted by name. Narrow the path to reach the rest.`,
+            }
+          : {}),
+      };
+    },
+  });
+
   return {
     'fs.read': attachFsToolMetadata(readTool, {
       permissionKey: 'fs.read',
@@ -202,14 +255,32 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       riskProfile: 'medium',
       summarize: (input, facts) => summarizeEdit(coercePath(input), ctx.homeDir, facts),
     }),
+    // Judged under the READ key rather than a key of its own. A listing is an
+    // information-disclosure surface, but it discloses strictly LESS than
+    // `fs.read` already may — names, kinds and sizes rather than bytes — across
+    // exactly the same grant boundary, so it opens no path a read cannot
+    // already open. A private `fs.list` key would match nothing in the compiled
+    // defaults or card layers and fall through to the evaluator's `ask`
+    // default, putting a card in front of every folder an agent tries to
+    // explore; the standing grant that would silence it has no category, no
+    // column and no surface to be granted from. Reads and listings are consented
+    // to together because a folder grant is where both are actually decided.
+    'fs.list': attachFsToolMetadata(listTool, {
+      permissionKey: 'fs.read',
+      riskProfile: 'low',
+      summarize: (input) => summarizeList(coercePath(input, UNKNOWN_FOLDER), ctx.homeDir),
+    }),
   };
 }
 
+const UNKNOWN_FILE = '(unknown file)';
+const UNKNOWN_FOLDER = '(unknown folder)';
+
 /** Best-effort path extraction for summaries; never throws on odd input. */
-function coercePath(input: unknown): string {
+function coercePath(input: unknown, fallback: string = UNKNOWN_FILE): string {
   if (typeof input === 'object' && input !== null && 'path' in input) {
     const path = (input as { path: unknown }).path;
     if (typeof path === 'string' && path.length > 0) return path;
   }
-  return '(unknown file)';
+  return fallback;
 }

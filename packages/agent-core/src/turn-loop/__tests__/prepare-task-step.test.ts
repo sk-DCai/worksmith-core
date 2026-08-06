@@ -82,4 +82,20 @@ describe('selectTaskActiveToolNames', () => {
     expect(active).toContain('write_file');
     expect(active).not.toContain('edit_file');
   });
+
+  /**
+   * The fs tools are never disclosed progressively — the W3 composition ships
+   * no tool_search/tool_load, so anything missing from the fs allow-list is
+   * filtered out of the active set on every step and the model can never call
+   * it. A tool added to `buildFsTools` but not here is silently unreachable.
+   */
+  it('keeps every shipped fs tool active from the first step', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['fs.read', 'fs.write', 'fs.edit', 'fs.list'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['fs.read', 'fs.write', 'fs.edit', 'fs.list']);
+  });
 });

@@ -3,6 +3,7 @@ import {
   BANNED_SUMMARY_VOCABULARY,
   friendlyPath,
   summarizeEdit,
+  summarizeList,
   summarizeRead,
   summarizeWrite,
 } from '../summaries.js';
@@ -95,6 +96,30 @@ describe('plain-language read summary', () => {
   });
 });
 
+describe('plain-language list summary', () => {
+  it('names the folder being enumerated, not a file inside it', () => {
+    const summary = summarizeList('/Users/casey/Design/spring', home);
+    expect(summary.question).toBe('List the files and folders in ~/Design/spring?');
+    expect(summary.riskProfile).toBe('low');
+    expect(summary.permissionKey).toBeUndefined();
+  });
+
+  it('reads the same with or without a trailing separator', () => {
+    expect(summarizeList('/Users/casey/Design/spring/', home).question).toBe(
+      summarizeList('/Users/casey/Design/spring', home).question
+    );
+  });
+
+  // F-11 in reverse: the write card lied because it guessed at disk state. A
+  // listing's effect does not vary with what is already there, so this copy is
+  // authored from input alone AND stays true of the effect. The card must not
+  // promise a recursive walk the tool will not perform.
+  it('does not promise anything the single-level enumeration will not do', () => {
+    const question = summarizeList('/Users/casey/Design', home).question;
+    expect(question).not.toMatch(/recursiv|everything|all files|contents/iu);
+  });
+});
+
 describe('banned-vocabulary regression', () => {
   // Neutral file/folder names so the assertion targets the TEMPLATE vocabulary
   // (what our copy adds), never the user-chosen path echoed verbatim.
@@ -105,6 +130,7 @@ describe('banned-vocabulary regression', () => {
     summarizeEdit('/Users/casey/Design/spring/hero.md', home, { targetExists: true }).question,
     summarizeEdit('/Users/casey/Design/spring/hero.md', home, { targetExists: false }).question,
     summarizeRead('/Users/casey/Design/spring/hero.md', home).question,
+    summarizeList('/Users/casey/Design/spring', home).question,
   ];
 
   it.each(BANNED_SUMMARY_VOCABULARY)('never renders the banned word %s', (word) => {
@@ -115,7 +141,7 @@ describe('banned-vocabulary regression', () => {
 
   it('never renders a raw tool id in the question', () => {
     for (const question of questions) {
-      expect(question).not.toMatch(/\bfs\.(read|write|edit)\b/);
+      expect(question).not.toMatch(/\bfs\.(read|write|edit|list)\b/);
     }
   });
 });

@@ -28,6 +28,7 @@ export const safeToolErrorCodeSchema = z.enum([
   'out_of_grant',
   'not_found',
   'not_a_file',
+  'not_a_directory',
   'already_exists',
   'io_error',
 ]);
@@ -60,6 +61,14 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   stat_failed: { code: 'io_error', message: 'The file could not be inspected.' },
   link_not_readable: { code: 'io_error', message: 'That path is a link and cannot be read.' },
   link_not_writable: { code: 'io_error', message: 'That path is a link and cannot be written.' },
+  // Enumerating a folder fails in ways opening a file does not, and each answer
+  // implies a different next move: look somewhere else, read the path instead,
+  // or stop because the host said no. Folding them into the file reasons would
+  // reproduce F-03 — "No such file." is simply untrue of a missing folder.
+  directory_not_found: { code: 'not_found', message: 'No such folder.' },
+  not_a_directory: { code: 'not_a_directory', message: 'That path is not a folder.' },
+  list_denied: { code: 'io_error', message: 'Access to that folder was refused.' },
+  list_failed: { code: 'io_error', message: 'That folder could not be listed.' },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */

@@ -134,3 +134,21 @@ export function summarizeRead(path: string, homeDir?: string): ToolSummary {
     riskProfile: 'low',
   };
 }
+
+/**
+ * The card copy for enumerating a folder. Unlike a write, this wording cannot
+ * be made untrue by disk state (F-11): the effect is the same enumeration
+ * whatever is in there, so the summary takes no {@link FsTargetFacts} and the
+ * gate has nothing it needs to probe. It names the FOLDER, not a file inside
+ * it, and promises one level — the tool never descends, so the card must not
+ * imply it does.
+ */
+export function summarizeList(path: string, homeDir?: string): ToolSummary {
+  const trimmed = path.length > 1 && path.endsWith(POSIX_SEP) ? path.slice(0, -1) : path;
+  const folder = friendlyPath(trimmed, homeDir);
+  return {
+    question: `List the files and folders in ${folder}?`,
+    redactedArgs: { path: folder },
+    riskProfile: 'low',
+  };
+}

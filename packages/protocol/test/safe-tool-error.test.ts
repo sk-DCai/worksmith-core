@@ -28,6 +28,24 @@ describe('createSafeToolError', () => {
     expect(new Set(messages).size).toBe(3);
   });
 
+  /**
+   * A directory listing fails in ways a file read cannot, and flattening them
+   * back together would re-create F-03 one tool later. "No such folder." tells
+   * the model to look elsewhere; "That path is not a folder." tells it to read
+   * the path instead; a refused open tells it neither and is the user's problem.
+   */
+  it('keeps the listing failures apart from the file failures', () => {
+    const listing = (['directory_not_found', 'not_a_directory', 'list_denied'] as const).map(
+      (reason) => createSafeToolError(reason).message
+    );
+    const file = (['not_found', 'not_a_file', 'read_failed'] as const).map(
+      (reason) => createSafeToolError(reason).message
+    );
+
+    expect(new Set([...listing, ...file]).size).toBe(6);
+    expect(createSafeToolError('not_a_directory').code).toBe('not_a_directory');
+  });
+
   it('round-trips every catalog entry through the validator', () => {
     for (const reason of Object.keys(
       SAFE_TOOL_ERROR_DEFINITIONS

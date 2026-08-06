@@ -33,6 +33,38 @@ export interface WriteFileOutcome {
 }
 
 /**
+ * What a directory entry is, decided WITHOUT following links. A link is named
+ * as a link rather than as whatever it points at: the grant boundary already
+ * refuses to enumerate through one, and reporting a link to a huge file as a
+ * small file would mislead the model about what it costs to read next.
+ */
+export type DirectoryEntryType = 'file' | 'directory' | 'symlink' | 'other';
+
+/** One entry in a single-level directory listing. */
+export interface DirectoryEntry {
+  /** Base name only — never a path, so nothing here escapes the listed folder. */
+  readonly name: string;
+  readonly type: DirectoryEntryType;
+  /**
+   * Byte size, present only for a regular file whose size could be read. Absent
+   * means "not known"; it never means zero.
+   */
+  readonly sizeBytes?: number;
+}
+
+/** A single-level directory listing, capped at the caller's limit. */
+export interface DirectoryListing {
+  /** At most `limit` entries, sorted by name in codepoint order. */
+  readonly entries: readonly DirectoryEntry[];
+  /**
+   * How many entries the folder actually holds. Greater than `entries.length`
+   * exactly when the cap cut the listing short, which is what lets the tool
+   * disclose the truncation instead of presenting a partial listing as whole.
+   */
+  readonly totalEntries: number;
+}
+
+/**
  * The narrow filesystem port injected into the fs tools. Every method takes a
  * caller-supplied path that MUST be validated against the run's folder grants
  * via {@link FileWorkspacePort.resolveWithinGrant} before any I/O — the tools
@@ -55,6 +87,12 @@ export interface FileWorkspacePort {
   writeFile(path: string, contents: string): Promise<Result<WriteFileOutcome, FileWorkspaceError>>;
   /** Stat a file without reading it. */
   statFile(path: string): Promise<Result<FileStat, FileWorkspaceError>>;
+  /**
+   * Enumerate the entries directly inside `path` — one level, never recursive.
+   * Returns at most `limit` entries alongside the folder's true entry count so
+   * the caller can say how much it is not showing.
+   */
+  listDirectory(path: string, limit: number): Promise<Result<DirectoryListing, FileWorkspaceError>>;
 }
 
 /**
