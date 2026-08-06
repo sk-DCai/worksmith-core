@@ -5,6 +5,8 @@ import { prepareAgentTurn } from '../turn-preparation.js';
 import type { RunAgentTurnInput, RunAgentTurnPorts } from '../types.js';
 
 const MODEL_ID = 'test/model';
+// A durable-write receipt reporting that this write masked nothing.
+const NO_REDACTION_RECEIPT = { redaction: { applied: false, patterns: [] } } as const;
 
 function turn(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInput {
   return {
@@ -35,7 +37,7 @@ function ports(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
       capabilitiesByModelId: { [MODEL_ID]: { image: false, file: false, audio: false } },
     },
     memoryRead: { recallDigest: async () => [], search: async () => [] },
-    memoryWrite: { upsert: async () => ({ ok: true, value: undefined }) },
+    memoryWrite: { upsert: async () => ({ ok: true, value: NO_REDACTION_RECEIPT }) },
     skillContext: { loadAvailableSkillsContext: async () => null },
     agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) },
     designSystem: { loadDesignSystem: async () => null },

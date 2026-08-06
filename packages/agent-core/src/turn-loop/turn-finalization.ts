@@ -221,6 +221,15 @@ async function writeMemories(input: FinalizationInput): Promise<void> {
           runId: input.runId,
           ...safeLogContext('memory_write_rejected'),
         });
+      } else if (result.value.redaction.applied) {
+        // The stored row now differs from what the user asked to store. The
+        // model was told to expect this at prompt-build time (the disclosure
+        // runs the same masker); this records that it actually happened.
+        // Pattern names only — logging the mask must not undo it.
+        input.ports.logger.info('memory write masked a credential-shaped value', {
+          runId: input.runId,
+          patterns: [...result.value.redaction.patterns],
+        });
       }
     } catch {
       input.ports.logger.warn('memoryWrite.upsert failed', {

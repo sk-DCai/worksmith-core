@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { containsSensitiveData, redactSensitive } from '../redact-sensitive.js';
+import {
+  containsSensitiveData,
+  redactSensitive,
+  redactSensitiveDetailed,
+} from '../redact-sensitive.js';
 
 const SENTINEL = '[redacted]';
 
@@ -141,6 +145,192 @@ describe('redactSensitive prose credential form', () => {
     expect(result.hit).toBe(true);
     expect(result.matched).toContain('credential_prose');
     expect(result.matched.join(' ')).not.toContain('hunter2');
+  });
+});
+
+// The shape test used to require a NON-LETTER in the value, so an all-letter
+// passphrase cleared the grammar and then failed the shape gate — masked
+// nowhere. Measured live: "the staging password is correcthorsebattery" reached
+// `memory_items.content`, both FTS indexes, the digest snapshot, and the evidence
+// rows in plaintext, while "Tr0ub4dor&3" in the same session was masked
+// everywhere. Grammar was never the variable; the value's character class was.
+describe('redactSensitive all-letter prose credentials', () => {
+  it('masks an all-letter passphrase after an explicit credential label', () => {
+    expect(redactSensitive('the staging password is correcthorsebattery')).toBe(
+      `the staging password is ${SENTINEL}`
+    );
+    expect(redactSensitive('my passphrase is swordfish')).toBe(`my passphrase is ${SENTINEL}`);
+    expect(redactSensitive("the token's dolphinsdolphins")).toBe(`the token's ${SENTINEL}`);
+  });
+
+  it('masks the all-letter and the non-letter form identically', () => {
+    expect(redactSensitive('the staging password is correcthorsebattery')).toBe(
+      redactSensitive('the staging password is Tr0ub4dor&3')
+    );
+  });
+
+  it('reports the all-letter form by name without echoing the value', () => {
+    const result = containsSensitiveData('the staging password is correcthorsebattery');
+    expect(result.hit).toBe(true);
+    expect(result.matched).toContain('credential_prose');
+    expect(result.matched.join(' ')).not.toContain('correcthorse');
+  });
+});
+
+// Inverting the default moves the whole benign-prose family onto a recognition
+// list. These are the sentences the original non-letter rule protected for free,
+// so every one of them is a regression test for the inversion.
+describe('redactSensitive prose continuations survive the inverted default', () => {
+  const CONTINUATIONS = [
+    'wrong',
+    'correct',
+    'incorrect',
+    'invalid',
+    'valid',
+    'expired',
+    'strong',
+    'weak',
+    'secure',
+    'insecure',
+    'changed',
+    'unchanged',
+    'different',
+    'missing',
+    'required',
+    'optional',
+    'working',
+    'broken',
+    'stored',
+    'somewhere',
+    'unknown',
+    // Adverb heads: the value capture takes one token, so these stand in for
+    // whatever actually follows them.
+    'probably',
+    'always',
+    'never',
+    'apparently',
+    // How the credential is held — said about a password far more often than
+    // used as one.
+    'encrypted',
+    'hashed',
+    'temporary',
+    'confidential',
+    'rotating',
+  ];
+
+  it.each(CONTINUATIONS)('leaves "the password is %s" untouched', (word) => {
+    const text = `the password is ${word}`;
+    expect(redactSensitive(text)).toBe(text);
+    expect(containsSensitiveData(text).matched).not.toContain('credential_prose');
+  });
+
+  // A denylist entry defeated by a full stop would be no denylist at all: the
+  // replacer already trims sentence punctuation before the shape test, and the
+  // recognition list has to be read on the trimmed core.
+  it.each(CONTINUATIONS)('leaves "the password is %s." untouched with punctuation', (word) => {
+    for (const suffix of ['.', '!', '?', ';', ':', ')']) {
+      const text = `the password is ${word}${suffix}`;
+      expect(redactSensitive(text)).toBe(text);
+    }
+  });
+
+  it('recognizes a continuation regardless of case', () => {
+    for (const text of [
+      'the password is EXPIRED',
+      'the password is Incorrect',
+      'the API key is Missing',
+    ]) {
+      expect(redactSensitive(text)).toBe(text);
+    }
+  });
+
+  // The captured value is one whitespace-delimited token, so a multi-word
+  // continuation is judged on its FIRST word only. "the same as before" is
+  // decided by "the" — three characters, under the floor — not by the phrase.
+  it('leaves multi-word prose continuations untouched', () => {
+    for (const text of [
+      'the password is the same as before',
+      'the password is on the sticky note',
+      'the password is wrong again',
+      'the api key is in the vault under prod',
+      'the secret is that we are hiring',
+      'the password is probably fine',
+      'the password is stored in 1Password',
+      'the password is rotated every 90 days',
+      'the password is whatever you set it to',
+      'the api key is missing from the vault',
+    ]) {
+      expect(redactSensitive(text)).toBe(text);
+    }
+  });
+});
+
+// The length floor and the PIN rule are the two structural gates the inversion
+// keeps. Without the floor, every "the password is on the sticky note" collapses
+// to its two-letter head and masks.
+describe('redactSensitive structural gates', () => {
+  it('keeps the length floor: short values never mask', () => {
+    for (const text of [
+      'the password is abc',
+      'the password is 12',
+      'the secret is up',
+      'my passphrase is x',
+    ]) {
+      expect(redactSensitive(text)).toBe(text);
+    }
+  });
+
+  it('masks at the floor but not one character below it', () => {
+    expect(redactSensitive('my password is abcde')).toBe('my password is abcde');
+    expect(redactSensitive('my password is abcdef')).toBe(`my password is ${SENTINEL}`);
+  });
+
+  it('keeps the PIN rule for short digit runs the floor would pass over', () => {
+    expect(redactSensitive('my PIN is 4829')).toBe(`my PIN is ${SENTINEL}`);
+    expect(redactSensitive('my pin is 482913')).toBe(`my pin is ${SENTINEL}`);
+    expect(redactSensitive('my PIN is 4 digits long')).toBe('my PIN is 4 digits long');
+  });
+});
+
+// The masker now reports WHAT it masked so a caller can tell the truth about a
+// write it did not watch. Pattern names only — the same discipline
+// `containsSensitiveData` already keeps.
+describe('redactSensitiveDetailed', () => {
+  it('reports the masked text, the flag, and the pattern names', () => {
+    const outcome = redactSensitiveDetailed('the staging password is correcthorsebattery');
+    expect(outcome.value).toBe(`the staging password is ${SENTINEL}`);
+    expect(outcome.redacted).toBe(true);
+    expect(outcome.patterns).toEqual(['credential_prose']);
+  });
+
+  it('reports a clean pass on text with nothing to mask', () => {
+    const outcome = redactSensitiveDetailed('The office is in Berlin.');
+    expect(outcome.value).toBe('The office is in Berlin.');
+    expect(outcome.redacted).toBe(false);
+    expect(outcome.patterns).toEqual([]);
+  });
+
+  it('never carries the secret in the reported pattern names', () => {
+    const outcome = redactSensitiveDetailed(
+      'my key is sk-abcdefghij0123456789ABCD and my password is correcthorsebattery'
+    );
+    const reported = outcome.patterns.join(' ');
+    expect(outcome.patterns).toContain('provider_key');
+    expect(outcome.patterns).toContain('credential_prose');
+    expect(reported).not.toContain('abcdefghij');
+    expect(reported).not.toContain('correcthorse');
+    expect(reported).not.toContain('sk-');
+  });
+
+  it('agrees with redactSensitive on the masked text', () => {
+    for (const text of [
+      'the staging password is correcthorsebattery',
+      'the password is wrong',
+      'password=hunter2secretvalue',
+      'The office is in Berlin.',
+    ]) {
+      expect(redactSensitiveDetailed(text).value).toBe(redactSensitive(text));
+    }
   });
 });
 

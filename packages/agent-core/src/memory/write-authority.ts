@@ -29,7 +29,7 @@
 
 import { err, ok, type Result } from '../shared/result.js';
 import type { MemoryItem, MemoryItemDraft, MemoryStorePort } from './memory-store-port.js';
-import { redactSensitive } from './redact-sensitive.js';
+import { redactSensitiveDetailed } from './redact-sensitive.js';
 import { memoryNamespace } from './scope.js';
 
 // Overlap at/above this threshold with no correction signal ⇒ reinforce.
@@ -100,11 +100,33 @@ export interface WriteAuthorityDecision {
   readonly correction: boolean;
 }
 
+/**
+ * What §D11 masking did to the draft on its way to the row. Reported because the
+ * mask silently changes the thing the caller asked to store: without this, every
+ * caller downstream is entitled to believe the row matches the request, and one
+ * of them (the assistant composing the turn) says so out loud.
+ *
+ * `patterns` carries pattern NAMES only, never the matched text — the same
+ * discipline `containsSensitiveData` keeps, so reporting a leak cannot itself
+ * become one.
+ */
+export interface MemoryWriteRedaction {
+  readonly applied: boolean;
+  readonly patterns: readonly string[];
+}
+
 export interface WriteAuthorityResult {
   readonly decision: WriteAuthorityDecision;
   /** The row created/reinforced/replaced (the terminal active row). */
   readonly item: MemoryItem;
+  /** What this write masked before classifying and storing. */
+  readonly redaction: MemoryWriteRedaction;
 }
+
+const NO_REDACTION: MemoryWriteRedaction = Object.freeze({
+  applied: false,
+  patterns: Object.freeze([]),
+});
 
 export type WriteAuthorityError = { readonly kind: 'memory_failed'; readonly message: string };
 
@@ -225,7 +247,7 @@ export async function applyMemoryWrite(
   options: ApplyMemoryWriteOptions
 ): Promise<Result<WriteAuthorityResult, WriteAuthorityError>> {
   try {
-    const draft = redactDraftContent(rawDraft);
+    const { draft, redaction } = redactDraftContent(rawDraft);
     const activeItems = options.forceCreate
       ? []
       : await store.listByScope(draft.scope, { activeOnly: true });
@@ -241,16 +263,19 @@ export async function applyMemoryWrite(
         const item = await store.reinforce(decision.targetId as string, options.now, {
           confidence: draft.confidence,
         });
-        return ok({ decision, item });
+        // A reinforce mints no row, so the mask leaves no trace anywhere the
+        // caller can inspect. It is reported all the same: the draft that
+        // arrived still carried a credential the caller believes it stored.
+        return ok({ decision, item, redaction });
       }
       case 'supersede': {
         const { replacement } = await store.supersede(decision.targetId as string, draft);
-        return ok({ decision, item: replacement });
+        return ok({ decision, item: replacement, redaction });
       }
       case 'create':
       case 'coexist': {
         const item = await store.write(draft);
-        return ok({ decision, item });
+        return ok({ decision, item, redaction });
       }
     }
   } catch (cause) {
@@ -264,12 +289,20 @@ export async function applyMemoryWrite(
 /**
  * Mask secret-like substrings in a draft's durable content (§D11). Returns the
  * draft unchanged when nothing matched, so the common path allocates nothing.
- * `redactSensitive` is idempotent, so a draft promoted from already-scrubbed
- * evidence passes through untouched.
+ * The masker is idempotent, so a draft promoted from already-scrubbed evidence
+ * passes through untouched — and reports no redaction, because THIS write masked
+ * nothing.
  */
-function redactDraftContent(draft: MemoryItemDraft): MemoryItemDraft {
-  const content = redactSensitive(draft.content);
-  return content === draft.content ? draft : { ...draft, content };
+function redactDraftContent(draft: MemoryItemDraft): {
+  readonly draft: MemoryItemDraft;
+  readonly redaction: MemoryWriteRedaction;
+} {
+  const outcome = redactSensitiveDetailed(draft.content);
+  if (!outcome.redacted) return { draft, redaction: NO_REDACTION };
+  return {
+    draft: { ...draft, content: outcome.value },
+    redaction: { applied: true, patterns: outcome.patterns },
+  };
 }
 
 /** Namespace of a draft (exported for callers that group by namespace). */

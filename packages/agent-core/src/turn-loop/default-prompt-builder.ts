@@ -1,6 +1,7 @@
 // Provenance: ported from revsmith turn-loop/default-prompt-builder.ts; product and employee vocabulary changed to Worksmith agents.
 import { buildRuntimeIdentityContext } from '../agents/identity-context.js';
-import { extractPersistableTeachCandidates } from '../memory/teach-signal.js';
+import { REDACTION_SENTINEL, redactSensitiveDetailed } from '../memory/redact-sensitive.js';
+import { extractPersistableTeachCandidates, type TeachCandidate } from '../memory/teach-signal.js';
 import { buildSystemPrompt } from '../prompts/build-system-prompt.js';
 import {
   buildAgentPersonaFragment,
@@ -28,16 +29,52 @@ const BASE_SYSTEM_RULES = [
 // teach (the same capped predicate the finalizer's write path uses). Generation
 // happens BEFORE the best-effort write, so this note describes an attempt and
 // leaves the post-turn receipt as the only persistence authority.
-function explicitTeachSystemNote(candidateCount: number): string {
+//
+// The redaction clause is the one thing here that is not an attempt but a
+// certainty. Persistence can fail for reasons nobody can see from inside the
+// turn; masking cannot — it is a pure function of content this builder already
+// holds, run below by the same masker the write authority runs. So the note can
+// state it as fact, and must: the user's message reaches the model UNMASKED,
+// which is precisely why the model kept reporting values as "recorded exactly as
+// written" while the durable row read `[redacted]`. Nothing else in the turn
+// could have told it otherwise.
+function explicitTeachSystemNote(
+  candidateCount: number,
+  redactedPatterns: readonly string[]
+): string {
   const candidateDescription =
     candidateCount === 1 ? 'that eligible fact' : `the first ${candidateCount} eligible facts`;
-  return [
+  const lines = [
     'This user message contains an explicit ask that qualifies for Worksmith automatic durable-memory capture.',
     `After you respond, Worksmith will attempt to save ${candidateDescription} to durable agent memory.`,
     'Persistence can fail, and you cannot observe the outcome while composing this response.',
     'Briefly acknowledge the request without claiming the save already succeeded or is guaranteed. The post-turn task receipt is the authority: only a “Saved to … memory” or “Reaffirmed in … memory” line confirms persistence.',
     'Do not claim you are unable to make the request, and do not claim any memory-writing ability beyond this automatic capture.',
-  ].join(' ');
+  ];
+  if (redactedPatterns.length > 0) {
+    lines.push(
+      `Worksmith will also mask the credential-shaped values in what it saves (matched: ${redactedPatterns.join(', ')}); the stored copy will read “${REDACTION_SENTINEL}” where each value was.`,
+      'Report that accurately: the fact is saved with the value masked. Do not tell the user it was recorded verbatim, stored exactly as written, or safe to keep as-is.'
+    );
+  }
+  return lines.join(' ');
+}
+
+/**
+ * The pattern kinds the write authority will mask across the disclosed
+ * candidates — the SAME masker over the SAME capped candidate set the finalizer
+ * writes, so the disclosure cannot promise a fidelity the write will not keep.
+ *
+ * Names only. The matched text is never lifted into the prompt: the value is
+ * already in the conversation once, and a control that explains a leak by
+ * repeating it is not a control.
+ */
+function teachRedactionPatterns(candidates: readonly TeachCandidate[]): readonly string[] {
+  const names = new Set<string>();
+  for (const candidate of candidates) {
+    for (const name of redactSensitiveDetailed(candidate.content).patterns) names.add(name);
+  }
+  return [...names];
 }
 
 export interface CreateDefaultPromptBuilderOptions {
@@ -72,7 +109,10 @@ export function createDefaultPromptBuilder(
       const persistableTeaches = extractPersistableTeachCandidates(input.userPrompt);
       const teachNote =
         persistableTeaches.length > 0
-          ? `\n\n${explicitTeachSystemNote(persistableTeaches.length)}`
+          ? `\n\n${explicitTeachSystemNote(
+              persistableTeaches.length,
+              teachRedactionPatterns(persistableTeaches)
+            )}`
           : '';
       const fragments: Record<PromptFragmentKind, PromptFragment | null> = {
         system_rules: buildSystemRulesFragment(

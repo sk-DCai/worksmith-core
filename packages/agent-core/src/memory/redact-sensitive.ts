@@ -10,7 +10,7 @@
 // A masked substring is replaced by a fixed sentinel; the original secret is
 // never echoed back into logs, error envelopes, or the returned string.
 
-const REDACTION_SENTINEL = '[redacted]';
+export const REDACTION_SENTINEL = '[redacted]';
 
 interface SensitivePattern {
   readonly name: string;
@@ -52,37 +52,157 @@ const PROSE_CREDENTIAL_RE = new RegExp(
 // would make a second pass re-wrap an already-masked value.
 const PROSE_TRAILING_PUNCTUATION_RE = /[.!?;:)]+$/u;
 // Shortest value worth masking. Below this, a token is almost always a fragment
-// of ordinary prose ("is 12 characters long") rather than a secret.
+// of ordinary prose ("is 12 characters long") rather than a secret. It is also
+// what keeps the short benign continuations — "wrong", "that", "on", "up" —
+// safe without any wordlist at all.
 const PROSE_VALUE_MIN_LENGTH = 6;
-// A credential is not a plain English word: it carries a digit, separator, or
-// other non-letter. This one test rejects the whole benign-prose family
-// ("wrong", "missing", "incorrect", "expired") without a wordlist.
-const PROSE_VALUE_NON_LETTER_RE = /[^\p{L}]/u;
 // A PIN's canonical form is a short digit run, which the length floor above
 // would let through. Bounded so "my PIN is 4 digits long" stays untouched.
 const PROSE_PIN_LABEL_RE = /^pins?$/iu;
 const PROSE_PIN_VALUE_RE = /^\d{4,12}$/u;
-// Well-known NON-secret values that plausibly follow one of these labels. Each
-// would otherwise clear the shape test on a digit alone ("the auth is oauth2").
-const PROSE_VALUE_DENYLIST: ReadonlySet<string> = new Set([
+
+// ── Which way the shape test fails ───────────────────────────────────────────
+//
+// This gate used to additionally require a NON-LETTER in the value, on the
+// reasoning that "a credential is not a plain English word". The reasoning holds
+// for the words it was written against and fails for the thing it was guarding:
+// a passphrase is all letters. Measured live, one session, same grammar —
+// "the database password is Tr0ub4dor&3" masked everywhere, while
+// "the staging password is correcthorsebattery" landed in `memory_items.content`,
+// both FTS indexes, the digest snapshot, and the evidence rows in plaintext.
+// The value's character class was the whole difference.
+//
+// So the gate is inverted: after an explicit credential label, a long-enough
+// value masks UNLESS it is a recognised prose continuation. The error costs are
+// not symmetric. Over-redacting writes "[redacted]" into one memory row the user
+// can see and edit; under-redacting writes a live credential into two full-text
+// SEARCH indexes. When the outcomes are that lopsided the default belongs on the
+// safe side, and the burden of enumeration belongs on the benign case.
+//
+// The cost is real and accepted: an unlisted continuation over-redacts, so
+// "the password is stored in 1Password" would read "the password is [redacted]
+// in 1Password" if `stored` were missing below. English is open and this list is
+// closed, so that will happen occasionally. It degrades toward silence, not
+// toward disclosure.
+//
+// Entries are matched lowercased against the value with trailing sentence
+// punctuation already stripped, so a full stop cannot defeat one. The value
+// capture is a single whitespace-delimited token, so a multi-word continuation
+// is decided by its FIRST word: "the password is the same as before" is judged
+// on "the" and never reaches this list.
+const PROSE_VALUE_CONTINUATIONS: ReadonlySet<string> = new Set([
+  // Non-secret technical values that plausibly follow one of these labels.
+  // These predate the inversion; each would otherwise clear the floor on its
+  // own ("the auth is oauth2").
+  '2fa',
+  'base64',
   'oauth1',
   'oauth2',
-  'base64',
   'sha1',
   'sha256',
   'sha512',
   'utf-8',
-  '2fa',
   'v1',
   'v2',
   'v3',
+  // Adverbs that can only be modifying the real predicate. The value capture
+  // takes one token, so "the password is probably fine" hands this gate
+  // "probably" and never sees "fine".
+  'already',
+  'always',
+  'apparently',
+  'definitely',
+  'never',
+  'possibly',
+  'probably',
+  'usually',
+  // Verdicts — the answer to "is the password right?".
+  'bad',
+  'correct',
+  'fine',
+  'good',
+  'incorrect',
+  'invalid',
+  'ok',
+  'okay',
+  'right',
+  'valid',
+  'wrong',
+  // State and lifecycle.
+  'blank',
+  'broken',
+  'changed',
+  'different',
+  'disabled',
+  'empty',
+  'enabled',
+  'expired',
+  'locked',
+  'missing',
+  'new',
+  'old',
+  'optional',
+  'pending',
+  'permanent',
+  'ready',
+  'required',
+  'reset',
+  'revoked',
+  'rotated',
+  'rotating',
+  'same',
+  'set',
+  'temporary',
+  'unchanged',
+  'unknown',
+  'unset',
+  'updated',
+  'working',
+  // How it is held, and how exposed it is.
+  'compromised',
+  'confidential',
+  'encrypted',
+  'generated',
+  'hashed',
+  'insecure',
+  'leaked',
+  'plaintext',
+  'private',
+  'public',
+  'random',
+  'safe',
+  'secure',
+  'sensitive',
+  'strong',
+  'unique',
+  'unsafe',
+  'weak',
+  // Heads of a "where it lives" / "what it amounts to" phrase. Only the head is
+  // captured, so "stored in 1Password" is decided by "stored".
+  'anything',
+  'attached',
+  'available',
+  'documented',
+  'elsewhere',
+  'everything',
+  'hidden',
+  'nothing',
+  'nowhere',
+  'saved',
+  'shared',
+  'something',
+  'somewhere',
+  'stored',
+  'unavailable',
+  'whatever',
+  'written',
 ]);
 
 /** Does this captured value look like a credential rather than ordinary prose? */
 function isCredentialShapedValue(label: string, value: string): boolean {
-  if (PROSE_VALUE_DENYLIST.has(value.toLowerCase())) return false;
+  if (PROSE_VALUE_CONTINUATIONS.has(value.toLowerCase())) return false;
   if (PROSE_PIN_LABEL_RE.test(label) && PROSE_PIN_VALUE_RE.test(value)) return true;
-  return value.length >= PROSE_VALUE_MIN_LENGTH && PROSE_VALUE_NON_LETTER_RE.test(value);
+  return value.length >= PROSE_VALUE_MIN_LENGTH;
 }
 
 /**
@@ -152,15 +272,35 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
   { name: 'high_entropy_blob', pattern: /\b[A-Za-z0-9+/]{32,}={0,2}\b/gu },
 ];
 
+export interface RedactionOutcome {
+  /** The masked text. Identical to the input when nothing matched. */
+  readonly value: string;
+  readonly redacted: boolean;
+  /**
+   * NAMES of the patterns that actually changed the text — never the matched
+   * substring, and never the sentinel's neighbourhood. Same discipline as
+   * {@link containsSensitiveData}: a caller may say WHAT kind of secret it
+   * masked without republishing the secret to say it.
+   */
+  readonly patterns: readonly string[];
+}
+
 /**
- * Mask secret-like substrings in free text. Preserves surrounding prose;
- * replaces each detected secret with a fixed sentinel. `credential_pair` keeps
- * its key label (`password=[redacted]`) so redacted text stays readable.
- * Idempotent: masking an already-masked string is a no-op.
+ * Mask secret-like substrings and report what was masked. The reporting exists
+ * because the mask used to be silent: a write could alter the content it was
+ * handed, succeed, and tell no one — so the assistant went on describing the
+ * value as stored verbatim while the row read `[redacted]`. A caller that must
+ * account for a write it did not watch needs the outcome, not just the text.
+ *
+ * A pattern is reported only when this call changed something, so a second pass
+ * over already-masked text reports a clean `redacted: false` rather than
+ * re-announcing a mask applied upstream.
  */
-export function redactSensitive(value: string): string {
+export function redactSensitiveDetailed(value: string): RedactionOutcome {
   let out = value;
+  const patterns: string[] = [];
   for (const { name, pattern } of SENSITIVE_PATTERNS) {
+    const before = out;
     // Fresh lastIndex each pass; patterns are module-level and reused.
     pattern.lastIndex = 0;
     if (name === 'credential_pair') {
@@ -173,8 +313,19 @@ export function redactSensitive(value: string): string {
     } else {
       out = out.replace(pattern, REDACTION_SENTINEL);
     }
+    if (out !== before) patterns.push(name);
   }
-  return out;
+  return { value: out, redacted: patterns.length > 0, patterns: Object.freeze(patterns) };
+}
+
+/**
+ * Mask secret-like substrings in free text. Preserves surrounding prose;
+ * replaces each detected secret with a fixed sentinel. `credential_pair` keeps
+ * its key label (`password=[redacted]`) so redacted text stays readable.
+ * Idempotent: masking an already-masked string is a no-op.
+ */
+export function redactSensitive(value: string): string {
+  return redactSensitiveDetailed(value).value;
 }
 
 export interface SensitiveDetectionResult {

@@ -200,7 +200,7 @@ function basePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPort
       getReason: async () => null,
     },
     memoryRead: { recallDigest: async () => [], search: async () => [] },
-    memoryWrite: { upsert: async () => ok(undefined) },
+    memoryWrite: { upsert: async () => ok({ redaction: { applied: false, patterns: [] } }) },
     skillContext: { loadAvailableSkillsContext: async () => null },
     agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) },
     designSystem: { loadDesignSystem: async () => null },

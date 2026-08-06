@@ -24,6 +24,9 @@ import type {
 } from '../types.js';
 
 const MODEL_ID = 'test/model';
+// A durable-write receipt reporting that this write masked nothing.
+const NO_REDACTION_RECEIPT = { redaction: { applied: false, patterns: [] } } as const;
+
 const APPROVAL_ID = 'A'.repeat(40);
 const USER_MESSAGE: ModelMessage = { role: 'user', content: 'hello' };
 const ASSISTANT_UI = (id: string, text: string): UIMessage => ({
@@ -129,7 +132,7 @@ function basePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPort
       getReason: async () => null,
     },
     memoryRead: { recallDigest: async () => [], search: async () => [] },
-    memoryWrite: { upsert: async () => ok(undefined) },
+    memoryWrite: { upsert: async () => ok(NO_REDACTION_RECEIPT) },
     skillContext: { loadAvailableSkillsContext: async () => null },
     agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) },
     designSystem: { loadDesignSystem: async () => null },
@@ -1493,7 +1496,7 @@ describe('runAgentTurn resumable coordinator', () => {
         memoryWrite: {
           upsert: async (input) => {
             writes.push(input);
-            return ok(undefined);
+            return ok(NO_REDACTION_RECEIPT);
           },
         },
       })
@@ -1513,7 +1516,7 @@ describe('runAgentTurn resumable coordinator', () => {
         memoryWrite: {
           upsert: async (input) => {
             writes.push(input);
-            return ok(undefined);
+            return ok(NO_REDACTION_RECEIPT);
           },
         },
       })
@@ -1566,7 +1569,7 @@ describe('runAgentTurn resumable coordinator', () => {
         memoryWrite: {
           upsert: async (input) => {
             writes.push(input);
-            return ok(undefined);
+            return ok(NO_REDACTION_RECEIPT);
           },
         },
       })

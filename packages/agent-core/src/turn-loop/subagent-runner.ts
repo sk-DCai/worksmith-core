@@ -114,7 +114,7 @@ function childSafePorts(
       recallDigest: async () => [],
       search: async () => [],
     },
-    memoryWrite: { upsert: async () => ok(undefined) },
+    memoryWrite: { upsert: async () => ok({ redaction: { applied: false, patterns: [] } }) },
     skillContext: { loadAvailableSkillsContext: async () => null },
     designSystem: { loadDesignSystem: async () => null },
     promptBuilder: createDefaultPromptBuilder(),
