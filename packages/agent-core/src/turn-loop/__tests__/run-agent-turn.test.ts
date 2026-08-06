@@ -93,13 +93,6 @@ function basePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPort
     toolRegistry: { buildTools: async () => ({}) },
     timelineProjection: {
       writeMessageTimeline: async () => ok(undefined),
-      writeTaskOrProject: async () => ok(undefined),
-      writeArtifactMetadata: async () => ok(undefined),
-      writeResultRefMetadata: async () => ok(undefined),
-      writeApprovalOrInterrupt: async () => ok(undefined),
-      writeAuditEvent: async () => ok(undefined),
-      writeDeliveryOutbox: async () => ok(undefined),
-      writeMemoryMutation: async () => ok(undefined),
     },
     modelStepRunner: runner(() => stepResult()),
     providerDescriptor: {
@@ -1468,6 +1461,41 @@ describe('runAgentTurn resumable coordinator', () => {
     const result = await runAgentTurn(baseInput(), ports);
     expect(result.ok).toBe(true);
     expect(writes).toBe(0);
+  });
+
+  /**
+   * The sink stores the run and the position as columns. Recovering them by
+   * splitting the idempotency key would be unsound — an id may contain the
+   * separator — so the projection input carries both explicitly, and they must
+   * agree with the key the same call builds.
+   */
+  it('tells the projection which run produced each message, and in what order', async () => {
+    const projected: Array<{ input: unknown; key: string }> = [];
+    const ports = basePorts({
+      timelineProjection: {
+        writeMessageTimeline: async (input, idempotencyKey) => {
+          projected.push({ input, key: idempotencyKey });
+          return ok(undefined);
+        },
+      },
+      modelStepRunner: runner(() => ({
+        ...stepResult(),
+        uiMessages: [
+          { id: 'assistant-a', role: 'assistant', parts: [{ type: 'text', text: 'a' }] },
+          { id: 'assistant-b', role: 'assistant', parts: [{ type: 'text', text: 'b' }] },
+        ],
+      })),
+    });
+    const result = await runAgentTurn(baseInput(), ports);
+    expect(result.ok).toBe(true);
+    expect(projected.map((entry) => entry.input)).toEqual([
+      expect.objectContaining({ messageId: 'assistant-a', agentRunId: 'run-1', seq: 1 }),
+      expect.objectContaining({ messageId: 'assistant-b', agentRunId: 'run-1', seq: 2 }),
+    ]);
+    expect(projected.map((entry) => entry.key)).toEqual([
+      'run-1:1:message_timeline',
+      'run-1:2:message_timeline',
+    ]);
   });
 
   it('uses injected prompts and preserves them across dispatch', async () => {
