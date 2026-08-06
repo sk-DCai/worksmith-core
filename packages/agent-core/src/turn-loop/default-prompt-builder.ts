@@ -3,6 +3,7 @@ import { buildRuntimeIdentityContext } from '../agents/identity-context.js';
 import { extractPersistableTeachCandidates } from '../memory/teach-signal.js';
 import { buildSystemPrompt } from '../prompts/build-system-prompt.js';
 import {
+  buildAgentPersonaFragment,
   buildDesignSystemFragment,
   buildSystemRulesFragment,
 } from '../prompts/fragment-builders.js';
@@ -77,6 +78,7 @@ export function createDefaultPromptBuilder(
         system_rules: buildSystemRulesFragment(
           `${systemRules}${teachNote}\n\nAgent: ${input.agentId}.\nConversation: ${input.conversationId}.`
         ),
+        agent_persona: buildAgentPersonaFragment(input.agentPersona),
         design_system: buildDesignSystemFragment(input.designSystem),
         memory_digest:
           memoryBlock.length > 0

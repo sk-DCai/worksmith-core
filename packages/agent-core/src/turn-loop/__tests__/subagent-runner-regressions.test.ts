@@ -143,6 +143,7 @@ describe('subagent child boundaries', () => {
           digestSnippets: [],
           designSystem: null,
           skillContextSection: null,
+          agentPersona: null,
         }) ?? '')
       );
       return {

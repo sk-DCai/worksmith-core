@@ -466,6 +466,12 @@ export interface AgentRuntimeSnapshot {
   readonly agentId: string;
   readonly displayName?: string;
   readonly defaultModelId?: string;
+  /**
+   * The agent's configured instructions — the durable `agents.persona` column
+   * that `Agent → Configure` presents as "the instructions it follows". Absent
+   * when the agent has none; the prompt then carries no persona section.
+   */
+  readonly persona?: string;
 }
 
 export interface DesignSystemProvider {
@@ -506,6 +512,8 @@ export interface PromptBuilderInput {
   readonly digestSnippets: readonly MemoryRecallSnippet[];
   readonly designSystem: string | null;
   readonly skillContextSection: string | null;
+  /** The running agent's configured instructions, or null when it has none. */
+  readonly agentPersona: string | null;
 }
 
 export interface RunAgentTurnPorts {

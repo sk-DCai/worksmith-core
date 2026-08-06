@@ -23,7 +23,10 @@ export const DEFAULT_AGENT_TEMPLATE = immutableSnapshot(
   PromptTemplateSchema.parse({
     id: 'worksmith_default_agent',
     description: 'Default Worksmith runtime-neutral agent prompt.',
-    slots: ['system_rules', 'design_system', 'memory_digest'],
+    // The agent's own configured instructions sit directly under the base rules
+    // and above every context block: they are trusted product configuration, not
+    // recalled or model-authored content.
+    slots: ['system_rules', 'agent_persona', 'design_system', 'memory_digest'],
   })
 );
 

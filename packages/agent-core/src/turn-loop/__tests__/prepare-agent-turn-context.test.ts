@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { createDefaultPromptBuilder } from '../default-prompt-builder.js';
 import { prepareAgentTurn } from '../turn-preparation.js';
 import type { RunAgentTurnInput, RunAgentTurnPorts } from '../types.js';
 
@@ -99,5 +100,99 @@ describe('prepareAgentTurn history scope', () => {
       { role: 'user', content: 'first question' },
       { role: 'assistant', content: 'first answer' },
     ]);
+  });
+});
+
+describe('prepareAgentTurn agent persona', () => {
+  it('renders the agent persona into the built instructions', async () => {
+    const result = await prepare({
+      ports: ports({
+        agent: {
+          loadAgentRuntimeConfig: async () => ({
+            agentId: 'agent-1',
+            persona: 'You are a design partner who always answers in haiku.',
+          }),
+        },
+      }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.instructions).toContain(
+      'You are a design partner who always answers in haiku.'
+    );
+  });
+
+  it('builds instructions without a persona section when the agent has none', async () => {
+    const withoutPersona = await prepare({
+      ports: ports({ agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) } }),
+    });
+    const blankPersona = await prepare({
+      ports: ports({
+        agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1', persona: '   ' }) },
+      }),
+    });
+
+    if (!withoutPersona.ok || !blankPersona.ok) throw new Error('preparation failed');
+    expect(withoutPersona.value.instructions.length).toBeGreaterThan(0);
+    expect(withoutPersona.value.instructions).toEqual(blankPersona.value.instructions);
+    expect(withoutPersona.value.instructions).not.toContain('configured this agent');
+  });
+
+  it('still prepares the turn when the agent port throws', async () => {
+    const result = await prepare({
+      ports: ports({
+        agent: {
+          loadAgentRuntimeConfig: async () => {
+            throw new Error('agent store is down');
+          },
+        },
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.modelId).toBe(MODEL_ID);
+  });
+
+  it('keeps the model hint refusal when no model is pinned and the agent has no default', async () => {
+    const result = await prepare({
+      turn: turn({ modelId: undefined }),
+      ports: ports({
+        agent: {
+          loadAgentRuntimeConfig: async () => {
+            throw new Error('agent store is down');
+          },
+        },
+      }),
+    });
+
+    expect(result).toEqual({ ok: false, error: expect.objectContaining({ kind: 'validation' }) });
+  });
+});
+
+describe('default prompt builder persona fragment', () => {
+  const build = (agentPersona: string | null) =>
+    createDefaultPromptBuilder().build({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      userPrompt: 'hi',
+      digestSnippets: [],
+      designSystem: null,
+      skillContextSection: null,
+      agentPersona,
+    });
+
+  it('includes the persona text', () => {
+    expect(build('Always reply in French.')).toContain('Always reply in French.');
+  });
+
+  it('bounds an oversized persona', () => {
+    const prompt = build('x'.repeat(10_000));
+    expect(prompt).toContain('x'.repeat(2_000));
+    expect(prompt).not.toContain('x'.repeat(2_001));
+  });
+
+  it('omits the section entirely for a null persona', () => {
+    expect(build(null)).not.toContain('configured this agent');
   });
 });

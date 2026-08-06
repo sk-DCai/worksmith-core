@@ -149,6 +149,7 @@ describe('default prompt builder', () => {
       digestSnippets: [{ text: 'Acme prefers spreadsheets', score: 0.9 }],
       designSystem: null,
       skillContextSection: 'Available skills:\n- demo-skill',
+      agentPersona: null,
     });
     expect(prompt).toContain('You are an AI agent assisting a user inside Worksmith');
     expect(prompt).toContain('Agent: agent-1.');
@@ -170,6 +171,7 @@ describe('default prompt builder', () => {
         digestSnippets: [],
         designSystem: null,
         skillContextSection: null,
+        agentPersona: null,
       });
 
     it('discloses deterministic persistence when the turn carries an eligible teach', async () => {

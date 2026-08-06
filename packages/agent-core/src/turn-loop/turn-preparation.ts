@@ -16,6 +16,7 @@ import {
 } from './tool-evidence-runtime.js';
 import { safeCall } from './turn-helpers.js';
 import type {
+  AgentRuntimeSnapshot,
   Logger,
   MemoryRecallSnippet,
   PromptBuilder,
@@ -55,7 +56,15 @@ export async function prepareAgentTurn(input: {
   const historyResult = await loadHistory(input.turn, input.ports);
   if (!historyResult.ok) return historyResult;
 
-  const modelResult = await resolveModelHint(input.turn, input.ports);
+  // Loaded ONCE and shared: the agent row is both the model hint's fallback and
+  // the persona the prompt builder renders. Best-effort — a throwing port is
+  // indistinguishable from an agent with no defaults (both already collapsed to
+  // the same `validation` refusal below), so hoisting it cannot turn a turn that
+  // runs today into one that fails.
+  const agentSnapshot = await safeCall(input.ports.logger, 'agent.loadAgentRuntimeConfig', () =>
+    input.ports.agent.loadAgentRuntimeConfig({ agentId: input.turn.agentId })
+  );
+  const modelResult = resolveModelHint(input.turn, agentSnapshot);
   if (!modelResult.ok) return modelResult;
 
   const attachmentResult = await loadAttachments(input.turn, input.ports);
@@ -92,6 +101,7 @@ export async function prepareAgentTurn(input: {
     digestSnippets: promptContext.digestHits,
     designSystem: promptContext.designSystem,
     skillContextSection: promptContext.skillContextSection,
+    agentPersona: agentPersona(agentSnapshot),
   });
 
   const toolsResult = await buildTools({
@@ -163,26 +173,24 @@ async function loadHistory(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
   }
 }
 
-async function resolveModelHint(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
+function resolveModelHint(turn: RunAgentTurnInput, agent: AgentRuntimeSnapshot | null) {
   if (turn.modelId) return { ok: true as const, value: turn.modelId };
-  try {
-    const agent = await ports.agent.loadAgentRuntimeConfig({ agentId: turn.agentId });
-    // This is only a model hint inside an already-selected provider runtime; it
-    // never infers or changes providers. Production start paths always supply
-    // turn.modelId from the validated exact provider/model selection upstream.
-    if (agent.defaultModelId) {
-      return { ok: true as const, value: agent.defaultModelId };
-    }
-    return {
-      ok: false as const,
-      error: safeTurnError('validation'),
-    };
-  } catch {
-    return {
-      ok: false as const,
-      error: safeTurnError('validation'),
-    };
+  // This is only a model hint inside an already-selected provider runtime; it
+  // never infers or changes providers. Production start paths always supply
+  // turn.modelId from the validated exact provider/model selection upstream.
+  if (agent?.defaultModelId) {
+    return { ok: true as const, value: agent.defaultModelId };
   }
+  return {
+    ok: false as const,
+    error: safeTurnError('validation'),
+  };
+}
+
+/** The persona as the prompt builder wants it: real text, or nothing at all. */
+function agentPersona(agent: AgentRuntimeSnapshot | null): string | null {
+  const persona = agent?.persona;
+  return typeof persona === 'string' && persona.trim().length > 0 ? persona : null;
 }
 
 async function loadAttachments(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
