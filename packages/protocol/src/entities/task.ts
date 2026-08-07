@@ -143,6 +143,46 @@ export const taskSchema = z
   );
 export type Task = z.infer<typeof taskSchema>;
 
+/** Longest title an archive row snapshots; keeps a full page under the response cap. */
+const ARCHIVED_TITLE_CHARACTERS = 200;
+/** Largest archive page a single read returns. */
+export const ARCHIVED_TASK_PAGE_LIMIT = 500;
+
+/**
+ * A task the user archived — a HIDE, never a delete. Nothing under `tasks`,
+ * `task_turns` or `runs` is touched, which is what makes Settings → Archived
+ * tasks able to put it back.
+ *
+ * It carries `title` rather than pointing at one: the archivable set is the
+ * MERGE of durable rows over shipped fixture rows, so the Archived page cannot
+ * assume the named task is still resolvable and must never fall back to
+ * printing a raw id.
+ */
+export const archivedTaskSchema = z
+  .object({
+    taskId: idSchema,
+    title: z.string().min(1).max(ARCHIVED_TITLE_CHARACTERS),
+    archivedAt: isoTimestampSchema,
+  })
+  .strict();
+export type ArchivedTask = z.infer<typeof archivedTaskSchema>;
+
+/** Archive or restore one task. `archived: false` is the restore direction. */
+export const setTaskArchivedRequestSchema = z
+  .object({
+    taskId: idSchema,
+    title: z.string().min(1).max(ARCHIVED_TITLE_CHARACTERS),
+    archived: z.boolean(),
+  })
+  .strict();
+export type SetTaskArchivedRequest = z.infer<typeof setTaskArchivedRequestSchema>;
+
+/** Both the mutation and the read answer with the whole archive set. */
+export const archivedTaskListSchema = z
+  .object({ archived: z.array(archivedTaskSchema).max(ARCHIVED_TASK_PAGE_LIMIT) })
+  .strict();
+export type ArchivedTaskList = z.infer<typeof archivedTaskListSchema>;
+
 const lifecycleForLegacyStatus = (status: TaskStatus): TaskLifecycle => {
   if (status === 'completed') {
     return 'delivered';

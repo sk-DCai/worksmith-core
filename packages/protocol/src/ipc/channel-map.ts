@@ -9,6 +9,7 @@ import {
   approvalInboxItemSchema,
   approvalPostureSchema,
   approvalRequestSchema,
+  archivedTaskListSchema,
   automationInboxItemSchema,
   automationListSchema,
   capabilityGrantsSchema,
@@ -36,6 +37,7 @@ import {
   setAutomationEnabledRequestSchema,
   setAutomationEnabledResultSchema,
   setSkillEnabledRequestSchema,
+  setTaskArchivedRequestSchema,
   skillSettingsSchema,
   TASK_TURN_LIMITS,
   taskLifecycleUpdateRequestSchema,
@@ -372,6 +374,23 @@ export const channelMap = {
     appendTurn: defineChannel({
       request: requestCap(appendTaskTurnRequestSchema, 'Task-turn-append request'),
       response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    }),
+    /**
+     * Archive or restore one task, and read the archive back.
+     *
+     * "Archive task" was offered from four places — the sidebar hover icon, two
+     * task-header menus and the project menu — and every one of them was a
+     * silent no-op with nothing behind it (F-17). These are the missing far
+     * side. Both answer with the WHOLE archive set so the renderer's hidden-ids
+     * state matches the server after a mutation without a second round trip.
+     */
+    setArchived: defineChannel({
+      request: requestCap(setTaskArchivedRequestSchema, 'Task-archive request'),
+      response: publicResponseSchema(archivedTaskListSchema),
+    }),
+    listArchived: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(archivedTaskListSchema),
     }),
   },
 
