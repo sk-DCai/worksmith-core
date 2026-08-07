@@ -5,6 +5,7 @@ import { getGatedToolMetadata } from '../../tool-metadata.js';
 import type {
   DirectoryEntry,
   DirectoryListing,
+  FileSnapshot,
   FileStat,
   FileWalk,
   FileWorkspaceError,
@@ -36,6 +37,9 @@ interface FakeFile {
 }
 
 const byteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
+
+/** Stand-in for the port's real digest: the tool layer treats it as opaque. */
+const fakeHash = (contents: string): string => `fake:${byteLength(contents)}:${contents}`;
 
 /** Codepoint order — the deterministic sort the listing contract promises. */
 const byName = (a: DirectoryEntry, b: DirectoryEntry): number =>
@@ -119,10 +123,31 @@ function makeFakePort(
       const file = files.get(path);
       return file ? ok(file.contents) : err(createSafeToolError('not_found'));
     },
-    async writeFile(path, contents): Promise<Result<WriteFileOutcome, FileWorkspaceError>> {
-      const created = !files.has(path);
+    async readSnapshot(path): Promise<Result<FileSnapshot, FileWorkspaceError>> {
+      const file = files.get(path);
+      return file
+        ? ok({ contents: file.contents, contentHash: fakeHash(file.contents) })
+        : err(createSafeToolError('not_found'));
+    },
+    async writeFile(
+      path,
+      contents,
+      options
+    ): Promise<Result<WriteFileOutcome, FileWorkspaceError>> {
+      const previous = files.get(path);
+      if (options?.precondition !== undefined) {
+        const actual = previous === undefined ? null : fakeHash(previous.contents);
+        if (actual !== options.precondition.expectedContentHash) {
+          return err(createSafeToolError('file_changed_since_read'));
+        }
+      }
       files.set(path, { contents });
-      return ok({ created, bytesWritten: byteLength(contents) });
+      return ok({
+        created: previous === undefined,
+        bytesWritten: byteLength(contents),
+        contentHash: fakeHash(contents),
+        previousContents: previous?.contents ?? null,
+      });
     },
     async statFile(path): Promise<Result<FileStat, FileWorkspaceError>> {
       const file = files.get(path);

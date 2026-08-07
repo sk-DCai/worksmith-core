@@ -5,6 +5,7 @@
 
 import type { FolderGrant, SafeToolError, SafeToolErrorCode } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
+import type { FileReadReceipts } from './read-receipts.js';
 
 /** Why a filesystem operation could not be performed. */
 export type FileWorkspaceErrorCode = SafeToolErrorCode;
@@ -24,12 +25,53 @@ export interface FileStat {
   readonly sizeBytes: number;
 }
 
+/** A file's contents together with the identity of those exact bytes. */
+export interface FileSnapshot {
+  readonly contents: string;
+  /**
+   * Opaque identity of `contents`, computed by the port. Callers compare it and
+   * hand it back as a write precondition; nothing above the port interprets it,
+   * which is what keeps agent-core free of a hashing dependency.
+   */
+  readonly contentHash: string;
+}
+
+/**
+ * What the caller believes is on disk right now. The port checks this INSIDE the
+ * same lock that performs the write, which is what makes it a real
+ * compare-and-swap rather than a check-then-act with a race in the middle.
+ *
+ * `null` means "I believe there is no file here" — the create case, which has to
+ * be expressible or a file appearing underneath a create would be clobbered
+ * silently.
+ */
+export interface WritePrecondition {
+  readonly expectedContentHash: string | null;
+}
+
+export interface WriteFileOptions {
+  /** Absent means no precondition: the write proceeds unguarded. */
+  readonly precondition?: WritePrecondition;
+}
+
 /** Result of writing a file. */
 export interface WriteFileOutcome {
   /** True when the write created a file that did not previously exist. */
   readonly created: boolean;
   /** Byte length written. */
   readonly bytesWritten: number;
+  /** Identity of the bytes now on disk — the receipt for the next write. */
+  readonly contentHash: string;
+  /**
+   * The bytes this write replaced, or null when it created the file (or when the
+   * previous contents could not be read and no precondition demanded them).
+   *
+   * Returned because it was read under the SAME lock that performed the write,
+   * which is the only way a diffstat over it is true. `fs.edit` used to do its
+   * own unsynchronized pre-read for this and could therefore report a diff
+   * against bytes that were already gone.
+   */
+  readonly previousContents: string | null;
 }
 
 /**
@@ -114,13 +156,36 @@ export interface FileWorkspacePort {
    * validation — performs no writes.
    */
   resolveWithinGrant(path: string, grants: readonly FolderGrant[]): Promise<string | null>;
-  /** Read a file's UTF-8 contents. */
+  /**
+   * Read a file's UTF-8 contents.
+   *
+   * Deliberately does NOT compute a content hash. `fs.search` opens up to four
+   * hundred files per call and needs none of them fingerprinted; paying for a
+   * digest over every one of them would be a real cost for no benefit. Callers
+   * that need a receipt ask for a snapshot instead.
+   */
   readFile(path: string): Promise<Result<string, FileWorkspaceError>>;
+  /**
+   * Read a file's contents AND the identity of those bytes, so a later write can
+   * be conditioned on them. Used by `fs.read`, which is the read the model
+   * actually reasons from.
+   */
+  readSnapshot(path: string): Promise<Result<FileSnapshot, FileWorkspaceError>>;
   /**
    * Write UTF-8 `contents` to `path`, creating parent directories within the
    * grant as needed.
+   *
+   * Implementations MUST make the replacement atomic — a reader sees either the
+   * complete old file or the complete new one, never a partial — and MUST
+   * serialize concurrent writes to the same path, evaluating `options.precondition`
+   * inside that serialization. Without both, a read-modify-write cycle loses
+   * updates silently, with every write still reported as successful (F-56).
    */
-  writeFile(path: string, contents: string): Promise<Result<WriteFileOutcome, FileWorkspaceError>>;
+  writeFile(
+    path: string,
+    contents: string,
+    options?: WriteFileOptions
+  ): Promise<Result<WriteFileOutcome, FileWorkspaceError>>;
   /** Stat a file without reading it. */
   statFile(path: string): Promise<Result<FileStat, FileWorkspaceError>>;
   /**
@@ -164,4 +229,15 @@ export interface FsToolContext {
   readonly grants: FolderGrantsSource;
   /** Absolute home directory used to shorten paths to `~/…` in summaries. */
   readonly homeDir?: string;
+  /**
+   * Where this tool set records what it has seen on disk, so a later write can
+   * refuse to overwrite bytes that moved (F-18).
+   *
+   * INJECT IT. The default is a private store with the tool set's own lifetime,
+   * and the tool set is rebuilt every turn — while the model now carries file
+   * contents across turns in its history, which is exactly the staleness the
+   * guard exists to catch. A store held by the composition gives the guard a
+   * run-shaped lifetime instead of a turn-shaped one.
+   */
+  readonly readReceipts?: FileReadReceipts;
 }
