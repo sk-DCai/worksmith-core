@@ -42,6 +42,11 @@ const INITIAL_READ_TOOL_NAMES = new Set([
  * `shell.run` belongs here for the same reason and not because it is safe:
  * being gated hard is not the same as being reachable, and a tool the
  * composition builds but this list omits is one the model never sees at all.
+ *
+ * The two capability tools carry the most weight of any name in this set: they
+ * are the ENTIRE model-facing surface of every connected app, so omitting them
+ * would make every connected app unreachable at once, silently, with the
+ * catalog and the permission gate both working perfectly behind them.
  */
 const INITIAL_LOCAL_TOOL_NAMES = new Set([
   'fs.read',
@@ -50,6 +55,8 @@ const INITIAL_LOCAL_TOOL_NAMES = new Set([
   'fs.list',
   'fs.search',
   'shell.run',
+  'search_capabilities',
+  'execute_capability',
 ]);
 
 const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
