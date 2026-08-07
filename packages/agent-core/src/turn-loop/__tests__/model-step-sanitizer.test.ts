@@ -298,3 +298,58 @@ describe('a command result crosses both sanitizer passes intact', () => {
     expect(sanitized.output.command).toBe('git status --short');
   });
 });
+
+/*
+ * The same trap, one tool later, and sharper: `body` is the single most natural
+ * name for the thing an HTTP fetch returns. `web.fetch` names it `text`, and
+ * both passes are asserted because only the PUBLIC one would catch a rename to
+ * `body` — the durable pass keeps all four keys.
+ */
+describe('a fetch result crosses both sanitizer passes intact', () => {
+  const fetchOutput = {
+    type: 'tool-output-available',
+    toolCallId: 'call-1',
+    output: {
+      ok: true,
+      url: 'https://example.com/guide',
+      status: 200,
+      contentType: 'text/html',
+      text: '<UNTRUSTED_FETCHED_CONTENT>Heading Body copy.</UNTRUSTED_FETCHED_CONTENT>',
+    },
+  };
+
+  it('keeps the fetched text in the durable pass', () => {
+    const sanitized = sanitizeDurableModelValue(fetchOutput) as {
+      readonly output: { readonly text: string; readonly url: string };
+    };
+
+    expect(sanitized.output.text).toContain('Heading Body copy.');
+    expect(sanitized.output.url).toBe('https://example.com/guide');
+  });
+
+  it('keeps the fetched text in the public pass', () => {
+    const sanitized = sanitizePublicModelValue(fetchOutput) as {
+      readonly output: { readonly text: string; readonly url: string };
+    };
+
+    expect(sanitized.output.text).toContain('Heading Body copy.');
+    expect(sanitized.output.text).not.toBe('[REDACTED]');
+    expect(sanitized.output.url).toBe('https://example.com/guide');
+  });
+
+  it('proves the trap is real: the same value under `body` IS blanked publicly', () => {
+    const asBody = {
+      ...fetchOutput,
+      output: { ok: true, body: 'Heading Body copy.' },
+    };
+    const durable = sanitizeDurableModelValue(asBody) as {
+      readonly output: { readonly body: string };
+    };
+    const publicPass = sanitizePublicModelValue(asBody) as {
+      readonly output: { readonly body: string };
+    };
+
+    expect(durable.output.body).toBe('Heading Body copy.');
+    expect(publicPass.output.body).toBe('[REDACTED]');
+  });
+});

@@ -52,6 +52,19 @@ export const safeToolErrorCodeSchema = z.enum([
   // side answered: a process exit status is something this computer produced,
   // and a remote app's refusal is something it did not.
   'capability_failed',
+  // The CALL was well-formed and the tool refused it on policy grounds — not a
+  // permission the user could grant, not a malformed argument, and nothing that
+  // failed on the host. Distinct from `out_of_grant`, which names a boundary the
+  // user CAN move under Access; a refused network address is not a setting.
+  'refused_by_policy',
+  // A remote server answered, and its answer was a failure. The request
+  // happened; the status is the explanation. Kept apart from `io_error` for the
+  // same reason `command_failed` is: nothing on this computer went wrong.
+  'http_error',
+  // The thing is bigger than the tool will read. Not `io_error` (nothing
+  // failed) and not truncation (which is disclosed on a SUCCESSFUL result) —
+  // the next move is to ask for less, not to retry.
+  'too_large',
   'io_error',
 ]);
 export type SafeToolErrorCode = z.infer<typeof safeToolErrorCodeSchema>;
@@ -189,6 +202,83 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   capability_failed: {
     code: 'capability_failed',
     message: 'The connected app received that step and reported a failure.',
+  },
+  // Reaching the network fails in ways touching a file or running a program
+  // does not, and these eleven imply different next moves. Four are the URL
+  // being wrong (fix the address, use http or https, use a normal web port,
+  // take the sign-in details out), one is the policy refusing where it points,
+  // two are the journey (a redirect went somewhere not allowed, or went round
+  // in circles), two are the host (it never answered, it answered too slowly),
+  // and two are the answer itself (too big to read, not text at all).
+  //
+  // Flattening any of them is F-03 one tool later, and the temptation is
+  // stronger here: "the fetch failed" would cover all eleven and tell the model
+  // nothing about whether to fix the call, pick another page, or stop.
+  fetch_url_invalid: {
+    code: 'invalid_input',
+    message: 'That is not a valid web address.',
+  },
+  fetch_scheme_not_allowed: {
+    code: 'invalid_input',
+    message: 'Only http and https web addresses can be opened.',
+  },
+  fetch_port_not_allowed: {
+    code: 'invalid_input',
+    message: 'Only the standard web ports can be opened.',
+  },
+  fetch_credentials_in_url: {
+    code: 'invalid_input',
+    message:
+      'That web address carries a sign-in detail, which is not sent. Remove it and try the plain address.',
+  },
+  // The SSRF refusal. It names what was refused without naming the address, so
+  // the message stays a compile-time constant and cannot echo a target back.
+  fetch_address_not_allowed: {
+    code: 'refused_by_policy',
+    message:
+      'That address is on this computer or a private network, and this agent only opens public websites.',
+  },
+  fetch_redirect_not_allowed: {
+    code: 'refused_by_policy',
+    message: 'That website redirected somewhere this agent may not open, so nothing was read.',
+  },
+  fetch_too_many_redirects: {
+    code: 'refused_by_policy',
+    message: 'That website kept redirecting and no page was reached.',
+  },
+  fetch_dns_failed: {
+    code: 'not_found',
+    message: 'No website was found at that address.',
+  },
+  fetch_timed_out: {
+    code: 'timed_out',
+    message: 'The website took too long to answer.',
+  },
+  // Nothing answered: connection refused, TLS rejected, the socket died. The
+  // host is the problem and the next move is to stop, not to fix the call.
+  fetch_request_failed: {
+    code: 'io_error',
+    message: 'The website could not be reached.',
+  },
+  // A server DID answer, and said no. Distinct from the above because the
+  // journey worked: the address was fine, the page is not there or not
+  // permitted, and the next move is a different page rather than a retry.
+  fetch_http_error: {
+    code: 'http_error',
+    message: 'The website answered with an error rather than a page.',
+  },
+  fetch_response_too_large: {
+    code: 'too_large',
+    message: 'That page is too large to read.',
+  },
+  fetch_content_type_not_readable: {
+    code: 'invalid_input',
+    message:
+      'That address is a file rather than a readable page, so there is no text to bring back.',
+  },
+  fetch_content_not_readable: {
+    code: 'invalid_input',
+    message: 'That page did not contain readable text.',
   },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 

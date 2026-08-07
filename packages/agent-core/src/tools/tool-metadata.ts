@@ -6,6 +6,7 @@
 
 import type { RiskProfile } from '@worksmith/protocol';
 import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
+import type { FetchPermissionKey } from './fetch/permission-keys.js';
 import type { FsPermissionKey, FsTargetFacts } from './fs/permission-keys.js';
 import type { ShellPermissionKey } from './shell/permission-keys.js';
 
@@ -15,7 +16,11 @@ import type { ShellPermissionKey } from './shell/permission-keys.js';
  * match nothing in the compiled ruleset, which fails to `ask` rather than
  * loudly — the quietest possible way to get a permission wrong.
  */
-export type ToolPermissionKey = FsPermissionKey | ShellPermissionKey | CapabilityPermissionKey;
+export type ToolPermissionKey =
+  | FsPermissionKey
+  | ShellPermissionKey
+  | CapabilityPermissionKey
+  | FetchPermissionKey;
 
 /**
  * What KIND of thing a gated tool's target names, and therefore which of the
@@ -32,8 +37,17 @@ export type ToolPermissionKey = FsPermissionKey | ShellPermissionKey | Capabilit
  * ABSENT MEANS `filesystem`, and that default is the fail-CLOSED direction: a
  * new gated tool that forgets to declare its kind is refused out of grant,
  * which is loud, rather than skipping the path checks, which would be silent.
+ *
+ * THE CAPABILITY FACADE AND `web.fetch` FOUND THIS TRAP INDEPENDENTLY, one
+ * targeting a capability id and one a URL, and arrived at the same shape. They
+ * are one mechanism rather than two: this union names all three kinds, and
+ * {@link hasFilesystemTarget} is the single predicate every gate seam asks. The
+ * seams deliberately do NOT test `=== 'capability'` one kind at a time —
+ * `web.fetch` was the second non-path tool and would have had to be added to
+ * each site by hand, which is the kind of edit that gets done in one place and
+ * missed in another.
  */
-export type ToolTargetKind = 'filesystem' | 'capability';
+export type ToolTargetKind = 'filesystem' | 'capability' | 'url';
 
 /** The display-safe summary a gated tool attaches to its approval request. */
 export interface ToolSummary {
@@ -52,7 +66,8 @@ export interface ToolSummary {
    * The permission TARGET this call must be judged against, when the gate's
    * default path extraction cannot produce it. Absent means "read `input.path`"
    * — correct for every filesystem tool and for a command's working directory,
-   * and meaningless for a call that names a capability instead of a place.
+   * and meaningless for a call that names a capability or a website instead of
+   * a place. `web.fetch` reports an origin here.
    */
   readonly target?: string;
 }
@@ -67,7 +82,10 @@ export interface GatedToolMetadata {
   /** The tool's DECLARED key; a single call may reclassify via the summary. */
   readonly permissionKey: ToolPermissionKey;
   readonly riskProfile: RiskProfile;
-  /** See {@link ToolTargetKind}. Absent means `filesystem`, which fails closed. */
+  /**
+   * See {@link ToolTargetKind}. Absent means `filesystem`, which fails closed.
+   * Ask {@link hasFilesystemTarget} rather than reading this directly.
+   */
   readonly targetKind?: ToolTargetKind;
   /**
    * Author the plain-language approval question from validated tool input plus
@@ -100,6 +118,20 @@ export function getGatedToolMetadata(toolDefinition: unknown): GatedToolMetadata
   }
   const value = (toolDefinition as Record<symbol, unknown>)[TOOL_METADATA_PROPERTY];
   return isGatedToolMetadata(value) ? value : undefined;
+}
+
+/**
+ * Whether the gate's filesystem seams — the target probe and the folder-grant
+ * preflight — apply to this tool. False for a gated tool whose target is not a
+ * path; false too for an ungated tool, which those seams already skip.
+ *
+ * Read this rather than comparing `targetKind` at the call site, so the default
+ * lives in exactly one place.
+ */
+export function hasFilesystemTarget(toolDefinition: unknown): boolean {
+  const metadata = getGatedToolMetadata(toolDefinition);
+  if (metadata === undefined) return false;
+  return (metadata.targetKind ?? 'filesystem') === 'filesystem';
 }
 
 function isGatedToolMetadata(value: unknown): value is GatedToolMetadata {

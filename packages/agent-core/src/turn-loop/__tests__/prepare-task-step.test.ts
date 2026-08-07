@@ -129,4 +129,14 @@ describe('selectTaskActiveToolNames', () => {
     });
     expect(active).toEqual(['search_capabilities', 'execute_capability']);
   });
+
+  it('keeps the fetch tool active from the first step', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['fs.read', 'web.fetch'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['fs.read', 'web.fetch']);
+  });
 });

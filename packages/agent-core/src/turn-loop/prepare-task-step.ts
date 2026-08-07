@@ -39,9 +39,10 @@ const INITIAL_READ_TOOL_NAMES = new Set([
  * filtering them out would expose an empty active-tool set to a live model and
  * make a gated write unreachable (caught by the S8 live drive).
  *
- * `shell.run` belongs here for the same reason and not because it is safe:
- * being gated hard is not the same as being reachable, and a tool the
- * composition builds but this list omits is one the model never sees at all.
+ * `shell.run` and `web.fetch` belong here for the same reason and not because
+ * they are safe: being gated hard is not the same as being reachable, and a
+ * tool the composition builds but this list omits is one the model never sees
+ * at all.
  *
  * The two capability tools carry the most weight of any name in this set: they
  * are the ENTIRE model-facing surface of every connected app, so omitting them
@@ -55,6 +56,7 @@ const INITIAL_LOCAL_TOOL_NAMES = new Set([
   'fs.list',
   'fs.search',
   'shell.run',
+  'web.fetch',
   'search_capabilities',
   'execute_capability',
 ]);
