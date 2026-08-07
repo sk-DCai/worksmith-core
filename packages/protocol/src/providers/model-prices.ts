@@ -1,0 +1,194 @@
+import { z } from 'zod';
+import { nonnegativeSafeIntegerSchema } from '../entities/common.js';
+import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+
+/**
+ * What a model costs, in the only unit the durable column understands.
+ *
+ * Prices are quoted by every vendor in dollars per million tokens, which is a
+ * decimal figure ($1.25/MTok). Storing that as a float and multiplying it by a
+ * token count is how money surfaces acquire drift, so each rate is written here
+ * already converted to MICROCENTS per million tokens — $1 = 100c = 100,000,000
+ * microcents — and the arithmetic downstream never leaves the integers.
+ *
+ * `source` is the page the figure was read off. It is not decoration: the next
+ * person to touch a rate has to be able to re-check it, and a rate whose origin
+ * nobody can name is indistinguishable from one somebody invented.
+ */
+export const modelPriceSchema = z
+  .object({
+    providerId: runtimeProviderIdSchema,
+    modelId: runtimeModelIdSchema,
+    inputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
+    outputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
+    source: z.string().url(),
+  })
+  .strict();
+export type ModelPrice = z.infer<typeof modelPriceSchema>;
+
+/** The two rates {@link modelPriceMicrocents} needs, without the provenance. */
+export interface ModelPriceRates {
+  readonly inputMicrocentsPerMillionTokens: number;
+  readonly outputMicrocentsPerMillionTokens: number;
+}
+
+/** $1.00, in microcents. Every rate below is a whole number of these. */
+const USD = 100_000_000;
+
+/**
+ * The date every rate below was last read off its source, and the window after
+ * which the table must be re-checked.
+ *
+ * A hardcoded price table is a claim about the world that decays without saying
+ * so, and on a money surface that silence is its own defect: a table nobody has
+ * re-read in a year will keep producing confident wrong numbers forever. Two
+ * things prevent that. The date is surfaced in the UI next to the figures, so a
+ * reader can weigh them. And `model-prices.test.ts` fails the build once the
+ * window lapses — the table stops the release rather than quietly misreporting.
+ *
+ * When re-verifying: open each `source`, confirm every rate, then bump this
+ * date. Bumping the date without re-reading the sources defeats the whole
+ * mechanism.
+ */
+export const MODEL_PRICES_AS_OF = '2026-08-07';
+export const MODEL_PRICE_MAX_AGE_DAYS = 180;
+
+const ANTHROPIC_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
+const OPENROUTER_SOURCE = 'https://openrouter.ai/api/v1/models';
+
+/**
+ * Only the models whose per-token rate could actually be sourced.
+ *
+ * Deliberately absent, each for a reason rather than an oversight:
+ *
+ * - `bedrock` — AWS prices Bedrock per REGION, and Anthropic's own pricing page
+ *   adds a 10% premium for regional over global endpoints. The same model id
+ *   therefore has several true rates, and `runtime_usage_events` records neither
+ *   the region nor the endpoint type, so there is nothing here to select one by.
+ *   Picking a region's number would be a fabricated precision.
+ * - `ollama` and every other keyless local provider — nothing is billed, so
+ *   there is nothing to price. Those rows are settled `free` with an explicit
+ *   zero before pricing is ever consulted (see `usageEventBilling`).
+ * - `deepseek` and `groq` — the provider connects but offers no catalog model,
+ *   so no run can produce a usage row under one.
+ *
+ * A model absent from this table produces a NULL cost, never a zero. "We do not
+ * know" and "it was free" are different claims and the column keeps them apart.
+ */
+const modelPriceData = [
+  {
+    // Retired on the first-party Claude API as of 2026-08-05 (still served on
+    // Bedrock and Google Cloud), but the catalog still offers it under the
+    // `anthropic` provider. The rate is published and unambiguous, so a run that
+    // did happen under this id is priced correctly rather than left blank.
+    providerId: 'anthropic',
+    modelId: 'claude-opus-4-1',
+    inputMicrocentsPerMillionTokens: 15 * USD,
+    outputMicrocentsPerMillionTokens: 75 * USD,
+    source: ANTHROPIC_SOURCE,
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    inputMicrocentsPerMillionTokens: 3 * USD,
+    outputMicrocentsPerMillionTokens: 15 * USD,
+    source: ANTHROPIC_SOURCE,
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-haiku-4-5',
+    inputMicrocentsPerMillionTokens: 1 * USD,
+    outputMicrocentsPerMillionTokens: 5 * USD,
+    source: ANTHROPIC_SOURCE,
+  },
+  {
+    // OpenRouter publishes one rate per model and routes across upstream
+    // endpoints that can differ from it (regional variants, volume tiers). Both
+    // OpenRouter rows below match their upstream vendor's own list price, which
+    // is the cross-check that they are the pass-through rate and not a markup.
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-5',
+    inputMicrocentsPerMillionTokens: 125_000_000, // $1.25 / MTok
+    outputMicrocentsPerMillionTokens: 10 * USD,
+    source: OPENROUTER_SOURCE,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-sonnet-4.5',
+    inputMicrocentsPerMillionTokens: 3 * USD,
+    outputMicrocentsPerMillionTokens: 15 * USD,
+    source: OPENROUTER_SOURCE,
+  },
+] as const;
+
+/** Frozen price table. Parsed once so a malformed rate fails at load. */
+export const MODEL_PRICES: readonly ModelPrice[] = Object.freeze(
+  z
+    .array(modelPriceSchema)
+    .parse(modelPriceData)
+    .map((price) => Object.freeze(price))
+);
+
+/**
+ * The composite lookup key, defined once so the table and the lookup cannot
+ * drift apart.
+ *
+ * The separator is an ordinary space, and it has to stay one. Provider ids are
+ * a closed enum and model ids are `^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$`, so
+ * neither can contain a space and the join is unambiguous. It was briefly a raw
+ * NUL here, which is the `safe-tool-error.ts` mistake again: a terminal and most
+ * editors render a NUL as whitespace, so it reads as a space while turning the
+ * whole file binary to git, grep and diff — on the one file whose entire value
+ * is that a human can re-check its numbers against a vendor page.
+ */
+function priceKey(providerId: string, modelId: string): string {
+  return `${providerId} ${modelId}`;
+}
+
+const pricesByKey = new Map(
+  MODEL_PRICES.map((price) => [priceKey(price.providerId, price.modelId), price])
+);
+
+/** The rate for one model, or undefined when we cannot honestly name one. */
+export function modelPrice(providerId: string, modelId: string): ModelPrice | undefined {
+  return pricesByKey.get(priceKey(providerId, modelId));
+}
+
+/** The date after which {@link MODEL_PRICES} must be re-verified, as `YYYY-MM-DD`. */
+export function modelPricesExpireOn(): string {
+  const asOf = Date.parse(`${MODEL_PRICES_AS_OF}T00:00:00.000Z`);
+  const expiry = new Date(asOf + MODEL_PRICE_MAX_AGE_DAYS * 86_400_000);
+  return expiry.toISOString().slice(0, 10);
+}
+
+/** Rates are quoted per million tokens; costs are owed per token. */
+const TOKENS_PER_QUOTE = 1_000_000n;
+
+/**
+ * What the recorded tokens cost at the given rate, in whole microcents.
+ *
+ * Returns null rather than a number whenever the honest answer is "unknown":
+ * either token count missing, a nonsensical count, or a product too large to
+ * survive as a safe integer in the durable column. A caller must file a null as
+ * a NULL cost — never as zero, which is a claim that the call was free.
+ *
+ * The multiply happens in BigInt because it genuinely overflows: ten million
+ * output tokens at the top of the table is 7.5e16 scaled microcents, well past
+ * the 9.0e15 ceiling where IEEE-754 stops counting in ones. Rounding is
+ * half-up at the final division, so a fraction of a microcent never silently
+ * disappears in one direction across many rows.
+ */
+export function modelPriceMicrocents(
+  price: ModelPriceRates,
+  tokens: { readonly inputTokens: number | null; readonly outputTokens: number | null }
+): number | null {
+  const { inputTokens, outputTokens } = tokens;
+  if (inputTokens === null || outputTokens === null) return null;
+  if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(outputTokens)) return null;
+  if (inputTokens < 0 || outputTokens < 0) return null;
+  const scaled =
+    BigInt(inputTokens) * BigInt(price.inputMicrocentsPerMillionTokens) +
+    BigInt(outputTokens) * BigInt(price.outputMicrocentsPerMillionTokens);
+  const microcents = (scaled + TOKENS_PER_QUOTE / 2n) / TOKENS_PER_QUOTE;
+  return microcents > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(microcents);
+}
