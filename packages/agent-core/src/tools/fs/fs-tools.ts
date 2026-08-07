@@ -1,16 +1,18 @@
-// The folder-grant-scoped filesystem tools: fs.read, fs.write, fs.edit, fs.list.
+// The folder-grant-scoped filesystem tools: fs.read, fs.write, fs.edit, fs.list,
+// fs.search.
 // Defined as pure AI-SDK `tool()` factories (the repo pins ai@7). agent-core is
 // electron/node:fs-free — every `execute` calls the injected FileWorkspacePort
 // only, and the *permission decision* is NOT here: it happens at the
 // ToolLifecyclePort.beforeExecute gate (w3-design.md §D1/§D3). Each tool
 // declares a permissionKey, riskProfile, and a `summarize(input)` that authors
-// the plain-language approval card.
+// the plain-language approval card, carried on the shared gate metadata Symbol
+// (../tool-metadata.ts).
 
-import { createSafeToolError, type FolderGrant, type RiskProfile } from '@worksmith/protocol';
+import { createSafeToolError, type FolderGrant } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { FsToolContext } from './file-workspace-port.js';
-import type { FsPermissionKey, FsTargetFacts } from './permission-keys.js';
 import {
   findMatchingLines,
   type LineMatch,
@@ -25,61 +27,9 @@ import {
   summarizeRead,
   summarizeSearch,
   summarizeWrite,
-  type ToolSummary,
 } from './summaries.js';
 
 export type { FsPermissionKey } from './permission-keys.js';
-
-/**
- * Non-model-facing metadata attached to each fs tool, read by the gating layer
- * (S5) via {@link getFsToolMetadata}. Kept off the AI-SDK tool surface — stored
- * on a non-enumerable Symbol so it is invisible to the model and to JSON.
- */
-export interface FsToolMetadata {
-  /** The tool's DECLARED key; a single call may reclassify via the summary. */
-  readonly permissionKey: FsPermissionKey;
-  readonly riskProfile: RiskProfile;
-  /**
-   * Author the plain-language approval question from validated tool input plus
-   * whatever the gate could learn about the target on disk. `facts` is optional
-   * so an un-probed caller keeps the input-only wording.
-   */
-  summarize(input: unknown, facts?: FsTargetFacts): ToolSummary;
-}
-
-const FS_TOOL_METADATA_PROPERTY = Symbol.for('worksmith.tool.fs-metadata');
-
-function attachFsToolMetadata<TTool extends object>(
-  toolDefinition: TTool,
-  metadata: FsToolMetadata
-): TTool {
-  return Object.defineProperty({ ...toolDefinition }, FS_TOOL_METADATA_PROPERTY, {
-    value: metadata,
-    enumerable: false,
-    configurable: false,
-  }) as TTool;
-}
-
-/** Read the non-model-facing fs metadata off a tool, or undefined. */
-export function getFsToolMetadata(toolDefinition: unknown): FsToolMetadata | undefined {
-  if (
-    (typeof toolDefinition !== 'object' && typeof toolDefinition !== 'function') ||
-    toolDefinition === null
-  ) {
-    return undefined;
-  }
-  const value = (toolDefinition as Record<symbol, unknown>)[FS_TOOL_METADATA_PROPERTY];
-  return isFsToolMetadata(value) ? value : undefined;
-}
-
-function isFsToolMetadata(value: unknown): value is FsToolMetadata {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as FsToolMetadata).permissionKey === 'string' &&
-    typeof (value as FsToolMetadata).summarize === 'function'
-  );
-}
 
 const MAX_PATH_LENGTH = 4_096;
 const MAX_CONTENTS_BYTES = 1_000_000;
@@ -441,18 +391,18 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   });
 
   return {
-    'fs.read': attachFsToolMetadata(readTool, {
+    'fs.read': attachGatedToolMetadata(readTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
       // Reading is non-destructive; disk facts change nothing about the copy.
       summarize: (input) => summarizeRead(coercePath(input), ctx.homeDir),
     }),
-    'fs.write': attachFsToolMetadata(writeTool, {
+    'fs.write': attachGatedToolMetadata(writeTool, {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
       summarize: (input, facts) => summarizeWrite(coercePath(input), ctx.homeDir, facts),
     }),
-    'fs.edit': attachFsToolMetadata(editTool, {
+    'fs.edit': attachGatedToolMetadata(editTool, {
       permissionKey: 'fs.edit',
       riskProfile: 'medium',
       summarize: (input, facts) => summarizeEdit(coercePath(input), ctx.homeDir, facts),
@@ -467,7 +417,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     // explore; the standing grant that would silence it has no category, no
     // column and no surface to be granted from. Reads and listings are consented
     // to together because a folder grant is where both are actually decided.
-    'fs.list': attachFsToolMetadata(listTool, {
+    'fs.list': attachGatedToolMetadata(listTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
       summarize: (input) => summarizeList(coercePath(input, UNKNOWN_FOLDER), ctx.homeDir),
@@ -483,7 +433,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     // are actually consented to, and a private key would match nothing in the
     // compiled defaults, default to `ask`, and put a card in front of every
     // search with no category, column or surface to grant it from.
-    'fs.search': attachFsToolMetadata(searchTool, {
+    'fs.search': attachGatedToolMetadata(searchTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
       summarize: (input) => summarizeSearch(coerceSearchInput(input), ctx.homeDir),

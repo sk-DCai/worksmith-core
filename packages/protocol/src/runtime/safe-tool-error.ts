@@ -35,6 +35,13 @@ export const safeToolErrorCodeSchema = z.enum([
   // Kept apart from `io_error` because the two imply opposite next moves: fix
   // the arguments, or stop and tell the user the host refused.
   'invalid_input',
+  // A command was started and did not finish inside its wall-clock bound. Not
+  // an `io_error`: nothing failed on the host, and the next move is to narrow
+  // the work rather than to stop and tell the user.
+  'timed_out',
+  // A command RAN and reported failure itself. The tool did its job; the
+  // program disagreed, and its own output is the explanation.
+  'command_failed',
   'io_error',
 ]);
 export type SafeToolErrorCode = z.infer<typeof safeToolErrorCodeSchema>;
@@ -83,6 +90,40 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     message: 'Say what to search for: text to find inside the files, a file-name pattern, or both.',
   },
   search_failed: { code: 'io_error', message: 'That folder could not be searched.' },
+  // Running a program fails in ways touching a file does not, and the seven
+  // reasons below imply seven different next moves. Three are the CALL being
+  // wrong (pick an allowed program, fix the arguments, stop writing shell
+  // text), two are the run itself (it took too long, it reported failure) and
+  // two are the host (the program is absent, the program would not start).
+  // Flattening any of them together is F-03 one tool later.
+  //
+  // None of these names the allowlist's contents: the catalog is compile-time
+  // constant text in the protocol, and the list of allowed programs lives with
+  // the tools. The refusal carries it as a separate field instead, so the
+  // model is told what it MAY run without the message going stale.
+  command_not_allowed: {
+    code: 'invalid_input',
+    message: 'That program is not one this agent may run.',
+  },
+  command_arguments_not_allowed: {
+    code: 'invalid_input',
+    message: 'Those arguments are not allowed for that program.',
+  },
+  command_is_not_a_shell: {
+    code: 'invalid_input',
+    message:
+      'This runs one program directly and no shell reads the text, so pipes, quotes, variables and chained commands are not interpreted. Give the program name on its own and each argument separately.',
+  },
+  command_timed_out: {
+    code: 'timed_out',
+    message: 'The command was stopped because it ran for too long.',
+  },
+  command_failed: { code: 'command_failed', message: 'The command ran and reported a failure.' },
+  command_not_installed: {
+    code: 'not_found',
+    message: 'That program is not installed on this computer.',
+  },
+  command_start_failed: { code: 'io_error', message: 'The command could not be started.' },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */

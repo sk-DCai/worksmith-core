@@ -255,3 +255,46 @@ describe('sanitizeDurableModelValue app-authored tool errors', () => {
     expect(sanitized.errorText).toBe(SAFE_DURABLE_MODEL_ERROR_TEXT);
   });
 });
+
+/*
+ * `PUBLIC_PRIVATE_PAYLOAD_KEYS` blanks `body`, `contents`, `data` and `raw`
+ * inside a replay payload — in the PUBLIC pass only. A tool that named its
+ * output one of those would pass every durable-pass assertion and still render
+ * `[REDACTED]` in the transcript the user reads. `fs.search` named its excerpt
+ * field `text` for this reason; `shell.run` names its streams `stdout` and
+ * `stderr`, and both passes are asserted because only one of them would catch
+ * a rename.
+ */
+describe('a command result crosses both sanitizer passes intact', () => {
+  const commandOutput = {
+    type: 'tool-output-available',
+    toolCallId: 'call-1',
+    output: {
+      ok: true,
+      path: '/Users/tester/Design',
+      command: 'git status --short',
+      exitCode: 0,
+      stdout: ' M hero.md\n?? draft.md\n',
+      stderr: '',
+    },
+  };
+
+  it('keeps the streams in the durable pass', () => {
+    const sanitized = sanitizeDurableModelValue(commandOutput) as {
+      readonly output: { readonly stdout: string; readonly command: string };
+    };
+
+    expect(sanitized.output.stdout).toBe(' M hero.md\n?? draft.md\n');
+    expect(sanitized.output.command).toBe('git status --short');
+  });
+
+  it('keeps the streams in the public pass', () => {
+    const sanitized = sanitizePublicModelValue(commandOutput) as {
+      readonly output: { readonly stdout: string; readonly command: string };
+    };
+
+    expect(sanitized.output.stdout).toBe(' M hero.md\n?? draft.md\n');
+    expect(sanitized.output.stdout).not.toBe('[REDACTED]');
+    expect(sanitized.output.command).toBe('git status --short');
+  });
+});

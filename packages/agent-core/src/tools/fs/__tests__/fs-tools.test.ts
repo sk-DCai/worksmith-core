@@ -1,6 +1,7 @@
 import { createSafeToolError, type FolderGrant } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
 import { err, ok, type Result } from '../../../shared/result.js';
+import { getGatedToolMetadata } from '../../tool-metadata.js';
 import type {
   DirectoryEntry,
   DirectoryListing,
@@ -13,7 +14,6 @@ import type {
 } from '../file-workspace-port.js';
 import {
   buildFsTools,
-  getFsToolMetadata,
   MAX_LIST_ENTRIES,
   MAX_MATCHES_PER_FILE,
   MAX_SEARCH_FILE_BYTES,
@@ -155,9 +155,9 @@ describe('fs tool metadata', () => {
       'fs.search',
       'fs.write',
     ]);
-    expect(getFsToolMetadata(tools['fs.read'])).toMatchObject({ permissionKey: 'fs.read' });
-    expect(getFsToolMetadata(tools['fs.write'])).toMatchObject({ permissionKey: 'fs.write' });
-    expect(getFsToolMetadata(tools['fs.edit'])).toMatchObject({ permissionKey: 'fs.edit' });
+    expect(getGatedToolMetadata(tools['fs.read'])).toMatchObject({ permissionKey: 'fs.read' });
+    expect(getGatedToolMetadata(tools['fs.write'])).toMatchObject({ permissionKey: 'fs.write' });
+    expect(getGatedToolMetadata(tools['fs.edit'])).toMatchObject({ permissionKey: 'fs.edit' });
   });
 
   /**
@@ -171,7 +171,7 @@ describe('fs tool metadata', () => {
    */
   it('judges a listing under the read key at low risk', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
-    expect(getFsToolMetadata(buildFsTools(ctx)['fs.list'])).toMatchObject({
+    expect(getGatedToolMetadata(buildFsTools(ctx)['fs.list'])).toMatchObject({
       permissionKey: 'fs.read',
       riskProfile: 'low',
     });
@@ -179,7 +179,7 @@ describe('fs tool metadata', () => {
 
   it('summarize produces a plain-language question and risk profile', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
-    const meta = getFsToolMetadata(buildFsTools(ctx)['fs.write']);
+    const meta = getGatedToolMetadata(buildFsTools(ctx)['fs.write']);
     const summary = meta?.summarize({ path: '/Users/casey/Design/hero.md', contents: 'hi' });
     expect(summary?.question).toBe('Save a new file hero.md in ~/Design/?');
     expect(summary?.riskProfile).toBe('medium');
@@ -187,7 +187,7 @@ describe('fs tool metadata', () => {
 
   it('summarizes a listing as a folder question', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
-    const meta = getFsToolMetadata(buildFsTools(ctx)['fs.list']);
+    const meta = getGatedToolMetadata(buildFsTools(ctx)['fs.list']);
     const summary = meta?.summarize({ path: '/Users/casey/Design' });
     expect(summary?.question).toBe('List the files and folders in ~/Design?');
     expect(summary?.riskProfile).toBe('low');
@@ -204,7 +204,7 @@ describe('fs tool metadata', () => {
    */
   it('judges a search under the read key at low risk', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
-    expect(getFsToolMetadata(buildFsTools(ctx)['fs.search'])).toMatchObject({
+    expect(getGatedToolMetadata(buildFsTools(ctx)['fs.search'])).toMatchObject({
       permissionKey: 'fs.read',
       riskProfile: 'low',
     });
@@ -212,7 +212,7 @@ describe('fs tool metadata', () => {
 
   it('summarizes a search by naming what is searched for and where', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
-    const meta = getFsToolMetadata(buildFsTools(ctx)['fs.search']);
+    const meta = getGatedToolMetadata(buildFsTools(ctx)['fs.search']);
     const summary = meta?.summarize({
       path: '/Users/casey/Design',
       containsText: 'launch date',
