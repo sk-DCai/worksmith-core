@@ -42,6 +42,17 @@ export const FETCH_TOOL_NAME = 'web.fetch';
 export const FETCH_REQUEST_TIMEOUT_MS = 20_000;
 
 /**
+ * Wall clock for the WHOLE call, every redirect hop included.
+ *
+ * A per-hop bound does not bound a call. Six hops at 20 s each is two minutes
+ * with every hop behaving perfectly, and there is no outer deadline anywhere in
+ * the turn loop to catch it — a tool call runs until it returns. So the hops
+ * share one budget and the last one gets whatever is left, which also means the
+ * worst case does not grow when {@link MAX_REDIRECT_HOPS} does.
+ */
+export const FETCH_TOTAL_BUDGET_MS = 45_000;
+
+/**
  * The tag fetched content is wrapped in before it reaches the model.
  *
  * WHERE THIS LANDS. A tool result becomes a `role: 'tool'` message. It is NOT

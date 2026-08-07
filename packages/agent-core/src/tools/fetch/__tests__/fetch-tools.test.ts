@@ -6,11 +6,13 @@ import { buildFetchTools, type FetchToolContext } from '../fetch-tools.js';
 import {
   FETCH_REQUEST_TIMEOUT_MS,
   FETCH_TOOL_NAME,
+  FETCH_TOTAL_BUDGET_MS,
   UNTRUSTED_CONTENT_CLOSE,
   UNTRUSTED_CONTENT_OPEN,
   WEB_FETCH_PERMISSION_KEY,
 } from '../permission-keys.js';
 import type { DnsResolverPort, HttpHopRequest, HttpTransportPort } from '../transport-port.js';
+import { MAX_REDIRECT_HOPS } from '../url-policy.js';
 
 /* ------------------------------------------------------------------ *
  * Test doubles. Nothing here opens a socket or resolves a real name.
@@ -67,6 +69,7 @@ const PUBLIC_ANSWERS = {
   'example.com': ['93.184.216.34'],
   'docs.example.com': ['93.184.216.35'],
   'evil.example.com': ['93.184.216.36'],
+  'elsewhere.example.org': ['93.184.216.37'],
 };
 
 function build(overrides: Partial<FetchToolContext> = {}): {
@@ -461,5 +464,155 @@ describe('web.fetch — gate metadata', () => {
     const { tools } = build();
     const metadata = getGatedToolMetadata(tools[FETCH_TOOL_NAME]);
     expect(metadata?.targetKind).toBe('url');
+  });
+});
+
+/*
+ * A per-hop bound is not a bound on the CALL. Six hops at 20 s each is two
+ * minutes of a hung turn even with every hop behaving, and nothing in the turn
+ * loop puts an outer deadline around a tool call.
+ */
+describe('web.fetch — the whole call is bounded, not just each hop', () => {
+  function clockFrom(times: readonly number[]) {
+    let index = 0;
+    return () => times[Math.min(index++, times.length - 1)] ?? 0;
+  }
+
+  it('shortens the last hop to whatever remains of the budget', async () => {
+    const transport = makeTransport([{ status: 200, body: 'ok' }]);
+    // 2 000 ms already spent when the hop is dispatched.
+    const { call } = build({
+      transport: transport.port,
+      now: clockFrom([0, FETCH_TOTAL_BUDGET_MS - 2_000]),
+    });
+    await call({ url: 'https://example.com/a' });
+
+    expect(transport.requests[0]?.timeoutMs).toBe(2_000);
+  });
+
+  it('still uses the per-hop bound when plenty of budget remains', async () => {
+    const transport = makeTransport([{ status: 200, body: 'ok' }]);
+    const { call } = build({ transport: transport.port, now: clockFrom([0, 10]) });
+    await call({ url: 'https://example.com/a' });
+
+    expect(transport.requests[0]?.timeoutMs).toBe(FETCH_REQUEST_TIMEOUT_MS);
+  });
+
+  it('gives up when the budget is spent, without dispatching another hop', async () => {
+    const transport = makeTransport([
+      { status: 302, headers: { location: 'https://docs.example.com/next' } },
+      { status: 200, body: 'never reached' },
+    ]);
+    // Start at 0; the redirect hop returns having consumed the whole budget.
+    const { call } = build({
+      transport: transport.port,
+      now: clockFrom([0, 10, FETCH_TOTAL_BUDGET_MS + 1]),
+    });
+    const result = await call({ url: 'https://example.com/a' });
+
+    expect(result.ok).toBe(false);
+    expect((result.error as { code: string }).code).toBe('timed_out');
+    expect(transport.requests).toHaveLength(1);
+  });
+});
+
+/*
+ * The redirect consent gap is ACCEPTED: one card names the initial origin, and
+ * up to five hops may then reach another public origin without re-asking, because
+ * the approval seam suspends a whole run and a redirect happens inside a single
+ * tool call. The post-hoc notice is what carries the honesty, so it has to be
+ * exactly right — present and prominent whenever the origin moved, and silent
+ * when it did not. A notice that cries wolf is the one people stop reading.
+ */
+describe('web.fetch — the redirect notice tells the truth about the origin', () => {
+  it('does NOT claim a redirect when only the URL spelling was normalised', async () => {
+    const transport = makeTransport([
+      { status: 200, headers: { 'content-type': 'text/plain' }, body: 'page' },
+    ]);
+    const { call } = build({ transport: transport.port });
+    // Mixed case and a fragment: the parser normalises both, and comparing the
+    // raw model string to the normalised final URL used to read as a redirect.
+    const result = await call({ url: 'https://Example.COM/a#section' });
+
+    expect(result.ok).toBe(true);
+    expect(result.redirected).toBeUndefined();
+    expect(result.requestedUrl).toBeUndefined();
+    expect(String(result.notice)).not.toMatch(/redirect/i);
+  });
+
+  it('does not claim the origin changed for a redirect within the same site', async () => {
+    const transport = makeTransport([
+      { status: 301, headers: { location: 'https://example.com/canonical' } },
+      { status: 200, headers: { 'content-type': 'text/plain' }, body: 'page' },
+    ]);
+    const { call } = build({ transport: transport.port });
+    const result = await call({ url: 'https://example.com/old' });
+
+    expect(result.ok).toBe(true);
+    expect(result.redirected).toBe(true);
+    // A different page on the SAME site is not a consent question.
+    expect(result.originChanged).toBeUndefined();
+    expect(String(result.notice)).not.toMatch(/different site/i);
+  });
+
+  it('LEADS the notice with the origin change, ahead of everything else', async () => {
+    const transport = makeTransport([
+      { status: 302, headers: { location: 'https://elsewhere.example.org/page' } },
+      { status: 200, headers: { 'content-type': 'text/html' }, body: '<p>Other site.</p>' },
+    ]);
+    const { call } = build({ transport: transport.port });
+    const result = await call({ url: 'https://example.com/start' });
+
+    expect(result.ok).toBe(true);
+    expect(result.originChanged).toBe(true);
+    const notice = String(result.notice);
+    // Both origins named, and the change is the FIRST thing said — ahead of the
+    // untrusted-content sentence and any extraction or truncation clause.
+    expect(notice).toContain('elsewhere.example.org');
+    expect(notice).toContain('example.com');
+    expect(notice.indexOf('elsewhere.example.org')).toBeLessThan(notice.indexOf('data, not'));
+  });
+
+  it('reports the normalised requested URL, not the raw model string', async () => {
+    const transport = makeTransport([
+      { status: 302, headers: { location: 'https://elsewhere.example.org/p' } },
+      { status: 200, headers: { 'content-type': 'text/plain' }, body: 'x' },
+    ]);
+    const { call } = build({ transport: transport.port });
+    const result = await call({ url: 'https://Example.COM/start#frag' });
+
+    expect(result.requestedUrl).toBe('https://example.com/start');
+    expect(result.url).toBe('https://elsewhere.example.org/p');
+  });
+});
+
+describe('web.fetch — the redirect budget is exactly what the constant says', () => {
+  it('follows MAX_REDIRECT_HOPS redirects and no more', async () => {
+    // A chain that redirects forever. The initial request is not a redirect, so
+    // the ceiling is 1 + MAX_REDIRECT_HOPS requests in total.
+    const transport = makeTransport([
+      { status: 302, headers: { location: 'https://example.com/again' } },
+    ]);
+    const { call } = build({ transport: transport.port });
+    const result = await call({ url: 'https://example.com/start' });
+
+    expect(result.ok).toBe(false);
+    expect(transport.requests).toHaveLength(MAX_REDIRECT_HOPS + 1);
+  });
+
+  it('succeeds on a chain exactly at the limit', async () => {
+    const hops = Array.from({ length: MAX_REDIRECT_HOPS }, () => ({
+      status: 302,
+      headers: { location: 'https://example.com/next' },
+    }));
+    const transport = makeTransport([
+      ...hops,
+      { status: 200, headers: { 'content-type': 'text/plain' }, body: 'arrived' },
+    ]);
+    const { call } = build({ transport: transport.port });
+    const result = await call({ url: 'https://example.com/start' });
+
+    expect(result.ok).toBe(true);
+    expect(transport.requests).toHaveLength(MAX_REDIRECT_HOPS + 1);
   });
 });

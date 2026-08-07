@@ -45,7 +45,12 @@ export const ALLOWED_PORTS = [80, 443] as const;
 /** Longest URL accepted. Far past any real one; short of a payload. */
 export const MAX_URL_CHARS = 2_048;
 
-/** Redirect hops followed before the chain is abandoned. */
+/**
+ * REDIRECTS followed before the chain is abandoned — so at most `1 + this`
+ * requests leave the machine, the first of which is not a redirect. Spelled out
+ * because "5 hops" reads as five requests to about half of readers, and the
+ * difference matters when the number is a bound on egress.
+ */
 export const MAX_REDIRECT_HOPS = 5;
 
 /** Which refusals this module can produce; each is a protocol catalog reason. */

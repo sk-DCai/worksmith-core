@@ -73,6 +73,8 @@ export interface FetchToolContext {
   readonly transport: HttpTransportPort;
   /** Name resolution, kept separate so addresses can be checked before connecting. */
   readonly resolver: DnsResolverPort;
+  /** Test seam for the whole-call budget; production reads the real clock. */
+  readonly now?: () => number;
 }
 
 /**
@@ -90,8 +92,9 @@ export function buildFetchTools(ctx: FetchToolContext): ToolSet {
       const outcome = await runFetch(input.url, {
         transport: ctx.transport,
         resolver: ctx.resolver,
+        ...(ctx.now === undefined ? {} : { now: ctx.now }),
       });
-      return outcome.ok ? successResult(input.url, outcome) : failureResult(outcome);
+      return outcome.ok ? successResult(outcome) : failureResult(outcome);
     },
   });
 
@@ -125,7 +128,7 @@ export function buildFetchTools(ctx: FetchToolContext): ToolSet {
  * with empty text, and its bytes are not echoed anywhere in the result (F-44:
  * the viewer painted a PNG as a grid of `\x89PNG`).
  */
-function successResult(requestedUrl: string, outcome: FetchSuccess) {
+function successResult(outcome: FetchSuccess) {
   const extracted = extractText(outcome.response.body, outcome.contentType);
   if (extracted.text === null) {
     return {
@@ -137,24 +140,23 @@ function successResult(requestedUrl: string, outcome: FetchSuccess) {
     };
   }
 
-  const changedOrigin = outcome.finalUrl !== requestedUrl;
+  // Both read straight off the runner, which KNOWS whether it followed a 3xx.
+  // This used to diff the raw model string against the normalised final URL, so
+  // `https://Example.COM/a#frag` — a request that never moved — reported a
+  // redirect. A notice that cries wolf is the one people stop reading.
+  const { redirected, originChanged } = outcome;
   // TWO caps can cut a page and only one of them is visible downstream. The
   // character cap fires inside `extractText`; the BYTE cap fired in the
   // transport, before any markup was stripped, and a 2 MB page whose readable
   // text is 3 000 characters passes the character check untouched. Reporting
   // only the character cap would hand the model a partial page that looks whole.
   const truncated = extracted.truncated || outcome.response.truncatedAtByteCap;
-  const notice = buildNotice({
-    extracted,
-    outcome,
-    requestedUrl,
-    changedOrigin,
-  });
+  const notice = buildNotice({ extracted, outcome, truncated });
 
   return {
     ok: true as const,
     url: outcome.finalUrl,
-    ...(changedOrigin ? { requestedUrl } : {}),
+    ...(redirected ? { requestedUrl: outcome.requestedUrl } : {}),
     status: outcome.response.status,
     contentType: outcome.contentType,
     // Wrapped, not bare. The escape is what stops a page that contains the
@@ -163,7 +165,8 @@ function successResult(requestedUrl: string, outcome: FetchSuccess) {
     text: `${UNTRUSTED_CONTENT_OPEN}${escapeDelimiterTags(extracted.text, [UNTRUSTED_CONTENT_TAG])}${UNTRUSTED_CONTENT_CLOSE}`,
     ...(truncated ? { truncated: true } : {}),
     ...(extracted.extractedFromHtml ? { extractedFromHtml: true } : {}),
-    ...(outcome.redirected ? { redirected: true } : {}),
+    ...(redirected ? { redirected: true } : {}),
+    ...(originChanged ? { originChanged: true } : {}),
     notice,
   };
 }
@@ -180,20 +183,29 @@ function successResult(requestedUrl: string, outcome: FetchSuccess) {
 function buildNotice(input: {
   readonly extracted: ReturnType<typeof extractText>;
   readonly outcome: FetchSuccess;
-  readonly requestedUrl: string;
-  readonly changedOrigin: boolean;
+  readonly truncated: boolean;
 }): string {
-  const clauses: string[] = [UNTRUSTED_CONTENT_NOTICE];
+  const clauses: string[] = [];
 
-  if (input.changedOrigin) {
-    // The approval card named the origin the user was asked about. When a
-    // redirect moved the request, the result has to say where the bytes really
-    // came from, or the transcript records consent for one site and content
-    // from another.
+  // FIRST, ahead of even the untrusted-content sentence. The user approved a
+  // card naming one site and the bytes came from another; that is the single
+  // most consequential thing about this result, and it is accepted only because
+  // it is disclosed. Re-carding mid-flight is not available — the approval seam
+  // suspends a whole run and a redirect happens inside one tool call — and
+  // refusing every cross-origin redirect would break a docs URL resolving to
+  // its canonical host. So the disclosure has to carry the weight, which means
+  // leading rather than trailing.
+  if (input.outcome.originChanged) {
     clauses.push(
-      `The site redirected the request, and the text below came from ${input.outcome.finalUrl} rather than ${input.requestedUrl}.`
+      `NOTE: this went to a different site than the one requested. The text below came from ${input.outcome.finalUrl}, after ${input.outcome.requestedUrl} redirected there.`
     );
+  } else if (input.outcome.redirected) {
+    // Same site, different page: worth reporting so the model quotes the right
+    // URL, but not a consent question and not written like one.
+    clauses.push(`The request redirected within the same site, to ${input.outcome.finalUrl}.`);
   }
+
+  clauses.push(UNTRUSTED_CONTENT_NOTICE);
   if (input.extracted.extractedFromHtml) {
     clauses.push(
       'The page was HTML; this is its readable text with the markup removed, so layout, links and images are not included.'

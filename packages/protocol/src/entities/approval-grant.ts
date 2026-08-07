@@ -57,8 +57,34 @@ export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
  *
  * This list is the single place that fact lives, so the gate and the renderer
  * cannot disagree and no surface has to hardcode a tool name.
+ *
+ * `capability.execute` — the grant this system can mint is a pattern over the
+ * TARGET, and a capability target carries no arguments. "Always allow Linear:
+ * create issue" would therefore also mean "with any arguments", and the
+ * arguments are the whole difference between reading one issue and closing
+ * every issue in a project. The card the user answered was about one specific
+ * set of them.
+ *
+ * `web.fetch` — the closest of the three to being expressible, since an origin
+ * IS a clean unit of consent and "always allow docs.example.com" is a sentence
+ * a user can mean. It is still not expressible today: the `category` enum above
+ * has no member for a website, so the row would have to claim `folder_access`,
+ * and the evaluator has no way to match a pattern against an origin. This is
+ * the entry most likely to be removed, and removing it needs both of those.
+ *
+ * NOTE for whoever adds the fourth: the gate reads THIS list through
+ * {@link standingGrantExpressible} rather than repeating the keys, so adding a
+ * name here is the whole change. It was not always so — when the capability
+ * facade shipped, the gate refused to mint for `capability.execute` while this
+ * list still named only `shell.run`, so the renderer kept offering a button
+ * that evaporated. That is the exact F-59 shape this module was created to
+ * prevent, reproduced by keeping the fact in two places.
  */
-export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = ['shell.run'];
+export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
+  'shell.run',
+  'capability.execute',
+  'web.fetch',
+];
 
 /**
  * Whether "Always allow this" can mint anything for this permission key.

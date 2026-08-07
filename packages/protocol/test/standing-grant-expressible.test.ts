@@ -33,9 +33,33 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible(null)).toBe(true);
   });
 
+  it('says no for a capability, whose grant would ignore the arguments', () => {
+    // The gate already refused to mint for this key when the facade shipped; the
+    // list did not say so, which is the disagreement this module exists to
+    // prevent. A grant is a pattern over the TARGET, and the arguments are the
+    // whole difference between reading one issue and closing every issue.
+    expect(standingGrantExpressible('capability.execute')).toBe(false);
+  });
+
+  it('says yes for a capability SEARCH, which is never gated at all', () => {
+    expect(standingGrantExpressible('capability.search')).toBe(true);
+  });
+
+  it('says no for a fetch, whose grant would have to name an origin', () => {
+    // The closest of the three to being expressible — "always allow
+    // docs.example.com" is a sentence a user can mean — and still not
+    // expressible, because the durable category enum has no member for a
+    // website and the pattern would have to match an origin.
+    expect(standingGrantExpressible('web.fetch')).toBe(false);
+  });
+
   it('names exactly the keys the grant vocabulary cannot express', () => {
-    // A second non-grantable tool adds itself HERE, once — a renderer that
+    // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
-    expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual(['shell.run']);
+    expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual([
+      'shell.run',
+      'capability.execute',
+      'web.fetch',
+    ]);
   });
 });

@@ -13,7 +13,7 @@
 // caller of the transport in the slice.
 
 import { MAX_RESPONSE_BYTES, readableContentType, readContentType } from './content-policy.js';
-import { FETCH_REQUEST_TIMEOUT_MS } from './permission-keys.js';
+import { FETCH_REQUEST_TIMEOUT_MS, FETCH_TOTAL_BUDGET_MS } from './permission-keys.js';
 import type { DnsResolverPort, HttpHopResponse, HttpTransportPort } from './transport-port.js';
 import {
   type AllowedUrl,
@@ -67,7 +67,21 @@ export interface FetchSuccess {
   readonly contentType: string | null;
   /** Where the bytes actually came from, which may differ from the request. */
   readonly finalUrl: string;
+  /**
+   * The requested URL as the parser NORMALISED it — lower-cased host, fragment
+   * dropped. Reported so callers compare like with like: measuring "did this
+   * redirect?" by diffing the raw model string against `finalUrl` reports a
+   * redirect for `https://Example.COM/a#frag`, which never moved at all.
+   */
+  readonly requestedUrl: string;
+  /** A 3xx was actually followed. The authority — never inferred from strings. */
   readonly redirected: boolean;
+  /**
+   * The final ORIGIN differs from the one the approval card named. Separate
+   * from {@link FetchSuccess.redirected} because only this one is a consent
+   * question: `example.com/old` → `example.com/canonical` moved page, not site.
+   */
+  readonly originChanged: boolean;
 }
 
 export interface FetchFailure {
@@ -81,6 +95,11 @@ export interface FetchFailure {
 export interface FetchRunnerPorts {
   readonly transport: HttpTransportPort;
   readonly resolver: DnsResolverPort;
+  /**
+   * Monotonic-enough milliseconds, injected so the whole-call budget can be
+   * tested without waiting out a real 45 seconds. Defaults to `Date.now`.
+   */
+  readonly now?: () => number;
 }
 
 /**
@@ -120,10 +139,23 @@ export async function runFetch(
   requestedUrl: string,
   ports: FetchRunnerPorts
 ): Promise<FetchSuccess | FetchFailure> {
+  const now = ports.now ?? Date.now;
+  const deadline = now() + FETCH_TOTAL_BUDGET_MS;
   let current = requestedUrl;
   let redirected = false;
+  // Filled from hop 0's own check, so the comparison downstream is normalised
+  // against normalised rather than against whatever the model happened to type.
+  let requested: { readonly href: string; readonly origin: string } | null = null;
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    // Checked BEFORE the hop is dispatched, so an exhausted budget costs no
+    // further request. The per-hop bound is the smaller of its own limit and
+    // what is left, which is what stops five well-behaved hops adding up to
+    // longer than any single one of them was allowed to take.
+    const remaining = deadline - now();
+    if (remaining <= 0) {
+      return { ok: false, reason: 'fetch_timed_out', finalUrl: current };
+    }
     // Identical on hop 0 and hop 5. A redirect target gets no credit for the
     // check its predecessor passed.
     const checked = checkUrl(current);
@@ -139,6 +171,10 @@ export async function runFetch(
       };
     }
 
+    if (requested === null) {
+      requested = { href: checked.url.href, origin: checked.url.origin };
+    }
+
     const pinned = await pinnedAddressFor(checked.url, ports.resolver);
     if (!('address' in pinned)) {
       return hop === 0
@@ -152,7 +188,7 @@ export async function runFetch(
       pinnedAddress: pinned.address,
       hostHeader: checked.url.hostname,
       headers: REQUEST_HEADERS,
-      timeoutMs: FETCH_REQUEST_TIMEOUT_MS,
+      timeoutMs: Math.min(FETCH_REQUEST_TIMEOUT_MS, remaining),
       maxBytes: MAX_RESPONSE_BYTES,
       followRedirects: false,
     });
@@ -218,7 +254,9 @@ export async function runFetch(
       response,
       contentType,
       finalUrl: checked.url.href,
+      requestedUrl: requested.href,
       redirected,
+      originChanged: checked.url.origin !== requested.origin,
     };
   }
 

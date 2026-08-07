@@ -197,6 +197,11 @@ function withinCidr6(value: Uint8Array, cidr: Cidr6): boolean {
   return ((value[wholeBytes] ?? 0) & mask) === ((cidr.base[wholeBytes] ?? 0) & mask);
 }
 
+/** The 64:ff9b prefix both NAT64 forms share (RFC 6052 well-known, RFC 8215 local). */
+function isNat64Prefix(value: Uint8Array): boolean {
+  return value[0] === 0x00 && value[1] === 0x64 && value[2] === 0xff && value[3] === 0x9b;
+}
+
 /** Read the IPv4 address an IPv6 literal embeds, for the families that do. */
 function embeddedIpv4(value: Uint8Array): number | null {
   const be32 = (offset: number): number =>
@@ -209,8 +214,20 @@ function embeddedIpv4(value: Uint8Array): number | null {
   // 2002::/16 — 6to4. The IPv4 address sits in bytes 2..5.
   if (value[0] === 0x20 && value[1] === 0x02) return be32(2);
 
-  // 64:ff9b::/96 and 64:ff9b:1::/48 — NAT64. The IPv4 address is the last quad.
-  if (value[0] === 0x00 && value[1] === 0x64 && value[2] === 0xff && value[3] === 0x9b) {
+  // 64:ff9b::/96 — NAT64 (RFC 6052). The IPv4 address is the last quad, and
+  // §2.2 fixes bytes 4..11 at zero for a /96 prefix. Checked rather than
+  // assumed: without it this unwraps the tail of anything merely WEARING the
+  // prefix and calls that an IPv4 address.
+  //
+  // A non-conforming 64:ff9b address is refused outright (see the caller's
+  // `nat64Malformed`) rather than unwrapped or waved through. Both alternatives
+  // are worse — unwrapping trusts a quad that may not be one, and falling
+  // through to the IPv6 range list calls it ordinary global unicast, which also
+  // lets the RFC 8215 local-use prefix 64:ff9b:1::/48 pass.
+  if (isNat64Prefix(value)) {
+    for (let index = 4; index < 12; index += 1) {
+      if (value[index] !== 0x00) return null;
+    }
     return be32(12);
   }
 
@@ -250,5 +267,9 @@ export function classifyAddress(literal: string): AddressVerdict {
   if (embedded !== null) {
     return IPV4_REFUSED.some((cidr) => withinCidr4(embedded, cidr)) ? 'refused' : 'public';
   }
+  // Wearing a NAT64 prefix without conforming to it. `embeddedIpv4` declined to
+  // read a quad out of it, and letting it fall to the range list below would
+  // call it ordinary global unicast.
+  if (isNat64Prefix(ipv6)) return 'refused';
   return IPV6_REFUSED.some((cidr) => withinCidr6(ipv6, cidr)) ? 'refused' : 'public';
 }

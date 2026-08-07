@@ -88,3 +88,35 @@ describe('classifyAddress — non-addresses', () => {
     expect(classifyAddress('fe80::1%en0')).toBe('refused');
   });
 });
+
+/*
+ * RFC 6052 §2.2 fixes bytes 4–11 of a /96 NAT64 prefix at zero (and byte 8 is
+ * reserved-zero in every prefix length). Ignoring them was not a bypass — a
+ * `64:ff9b::` address with junk in the middle still refuses when its embedded
+ * IPv4 is private — but it made the check answer for addresses that are not
+ * NAT64 at all, and an address-range check that is loose in one direction is
+ * one edit away from being loose in the other.
+ */
+describe('classifyAddress — NAT64 well-formedness', () => {
+  it('unwraps a well-formed 64:ff9b::/96 address', () => {
+    expect(classifyAddress('64:ff9b::7f00:1')).toBe('refused');
+    expect(classifyAddress('64:ff9b::5db8:d822')).toBe('public');
+  });
+
+  it('refuses a 64:ff9b-prefixed address whose middle is not zero', () => {
+    // Bytes 4-11 must be zero for the trailing quad to BE the IPv4 address.
+    // Refused rather than unwrapped OR waved through: something wearing a NAT64
+    // prefix it does not conform to is not an address to open a socket to, and
+    // both alternatives are worse — unwrapping trusts a quad that may not be
+    // one, and falling through to the IPv6 ranges calls it public.
+    expect(classifyAddress('64:ff9b:1:2:3:4:5db8:d822')).toBe('refused');
+    // The RFC 8215 local-use prefix is caught by the same rule.
+    expect(classifyAddress('64:ff9b:1::a00:1')).toBe('refused');
+  });
+
+  it('still allows a well-formed NAT64 address that maps to a PUBLIC IPv4', () => {
+    // Refusing these outright would break the tool on an IPv6-only network
+    // behind DNS64/NAT64, where every public name resolves into this prefix.
+    expect(classifyAddress('64:ff9b::5db8:d822')).toBe('public');
+  });
+});
