@@ -348,3 +348,63 @@ describe('containsSensitiveData', () => {
     expect(result.matched).toEqual([]);
   });
 });
+
+/**
+ * M13b: the detector moved onto the RUN ADMISSION hot path — every prompt is
+ * swept before any durable row is written — so its cost stopped being a
+ * memory-channel detail. Measured at the 64 KiB `boundedTextSchema` ceiling
+ * every pattern is linear and sub-3 ms EXCEPT the PEM block, whose lazy
+ * `[\s\S]*?` body rescans to end-of-input once per unterminated `-----BEGIN`.
+ * Saturated with BEGIN headers and no END that is quadratic: 55 ms measured, on
+ * a path a user waits behind. A PEM match REQUIRES a literal `-----END`, so
+ * declining to run the pattern without one is semantics-preserving and
+ * collapses the quadratic case (55 ms -> 0.06 ms measured).
+ *
+ * The assertion is a RATIO against a same-size benign prompt rather than a wall
+ * clock: absolute milliseconds are machine- and warm-up-dependent, while
+ * "the adversarial input costs the same order as ordinary prose of the same
+ * size" is the property that actually matters and holds on any box.
+ */
+describe('sensitive-pattern hot-path cost (M13b)', () => {
+  const MAX_CONTENT_BYTES = 64 * 1024;
+  const BENIGN_PROSE = 'The quick brown fox jumps over the lazy dog near the river bank. ';
+
+  function sized(unit: string): string {
+    return unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
+  }
+
+  /** Median of nine, after warm-up: robust to a single GC pause. */
+  function medianCostMs(text: string): number {
+    for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
+    const samples: number[] = [];
+    for (let index = 0; index < 9; index += 1) {
+      const started = performance.now();
+      containsSensitiveData(text);
+      samples.push(performance.now() - started);
+    }
+    samples.sort((left, right) => left - right);
+    return samples[4] ?? Number.POSITIVE_INFINITY;
+  }
+
+  it('costs no more on a BEGIN-saturated block than on prose of the same size', () => {
+    const hostile = sized('-----BEGIN PRIVATE KEY-----');
+    const benign = sized(BENIGN_PROSE);
+
+    // Neither input contains a secret; only the cost of finding that out differs.
+    expect(containsSensitiveData(hostile).matched).not.toContain('pem_private_key');
+    expect(containsSensitiveData(benign).hit).toBe(false);
+
+    const benignMs = medianCostMs(benign);
+    const hostileMs = medianCostMs(hostile);
+    // Quadratic measures ~80x. Linear measures well under 1x (the guard skips
+    // the pattern outright). 8x is the widest band that still separates them.
+    expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 8);
+  });
+
+  it('still finds a real terminated PEM key after the guard', () => {
+    const pem = `-----BEGIN PRIVATE KEY-----\n${'QUJD'.repeat(800)}\n-----END PRIVATE KEY-----`;
+
+    expect(containsSensitiveData(pem).matched).toContain('pem_private_key');
+    expect(redactSensitive(pem)).toBe(SENTINEL);
+  });
+});

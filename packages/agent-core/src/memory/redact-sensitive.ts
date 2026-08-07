@@ -15,6 +15,19 @@ export const REDACTION_SENTINEL = '[redacted]';
 interface SensitivePattern {
   readonly name: string;
   readonly pattern: RegExp;
+  /**
+   * A cheap, semantics-preserving necessary condition for the pattern to match
+   * at all. When present and false, the pattern is skipped — it could not have
+   * matched, so the result is identical and only the cost changes.
+   *
+   * This exists because M13b put the pattern set on the RUN ADMISSION hot path
+   * (every prompt is swept before any durable row is written). At the 64 KiB
+   * ceiling every pattern is linear and sub-3 ms except `pem_private_key`,
+   * whose lazy body rescans to end-of-input once per unterminated `-----BEGIN`.
+   * An input saturated with BEGIN headers and no END measured 55 ms; with the
+   * guard, 0.06 ms.
+   */
+  readonly requires?: (value: string) => boolean;
 }
 
 // ── The prose credential form ────────────────────────────────────────────────
@@ -236,6 +249,8 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
     name: 'pem_private_key',
     pattern:
       /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z]+ )?PRIVATE KEY-----/gu,
+    // The pattern cannot match without its closing marker; see `requires`.
+    requires: (value) => value.includes('-----END'),
   },
   // JWT: three base64url segments; head starts with `eyJ`.
   {
@@ -299,7 +314,8 @@ export interface RedactionOutcome {
 export function redactSensitiveDetailed(value: string): RedactionOutcome {
   let out = value;
   const patterns: string[] = [];
-  for (const { name, pattern } of SENSITIVE_PATTERNS) {
+  for (const { name, pattern, requires } of SENSITIVE_PATTERNS) {
+    if (requires !== undefined && !requires(out)) continue;
     const before = out;
     // Fresh lastIndex each pass; patterns are module-level and reused.
     pattern.lastIndex = 0;
@@ -341,7 +357,8 @@ export interface SensitiveDetectionResult {
  */
 export function containsSensitiveData(value: string): SensitiveDetectionResult {
   const matched: string[] = [];
-  for (const { name, pattern } of SENSITIVE_PATTERNS) {
+  for (const { name, pattern, requires } of SENSITIVE_PATTERNS) {
+    if (requires !== undefined && !requires(value)) continue;
     pattern.lastIndex = 0;
     // The prose form is grammar PLUS a value-shape gate; a bare `test` would
     // report a hit on "the password is wrong" and make a reject-style caller

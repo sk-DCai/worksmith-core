@@ -13,6 +13,7 @@ export const publicErrorCodeSchema = z.enum([
   'outcome_unknown',
   'cancelled',
   'content_filtered',
+  'sensitive_content',
   'internal_boundary_error',
 ]);
 export type PublicErrorCode = z.infer<typeof publicErrorCodeSchema>;
@@ -22,6 +23,7 @@ export const publicErrorActionSchema = z.enum([
   'reconnect',
   'unlock_credentials',
   'resolve_outcome',
+  'confirm_sensitive',
 ]);
 export type PublicErrorAction = z.infer<typeof publicErrorActionSchema>;
 
@@ -77,6 +79,29 @@ export const PUBLIC_ERROR_DEFINITIONS = {
     message: 'The safety filter blocked this reply.',
     retryable: true,
     action: 'retry',
+  },
+  /**
+   * M13b (D-06): the run was refused at admission because the message looks
+   * like it carries a credential. Distinct from `validation_error` because the
+   * request was well-formed and from `permission_denied` because nothing was
+   * withheld — the user is being told something, and there IS a way through.
+   *
+   * The envelope is codes-only by construction (`publicErrorSchema` rejects any
+   * non-canonical message), which is exactly the discipline this failure needs:
+   * the refusal can say a credential shape was seen without republishing it.
+   * WHICH patterns fired stays trusted-side; the matched text is never captured
+   * anywhere, by anyone (see `containsSensitiveData`).
+   *
+   * Retryable, because a re-send CAN succeed — with the message edited, or with
+   * `acknowledgeSensitiveContent` set. `confirm_sensitive` rather than `retry`
+   * so no surface offers a bare "Try again" that would repeat verbatim and fail
+   * identically (the F-57 mistake), and so the copy can state the real cost of
+   * proceeding.
+   */
+  sensitive_content: {
+    message: 'This message looks like it contains a credential.',
+    retryable: true,
+    action: 'confirm_sensitive',
   },
   internal_boundary_error: {
     message: 'A safe response could not be read.',

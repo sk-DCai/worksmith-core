@@ -188,9 +188,12 @@ describe('W1 provider authority and run command schemas', () => {
   it('never accepts key references or other trusted fields from start-run callers', () => {
     // W1's startRequest omits agentId; the schema fills the built-in assistant so
     // a pre-W5 caller round-trips to the same run with the default identity added.
+    // M13b likewise fills `acknowledgeSensitiveContent: false` — the credential
+    // gate fails toward warning, so omitting the flag can never suppress it.
     expect(startRunRequestSchema.parse(startRequest)).toEqual({
       ...startRequest,
       agentId: 'assistant',
+      acknowledgeSensitiveContent: false,
     });
     for (const injection of [
       { keyReference: 'keychain:provider:secret' },

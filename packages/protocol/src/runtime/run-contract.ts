@@ -82,6 +82,24 @@ export const startRunRequestSchema = withSerializedByteCap(
        * the agent's persona, keys, and posture stay trusted-side.
        */
       agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
+      /**
+       * M13b (D-06): the user has been shown the credential warning for THIS
+       * message and chose to send it anyway.
+       *
+       * A credential typed into a chat lands verbatim in nine durable columns
+       * and none of them can be masked at rest — the crash-recovery contract
+       * fences every model attempt on a canonical hash of `messages`, so masking
+       * either kills a resume or makes the resumed run answer a different
+       * question. Admission is therefore the last point where those writes can
+       * be PREVENTED rather than corrupted, and this flag is the only way past
+       * it. Defaults to false, so a caller that has not shown the warning
+       * cannot accidentally suppress it; an omitting (pre-M13b) caller behaves
+       * exactly as a first attempt.
+       *
+       * Setting it does not make the message safe. It records that the user was
+       * told and proceeded: a speed bump with a receipt, not a wall.
+       */
+      acknowledgeSensitiveContent: z.boolean().default(false),
     })
     .strict(),
   RUNTIME_LIMITS.requestBytes,
