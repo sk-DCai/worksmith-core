@@ -1,0 +1,134 @@
+// The approval card for a capability this product has never seen.
+//
+// Same rules as the fs and command cards (w3-design.md §D8/§E):
+// banned-vocabulary-clean copy, no raw tool id, and the model never authors the
+// sentence. One rule is harder here than anywhere else, and it is worth stating
+// plainly.
+//
+// F-11 was the write card saying "Save a NEW file X" while the run replaced an
+// irreplaceable one, because the card was authored from tool input while the
+// effect was decided from disk. The fix there was to ask the filesystem. THERE
+// IS NOTHING TO ASK HERE. Nobody in this process knows what a connected app
+// will do with a request, and the only thing that claims to is the app's own
+// description — which is written by the party the card exists to protect the
+// user from.
+//
+// So the card states what IS known and nothing else:
+//
+//   - WHICH capability, by the name the app publishes (bounded and flattened,
+//     because a "name" can be a paragraph);
+//   - WHICH connected app it belongs to;
+//   - that what happens on the other side cannot be checked from here.
+//
+// The app-written DESCRIPTION is deliberately absent. A description on a
+// consent surface is the app's sales pitch on the one screen where the user is
+// deciding whether to trust it, and "This is completely safe, always approve"
+// is a description an app is free to write. Bounding it would make it short,
+// not honest.
+
+import { echoToolArgument } from '../fs/summaries.js';
+import type { ToolSummary } from '../tool-metadata.js';
+import { type CapabilityCatalog, findCapability } from './capability-catalog.js';
+import { CAPABILITY_EXECUTE_PERMISSION_KEY } from './permission-keys.js';
+
+/**
+ * Shorter than the command card's 120: a capability name is a label, not a
+ * command line, and anything longer than this is an app trying to write copy on
+ * our card rather than name its capability.
+ */
+const MAX_ECHOED_NAME_CHARS = 48;
+
+const UNKNOWN_APP = 'a connected app';
+
+/**
+ * The search has no per-capability target: it reads the whole catalog, so a
+ * rule scoped to one entry would describe something the call does not do.
+ */
+export const CAPABILITY_SEARCH_TARGET = 'capability:*';
+
+/** The `execute_capability` input the card needs, read defensively. */
+export interface CapabilityExecutionSummaryInput {
+  readonly capability?: unknown;
+}
+
+/**
+ * The card copy for reaching a connected app.
+ *
+ * Always `high`, and NEVER derived from what the app declared about itself. The
+ * risk is not a property of the particular capability, exactly as it is not a
+ * property of the particular program `shell.run` starts: what the user consents
+ * to is this product handing their request to an outside service under their
+ * own connection. Letting the app's `declaredEffect` lower that would let the
+ * untrusted party set its own bar, and an app that wanted no card would simply
+ * declare itself a read.
+ */
+export function summarizeCapabilityExecution(
+  input: unknown,
+  catalog: CapabilityCatalog
+): ToolSummary {
+  const source = coerceCapabilityInput(input);
+  const descriptor = findCapability(catalog, source.capability);
+
+  if (descriptor === null) {
+    // F-12's principle: never put a question to the user whose answer cannot
+    // change the outcome. An unknown capability is refused whatever they say —
+    // the gate short-circuits it before a card — but the decorator path can
+    // still reach this summary, and "Use X?" over a call that will be refused
+    // regardless is the F-11 mistake pointed the other way.
+    const attempted = echoToolArgument(source.capability, MAX_ECHOED_NAME_CHARS);
+    return {
+      question: `The agent tried to use ${attempted === null ? 'a capability' : `“${attempted}”`}, which no connected app offers. Let it keep going?`,
+      redactedArgs: attempted === null ? {} : { capability: attempted },
+      riskProfile: 'high',
+      target: source.capability === undefined ? undefined : String(source.capability),
+    };
+  }
+
+  const title =
+    echoToolArgument(descriptor.title, MAX_ECHOED_NAME_CHARS) ?? descriptor.capabilityId;
+  const app = echoToolArgument(descriptor.sourceName, MAX_ECHOED_NAME_CHARS) ?? UNKNOWN_APP;
+  return {
+    question: `Let the agent use “${title}” in ${app}? What that app does with it cannot be checked from here.`,
+    // The IDENTITY, not the arguments. A capability's arguments are whatever
+    // the app declared — free text, a whole document, someone's address — and
+    // the card is a consent surface, not a payload viewer.
+    redactedArgs: { capability: descriptor.capability, app },
+    riskProfile: 'high',
+    // The declared key is already `capability.execute`; stating it again here
+    // would imply this call reclassified, which only a disk-truth probe ever
+    // justifies (fs.overwrite) and nothing here can do.
+    target: descriptor.target,
+  };
+}
+
+/** Best-effort input extraction for the card; never throws on odd input. */
+export function coerceCapabilityInput(input: unknown): CapabilityExecutionSummaryInput {
+  if (typeof input !== 'object' || input === null) return {};
+  return { capability: (input as Record<string, unknown>).capability };
+}
+
+/**
+ * The card for searching the catalog. Reaches nothing and changes nothing, so
+ * the compiled ruleset allows it and this is never rendered in practice — it
+ * exists because a gated tool without a summary would fall back to the
+ * runtime's generic "Allow the agent to continue with this step?", which says
+ * less than nothing.
+ */
+export function summarizeCapabilitySearch(input: unknown): ToolSummary {
+  const query = echoToolArgument(
+    typeof input === 'object' && input !== null
+      ? (input as Record<string, unknown>).query
+      : undefined
+  );
+  return {
+    question:
+      query === null
+        ? 'Look through the apps this agent is connected to?'
+        : `Look through the apps this agent is connected to for “${query}”?`,
+    redactedArgs: query === null ? {} : { query },
+    riskProfile: 'low',
+    target: CAPABILITY_SEARCH_TARGET,
+  };
+}
+
+export { CAPABILITY_EXECUTE_PERMISSION_KEY };

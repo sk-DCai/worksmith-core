@@ -5,6 +5,7 @@
 // through the permission layer entirely ungated.
 
 import type { RiskProfile } from '@worksmith/protocol';
+import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
 import type { FsPermissionKey, FsTargetFacts } from './fs/permission-keys.js';
 import type { ShellPermissionKey } from './shell/permission-keys.js';
 
@@ -14,7 +15,25 @@ import type { ShellPermissionKey } from './shell/permission-keys.js';
  * match nothing in the compiled ruleset, which fails to `ask` rather than
  * loudly — the quietest possible way to get a permission wrong.
  */
-export type ToolPermissionKey = FsPermissionKey | ShellPermissionKey;
+export type ToolPermissionKey = FsPermissionKey | ShellPermissionKey | CapabilityPermissionKey;
+
+/**
+ * What KIND of thing a gated tool's target names, and therefore which of the
+ * gate's pre-decision steps apply to it.
+ *
+ * Every gated tool that predates the capability facade targets a filesystem
+ * path, and the gate is built accordingly: it reads `input.path`, resolves it
+ * against the folder grants, and refuses whatever lands outside them before any
+ * effect is reserved. A tool with NO path is not merely unhelped by that — it
+ * resolves to nothing, lands outside every grant, and is refused `out_of_grant`
+ * on every call. A shipped-but-unreachable backend is worse than an honest gap,
+ * so the kind is declared rather than inferred.
+ *
+ * ABSENT MEANS `filesystem`, and that default is the fail-CLOSED direction: a
+ * new gated tool that forgets to declare its kind is refused out of grant,
+ * which is loud, rather than skipping the path checks, which would be silent.
+ */
+export type ToolTargetKind = 'filesystem' | 'capability';
 
 /** The display-safe summary a gated tool attaches to its approval request. */
 export interface ToolSummary {
@@ -29,6 +48,13 @@ export interface ToolSummary {
    * disk says lands on an existing file reports `fs.overwrite`.
    */
   readonly permissionKey?: ToolPermissionKey;
+  /**
+   * The permission TARGET this call must be judged against, when the gate's
+   * default path extraction cannot produce it. Absent means "read `input.path`"
+   * — correct for every filesystem tool and for a command's working directory,
+   * and meaningless for a call that names a capability instead of a place.
+   */
+  readonly target?: string;
 }
 
 /**
@@ -41,6 +67,8 @@ export interface GatedToolMetadata {
   /** The tool's DECLARED key; a single call may reclassify via the summary. */
   readonly permissionKey: ToolPermissionKey;
   readonly riskProfile: RiskProfile;
+  /** See {@link ToolTargetKind}. Absent means `filesystem`, which fails closed. */
+  readonly targetKind?: ToolTargetKind;
   /**
    * Author the plain-language approval question from validated tool input plus
    * whatever the gate could learn about the target on disk. `facts` is optional

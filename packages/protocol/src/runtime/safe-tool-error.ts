@@ -42,6 +42,11 @@ export const safeToolErrorCodeSchema = z.enum([
   // A command RAN and reported failure itself. The tool did its job; the
   // program disagreed, and its own output is the explanation.
   'command_failed',
+  // A CONNECTED APP received the step and refused it. Kept apart from
+  // `command_failed` because the shape, not just the sentence, has to say which
+  // side answered: a process exit status is something this computer produced,
+  // and a remote app's refusal is something it did not.
+  'capability_failed',
   'io_error',
 ]);
 export type SafeToolErrorCode = z.infer<typeof safeToolErrorCodeSchema>;
@@ -124,6 +129,33 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     message: 'That program is not installed on this computer.',
   },
   command_start_failed: { code: 'io_error', message: 'The command could not be started.' },
+  // Reaching a CONNECTED APP through the capability facade fails in four ways,
+  // and each implies a different next move: stop and tell the user the app is
+  // down, search the catalog again, fix the arguments and retry, or read the
+  // app's own explanation. Flattening any pair of them is F-03 one surface
+  // further out — and further out is worse, because the model has no local
+  // ground truth it can probe to work out which happened.
+  //
+  // The vocabulary is "connected app" throughout, never the protocol's name or
+  // the word "server": these sentences are read by the same person the approval
+  // card's banned-vocabulary rule protects, and neither word tells them
+  // anything.
+  capability_source_unreachable: {
+    code: 'io_error',
+    message: 'That connected app could not be reached.',
+  },
+  capability_unknown: {
+    code: 'not_found',
+    message: 'No connected app offers that capability.',
+  },
+  capability_arguments_invalid: {
+    code: 'invalid_input',
+    message: 'Those arguments do not match what that capability accepts.',
+  },
+  capability_failed: {
+    code: 'capability_failed',
+    message: 'The connected app received that step and reported a failure.',
+  },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */
