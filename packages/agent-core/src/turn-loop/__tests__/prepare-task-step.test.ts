@@ -113,4 +113,20 @@ describe('selectTaskActiveToolNames', () => {
     });
     expect(active).toEqual(['fs.read', 'shell.run']);
   });
+
+  /**
+   * The two capability tools are the whole model-facing surface of every
+   * connected app, so omitting them here would make every connected app
+   * unreachable at once. There is no `tool_search` in the local composition, so
+   * nothing else can ever turn them on mid-run.
+   */
+  it('keeps both capability tools active from the first step', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['search_capabilities', 'execute_capability'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['search_capabilities', 'execute_capability']);
+  });
 });

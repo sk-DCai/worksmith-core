@@ -109,6 +109,61 @@ describe('readSafeToolError rejects anything not authored here', () => {
     expect(createSafeToolError('command_not_installed').code).toBe('not_found');
   });
 
+  /**
+   * F-03, one surface further out. A connected app reached through the
+   * capability facade fails in four ways that imply four different next moves:
+   * the app could not be reached (stop and tell the user), the capability does
+   * not exist (search again), the arguments were wrong (fix them and retry),
+   * and the app ran the step and refused it (its own answer is the reason).
+   * Collapsing any pair of them leaves the model guessing which side is at
+   * fault.
+   */
+  it('keeps the four capability failures distinguishable', () => {
+    const reasons = [
+      'capability_source_unreachable',
+      'capability_unknown',
+      'capability_arguments_invalid',
+      'capability_failed',
+    ] as const;
+    const errors = reasons.map((reason) => createSafeToolError(reason));
+
+    expect(new Set(errors.map((error) => error.message)).size).toBe(4);
+    expect(new Set(errors.map((error) => error.code)).size).toBe(4);
+  });
+
+  /**
+   * `capability_failed` is its own CODE and not `command_failed`: a command's
+   * refusal is a process exit status and a capability's is a remote app's
+   * answer, and the enum is the only place that distinction is legible to
+   * anything reading the shape rather than the sentence.
+   */
+  it('gives a capability refusal its own code, apart from a command failure', () => {
+    expect(createSafeToolError('capability_failed').code).toBe('capability_failed');
+    expect(createSafeToolError('command_failed').code).toBe('command_failed');
+  });
+
+  /**
+   * The user-facing vocabulary for this whole area is "connected app". The
+   * approval-card ban on the three-letter protocol name (agent-core
+   * BANNED_SUMMARY_VOCABULARY) exists because it means nothing to the person
+   * reading, and an error message is read by exactly the same person.
+   */
+  it('never names the transport protocol in a capability failure', () => {
+    const messages = [
+      'capability_source_unreachable',
+      'capability_unknown',
+      'capability_arguments_invalid',
+      'capability_failed',
+    ].map((reason) =>
+      createSafeToolError(reason as Parameters<typeof createSafeToolError>[0]).message.toLowerCase()
+    );
+
+    for (const message of messages) {
+      expect(message).not.toContain('mcp');
+      expect(message).not.toContain('server');
+    }
+  });
+
   it('rejects the marker carrying a message this repo never wrote', () => {
     expect(
       readSafeToolError({

@@ -42,6 +42,16 @@ export const safeToolErrorCodeSchema = z.enum([
   // A command RAN and reported failure itself. The tool did its job; the
   // program disagreed, and its own output is the explanation.
   'command_failed',
+  // Nothing broke and nothing was refused on policy grounds — the world simply
+  // moved on since the agent last looked. Kept apart from `io_error` because it
+  // is RECOVERABLE by the agent alone (look again, re-apply), where an I/O error
+  // is not, and apart from `invalid_input` because the call was well formed.
+  'conflict',
+  // A CONNECTED APP received the step and refused it. Kept apart from
+  // `command_failed` because the shape, not just the sentence, has to say which
+  // side answered: a process exit status is something this computer produced,
+  // and a remote app's refusal is something it did not.
+  'capability_failed',
   'io_error',
 ]);
 export type SafeToolErrorCode = z.infer<typeof safeToolErrorCodeSchema>;
@@ -124,6 +134,62 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     message: 'That program is not installed on this computer.',
   },
   command_start_failed: { code: 'io_error', message: 'The command could not be started.' },
+  // The three ways a GUARDED write refuses, and they are three because they
+  // imply three different next moves. Flattening them is F-03 exactly: "The file
+  // could not be saved." is true of all three and useful for none.
+  //
+  // Drift. Nothing broke; the file moved on after the agent last read it, so
+  // saving the copy the agent is holding would throw the other change away. The
+  // sentence carries the recovery, because a refusal the model cannot act on
+  // just becomes a report of failure to the user.
+  file_changed_since_read: {
+    code: 'conflict',
+    message:
+      'This file changed after it was last read, so saving now would discard that change. Read the file again and re-apply the change.',
+  },
+  // Contention. Another write to the SAME file is still running and this one
+  // never started, so nothing on disk was touched. Waiting is the remedy, which
+  // is why it is not an `io_error` — and it is not the shell tool's wall-clock
+  // timeout either, so it says what it was waiting for.
+  write_blocked: {
+    code: 'timed_out',
+    message: 'Another change to this same file is still being saved, so this one did not start.',
+  },
+  // The replacement step itself failed. The new contents were staged completely
+  // and then could not be swapped in, which is the one outcome where saying the
+  // original is UNCHANGED matters most: without it the model either retries
+  // destructively or reports data loss that did not happen.
+  write_not_replaced: {
+    code: 'io_error',
+    message: 'The new contents could not replace the original file, which is unchanged.',
+  },
+  // Reaching a CONNECTED APP through the capability facade fails in four ways,
+  // and each implies a different next move: stop and tell the user the app is
+  // down, search the catalog again, fix the arguments and retry, or read the
+  // app's own explanation. Flattening any pair of them is F-03 one surface
+  // further out — and further out is worse, because the model has no local
+  // ground truth it can probe to work out which happened.
+  //
+  // The vocabulary is "connected app" throughout, never the protocol's name or
+  // the word "server": these sentences are read by the same person the approval
+  // card's banned-vocabulary rule protects, and neither word tells them
+  // anything.
+  capability_source_unreachable: {
+    code: 'io_error',
+    message: 'That connected app could not be reached.',
+  },
+  capability_unknown: {
+    code: 'not_found',
+    message: 'No connected app offers that capability.',
+  },
+  capability_arguments_invalid: {
+    code: 'invalid_input',
+    message: 'Those arguments do not match what that capability accepts.',
+  },
+  capability_failed: {
+    code: 'capability_failed',
+    message: 'The connected app received that step and reported a failure.',
+  },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */

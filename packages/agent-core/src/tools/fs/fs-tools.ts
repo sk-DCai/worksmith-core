@@ -12,7 +12,8 @@ import { createSafeToolError, type FolderGrant } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
-import type { FsToolContext } from './file-workspace-port.js';
+import type { FsToolContext, WriteFileOptions } from './file-workspace-port.js';
+import { createInMemoryFileReadReceipts } from './read-receipts.js';
 import {
   findMatchingLines,
   type LineMatch,
@@ -178,6 +179,23 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   const grantsNow = (): readonly FolderGrant[] =>
     typeof ctx.grants === 'function' ? ctx.grants() : ctx.grants;
 
+  // A private store when the composition supplied none. Turn-shaped rather than
+  // run-shaped, which is weaker — see `FsToolContext.readReceipts`.
+  const receipts = ctx.readReceipts ?? createInMemoryFileReadReceipts();
+
+  /**
+   * The precondition to attach to a write, built from what THIS run last saw.
+   *
+   * A path never observed yields no precondition at all: the write proceeds
+   * exactly as it did before the guard existed. That is deliberate — the model
+   * may legitimately be told a file's contents by the user, and refusing every
+   * unread write would break the first save of every file.
+   */
+  const preconditionFor = (resolved: string): WriteFileOptions => {
+    const expected = receipts.expected(resolved);
+    return expected === undefined ? {} : { precondition: { expectedContentHash: expected } };
+  };
+
   const readTool = tool({
     description:
       'Read the contents of a file the agent has been granted access to. Provide an absolute path.',
@@ -185,10 +203,16 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     async execute(input: ReadInput) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
-      const result = await ctx.port.readFile(resolved);
-      return result.ok
-        ? { ok: true as const, path: input.path, contents: result.value }
-        : { ok: false as const, error: result.error };
+      const result = await ctx.port.readSnapshot(resolved);
+      if (!result.ok) {
+        // A read that found nothing is still an OBSERVATION, and the one that
+        // lets a later create refuse a file that appeared in the meantime.
+        // Any other failure taught us nothing, so it must not leave a receipt.
+        if (result.error.code === 'not_found') receipts.observed(resolved, null);
+        return { ok: false as const, error: result.error };
+      }
+      receipts.observed(resolved, result.value.contentHash);
+      return { ok: true as const, path: input.path, contents: result.value.contents };
     },
   });
 
@@ -199,15 +223,18 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     async execute(input: WriteInput) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
-      const result = await ctx.port.writeFile(resolved, input.contents);
-      return result.ok
-        ? {
-            ok: true as const,
-            path: input.path,
-            created: result.value.created,
-            bytesWritten: result.value.bytesWritten,
-          }
-        : { ok: false as const, error: result.error };
+      const result = await ctx.port.writeFile(resolved, input.contents, preconditionFor(resolved));
+      // A REFUSED write observed nothing, so the receipt must stand: the retry
+      // has to be measured against the bytes we really saw, not against contents
+      // that never reached disk.
+      if (!result.ok) return { ok: false as const, error: result.error };
+      receipts.observed(resolved, result.value.contentHash);
+      return {
+        ok: true as const,
+        path: input.path,
+        created: result.value.created,
+        bytesWritten: result.value.bytesWritten,
+      };
     },
   });
 
@@ -218,11 +245,15 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     async execute(input: EditInput) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
-      const before = await ctx.port.readFile(resolved);
-      const previousContents = before.ok ? before.value : '';
-      const result = await ctx.port.writeFile(resolved, input.contents);
+      // No pre-read. It used to happen here purely to feed the diffstat, and it
+      // was worse than useless for the drift guard: a read taken a microsecond
+      // before the write always agrees with itself, so it would have made every
+      // precondition pass. The port returns what it actually replaced, read
+      // under the same lock that replaced it, so one call now does both jobs.
+      const result = await ctx.port.writeFile(resolved, input.contents, preconditionFor(resolved));
       if (!result.ok) return { ok: false as const, error: result.error };
-      const diffstat = computeLineDiffstat(previousContents, input.contents);
+      receipts.observed(resolved, result.value.contentHash);
+      const diffstat = computeLineDiffstat(result.value.previousContents ?? '', input.contents);
       return {
         ok: true as const,
         path: input.path,
