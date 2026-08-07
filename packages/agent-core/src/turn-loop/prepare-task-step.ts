@@ -32,14 +32,25 @@ const INITIAL_READ_TOOL_NAMES = new Set([
 ]);
 
 /**
- * W3: the folder-grant-scoped filesystem tools are ALWAYS active. Their use is
+ * W3: the tools the local composition builds are ALWAYS active. Their use is
  * governed by the permission gate (evaluate → allow/ask/deny at the tool
  * lifecycle), not by progressive tool disclosure — and the production W3
  * composition ships ONLY these tools, with no tool_search/tool_load wired, so
  * filtering them out would expose an empty active-tool set to a live model and
  * make a gated write unreachable (caught by the S8 live drive).
+ *
+ * `shell.run` belongs here for the same reason and not because it is safe:
+ * being gated hard is not the same as being reachable, and a tool the
+ * composition builds but this list omits is one the model never sees at all.
  */
-const INITIAL_FS_TOOL_NAMES = new Set(['fs.read', 'fs.write', 'fs.edit', 'fs.list', 'fs.search']);
+const INITIAL_LOCAL_TOOL_NAMES = new Set([
+  'fs.read',
+  'fs.write',
+  'fs.edit',
+  'fs.list',
+  'fs.search',
+  'shell.run',
+]);
 
 const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
 const DEPRECATED_TOOL_NAMES = new Set(['COMPOSIO_CONNECT_APP']);
@@ -60,7 +71,7 @@ export function selectTaskActiveToolNames(input: {
     if (DEPRECATED_TOOL_NAMES.has(name)) return false;
     if (
       !INITIAL_READ_TOOL_NAMES.has(name) &&
-      !INITIAL_FS_TOOL_NAMES.has(name) &&
+      !INITIAL_LOCAL_TOOL_NAMES.has(name) &&
       !loaded.has(name)
     ) {
       return false;

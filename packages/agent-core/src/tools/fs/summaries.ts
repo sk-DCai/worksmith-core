@@ -3,12 +3,10 @@
 // (w3-design.md §D8/§E): no `session`, `MCP`, `token`, `sandbox`, `prompt`,
 // `cron`, `webhook`, `API key`, and never a raw tool id in the question.
 
-import type { RiskProfile } from '@worksmith/protocol';
-import {
-  FS_OVERWRITE_PERMISSION_KEY,
-  type FsPermissionKey,
-  type FsTargetFacts,
-} from './permission-keys.js';
+import type { ToolSummary } from '../tool-metadata.js';
+import { FS_OVERWRITE_PERMISSION_KEY, type FsTargetFacts } from './permission-keys.js';
+
+export type { ToolSummary };
 
 /**
  * Words that must never appear in a rendered approval question. Kept lowercase;
@@ -26,21 +24,6 @@ export const BANNED_SUMMARY_VOCABULARY = [
   'webhook',
   'api key',
 ] as const;
-
-/** The display-safe summary a gated tool attaches to its approval request. */
-export interface ToolSummary {
-  /** Plain-language question shown verbatim on the approval card. */
-  readonly question: string;
-  /** Redacted, render-safe argument preview. */
-  readonly redactedArgs: Readonly<Record<string, unknown>>;
-  readonly riskProfile: RiskProfile;
-  /**
-   * The permission key THIS call must be judged under, when it differs from the
-   * tool's declared key. Absent means "use the tool's key". A write or edit that
-   * disk says lands on an existing file reports {@link FS_OVERWRITE_PERMISSION_KEY}.
-   */
-  readonly permissionKey?: FsPermissionKey;
-}
 
 const POSIX_SEP = '/';
 
@@ -169,20 +152,21 @@ const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]+/gu;
 /**
  * Bound a MODEL-authored string before it lands on the approval card.
  *
- * A path echoed into a card is user-chosen; a search filter is not — it is
- * written by the model, and the card is the one surface the user has to judge
- * the call by. Left raw, a filter could carry newlines that break the sentence
+ * A path echoed into a card is user-chosen; a search filter or a command is
+ * not — both are written by the model, and the card is the one surface the user
+ * has to judge the call by. Left raw, a filter could carry newlines that break the sentence
  * apart, control characters, or several hundred characters of text shaped like
  * instructions to whoever is reading. Flattened, bounded and quoted, it is an
  * argument preview and can be nothing else.
  */
-function echoFilter(value: unknown): string | null {
+export function echoToolArgument(
+  value: unknown,
+  maxChars: number = MAX_ECHOED_PATTERN_CHARS
+): string | null {
   if (typeof value !== 'string' || value.length === 0) return null;
   const flattened = value.replace(CONTROL_CHARACTERS, ' ').replace(/\s+/gu, ' ').trim();
   if (flattened.length === 0) return null;
-  return flattened.length <= MAX_ECHOED_PATTERN_CHARS
-    ? flattened
-    : `${flattened.slice(0, MAX_ECHOED_PATTERN_CHARS)}…`;
+  return flattened.length <= maxChars ? flattened : `${flattened.slice(0, maxChars)}…`;
 }
 
 /** The `fs.search` input the card needs, read defensively from unknown input. */
@@ -209,8 +193,8 @@ export function summarizeSearch(input: FsSearchSummaryInput, homeDir?: string): 
       ? rawPath.slice(0, -1)
       : rawPath;
   const folder = trimmed === null ? UNKNOWN_FOLDER : friendlyPath(trimmed, homeDir);
-  const containsText = echoFilter(input.containsText);
-  const namePattern = echoFilter(input.namePattern);
+  const containsText = echoToolArgument(input.containsText);
+  const namePattern = echoToolArgument(input.namePattern);
   const redactedArgs = {
     path: folder,
     ...(containsText === null ? {} : { containsText }),

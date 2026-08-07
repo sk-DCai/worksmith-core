@@ -81,6 +81,34 @@ describe('readSafeToolError rejects anything not authored here', () => {
     expect(readSafeToolError({ code: 'not_found', message: 'No such file.' })).toBeNull();
   });
 
+  /**
+   * A command fails in five ways that imply five different next moves: pick a
+   * different program, fix the arguments, stop sending shell text, narrow the
+   * work so it finishes, or read the output and react to what the program said.
+   * Folding them into one `io_error` sentence would be F-03 one tool later.
+   */
+  it('keeps every command failure distinguishable', () => {
+    const reasons = [
+      'command_not_allowed',
+      'command_arguments_not_allowed',
+      'command_is_not_a_shell',
+      'command_timed_out',
+      'command_failed',
+      'command_not_installed',
+      'command_start_failed',
+    ] as const;
+    const messages = reasons.map((reason) => createSafeToolError(reason).message);
+
+    expect(new Set(messages).size).toBe(reasons.length);
+    expect(messages.every((message) => message.length > 0)).toBe(true);
+    // A refused command is a malformed CALL; a timeout and a non-zero exit are
+    // not, and the code has to say which so the model knows whether to retry.
+    expect(createSafeToolError('command_not_allowed').code).toBe('invalid_input');
+    expect(createSafeToolError('command_timed_out').code).toBe('timed_out');
+    expect(createSafeToolError('command_failed').code).toBe('command_failed');
+    expect(createSafeToolError('command_not_installed').code).toBe('not_found');
+  });
+
   it('rejects the marker carrying a message this repo never wrote', () => {
     expect(
       readSafeToolError({

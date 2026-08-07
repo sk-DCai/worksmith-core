@@ -98,4 +98,19 @@ describe('selectTaskActiveToolNames', () => {
     });
     expect(active).toEqual(['fs.read', 'fs.write', 'fs.edit', 'fs.list', 'fs.search']);
   });
+
+  /**
+   * `shell.run` is gated hard, and being gated is not the same as being
+   * reachable: the active-tool set is filtered on EVERY step, so a tool the
+   * composition builds but this list omits is one the model never sees.
+   */
+  it('keeps the command tool active from the first step', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['fs.read', 'shell.run'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['fs.read', 'shell.run']);
+  });
 });
