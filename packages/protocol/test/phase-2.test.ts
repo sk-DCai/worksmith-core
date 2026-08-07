@@ -149,6 +149,21 @@ describe('Phase 2 task and run schemas', () => {
     );
   });
 
+  /**
+   * F-08: the entity carried no worked-time field at all, so the transcript had
+   * no honest number to render and recomputed a wall clock of its own. The
+   * field is MILLISECONDS — the unit `runs.worked_ms` is stored in — and null
+   * means "nothing recorded", never zero.
+   */
+  it('carries recorded worked time in milliseconds, and defaults it to nothing', () => {
+    expect(taskSchema.parse(canonicalTask).workedMs).toBeNull();
+    expect(taskSchema.parse({ ...canonicalTask, workedMs: 7_546 }).workedMs).toBe(7_546);
+    expect(taskSchema.parse({ ...canonicalTask, workedMs: null }).workedMs).toBeNull();
+    expect(taskSchema.safeParse({ ...canonicalTask, workedMs: -1 }).success).toBe(false);
+    expect(taskSchema.safeParse({ ...canonicalTask, workedMs: 7.5 }).success).toBe(false);
+    expect(legacyTaskSchema.parse(canonicalTask).workedMs).toBeNull();
+  });
+
   it('enforces task terminal timestamps', () => {
     expect(
       taskSchema.safeParse({

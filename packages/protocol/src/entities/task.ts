@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DEFAULT_AGENT_ID } from './agent.js';
-import { idSchema, isoTimestampSchema } from './common.js';
+import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
 export const taskStatusSchema = z.enum([
   'draft',
@@ -54,6 +54,23 @@ const taskFields = {
   dimmed: z.boolean().default(false),
   /** Human-readable duration for a manually-stopped task, e.g. "26m 33s". */
   stoppedAfter: z.string().nullable().default(null),
+  /**
+   * How long the fleet actually EXECUTED on this task, summed over its runs'
+   * `runs.worked_ms`. Null means nothing has been recorded — never zero.
+   *
+   * MILLISECONDS, formatted at the edge, unlike the preformatted
+   * {@link stoppedAfter} beside it. That column is TEXT and predates this
+   * field; this one is a projection of an integer column and has to stay
+   * summable, so the entity carries the measurement and the renderer owns the
+   * words (`formatWorkingElapsed`).
+   *
+   * The entity carried no worked-time field at all, so the transcript had
+   * nothing honest to render and computed `completedAt - startedAt` instead:
+   * a run that executed for 7.5s and then waited 152s at an approval gate
+   * reported "Worked for 2m 39s" while `runs.worked_ms = 7546` sat in the same
+   * store (F-08).
+   */
+  workedMs: nonnegativeSafeIntegerSchema.nullable().default(null),
   /** Redacted error line shown on a failed task. */
   errorMessage: z.string().nullable().default(null),
   /** Whether a cloud task was seeded from an earlier thread. */
