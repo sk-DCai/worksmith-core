@@ -191,17 +191,24 @@ async function promoteRunOutputs(input: FinalizationInput): Promise<void> {
   }
 }
 
+/**
+ * F-61: this pass wrote nothing in production for as long as the table existed.
+ * Every assistant `uiMessage` arrived with an empty id (see
+ * `assistantMessageIdFor`), and the skip that swallowed them reported
+ * itself through `ports.logger` — a port production composes as a no-op. The
+ * feature and its only diagnostic were disabled by the same defect.
+ *
+ * There is deliberately no local id guard now. An unidentifiable message is a
+ * row the projection could only assert falsely, and the PORT already refuses it
+ * — with a typed `validation` error and, in the desktop composition, an
+ * allowlisted `WORKSMITH_UTILITY_DEGRADED` line. Refusing it here as well would
+ * only restore the silent path.
+ */
 async function projectAssistantMessages(input: FinalizationInput): Promise<string[]> {
   const projected: string[] = [];
   let sequence = 0;
   for (const message of assistantMessages(input.stream.uiMessages)) {
     const messageId = uiMessageId(message);
-    if (!messageId) {
-      input.ports.logger.warn('projection skipped: empty uiMessage.id', {
-        runId: input.runId,
-      });
-      continue;
-    }
     sequence += 1;
     const key = buildIdempotencyKey({
       agentRunId: input.runId,

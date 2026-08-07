@@ -1447,14 +1447,20 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('skips projection for assistant messages with empty ids', async () => {
-    let writes = 0;
+  /**
+   * F-61: this used to assert the opposite — that the loop dropped an empty id
+   * silently, reporting it only through the no-op production `logger`. That is
+   * what hid a projection writing nothing at all. An unidentifiable message now
+   * reaches the port, which is the seam that can both refuse it and say so.
+   */
+  it('hands an empty assistant id to the projection instead of dropping it quietly', async () => {
+    const attempts: string[] = [];
     const ports = basePorts({
       timelineProjection: {
         ...basePorts().timelineProjection,
-        writeMessageTimeline: async () => {
-          writes += 1;
-          return ok(undefined);
+        writeMessageTimeline: async (message) => {
+          attempts.push(message.messageId);
+          return err({ kind: 'validation' as const, message: 'empty_message_id' });
         },
       },
       modelStepRunner: runner(() => ({
@@ -1464,7 +1470,11 @@ describe('runAgentTurn resumable coordinator', () => {
     });
     const result = await runAgentTurn(baseInput(), ports);
     expect(result.ok).toBe(true);
-    expect(writes).toBe(0);
+    expect(attempts).toEqual(['']);
+    // A refused projection degrades the record, never the run.
+    if (result.ok && !result.value.cancelled) {
+      expect(result.value.projectedAssistantMessageIds).toEqual([]);
+    }
   });
 
   /**

@@ -14,6 +14,7 @@ import {
   type RuntimeIdentityContext,
   RuntimeIdentityContextSchema,
 } from '../agents/identity-context.js';
+import { assistantMessageIdFor } from './assistant-message-id.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
 import {
   dispatchError,
@@ -68,6 +69,15 @@ export interface CreateAiSdkModelStepRunnerOptions {
     }
   ) => void | Promise<void>;
   readonly onPublishError?: (cause: unknown) => void;
+  /**
+   * Overrides the derived assistant message identity ({@link
+   * assistantMessageIdFor}). Composing this away was F-61: it was the ONLY
+   * thing that put a `messageId` on the SDK's `start` chunk, production never
+   * set it, and every assistant message shipped with an empty id. It stays as
+   * an override for scenarios that need a scripted id, and an override that
+   * varies per attempt reintroduces the duplicate-on-resume hazard the
+   * derivation exists to avoid.
+   */
   readonly generateMessageId?: () => string;
   /**
    * Tool-approval seam. The static record form maps tool names to a fixed
@@ -396,6 +406,13 @@ export function createAiSdkModelStepRunner(
           throw dispatchError(cause, 'pre_acceptance');
         }
       }
+      // Derived before dispatch so the whole generation — durable chunk, public
+      // chunk, collected message — agrees on one identity (F-61).
+      const derivedMessageId = await assistantMessageIdFor({
+        runId: input.runId,
+        stepIndex: input.stepIndex,
+        ...(input.resumeUiMessage ? { resumeUiMessage: input.resumeUiMessage } : {}),
+      });
       let trustedLifecycleFailure: Error | null = null;
       const toolApproval = buildToolApprovalOption(options.toolApproval, input);
       const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
@@ -463,7 +480,9 @@ export function createAiSdkModelStepRunner(
       let streamError: unknown;
       let durableFailure: unknown;
       const rawUiStream = result.toUIMessageStream({
-        ...(options.generateMessageId ? { generateMessageId: options.generateMessageId } : {}),
+        // Without this the SDK omits `messageId` from its `start` chunk and the
+        // collector keeps the empty id it seeds with (F-61).
+        generateMessageId: options.generateMessageId ?? (() => derivedMessageId),
         onError: (error) => {
           streamError = error;
           return SAFE_UI_CHUNK_ERROR_TEXT.model;
