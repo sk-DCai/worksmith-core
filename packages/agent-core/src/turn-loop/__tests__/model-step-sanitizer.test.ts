@@ -84,6 +84,86 @@ describe('sanitizeDurableModelValue replay payloads', () => {
     expect(sanitized.input.fallback.url).toBe('[REDACTED_URL]');
   });
 
+  /*
+   * F-64 (live, slot vfy-fetch): the model called `web.fetch` with an http://
+   * URL and the card named it correctly — then the approved REPLAY dispatched
+   * the literal string `[REDACTED_URL]` as the tool's real input, so the fetch
+   * failed "not a valid web address" and a SECOND card was raised for the
+   * placeholder. The scheme rule belongs to the TOOL, which has a distinct
+   * reason for every refusal, and to the passes that are read rather than
+   * re-dispatched. A replay payload carries the byte-exact approved value.
+   */
+  it.each([
+    'http://example.com/',
+    'ftp://example.com/pub',
+    'https://example.com:8443/status',
+    'http://localhost:8080/admin',
+  ])('re-dispatches %s byte-for-byte from a replay payload', (url) => {
+    const sanitized = sanitizeDurableModelValue({
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'web.fetch',
+      input: { url },
+    }) as { readonly input: { readonly url: string } };
+
+    expect(sanitized.input.url).toBe(url);
+  });
+
+  it('still redacts a non-https url OUTSIDE a replay payload', () => {
+    const sanitized = sanitizeDurableModelValue({ url: 'http://example.com/' }) as {
+      readonly url: string;
+    };
+
+    expect(sanitized.url).toBe('[REDACTED_URL]');
+  });
+
+  it('still redacts a non-https url in the public renderer pass, replay payload or not', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'web.fetch',
+      input: { url: 'http://example.com/' },
+    }) as { readonly input: { readonly url: string } };
+
+    expect(sanitized.input.url).toBe('[REDACTED_URL]');
+  });
+
+  // The reason the URL rule was inside the replay exemption in the first place:
+  // a userinfo-bearing URL is a credential, the durable payload lands in SQLite,
+  // and `checkUrl` refuses one anyway — so nothing honest is lost by redacting it.
+  it('never lets a url-embedded credential through any of the three passes', () => {
+    const credentialed = 'https://user:hunter2@example.com/';
+    const call = {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'web.fetch',
+      input: { url: credentialed },
+    };
+    const replayUrl = (sanitized: unknown): string =>
+      (sanitized as { readonly input: { readonly url: string } }).input.url;
+
+    expect(replayUrl(sanitizeDurableModelValue(call))).toBe('[REDACTED_URL]');
+    expect(replayUrl(sanitizePublicModelValue(call))).toBe('[REDACTED_URL]');
+    expect((sanitizeDurableModelValue({ url: credentialed }) as { url: string }).url).toBe(
+      '[REDACTED_URL]'
+    );
+    expect(JSON.stringify(sanitizeDurableModelValue(call))).not.toContain('hunter2');
+  });
+
+  // The WHATWG parser reads `example.com` here as the USERNAME and `evil.com`
+  // as the host, so this is a credential shape too — and one that reads like a
+  // plain URL to a human skimming a durable row.
+  it('redacts a userinfo-bearing url the parser would not call credentialed at a glance', () => {
+    const sanitized = sanitizeDurableModelValue({
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'web.fetch',
+      input: { url: 'https://example.com@evil.example.org/' },
+    }) as { readonly input: { readonly url: string } };
+
+    expect(sanitized.input.url).toBe('[REDACTED_URL]');
+  });
+
   it('preserves a successful tool output the model reads back', () => {
     const sanitized = sanitizeDurableModelValue({
       type: 'tool-result',

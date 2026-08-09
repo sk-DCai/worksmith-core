@@ -45,12 +45,18 @@ const OMITTED_METADATA_KEYS = new Set([
  *     `state`/…) are skipped, since a tool's own vocabulary is not the
  *     runtime's and a valid argument must not become `[REDACTED_ID]`.
  *
- * Everything that guards a CREDENTIAL FIELD still applies inside a replay payload:
- * the credential field-name rule and the URL rule run exactly as they do
- * outside one. The private durable payload lands in SQLite (attempt ledger +
- * turn checkpoints), so an `apiKey` nested in a tool input must never be stored
- * as the model produced it. Renderer-facing chunks/UI messages take the stricter
- * public pass below and never reuse this replay exemption.
+ * Everything that guards a CREDENTIAL still applies inside a replay payload: the
+ * credential field-name rule, and a `url` carrying userinfo. The private durable
+ * payload lands in SQLite (attempt ledger + turn checkpoints), so an `apiKey`
+ * nested in a tool input must never be stored as the model produced it.
+ * Renderer-facing chunks/UI messages take the stricter public pass below and
+ * never reuse this replay exemption.
+ *
+ * What does NOT apply here is the URL SCHEME rule (F-64). Redacting a non-https
+ * URL inside a replay payload edited the argument the resumed run re-dispatches
+ * — an approved `http://` fetch received the string `[REDACTED_URL]` — and it
+ * bought nothing, because the tool re-runs its own scheme, port and address
+ * checks on whatever it is handed and refuses each with its own reason.
  *
  * Structural safety also still applies: an error-shaped payload
  * (`type: 'error-text'`, `state: 'output-error'`, an `error`/`errorText`
@@ -65,6 +71,13 @@ const PUBLIC_PRIVATE_PAYLOAD_KEYS = new Set(['body', 'contents', 'data', 'raw'])
 
 /** Field names whose value is a credential wherever it appears. */
 const CREDENTIAL_FIELD_PATTERN = /(?:authorization|credential|password|secret|token|apiKey)/iu;
+
+/**
+ * Userinfo in a string the URL parser rejected. Anchored, and the class before
+ * the `@` excludes the delimiters that would end an authority, so a failure
+ * costs one linear scan rather than a retry per position.
+ */
+const UNPARSED_URL_USERINFO_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#\s]*@/u;
 
 /**
  * Produces the JSON-compatible, boundary-safe result used for both the next
@@ -232,25 +245,57 @@ function sanitizeStringField(
   // Credential rules apply EVERYWHERE, replay payload or not: this value is
   // durable and rendered, and nothing downstream scrubs it.
   if (fieldName && CREDENTIAL_FIELD_PATTERN.test(fieldName)) return '[REDACTED]';
-  if (fieldName === 'url') {
-    return sanitizeUrl(value, replayPayload && preserveReplayPayload);
-  }
+  // A URL carrying userinfo IS a credential, so it is refused ahead of the
+  // replay exemption like any other. Nothing honest is lost: `checkUrl` refuses
+  // `user:pass@host` outright, so no such call can ever have been approved.
+  if (fieldName === 'url' && hasEmbeddedCredentials(value)) return '[REDACTED_URL]';
+  // Replay preservation wins here, and the ORDER is the whole fix (F-64). The
+  // scheme rule below used to run first and answered `[REDACTED_URL]` for any
+  // non-https URL — including inside a replay payload, whose entire purpose is
+  // that the resumed run re-dispatches the SAME call. Live: an approved
+  // `http://` fetch was dispatched the literal placeholder, failed as an
+  // invalid address, and raised a second card for a string the user never saw.
+  // The scheme allowlist belongs to the tool, which has a distinct refusal for
+  // each of scheme/port/private-address, and to the passes below, which are
+  // read rather than re-dispatched.
   if (replayPayload && preserveReplayPayload) return value;
+  if (fieldName === 'url') return sanitizeUrl(value);
   return value
     .replace(PREFIXED_SECRET_PATTERN, '[REDACTED]')
     .replace(BEARER_SECRET_PATTERN, '[REDACTED]')
     .replace(PRIVATE_PATH_PATTERN, '[REDACTED_PATH]');
 }
 
-function sanitizeUrl(value: string, replayPayload = false): string {
+/**
+ * Whether a URL-shaped value carries a username or password.
+ *
+ * The parser decides when it can, because it knows the cases a reader does not:
+ * `https://example.com@evil.test/` has `example.com` as its USERNAME. When the
+ * value does not parse at all, the userinfo shape is asked for directly rather
+ * than assumed absent — anchored and single-pass, so no input backtracks.
+ */
+function hasEmbeddedCredentials(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.username.length > 0 || parsed.password.length > 0;
+  } catch {
+    return UNPARSED_URL_USERINFO_PATTERN.test(value);
+  }
+}
+
+/**
+ * The display/durable projection of a URL, for every pass that is READ rather
+ * than re-dispatched. Non-https is redacted here and only here: a renderer may
+ * turn this string into a link, and the set of schemes safe to hand a link is
+ * smaller than the set `web.fetch` will consider.
+ */
+function sanitizeUrl(value: string): string {
   if (value.startsWith('worksmith-artifact://') || value.startsWith('data:')) return value;
   try {
     const parsed = new URL(value);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '[REDACTED_URL]';
-    // A vetted https URL with no embedded credentials is left exactly as the
-    // tool will re-dispatch it; outside a replay payload it still gets the
-    // content pass.
-    return replayPayload ? value : sanitizeStringField(value);
+    if (parsed.protocol !== 'https:') return '[REDACTED_URL]';
+    // A vetted https URL still gets the content pass.
+    return sanitizeStringField(value);
   } catch {
     return '[REDACTED_URL]';
   }
