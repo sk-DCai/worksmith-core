@@ -211,6 +211,15 @@ describe('default prompt builder', () => {
     expect(prompt).toContain(`</${DESIGN_SYSTEM_TAG}>`);
   });
 
+  // F-27. The base rules told the model to reach for `tool_search`/`tool_load`;
+  // neither has ever existed, and a live run spent a step discovering that.
+  it('never advertises a tool-discovery mechanism that does not exist', async () => {
+    const prompt = await buildFull();
+    expect(prompt).not.toContain('tool_search');
+    expect(prompt).not.toContain('tool_load');
+    expect(prompt).toContain('Use available tools when they improve the result.');
+  });
+
   it('discloses skill-context truncation in the prompt instead of cutting silently', async () => {
     const short = await buildFull();
     expect(short).not.toContain(TRUNCATION_DISCLOSURE_PREFIX);
