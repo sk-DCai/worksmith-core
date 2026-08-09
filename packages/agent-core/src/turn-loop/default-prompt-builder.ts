@@ -6,6 +6,7 @@ import { buildSystemPrompt } from '../prompts/build-system-prompt.js';
 import {
   buildAgentPersonaFragment,
   buildDesignSystemFragment,
+  buildSkillContextFragment,
   buildSystemRulesFragment,
 } from '../prompts/fragment-builders.js';
 import { renderMemoryContextPrompt } from '../prompts/memory-context-prompt.js';
@@ -18,7 +19,6 @@ import { DEFAULT_AGENT_TEMPLATE } from '../prompts/prompt-registry.js';
 import type { PromptBuilder, PromptBuilderInput } from './types.js';
 
 const DEFAULT_MEMORY_LIMIT = 5;
-const TEMPLATE_HEADER_MAX_CHARS = 2_000;
 const BASE_SYSTEM_RULES = [
   'You are an AI agent assisting a user inside Worksmith.',
   'Use available tools when they improve the result. Discover deferred tools through tool_search and tool_load.',
@@ -128,13 +128,14 @@ export function createDefaultPromptBuilder(
                 itemCount: 0,
               }
             : null,
+        // F-60: a slot like every other section, so `DEFAULT_AGENT_TEMPLATE`
+        // decides where it lands. It used to bypass the template entirely.
+        skill_context: buildSkillContextFragment(input.skillContextSection),
       };
-      const skillHeader = input.skillContextSection?.slice(0, TEMPLATE_HEADER_MAX_CHARS);
       return buildSystemPrompt({
         identity,
         template: DEFAULT_AGENT_TEMPLATE,
         fragments,
-        ...(skillHeader ? { templateHeader: skillHeader } : {}),
       });
     },
   };

@@ -2,6 +2,14 @@ import { type ModelMessage, tool, type UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import {
+  DESIGN_SYSTEM_TAG,
+  SKILL_CONTEXT_MAX_CHARS,
+  SKILL_CONTEXT_TAG,
+  TRUNCATION_DISCLOSURE_PREFIX,
+  UNTRUSTED_DESIGN_SYSTEM_NOTICE,
+  UNTRUSTED_SKILL_CONTEXT_NOTICE,
+} from '../../prompts/fragment-builders.js';
 import { createDefaultCompactionHooks } from '../context-compaction.js';
 import { createDefaultPromptBuilder } from '../default-prompt-builder.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
@@ -16,6 +24,7 @@ import {
 import type {
   ModelStepInput,
   ModelStepRunner,
+  PromptBuilderInput,
   RunAgentTurnInput,
   RunAgentTurnPorts,
   ToolRegistry,
@@ -138,21 +147,82 @@ function baseInput(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInpu
 }
 
 describe('default prompt builder', () => {
-  it('assembles Worksmith identity, skills, and memory', async () => {
-    const prompt = await createDefaultPromptBuilder().build({
+  const buildFull = (overrides: Partial<PromptBuilderInput> = {}) =>
+    createDefaultPromptBuilder().build({
       agentId: 'agent-1',
       conversationId: 'conv-1',
       userPrompt: 'hi',
       digestSnippets: [{ text: 'Acme prefers spreadsheets', score: 0.9 }],
-      designSystem: null,
+      designSystem: 'Spacing is a 4px grid.',
       skillContextSection: 'Available skills:\n- demo-skill',
-      agentPersona: null,
+      agentPersona: 'Answer like a research analyst.',
+      ...overrides,
     });
+
+  // F-60. The skill-context section used to travel as `templateHeader`, which
+  // `buildSystemPrompt` placed at position ZERO — above the base rules and above
+  // the persona — undelimited, silently cut at 2,000 characters, and pinned
+  // there by the assertion this one replaces. Its intended content source is a
+  // file-authored SKILL.md, so that was a prompt-injection seam held open by a
+  // regression test. File-authored context now sits BELOW every rule it must not
+  // override, and the assertion pins the order rather than the seam.
+  it('puts the base rules first and file-authored context last', async () => {
+    const prompt = await buildFull();
     expect(prompt).toContain('You are an AI agent assisting a user inside Worksmith');
     expect(prompt).toContain('Agent: agent-1.');
     expect(prompt).toContain('Conversation: conv-1.');
     expect(prompt).toContain('Acme prefers spreadsheets');
-    expect(prompt.indexOf('Available skills:')).toBeLessThan(prompt.indexOf('You are an AI agent'));
+
+    const positions = [
+      'You are an AI agent',
+      'Answer like a research analyst.',
+      'Spacing is a 4px grid.',
+      'Acme prefers spreadsheets',
+      'Available skills:',
+    ].map((needle) => prompt.indexOf(needle));
+    expect(positions.some((index) => index < 0)).toBe(false);
+    expect(positions).toEqual([...positions].sort((left, right) => left - right));
+  });
+
+  // The framing mirrors the capability facade's `UNTRUSTED_CAPABILITY_NOTICE`,
+  // which leads every app-authored payload rather than trailing it, so the note
+  // cannot be read after the content it governs.
+  it('delimits skill context as data and leads it with the notice', async () => {
+    const prompt = await buildFull();
+    expect(prompt).toContain(UNTRUSTED_SKILL_CONTEXT_NOTICE);
+    expect(prompt).toContain(`<${SKILL_CONTEXT_TAG}>`);
+    expect(prompt).toContain(`</${SKILL_CONTEXT_TAG}>`);
+    expect(prompt.indexOf(UNTRUSTED_SKILL_CONTEXT_NOTICE)).toBeLessThan(
+      prompt.indexOf(`<${SKILL_CONTEXT_TAG}>`)
+    );
+    expect(prompt.indexOf('You are an AI agent')).toBeLessThan(
+      prompt.indexOf(UNTRUSTED_SKILL_CONTEXT_NOTICE)
+    );
+  });
+
+  // `buildDesignSystemFragment` injected raw text with no heading and no framing
+  // at all — the weakest of the repo's three prompt-injection habits.
+  it('delimits the design system as data and leads it with the notice', async () => {
+    const prompt = await buildFull();
+    expect(prompt).toContain(UNTRUSTED_DESIGN_SYSTEM_NOTICE);
+    expect(prompt.indexOf(UNTRUSTED_DESIGN_SYSTEM_NOTICE)).toBeLessThan(
+      prompt.indexOf('Spacing is a 4px grid.')
+    );
+    expect(prompt).toContain(`</${DESIGN_SYSTEM_TAG}>`);
+  });
+
+  it('discloses skill-context truncation in the prompt instead of cutting silently', async () => {
+    const short = await buildFull();
+    expect(short).not.toContain(TRUNCATION_DISCLOSURE_PREFIX);
+
+    const prompt = await buildFull({
+      skillContextSection: `Available skills:\n${'s'.repeat(SKILL_CONTEXT_MAX_CHARS)}`,
+    });
+    expect(prompt).toContain(TRUNCATION_DISCLOSURE_PREFIX);
+    expect(prompt).toContain(`${SKILL_CONTEXT_MAX_CHARS} characters`);
+    expect(prompt.indexOf(TRUNCATION_DISCLOSURE_PREFIX)).toBeLessThan(
+      prompt.indexOf(`<${SKILL_CONTEXT_TAG}>`)
+    );
   });
 
   // QA 2026-08-04: Worksmith deterministically persisted an explicit teach while

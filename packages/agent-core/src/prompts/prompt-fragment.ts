@@ -7,6 +7,7 @@ export const PromptFragmentKindSchema = z.enum([
   'agent_persona',
   'design_system',
   'memory_digest',
+  'skill_context',
 ]);
 export type PromptFragmentKind = z.infer<typeof PromptFragmentKindSchema>;
 
@@ -19,5 +20,6 @@ export const PromptFragmentSchema = z.discriminatedUnion('kind', [
     text: z.string().min(1).max(8_000),
     itemCount: z.number().int().min(0).max(64),
   }),
+  z.object({ kind: z.literal('skill_context'), text: z.string().min(1).max(8_000) }),
 ]);
 export type PromptFragment = z.infer<typeof PromptFragmentSchema>;

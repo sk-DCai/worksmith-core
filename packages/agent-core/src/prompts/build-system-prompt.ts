@@ -6,11 +6,19 @@ import {
 } from './prompt-fragment.js';
 import { type PromptTemplate, PromptTemplateSchema } from './prompt-registry.js';
 
+/**
+ * F-60: there used to be a `templateHeader` here, prepended ahead of every slot.
+ * It had exactly one caller — the skill-context section — and its position was
+ * unreachable by the template, so no ordering decision recorded in
+ * `DEFAULT_AGENT_TEMPLATE` could describe where that content actually landed.
+ * The field is gone rather than reordered: with it, position zero stays one
+ * argument away from any future caller; without it, the slot list is the only
+ * way into the prompt and therefore the only place order can be changed.
+ */
 export interface BuildSystemPromptInput {
   readonly identity: unknown;
   readonly template: PromptTemplate;
   readonly fragments: Readonly<Record<PromptFragmentKind, PromptFragment | null>>;
-  readonly templateHeader?: string;
 }
 
 function removeControlCharacters(value: string): string {
@@ -26,8 +34,6 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
   RuntimeIdentityContextSchema.parse(input.identity);
   const template = PromptTemplateSchema.parse(input.template);
   const parts: string[] = [];
-  const header = input.templateHeader?.trim();
-  if (header) parts.push(header.slice(0, 2_000));
   for (const slot of template.slots) {
     const fragment = input.fragments[slot];
     if (!fragment) continue;

@@ -23,10 +23,14 @@ export const DEFAULT_AGENT_TEMPLATE = immutableSnapshot(
   PromptTemplateSchema.parse({
     id: 'worksmith_default_agent',
     description: 'Default Worksmith runtime-neutral agent prompt.',
-    // The agent's own configured instructions sit directly under the base rules
-    // and above every context block: they are trusted product configuration, not
-    // recalled or model-authored content.
-    slots: ['system_rules', 'agent_persona', 'design_system', 'memory_digest'],
+    // Order is the security property here, so it is stated once, in this list.
+    //
+    // The base rules lead. The agent's own configured instructions sit directly
+    // under them and above every context block: trusted product configuration,
+    // not recalled or model-authored content. Everything after that is context —
+    // and `skill_context` is last, furthest from the rules it must never
+    // override, because until F-60 it was FIRST, ahead of both (D-08).
+    slots: ['system_rules', 'agent_persona', 'design_system', 'memory_digest', 'skill_context'],
   })
 );
 
