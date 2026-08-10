@@ -48,6 +48,11 @@ const INITIAL_READ_TOOL_NAMES = new Set([
  * are the ENTIRE model-facing surface of every connected app, so omitting them
  * would make every connected app unreachable at once, silently, with the
  * catalog and the permission gate both working perfectly behind them.
+ *
+ * F-76: this list is no longer what makes a local tool reachable — see
+ * {@link DEFERRAL_MECHANISM_TOOL_NAMES}. It survives because it is still the
+ * correct INITIAL set for a composition that does ship the mechanism, and the
+ * fix must not decide that question by deleting it.
  */
 const INITIAL_LOCAL_TOOL_NAMES = new Set([
   'fs.read',
@@ -55,11 +60,38 @@ const INITIAL_LOCAL_TOOL_NAMES = new Set([
   'fs.edit',
   'fs.list',
   'fs.search',
+  'fs.write_sheet',
   'shell.run',
   'web.fetch',
   'search_capabilities',
   'execute_capability',
 ]);
+
+/**
+ * The only two tools that can ever hand a withheld tool over mid-run, and the
+ * precondition for calling any of this "deferral" at all.
+ *
+ * F-76 — THE CLASS, seventh sighting. Everything above is a ported mechanism:
+ * progressive tool disclosure, where a large catalog is kept out of the model's
+ * schema until `tool_search` finds a tool and `tool_load` activates it. Neither
+ * tool has ever been built in this codebase (F-27; the system prompt now says
+ * outright that the listed tools are the only ones that exist), so in THIS
+ * product the filter had exactly one direction: it could remove a name from the
+ * model's schema and nothing could ever put one back. A list of names that can
+ * only subtract, maintained separately from the registry it subtracts from, is
+ * a silent-omission machine — and it duly omitted `fs.write_sheet`, which
+ * shipped implemented, wired, gated, unit-covered and uncallable.
+ *
+ * So the allow-lists now apply only where they can mean what they say: when the
+ * composition ships the mechanism that can undo them. Nothing is weakened —
+ * with `tool_search`/`tool_load` wired the gating is byte-for-byte what it was,
+ * and the permission gate, which is what actually guards these tools, is not
+ * involved here at all and never was. What changes is that a composition with
+ * no way to un-defer a tool can no longer defer one forever by accident, which
+ * makes the NEXT tool reachable by construction rather than by someone
+ * remembering to edit this file.
+ */
+const DEFERRAL_MECHANISM_TOOL_NAMES = new Set(['tool_search', 'tool_load']);
 
 const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
 const DEPRECATED_TOOL_NAMES = new Set(['COMPOSIO_CONNECT_APP']);
@@ -76,9 +108,16 @@ export function selectTaskActiveToolNames(input: {
 }): string[] {
   const prior = new Set(input.priorToolNames);
   const loaded = new Set(input.loadedToolNames ?? []);
+  // Withholding a tool is DEFERRAL only if something can later hand it over.
+  // Where the mechanism is absent the same code is deletion, and a registered
+  // tool missing from the lists below is one the model can never call (F-76).
+  const deferralIsPossible = input.availableToolNames.some((name) =>
+    DEFERRAL_MECHANISM_TOOL_NAMES.has(name)
+  );
   return input.availableToolNames.filter((name) => {
     if (DEPRECATED_TOOL_NAMES.has(name)) return false;
     if (
+      deferralIsPossible &&
       !INITIAL_READ_TOOL_NAMES.has(name) &&
       !INITIAL_LOCAL_TOOL_NAMES.has(name) &&
       !loaded.has(name)

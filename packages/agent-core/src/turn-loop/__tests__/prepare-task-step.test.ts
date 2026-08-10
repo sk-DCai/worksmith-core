@@ -83,11 +83,22 @@ describe('selectTaskActiveToolNames', () => {
     expect(active).not.toContain('edit_file');
   });
 
-  /**
+  /*
    * The fs tools are never disclosed progressively — the W3 composition ships
-   * no tool_search/tool_load, so anything missing from the fs allow-list is
-   * filtered out of the active set on every step and the model can never call
-   * it. A tool added to `buildFsTools` but not here is silently unreachable.
+   * no tool_search/tool_load, so an fs tool that failed to reach the active set
+   * would be one the model could never call.
+   *
+   * Read what these next five cases can and cannot prove. They pin the ANSWER
+   * for a fixed list of names, so each one caught its own tool and none of them
+   * could ever have caught the tool added after it — which is how
+   * `fs.write_sheet` walked past all of them (F-76). They are kept because a
+   * regression that made these names unreachable would still be a defect worth
+   * failing on, not because they guard the class.
+   *
+   * What guards the class is two things neither of these is: the mechanism rule
+   * in the describe below, and the derived assertion in
+   * `apps/desktop/.../run-gate-runtime.test.ts`, which takes both sides of its
+   * comparison from the production composition and so has no list to forget.
    */
   it('keeps every shipped fs tool active from the first step', () => {
     const active = selectTaskActiveToolNames({
@@ -138,5 +149,97 @@ describe('selectTaskActiveToolNames', () => {
       loadedToolNames: [],
     });
     expect(active).toEqual(['fs.read', 'web.fetch']);
+  });
+
+  it('keeps the spreadsheet author active from the first step', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['fs.write', 'fs.write_sheet'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['fs.write', 'fs.write_sheet']);
+  });
+});
+
+/*
+ * F-76, and the six defects before it that share its shape. Every test above
+ * names ONE tool and asserts it survives — which is the shape of the bug, not
+ * the shape of a fix: each was written after a live drive found that tool
+ * inert, and none of them could say anything about the tool added next.
+ * `fs.write_sheet` was added next.
+ *
+ * The rule below is about the MECHANISM instead of the membership. Withholding
+ * a tool is deferral only if something can later hand it over; the only two
+ * things that can are `tool_search` and `tool_load`, and neither has ever been
+ * built in this codebase (see the F-27 note in default-prompt-builder.ts — the
+ * system prompt now tells the model outright that the listed tools are the only
+ * ones that exist). Absent them, filtering is not deferral, it is deletion: the
+ * filter runs on every step, nothing can add a name back, and the omission is
+ * permanent and silent. So the allow-lists apply only where they can mean what
+ * they say.
+ */
+describe('progressive disclosure applies only where it can be undone', () => {
+  it('withholds a deferred tool while the mechanism to load it is wired', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['tool_search', 'tool_load', 'write_file'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).not.toContain('write_file');
+  });
+
+  /**
+   * The structural fix. A composition with no `tool_load` cannot un-defer
+   * anything, so it defers nothing — and a tool it registers can no longer go
+   * missing from the model's schema because a name list upstream never learned
+   * about it. This is what makes the next tool reachable by construction.
+   */
+  it('withholds nothing when no mechanism could ever hand the tool over', () => {
+    const shipped = ['fs.read', 'fs.write_sheet', 'shell.run', 'some.tool.added.next.year'];
+    const active = selectTaskActiveToolNames({
+      availableToolNames: shipped,
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(shipped);
+  });
+
+  /** Neither half of the mechanism alone is a reason to start deferring. */
+  it('still defers when only tool_load is wired', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['tool_load', 'fs.read', 'write_file'],
+      stepNumber: 0,
+      priorToolNames: [],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['tool_load', 'fs.read']);
+  });
+
+  /** Nothing here rehabilitates a retired tool, mechanism or no mechanism. */
+  it('drops a deprecated tool whether or not the mechanism is wired', () => {
+    for (const extra of [[], ['tool_load']]) {
+      expect(
+        selectTaskActiveToolNames({
+          availableToolNames: [...extra, 'fs.read', 'COMPOSIO_CONNECT_APP'],
+          stepNumber: 0,
+          priorToolNames: [],
+          loadedToolNames: [],
+        })
+      ).not.toContain('COMPOSIO_CONNECT_APP');
+    }
+  });
+
+  /** And the once-per-run hook tools still retire after their first use. */
+  it('retires a repeat-hook tool after its first call with no mechanism wired', () => {
+    const active = selectTaskActiveToolNames({
+      availableToolNames: ['fs.read', 'request_user_input'],
+      stepNumber: 1,
+      priorToolNames: ['request_user_input'],
+      loadedToolNames: [],
+    });
+    expect(active).toEqual(['fs.read']);
   });
 });
