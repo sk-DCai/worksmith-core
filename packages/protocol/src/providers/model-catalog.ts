@@ -239,3 +239,19 @@ export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze(
     })
   )
 );
+
+/**
+ * True when the curated catalog offers at least one model for this provider.
+ *
+ * The catalog is the ONLY source of cloud model choices — the composer's picker
+ * filters exactly this list — so a provider absent from it can be connected
+ * with a real key and still never offer a single model to select (E2E fleet,
+ * F-20: DeepSeek and Groq both reported "Connected" and then nothing, forever).
+ *
+ * The rule lives here, beside the data that decides it, rather than as a list
+ * of provider ids in a renderer: such a list is wrong the moment a catalog row
+ * is added or removed, and the surface would keep its stale claim.
+ */
+export function catalogHasProvider(providerId: string): boolean {
+  return MODEL_CATALOG.some((entry) => entry.providerId === providerId);
+}
