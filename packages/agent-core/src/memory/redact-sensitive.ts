@@ -211,6 +211,93 @@ const PROSE_VALUE_CONTINUATIONS: ReadonlySet<string> = new Set([
   'written',
 ]);
 
+// ── The catch-all blob, and why it had to learn what a path is ───────────────
+//
+// `high_entropy_blob` is the last pattern in the set: 32+ characters from the
+// base64 alphabet, the net for opaque credentials that dodge the eight shaped
+// patterns above it. `/` is IN that alphabet, and it is also the separator in
+// every POSIX path — so `/Users/someone/Documents/Projects/some/deep/path/file`
+// is a 50-character run of `[A-Za-z0-9+/]` and matched. Live, seven of seven
+// prompts naming an absolute path were intercepted by the composer's
+// send-as-typed confirmation (F-66). A gate that fires on the ordinary act of
+// naming a file is the wall D-18 refused to ship, arriving by another route.
+//
+// The fix is not a narrower alphabet. Dropping `/` would throw away the blobs
+// that contain one — AWS secret access keys are the obvious family — for a
+// pattern that is already the last line rather than the first.
+//
+// So the candidate run is unchanged and a SHAPE TEST decides what it was. The
+// discriminator is structural, not statistical: in a path, `/` separates
+// word-shaped segments; in a blob, `/` is noise at a random position. A blob
+// therefore carries at least one long UNBROKEN run, and a path does not:
+//
+//   - 32 unbroken characters is a blob outright. That is the whole of a hex
+//     digest or a single-case token, neither of which the mixed-class test
+//     below would recognise, and no path segment is a 32-character word.
+//   - 20 unbroken characters is a blob when that run mixes digits with both
+//     letter cases. A long path segment is still a WORD — `Documents`,
+//     `AuthenticationServices`, `DerivedData` — and words do not do that.
+//
+// The cost, stated rather than implied: a blob whose slashes fall so that no
+// run reaches 20 mixed characters is missed. For a 32-character blob that is
+// roughly one in ten. This pattern already misses every base64URL token, whose
+// `-` and `_` are outside the alphabet entirely, so the catch-all was never
+// exhaustive — and the eight shaped patterns above it are what carry recall.
+//
+// Cost on the hot path is one extra linear scan of the matched substring, with
+// no nested quantifier and no alternation: the D-18 measurement (this set runs
+// on RUN ADMISSION, at a 64 KiB ceiling) is the reason that is a constraint and
+// not a detail.
+
+/** An unbroken base64 run — the same alphabet minus the path separator. */
+const BLOB_UNBROKEN_RUN_PATTERN = /[A-Za-z0-9+]{20,}/gu;
+/** An unbroken run this long is a blob whatever characters it uses. */
+const BLOB_SOLID_RUN_LENGTH = 32;
+const BLOB_RUN_DIGIT_PATTERN = /\d/u;
+const BLOB_RUN_LOWER_PATTERN = /[a-z]/u;
+const BLOB_RUN_UPPER_PATTERN = /[A-Z]/u;
+
+/** Was this base64-alphabet run a credential, or somebody naming a file? */
+function isHighEntropyBlob(candidate: string): boolean {
+  BLOB_UNBROKEN_RUN_PATTERN.lastIndex = 0;
+  for (
+    let found = BLOB_UNBROKEN_RUN_PATTERN.exec(candidate);
+    found !== null;
+    found = BLOB_UNBROKEN_RUN_PATTERN.exec(candidate)
+  ) {
+    const run = found[0];
+    if (run.length >= BLOB_SOLID_RUN_LENGTH) return true;
+    if (
+      BLOB_RUN_DIGIT_PATTERN.test(run) &&
+      BLOB_RUN_LOWER_PATTERN.test(run) &&
+      BLOB_RUN_UPPER_PATTERN.test(run)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Mask high-entropy blobs, reporting whether anything matched. Shared by the
+ * masker and the detector for the same reason {@link maskProseCredentials} is:
+ * a detector that fired where the masker would not is how the composer ends up
+ * refusing a message that redaction would have let through untouched.
+ */
+function maskHighEntropyBlobs(
+  value: string,
+  pattern: RegExp
+): { readonly out: string; readonly hit: boolean } {
+  let hit = false;
+  pattern.lastIndex = 0;
+  const out = value.replace(pattern, (match: string) => {
+    if (!isHighEntropyBlob(match)) return match;
+    hit = true;
+    return REDACTION_SENTINEL;
+  });
+  return { out, hit };
+}
+
 /** Does this captured value look like a credential rather than ordinary prose? */
 function isCredentialShapedValue(label: string, value: string): boolean {
   if (PROSE_VALUE_CONTINUATIONS.has(value.toLowerCase())) return false;
@@ -283,7 +370,9 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
   // block comment above `PROSE_CREDENTIAL_LABEL`.
   { name: 'credential_prose', pattern: PROSE_CREDENTIAL_RE },
   // Long high-entropy base64-ish blobs (32+ chars) — the catch-all for opaque
-  // credentials that dodge the shaped patterns above.
+  // credentials that dodge the shaped patterns above. The candidate run is
+  // gated on `isHighEntropyBlob`, because `/` belongs to both this alphabet and
+  // every POSIX path; see the block comment above that function (F-66).
   { name: 'high_entropy_blob', pattern: /\b[A-Za-z0-9+/]{32,}={0,2}\b/gu },
 ];
 
@@ -326,6 +415,8 @@ export function redactSensitiveDetailed(value: string): RedactionOutcome {
       );
     } else if (name === 'credential_prose') {
       out = maskProseCredentials(out).out;
+    } else if (name === 'high_entropy_blob') {
+      out = maskHighEntropyBlobs(out, pattern).out;
     } else {
       out = out.replace(pattern, REDACTION_SENTINEL);
     }
@@ -365,6 +456,13 @@ export function containsSensitiveData(value: string): SensitiveDetectionResult {
     // unusable. Ask the shared matcher instead, so detect and mask agree.
     if (name === 'credential_prose') {
       if (maskProseCredentials(value).hit) matched.push(name);
+      continue;
+    }
+    // Same reason, one pattern over: the blob candidate is only a blob once the
+    // shape test says a path is not what produced it (F-66). A bare `test` here
+    // would refuse a prompt at admission that the masker would have left whole.
+    if (name === 'high_entropy_blob') {
+      if (maskHighEntropyBlobs(value, pattern).hit) matched.push(name);
       continue;
     }
     if (pattern.test(value)) matched.push(name);

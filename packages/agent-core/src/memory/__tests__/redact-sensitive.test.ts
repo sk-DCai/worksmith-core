@@ -408,3 +408,100 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     expect(redactSensitive(pem)).toBe(SENTINEL);
   });
 });
+
+/*
+ * F-66 (live): every one of seven prompts that named an absolute path was
+ * intercepted by the composer's "Send this message as typed?" confirmation.
+ * `/` is in the base64 alphabet, so `high_entropy_blob` — a 32+ character run
+ * of `[A-Za-z0-9+/]` — matched any absolute path long enough to reach 32
+ * characters, which is nearly all of them. A catch-all that fires on the
+ * ordinary act of naming a file is not a catch-all; it is a wall in front of
+ * the composer, and D-18 is explicit that this gate must not become one.
+ *
+ * The discriminator is structural rather than statistical: `/` separates
+ * word-shaped SEGMENTS in a path and is noise inside a blob, so a blob must
+ * carry one long unbroken run — either 32 characters (which covers a hex
+ * digest or an all-one-case token) or 20 that mix digits with both letter
+ * cases. A path segment is a word: short, and when it is long it is still a
+ * word, with no digits inside it.
+ */
+describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', () => {
+  const detects = (value: string): boolean =>
+    containsSensitiveData(value).matched.includes('high_entropy_blob');
+
+  it.each([
+    // The exact shape from the live report.
+    '/Users/someone/Documents/Projects/some/deep/path/file.csv',
+    '/Users/example/Documents/Projects/Worksmith/apps/desktop/src/renderer',
+    '/home/ubuntu/workspace/backend/services/authentication/handlers',
+    '/Users/sam/Library/Developer/Xcode/DerivedData/MyApp/Build/Products',
+    // Digits in the path, from a year or a quarter folder.
+    '/Users/sam/Projects/q4/reports/2025/final/summary/output',
+    // A segment long enough to clear the run floor, still a word.
+    '/Users/sam/Projects/AuthenticationServices/Sources/Internal',
+    // Relative, and with no leading slash to key off.
+    'apps/desktop/src/renderer/features/tasks/components/toolcallitem',
+  ])('does not fire on %s', (path) => {
+    expect(detects(path)).toBe(false);
+    expect(redactSensitive(`Open ${path} and summarise it.`)).toBe(
+      `Open ${path} and summarise it.`
+    );
+  });
+
+  it.each([
+    // Fake base64, no slash: the plain case the catch-all exists for.
+    'Zm9vYmFyMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3BxcnN0',
+    // AWS's own published EXAMPLE secret key — slash and plus in the middle,
+    // exactly the shape that a slash-free alphabet would have thrown away.
+    'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY',
+    // A 32-character hex digest: one case, no separators.
+    'a3f5c9d1b7e2408a6c4f0d2b8e1a7c53',
+    // Padded, mixed, and long.
+    'c3VwZXJzZWNyZXR2YWx1ZTAxMjM0NTY3ODlBQkNERUY=',
+  ])('still catches %s', (secret) => {
+    expect(detects(secret)).toBe(true);
+    expect(redactSensitive(`the value is ${secret}`)).toContain(SENTINEL);
+    expect(redactSensitive(`the value is ${secret}`)).not.toContain(secret);
+  });
+
+  it('masks the blob and leaves the path beside it alone', () => {
+    const masked = redactSensitive(
+      'Write Zm9vYmFyMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3BxcnN0 to /Users/sam/Documents/Projects/notes/keys'
+    );
+
+    expect(masked).toBe(
+      `Write ${SENTINEL} to /Users/sam/Documents/Projects/notes/keys`
+    );
+  });
+
+  /*
+   * D-18's performance note: this pattern set runs on the RUN ADMISSION hot
+   * path, and a quadratic PEM body was already caught here once (55 ms at the
+   * 64 KiB ceiling). The shape test added above must stay linear, so it is
+   * measured the same way — a ratio against benign prose of the same size,
+   * not a wall clock.
+   */
+  it('costs no more on a path-saturated prompt than on prose of the same size', () => {
+    const MAX_CONTENT_BYTES = 64 * 1024;
+    const sized = (unit: string): string =>
+      unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
+    const medianCostMs = (text: string): number => {
+      for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
+      const samples: number[] = [];
+      for (let index = 0; index < 9; index += 1) {
+        const started = performance.now();
+        containsSensitiveData(text);
+        samples.push(performance.now() - started);
+      }
+      samples.sort((left, right) => left - right);
+      return samples[4] ?? Number.POSITIVE_INFINITY;
+    };
+
+    const paths = sized('/Users/someone/Documents/Projects/some/deep/path/file ');
+    const benign = sized('The quick brown fox jumps over the lazy dog near the river bank. ');
+
+    expect(containsSensitiveData(paths).hit).toBe(false);
+
+    expect(medianCostMs(paths)).toBeLessThan(Math.max(medianCostMs(benign), 0.05) * 8);
+  });
+});
