@@ -124,11 +124,31 @@ export const initialUIMessageLifecycleState = (): UIMessageLifecycleState => ({
 
 const failed = (reason: string): UIMessageLifecycleTransition => ({ success: false, reason });
 
+/**
+ * Does this message still owe the user an answer?
+ *
+ * The predicate is the PENDING DECISION, not the position of the last append.
+ * It used to require `lastAppend === 'approval-request'` as well — the ask had
+ * to be the chunk immediately before the `waiting_for_approval` status — which
+ * is true only while a step raises at most one question. When one step raises
+ * several (F-62), the run asks them one at a time: request A, request B and the
+ * waiting status are written by the FIRST suspension, then A's answer appends a
+ * `tool-approval-response`, and the second suspension's status envelope follows
+ * that response rather than B's request. Adjacency was false there while the
+ * substance — B is requested, unanswered, `decision: 'pending'` — was true, so
+ * the atomic commit rejected the second card and the run died
+ * `outcome_unknown` with an approved sibling already executed. (Proved live:
+ * slot dev-f62, run runtime-run-d106b66e5984ef6822971cce60e2583f, durable
+ * `runtime_stream_state` carried `decision:'pending'` for the unanswered
+ * approval under `lastAppend:'other'`.)
+ *
+ * Nothing is weakened by dropping the adjacency clause. A phantom wait — a run
+ * claiming to be blocked on a question it never asked, or on one already
+ * answered — is still impossible, because a `tool-approval-response` flips the
+ * decision off `pending` and only a `tool-approval-request` can create one.
+ */
 export function hasPendingToolApproval(state: UIMessageLifecycleState): boolean {
-  return (
-    state.lastAppend === 'approval-request' &&
-    state.activeTools.some(({ approval }) => approval?.decision === 'pending')
-  );
+  return state.activeTools.some(({ approval }) => approval?.decision === 'pending');
 }
 
 export function transitionUIMessageLifecycle(
@@ -322,24 +342,33 @@ export function transitionUIMessageLifecycle(
   }
 }
 
-function validateChunks(
+function reduceChunks(
   chunks: readonly UIMessageChunk[],
-  context: z.RefinementCtx,
-  requireTerminal: boolean
-): void {
+  context: z.RefinementCtx
+): UIMessageLifecycleState | null {
   if (serializedByteLength(chunks) > RUNTIME_LIMITS.unacknowledgedBytes) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Chunk sequence is too large' });
-    return;
+    return null;
   }
   let state = initialUIMessageLifecycleState();
   for (const [index, chunk] of chunks.entries()) {
     const transition = transitionUIMessageLifecycle(state, chunk);
     if (!transition.success) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: [index], message: transition.reason });
-      return;
+      return null;
     }
     state = transition.state;
   }
+  return state;
+}
+
+function validateChunks(
+  chunks: readonly UIMessageChunk[],
+  context: z.RefinementCtx,
+  requireTerminal: boolean
+): void {
+  const state = reduceChunks(chunks, context);
+  if (state === null) return;
   if (requireTerminal && !state.terminal) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -354,12 +383,20 @@ export const uiMessageChunkLifecyclePrefixSchema = z
   .max(4_096)
   .superRefine((chunks, context) => validateChunks(chunks, context, false));
 
+/**
+ * The chunk prefix a `waiting_for_approval` checkpoint may carry. It used to
+ * demand that the LAST chunk be the request; the second card of a multi-call
+ * step arrives after its sibling's response, so the requirement is now the
+ * substance the adjacency stood in for — an approval is still unanswered. See
+ * {@link hasPendingToolApproval}.
+ */
 export const uiMessageChunkApprovalSuspensionSchema =
   uiMessageChunkLifecyclePrefixSchema.superRefine((chunks, context) => {
-    if (chunks.at(-1)?.type !== 'tool-approval-request') {
+    const state = reduceChunks(chunks, context);
+    if (state !== null && !hasPendingToolApproval(state)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Approval suspension must end with a request',
+        message: 'Approval suspension has no unanswered request',
       });
     }
   });

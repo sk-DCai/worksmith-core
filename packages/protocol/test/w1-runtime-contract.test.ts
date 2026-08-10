@@ -554,6 +554,65 @@ describe('W1 strict AI SDK 7 UI chunk mirror', () => {
     ).toBe(true);
   });
 
+  it('keeps a step suspendable while ANY of its approvals is unanswered (F-62)', () => {
+    // Fixture shape copied from what production emitted, not from the SDK types:
+    // slot dev-f62, run runtime-run-d106b66e5984ef6822971cce60e2583f — one model
+    // step raising two `shell.run` calls, its two approval requests written to
+    // `runtime_stream_events` back to back (the first card's request, then the
+    // second's), and the first card's response appended later by the resolution
+    // transaction. The second suspension's status envelope therefore follows a
+    // RESPONSE, which the old adjacency rule ("suspension must end with a
+    // request") rejected — the run died `outcome_unknown` with the approved
+    // sibling already executed.
+    const twoCallStep = [
+      { type: 'start' },
+      { type: 'start-step' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'tooluse_first',
+        toolName: 'shell.run',
+        input: { command: 'git', args: ['branch', '--list'] },
+      },
+      { type: 'tool-approval-request', approvalId: 'aitxt-first', toolCallId: 'tooluse_first' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'tooluse_second',
+        toolName: 'shell.run',
+        input: { command: 'git', args: ['status', '--short'] },
+      },
+      { type: 'tool-approval-request', approvalId: 'aitxt-second', toolCallId: 'tooluse_second' },
+    ] as const;
+    // First card: the request is the last chunk, as it always was.
+    expect(uiMessageChunkApprovalSuspensionSchema.safeParse(twoCallStep).success).toBe(true);
+    // Second card: the first answer has been appended since, so the sequence no
+    // longer ends with a request — and the second question is still owed.
+    const afterFirstAnswer = [
+      ...twoCallStep,
+      { type: 'tool-approval-response', approvalId: 'aitxt-first', approved: true },
+    ] as const;
+    expect(uiMessageChunkApprovalSuspensionSchema.safeParse(afterFirstAnswer).success).toBe(true);
+    // Both answered: nothing is outstanding, so nothing may claim to be waiting.
+    expect(
+      uiMessageChunkApprovalSuspensionSchema.safeParse([
+        ...afterFirstAnswer,
+        { type: 'tool-approval-response', approvalId: 'aitxt-second', approved: true },
+      ]).success
+    ).toBe(false);
+    // And a step that never asked still cannot claim to be waiting.
+    expect(
+      uiMessageChunkApprovalSuspensionSchema.safeParse([
+        { type: 'start' },
+        { type: 'start-step' },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'tooluse_first',
+          toolName: 'shell.run',
+          input: {},
+        },
+      ]).success
+    ).toBe(false);
+  });
+
   it('allows abort and error to truncate an in-flight step while finish may not', () => {
     expect(
       uiMessageChunkSequenceSchema.safeParse([
@@ -781,6 +840,123 @@ describe('W1 sequenced stream envelopes', () => {
         reason: 'stream_rebuild',
       }).success
     ).toBe(false);
+  });
+
+  it('admits a second waiting_for_approval for the sibling of an answered card (F-62)', () => {
+    // The envelope sequence production actually wrote, in order, for slot dev-f62
+    // run runtime-run-721af87b3872e195a43af2e7349d2bad: two gated `shell.run`
+    // calls in one model step, carded one at a time. The second `waiting` status
+    // (index 9) is the one the old adjacency rule rejected — its immediately
+    // preceding append is the FIRST card's response, not the second's request —
+    // which made the atomic commit throw and the run settle `outcome_unknown`.
+    const envelopes = [
+      { op: 'append', chunk: { type: 'start' } },
+      { op: 'append', chunk: { type: 'start-step' } },
+      {
+        op: 'append',
+        chunk: {
+          type: 'tool-input-available',
+          toolCallId: 'tooluse_first',
+          toolName: 'shell.run',
+          input: { command: 'git', args: ['branch', '--list'] },
+        },
+      },
+      {
+        op: 'append',
+        chunk: {
+          type: 'tool-approval-request',
+          approvalId: 'aitxt-first',
+          toolCallId: 'tooluse_first',
+        },
+      },
+      {
+        op: 'append',
+        chunk: {
+          type: 'tool-input-available',
+          toolCallId: 'tooluse_second',
+          toolName: 'shell.run',
+          input: { command: 'git', args: ['status', '--short'] },
+        },
+      },
+      {
+        op: 'append',
+        chunk: {
+          type: 'tool-approval-request',
+          approvalId: 'aitxt-second',
+          toolCallId: 'tooluse_second',
+        },
+      },
+      { op: 'status', status: 'waiting_for_approval' },
+      {
+        op: 'append',
+        chunk: { type: 'tool-approval-response', approvalId: 'aitxt-first', approved: true },
+      },
+      { op: 'status', status: 'queued' },
+      { op: 'status', status: 'waiting_for_approval' },
+      {
+        op: 'append',
+        chunk: { type: 'tool-approval-response', approvalId: 'aitxt-second', approved: true },
+      },
+      { op: 'status', status: 'queued' },
+      {
+        op: 'append',
+        chunk: { type: 'tool-output-available', toolCallId: 'tooluse_first', output: {} },
+      },
+      {
+        op: 'append',
+        chunk: { type: 'tool-output-available', toolCallId: 'tooluse_second', output: {} },
+      },
+      { op: 'append', chunk: { type: 'finish-step' } },
+      { op: 'append', chunk: { type: 'finish', finishReason: 'stop' } },
+      { op: 'terminal', status: 'completed' },
+    ];
+    const replay = (upTo: number): readonly boolean[] => {
+      const full = createRunStreamEnvelopeLifecycleValidator();
+      let compact = initialCompactRunStreamState();
+      const results: boolean[] = [];
+      for (const [sequence, fields] of envelopes.slice(0, upTo).entries()) {
+        const envelope = runStreamEnvelopeSchema.parse({
+          runId: 'run-two-cards',
+          sequence,
+          generation: 0,
+          ...fields,
+        });
+        const fullResult = full.accept(envelope);
+        const compactResult = transitionCompactRunStreamState(compact, envelope);
+        expect(compactResult.success).toBe(fullResult.success);
+        results.push(compactResult.success);
+        if (!compactResult.success) break;
+        compact = compactResult.state;
+      }
+      return results;
+    };
+    expect(replay(envelopes.length).every(Boolean)).toBe(true);
+    // The honesty guard the adjacency rule stood in for is intact: once BOTH
+    // answers are in, no further envelope may claim the run is waiting.
+    const bothAnswered = replay(11);
+    expect(bothAnswered.every(Boolean)).toBe(true);
+    const full = createRunStreamEnvelopeLifecycleValidator();
+    let compact = initialCompactRunStreamState();
+    for (const [sequence, fields] of [
+      ...envelopes.slice(0, 11),
+      { op: 'status', status: 'waiting_for_approval' },
+    ].entries()) {
+      const envelope = runStreamEnvelopeSchema.parse({
+        runId: 'run-two-cards',
+        sequence,
+        generation: 0,
+        ...fields,
+      });
+      const fullResult = full.accept(envelope);
+      const compactResult = transitionCompactRunStreamState(compact, envelope);
+      expect(compactResult.success).toBe(fullResult.success);
+      if (!compactResult.success) {
+        expect(sequence).toBe(11);
+        expect(compactResult.reason).toMatch(/outstanding/iu);
+        break;
+      }
+      compact = compactResult.state;
+    }
   });
 
   it('keeps the compact durable automaton equivalent to the full replay validator', () => {
