@@ -12,12 +12,7 @@
 // second straight from the sanitized value into the tool that judges it. A
 // stubbed sanitizer or a hand-written input would prove nothing about either.
 
-import {
-  readUIMessageStream,
-  simulateReadableStream,
-  type ToolSet,
-  type UIMessage,
-} from 'ai';
+import { readUIMessageStream, simulateReadableStream, type ToolSet, type UIMessage } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 

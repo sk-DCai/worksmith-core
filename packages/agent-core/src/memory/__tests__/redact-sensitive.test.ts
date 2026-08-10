@@ -469,9 +469,7 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
       'Write Zm9vYmFyMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3BxcnN0 to /Users/sam/Documents/Projects/notes/keys'
     );
 
-    expect(masked).toBe(
-      `Write ${SENTINEL} to /Users/sam/Documents/Projects/notes/keys`
-    );
+    expect(masked).toBe(`Write ${SENTINEL} to /Users/sam/Documents/Projects/notes/keys`);
   });
 
   /*
