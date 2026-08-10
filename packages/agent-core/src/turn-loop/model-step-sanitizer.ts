@@ -4,8 +4,13 @@ import type { ModelStepResult } from './types.js';
 
 export const SAFE_DURABLE_MODEL_ERROR_TEXT = 'The model or tool operation did not complete.';
 
+// The trailing class excludes the backtick as well as quotes/angle-brackets so a
+// path wrapped in a markdown inline-code span (`` `/Users/…` ``) terminates the
+// match AT the closing delimiter instead of eating it — otherwise the redaction
+// leaves the span open (F-67 / the F-54 family). Still a single negated class
+// with one `*`: linear, no backtracking (D-18).
 const PRIVATE_PATH_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\/(?:Users|home|tmp|var|private|etc|opt|root|workspace)\/)[^\s"'<>]*/gu;
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\/(?:Users|home|tmp|var|private|etc|opt|root|workspace)\/)[^\s"'`<>]*/gu;
 const PREFIXED_SECRET_PATTERN = /\b(?:sk|pk|api|token|secret)[-_][A-Za-z0-9._-]{8,}\b/giu;
 const BEARER_SECRET_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+=*\b/giu;
 const STRUCTURAL_STRING_KEYS = new Set(['kind', 'state', 'type']);
@@ -260,10 +265,29 @@ function sanitizeStringField(
   // read rather than re-dispatched.
   if (replayPayload && preserveReplayPayload) return value;
   if (fieldName === 'url') return sanitizeUrl(value);
-  return value
+  const scrubbed = value
     .replace(PREFIXED_SECRET_PATTERN, '[REDACTED]')
-    .replace(BEARER_SECRET_PATTERN, '[REDACTED]')
-    .replace(PRIVATE_PATH_PATTERN, '[REDACTED_PATH]');
+    .replace(BEARER_SECRET_PATTERN, '[REDACTED]');
+  // The private-path pass does NOT touch the assistant's own prose on the public
+  // renderer pass (F-67). The path there is the USER'S OWN path in the user's own
+  // chat, the model already holds it in context (history is wired) and re-states
+  // it regardless, so redacting the echo protects nothing — while it corrupts a
+  // remediation sentence whose meaning IS the folder name. Every tool argument,
+  // tool output and other structured field still redacts (this branch when the
+  // field is anything but bare prose, or on the durable pass), and a credential
+  // is still scrubbed above regardless of where it appears.
+  //
+  // Prose reaches this pass two ways, and BOTH carry the rendered transcript:
+  //   - `text`  — an assembled `{ type: 'text' | 'reasoning', text }` UI part;
+  //   - `delta` — a streamed `text-delta` / `reasoning-delta` UIMessageChunk,
+  //               which `sanitizePublicChunk` runs the public pass over and the
+  //               renderer accumulates into `task_turns.assistant_json`.
+  // `delta` is prose-only in the chunk union (a tool argument streams as
+  // `inputTextDelta`, blanked above); a tool OUTPUT's `text` is a replay payload
+  // and is excluded here, so it still redacts.
+  const isPublicProse =
+    !preserveReplayPayload && !replayPayload && (fieldName === 'text' || fieldName === 'delta');
+  return isPublicProse ? scrubbed : scrubbed.replace(PRIVATE_PATH_PATTERN, '[REDACTED_PATH]');
 }
 
 /**

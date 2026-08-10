@@ -433,3 +433,125 @@ describe('a fetch result crosses both sanitizer passes intact', () => {
     expect(publicPass.output.body).toBe('[REDACTED]');
   });
 });
+
+/*
+ * F-67 (live, slots acc-transcript + acc-fetch): the private-path redaction
+ * reached the assistant's OWN natural-language answer in the PUBLIC (uiMessages)
+ * projection. Two harms, one root cause — a per-value substitution hitting text
+ * it should not (the F-54 family):
+ *
+ *   1. It corrupted a remediation sentence whose meaning depends on the path.
+ *      `Add `/…/testroot` (or a parent) under Access` rendered as
+ *      `Add `[REDACTED_PATH] (or a parent) under Access` — the folder to
+ *      re-grant is the one word removed, and the greedy `[^\s"'<>]*` tail ate
+ *      the CLOSING inline-code backtick, leaving the markdown span open.
+ *   2. It hid nothing: the model already holds the real path in context (history
+ *      is wired), so it re-states the un-redacted path two sentences later; the
+ *      placeholder only makes the answer look broken.
+ *
+ * Scope decision: the private-path pass no longer edits the assistant's PROSE on
+ * the public pass — a `text` part that is not a tool replay payload. Every tool
+ * argument, tool output and structured field still redacts (a path is the user's
+ * own path in the user's own chat; a tool ARG is a value the runtime acts on).
+ * Secrets/bearer tokens are still scrubbed everywhere, prose included, because an
+ * echoed credential is a genuine leak. The durable pass is unchanged.
+ */
+describe('F-67: private-path redaction must not corrupt the assistant prose', () => {
+  const proseText = (sanitized: unknown): string =>
+    (sanitized as { readonly parts: readonly { readonly text: string }[] }).parts[0]?.text ?? '';
+
+  const assistantMessage = (text: string) => ({
+    id: 'assistant-1',
+    role: 'assistant',
+    parts: [{ type: 'text', text }],
+  });
+
+  it('leaves a remediation sentence grammatical, backticks balanced, folder named', () => {
+    const remediation = 'Add `/Users/tester/Design/testroot` (or a parent) under Access.';
+
+    expect(proseText(sanitizePublicModelValue(assistantMessage(remediation)))).toBe(remediation);
+  });
+
+  it('leaves an echoed path in the answer intact, so it matches the un-redacted restatement', () => {
+    const answer =
+      'fs_list — path: /Users/tester/Documents/testroot returned out_of_grant; ' +
+      'add /Users/tester/Documents/testroot under Access.';
+
+    expect(proseText(sanitizePublicModelValue(assistantMessage(answer)))).toBe(answer);
+  });
+
+  // The rendered transcript is accumulated from the PUBLIC CHUNK stream, so the
+  // prose path arrives in a `text-delta` chunk's `delta` — not the assembled
+  // `text` part. This is the field the live acc-transcript/acc-fetch bug flowed
+  // through; the exemption must cover it or the fix never reaches the screen.
+  it('leaves a private path in a streamed text-delta prose chunk intact', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'text-delta',
+      id: 'msg-1',
+      delta: 'Add `/Users/tester/Design/testroot` (or a parent) under Access.',
+    }) as { readonly delta: string };
+
+    expect(sanitized.delta).toBe('Add `/Users/tester/Design/testroot` (or a parent) under Access.');
+  });
+
+  it('leaves a private path in a streamed reasoning-delta chunk intact', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'reasoning-delta',
+      id: 'reason-1',
+      delta: 'The blocked write was under /Users/tester/Documents/testroot.',
+    }) as { readonly delta: string };
+
+    expect(sanitized.delta).toBe('The blocked write was under /Users/tester/Documents/testroot.');
+  });
+
+  // The sibling field a STREAMED tool argument uses is `inputTextDelta`, and it
+  // must stay blanked on the public pass — the prose exemption does not widen to
+  // tool-argument streaming.
+  it('still blanks a streamed tool-argument delta on the public pass', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'tool-input-delta',
+      toolCallId: 'call-1',
+      inputTextDelta: '{"path":"/Users/tester/Design/secret.md"}',
+    }) as { readonly inputTextDelta: string };
+
+    expect(sanitized.inputTextDelta).toBe('');
+  });
+
+  it('still scrubs a genuine secret the model echoes into its prose', () => {
+    expect(
+      proseText(sanitizePublicModelValue(assistantMessage('your key sk-abcdefgh12345678 is set')))
+    ).toBe('your key [REDACTED] is set');
+  });
+
+  it('still redacts a private path in a tool-call INPUT on the public pass', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'tool-input-available',
+      toolCallId: 'call-1',
+      toolName: 'fs.write',
+      input: { path: '/Users/tester/Design/secret.md' },
+    }) as { readonly input: { readonly path: string } };
+
+    expect(sanitized.input.path).toBe('[REDACTED_PATH]');
+  });
+
+  // The unclosed-backtick bug must die wherever the path pass DOES run, not only
+  // where the prose exemption spares it. The durable pass still redacts prose
+  // paths (asserted above), so it is the scope-independent witness.
+  it('never strips a closing inline-code backtick when it redacts a path (durable prose)', () => {
+    const sanitized = sanitizeDurableModelValue({
+      text: 'Add `/Users/tester/Design/hero.md` under Access.',
+    }) as { readonly text: string };
+
+    expect(sanitized.text).toBe('Add `[REDACTED_PATH]` under Access.');
+  });
+
+  it('never strips a closing backtick when it redacts a path inside a public tool output', () => {
+    const sanitized = sanitizePublicModelValue({
+      type: 'tool-output-available',
+      toolCallId: 'call-1',
+      output: { text: 'listing `/Users/tester/Design/hero.md` failed' },
+    }) as { readonly output: { readonly text: string } };
+
+    expect(sanitized.output.text).toBe('listing `[REDACTED_PATH]` failed');
+  });
+});
