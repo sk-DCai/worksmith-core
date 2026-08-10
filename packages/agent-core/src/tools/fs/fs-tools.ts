@@ -21,6 +21,7 @@ import {
   looksLikeARegex,
   matchesGlob,
 } from './search-matching.js';
+import type { SpreadsheetWorkbook } from './spreadsheet-author-port.js';
 import {
   type FsSearchSummaryInput,
   summarizeEdit,
@@ -28,6 +29,7 @@ import {
   summarizeRead,
   summarizeSearch,
   summarizeWrite,
+  summarizeWriteSheet,
 } from './summaries.js';
 
 export type { FsPermissionKey } from './permission-keys.js';
@@ -35,6 +37,28 @@ export type { FsPermissionKey } from './permission-keys.js';
 const MAX_PATH_LENGTH = 4_096;
 const MAX_CONTENTS_BYTES = 1_000_000;
 const POSIX_SEP = '/';
+
+/**
+ * The bounds on ONE `fs.write_sheet` call. A spreadsheet's cost is not named by
+ * a single byte count the way a text write's is — it is rows × columns of
+ * structured cells — so each dimension that can run away is capped, and the
+ * multiplicative bound ({@link MAX_SHEET_CELLS}) is the one that actually stops
+ * a small row count with an enormous width, or the reverse. Everything past a
+ * cap is REFUSED with an authored sentence, never silently trimmed into a sheet
+ * that looks whole.
+ */
+export const MAX_SHEET_ROWS = 100_000;
+export const MAX_SHEET_COLUMNS = 1_000;
+/** Total cells one sheet may hold; bounds serialization work regardless of shape. */
+export const MAX_SHEET_CELLS = 200_000;
+/** Excel's own hard limit on the characters in one cell. */
+export const MAX_CELL_TEXT = 32_767;
+/** A formula expression, without its leading `=`. */
+export const MAX_FORMULA_LENGTH = 8_192;
+/** Excel's own hard limit on a sheet-tab name. */
+export const MAX_SHEET_NAME = 31;
+/** The one extension this tool may write — see the honesty note on the tool. */
+const XLSX_EXTENSION = '.xlsx';
 
 /**
  * How many entries one `fs.list` call may return.
@@ -122,11 +146,45 @@ const searchInputSchema = z
   })
   .strict();
 
+/**
+ * One cell the model emits. The JSON type IS the cell type — a number stays a
+ * number, a string stays a string, so `"007"` is text and `7` is a number and
+ * nothing is inferred from the shape of the text. `null` is an empty cell. A
+ * formula is `{ formula: "SUM(B2:B6)" }` WITHOUT its leading `=`, which the sheet
+ * re-computes when opened rather than freezing a value the model guessed.
+ */
+const sheetCellSchema = z.union([
+  z.string().max(MAX_CELL_TEXT, 'A cell holds more text than a spreadsheet cell allows.'),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+  z.object({ formula: z.string().min(1).max(MAX_FORMULA_LENGTH) }).strict(),
+]);
+const sheetRowSchema = z
+  .array(sheetCellSchema)
+  .max(MAX_SHEET_COLUMNS, 'A row has too many columns.');
+const writeSheetInputSchema = z
+  .object({
+    path: pathSchema,
+    sheetName: z.string().min(1).max(MAX_SHEET_NAME).optional(),
+    rows: z
+      .array(sheetRowSchema)
+      .min(1, 'Give at least one row of cells.')
+      .max(MAX_SHEET_ROWS, 'The spreadsheet has too many rows.'),
+  })
+  .strict();
+
 type ReadInput = z.infer<typeof readInputSchema>;
 type WriteInput = z.infer<typeof writeInputSchema>;
 type EditInput = z.infer<typeof editInputSchema>;
 type ListInput = z.infer<typeof listInputSchema>;
 type SearchInput = z.infer<typeof searchInputSchema>;
+type WriteSheetInput = z.infer<typeof writeSheetInputSchema>;
+
+/** True when a path names an `.xlsx` file (case-insensitive). */
+export function hasXlsxExtension(path: string): boolean {
+  return path.toLowerCase().endsWith(XLSX_EXTENSION);
+}
 
 const OUT_OF_GRANT = {
   ok: false as const,
@@ -195,6 +253,10 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     const expected = receipts.expected(resolved);
     return expected === undefined ? {} : { precondition: { expectedContentHash: expected } };
   };
+
+  // The spreadsheet author, when the composition wired one. Its presence is what
+  // decides whether `fs.write_sheet` is built at all — see the return below.
+  const spreadsheetAuthor = ctx.spreadsheetAuthor;
 
   const readTool = tool({
     description:
@@ -421,6 +483,63 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     },
   });
 
+  // Built ONLY when an author port exists (see FsToolContext.spreadsheetAuthor):
+  // a tool the model could call but that has no backend would burn a turn every
+  // time it tried it, so its absence is invisible rather than a facade.
+  const writeSheetTool =
+    spreadsheetAuthor === undefined
+      ? undefined
+      : tool({
+          description:
+            'Create a spreadsheet file (.xlsx) inside a granted folder from a grid of cells. Provide an absolute path ending in .xlsx and `rows`: an array of rows, each an array of cell values — text, numbers, true/false, or null for an empty cell. For a live calculation, give a cell as {"formula":"SUM(B2:B6)"} with no leading "=". Overwrites the file if it already exists. This is the only way to produce a real .xlsx; fs.write only writes text.',
+          inputSchema: writeSheetInputSchema,
+          async execute(input: WriteSheetInput) {
+            // Both checks read no disk and disclose nothing, so they run before the
+            // grant probe — a call that cannot work is refused without touching the
+            // filesystem, and the model gets an authored sentence rather than a
+            // bare out-of-grant on a path it was never going to be allowed to name.
+            if (!hasXlsxExtension(input.path)) {
+              return {
+                ok: false as const,
+                error: createSafeToolError('spreadsheet_path_not_xlsx'),
+              };
+            }
+            const totalCells = input.rows.reduce((sum, row) => sum + row.length, 0);
+            if (totalCells > MAX_SHEET_CELLS) {
+              return { ok: false as const, error: createSafeToolError('spreadsheet_too_large') };
+            }
+            const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
+            if (resolved === null) return OUT_OF_GRANT;
+            const workbook: SpreadsheetWorkbook = {
+              sheet: {
+                rows: input.rows,
+                ...(input.sheetName === undefined ? {} : { name: input.sheetName }),
+              },
+            };
+            const result = await spreadsheetAuthor.writeXlsx(
+              resolved,
+              workbook,
+              preconditionFor(resolved)
+            );
+            // A refused author observed nothing, so — like the text write — the
+            // receipt must stand: a retry is measured against the bytes really on
+            // disk, not against a sheet that never landed.
+            if (!result.ok) return { ok: false as const, error: result.error };
+            receipts.observed(resolved, result.value.contentHash);
+            // NONE of these field names is a bulk-content key the public sanitizer
+            // blanks (`body`/`contents`/`data`/`raw`), so the outcome renders in the
+            // transcript instead of reading as [REDACTED] (the trap the fs.search
+            // result hit). `bytesWritten` is the size, never the bytes themselves.
+            return {
+              ok: true as const,
+              path: input.path,
+              created: result.value.created,
+              bytesWritten: result.value.bytesWritten,
+              format: 'xlsx' as const,
+            };
+          },
+        });
+
   return {
     'fs.read': attachGatedToolMetadata(readTool, {
       permissionKey: 'fs.read',
@@ -469,6 +588,20 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       riskProfile: 'low',
       summarize: (input) => summarizeSearch(coerceSearchInput(input), ctx.homeDir),
     }),
+    // Authoring a spreadsheet IS a file write: it is judged under `fs.write`
+    // (and reclassified to `fs.overwrite` by its summary when the target already
+    // exists), so a standing "allow file writes" grant covers it and the
+    // overwrite gate governs replacing an existing sheet exactly as it governs a
+    // text overwrite. Present only when an author port was wired.
+    ...(writeSheetTool === undefined
+      ? {}
+      : {
+          'fs.write_sheet': attachGatedToolMetadata(writeSheetTool, {
+            permissionKey: 'fs.write',
+            riskProfile: 'medium',
+            summarize: (input, facts) => summarizeWriteSheet(coercePath(input), ctx.homeDir, facts),
+          }),
+        }),
   };
 }
 

@@ -6,4 +6,5 @@ export * from './fs-tools.js';
 export * from './permission-keys.js';
 export * from './read-receipts.js';
 export * from './search-matching.js';
+export * from './spreadsheet-author-port.js';
 export * from './summaries.js';

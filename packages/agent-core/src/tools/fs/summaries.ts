@@ -109,6 +109,38 @@ export function summarizeEdit(path: string, homeDir?: string, facts?: FsTargetFa
   };
 }
 
+/**
+ * The card copy for authoring a spreadsheet. It names the real artifact — a
+ * spreadsheet, by its file name — so the approval and the receipt both say what
+ * was actually produced, never "a file" (the honesty rail the whole program
+ * cares about). On an existing target it DESTROYS the current sheet, so the
+ * wording, the risk and the permission key move exactly as a text overwrite
+ * does (F-10/F-11): a spreadsheet author must not be the bypass around the
+ * overwrite gate.
+ */
+export function summarizeWriteSheet(
+  path: string,
+  homeDir?: string,
+  facts?: FsTargetFacts
+): ToolSummary {
+  const { name } = splitPath(path);
+  const folder = friendlyFolder(path, homeDir);
+  const redactedArgs = { path: friendlyPath(path, homeDir) };
+  if (facts?.targetExists === true) {
+    return {
+      question: `Replace the existing spreadsheet ${name} in ${folder}? Its current contents will be lost.`,
+      redactedArgs,
+      riskProfile: 'high',
+      permissionKey: FS_OVERWRITE_PERMISSION_KEY,
+    };
+  }
+  return {
+    question: `Create a spreadsheet ${name} in ${folder}?`,
+    redactedArgs,
+    riskProfile: 'medium',
+  };
+}
+
 export function summarizeRead(path: string, homeDir?: string): ToolSummary {
   const { name } = splitPath(path);
   return {

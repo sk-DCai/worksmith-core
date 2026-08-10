@@ -280,6 +280,30 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     code: 'invalid_input',
     message: 'That page did not contain readable text.',
   },
+  // Authoring a binary spreadsheet fails in ways the text write cannot, and the
+  // three below imply three different next moves: fix the file name, ask for a
+  // smaller sheet, or stop because the file could not be built. A model that
+  // pointed an .xlsx author at a `.csv` path would otherwise write zip bytes
+  // under a name promising delimited text — the tool must refuse a name it
+  // cannot honour rather than mislabel the format it produced.
+  spreadsheet_path_not_xlsx: {
+    code: 'invalid_input',
+    message: 'This tool writes .xlsx spreadsheets, so the file name must end in .xlsx.',
+  },
+  // A bound on the STRUCTURED input, not on bytes: a sheet past the cell limit is
+  // refused before serialization, so it costs nothing. The next move is to write
+  // fewer cells, which is why it is not an io_error.
+  spreadsheet_too_large: {
+    code: 'too_large',
+    message: 'That spreadsheet has too many cells to create. Write fewer rows or columns.',
+  },
+  // The rows were valid and the file could not be built from them — a serializer
+  // failure, kept apart from write_failed (which is the DISK refusing the built
+  // bytes) so the two point at different causes.
+  spreadsheet_author_failed: {
+    code: 'io_error',
+    message: 'The spreadsheet could not be created.',
+  },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */
