@@ -28,6 +28,7 @@ import type {
   ModelStepResult,
   ModelStepRunner,
   ProviderDescriptor,
+  SuspensionInfo,
 } from './types.js';
 
 /** The closed status set the SDK's tool-approval seam understands. */
@@ -133,7 +134,16 @@ export const SAFE_UI_CHUNK_ERROR_TEXT = {
 interface RunLifecycleState {
   started: boolean;
   terminal: boolean;
-  approvalPending: boolean;
+  /**
+   * The approval ids this generation has requested and not yet answered. A SET
+   * rather than a flag because one model step can raise SEVERAL approvals
+   * (F-62): with a boolean, a sibling call the ruleset denied inside the same
+   * step answered its own automatic request and cleared the flag, so the
+   * `finish-step` closed the durable step while a real card was still pending.
+   */
+  readonly pendingApprovalIds: Set<string>;
+  /** Tool calls already closed by a `tool-output-denied`, so it is emitted once. */
+  readonly deniedClosed: Set<string>;
   /**
    * The durable stream already holds an unclosed `start-step` from the
    * suspended generation (approval resume). The resumed generation CONTINUES
@@ -190,6 +200,15 @@ function persistBeforeCollection(
 ): ReadableStream<UIMessageChunk> {
   let resetApprovalPrefixPersisted = false;
   const openPublicToolInputs = new Set<string>();
+  // A refusal the ruleset decided INSIDE this step gets its approval request and
+  // its `approved:false` response from the SDK — and no output chunk at all, so
+  // the tool part never closes: the step cannot finish, the terminal checkpoint
+  // fails `uiMessageChunkSequenceSchema`, and the user is shown no refusal (the
+  // second half of F-62). The SDK only emits `tool-output-denied` for a refusal
+  // it collects from HISTORY on a resume. Synthesize the missing closure from
+  // the same fact the model message already records as `execution-denied`.
+  const approvalToolCallIds = new Map<string, string>();
+  const deniedAwaitingOutput = new Set<string>();
   const persistPrepared = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
     const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
     if (!normalized) return null;
@@ -242,7 +261,32 @@ function persistBeforeCollection(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       async transform(rawChunk, controller) {
         onChunkActivity?.(rawChunk);
+        if (rawChunk.type === 'tool-approval-request') {
+          approvalToolCallIds.set(rawChunk.approvalId, rawChunk.toolCallId);
+        }
+        if (
+          rawChunk.type === 'tool-output-available' ||
+          rawChunk.type === 'tool-output-error' ||
+          rawChunk.type === 'tool-output-denied'
+        ) {
+          deniedAwaitingOutput.delete(rawChunk.toolCallId);
+        }
+        if (rawChunk.type === 'finish-step' && deniedAwaitingOutput.size > 0) {
+          for (const toolCallId of deniedAwaitingOutput) {
+            const closure: UIMessageChunk = { type: 'tool-output-denied', toolCallId };
+            // The collector needs it too, or the checkpoint's UI message would
+            // keep a part the durable stream has already closed.
+            if (await persist(closure)) controller.enqueue(closure);
+          }
+          deniedAwaitingOutput.clear();
+        }
         const normalized = await persist(rawChunk);
+        if (rawChunk.type === 'tool-approval-response' && !rawChunk.approved) {
+          const toolCallId = approvalToolCallIds.get(rawChunk.approvalId);
+          if (toolCallId !== undefined && !lifecycle.deniedClosed.has(toolCallId)) {
+            deniedAwaitingOutput.add(toolCallId);
+          }
+        }
         if (
           normalized?.type === 'start' &&
           !resetApprovalPrefixPersisted &&
@@ -291,7 +335,7 @@ function normalizeRunLifecycleChunk(
     return chunk;
   }
   if (chunk.type === 'start-step') {
-    if (state.approvalPending) return null;
+    if (state.pendingApprovalIds.size > 0) return null;
     if (state.stepAlreadyOpen) {
       // The resumed generation continues the durable open step exactly once.
       state.stepAlreadyOpen = false;
@@ -299,9 +343,17 @@ function normalizeRunLifecycleChunk(
     }
     return chunk;
   }
-  if (chunk.type === 'tool-approval-request') state.approvalPending = true;
-  if (chunk.type === 'tool-approval-response') state.approvalPending = false;
-  if (chunk.type === 'finish-step' && state.approvalPending) return null;
+  if (chunk.type === 'tool-approval-request') state.pendingApprovalIds.add(chunk.approvalId);
+  if (chunk.type === 'tool-approval-response') state.pendingApprovalIds.delete(chunk.approvalId);
+  if (chunk.type === 'tool-output-denied') {
+    // The SDK emits its own denied output when a RESUMED step carries the
+    // refusal; the synthesized one below covers a refusal decided inside the
+    // step. Whichever arrives first closes the part, and the other is dropped.
+    if (state.deniedClosed.has(chunk.toolCallId)) return null;
+    state.deniedClosed.add(chunk.toolCallId);
+    return chunk;
+  }
+  if (chunk.type === 'finish-step' && state.pendingApprovalIds.size > 0) return null;
   if (chunk.type === 'finish' && chunk.finishReason === 'tool-calls') return null;
   if (chunk.type === 'finish' || chunk.type === 'error' || chunk.type === 'abort') {
     state.terminal = true;
@@ -385,6 +437,24 @@ export function createAiSdkModelStepRunner(
   const lifecycleByGeneration = new Map<string, RunLifecycleState>();
   return {
     async runModelStep(input): Promise<ModelStepResult> {
+      // F-62: one model step can raise SEVERAL approvals, and the run can only
+      // ask ONE question at a time. A resume that still has an unanswered
+      // sibling must ASK IT — never dispatch, because the provider prompt would
+      // then carry a tool call with neither a result nor an approval response
+      // (the SDK refuses it with MissingToolResults, the attempt is recorded
+      // interrupted, and the run settles outcome_unknown with the already
+      // approved sibling's effect executed and reported to nobody).
+      const deferred = nextUnansweredApproval(input.messages);
+      if (deferred) {
+        return {
+          uiMessages: [],
+          responseMessages: [],
+          step: {},
+          finishReason: 'tool-calls',
+          suspension: deferred,
+          usage: {},
+        };
+      }
       const attemptAbortController = new AbortController();
       const dispatchSignal = AbortSignal.any([input.abortSignal, attemptAbortController.signal]);
       // Provider clients and key material are reconstructed only at dispatch.
@@ -452,7 +522,14 @@ export function createAiSdkModelStepRunner(
       const result = streamText<IdentityAwareToolSet, RuntimeIdentityContext>({
         model,
         instructions: input.instructions,
-        messages: [...input.messages] as ModelMessage[],
+        // Sequential cards append ONE tool message per answer (the durable
+        // resolution transaction advances the checkpoint by exactly one
+        // message). The SDK's resume collector reads approval responses from
+        // the LAST message only, so a step answered over two cards would
+        // execute the second call and silently drop the first. Merging the
+        // trailing tool messages is the same normalization the SDK itself
+        // applies when it builds the provider prompt.
+        messages: mergeTrailingToolMessages(input.messages) as ModelMessage[],
         tools,
         activeTools: [...input.activeTools],
         ...(toolApproval ? { toolApproval } : {}),
@@ -492,7 +569,8 @@ export function createAiSdkModelStepRunner(
       const lifecycle = lifecycleByGeneration.get(lifecycleKey) ?? {
         started: false,
         terminal: false,
-        approvalPending: false,
+        pendingApprovalIds: new Set<string>(),
+        deniedClosed: new Set<string>(),
         stepAlreadyOpen: false,
       };
       if (input.resumeUiMessage && input.resumeStreamMode !== 'reset') {
@@ -504,7 +582,7 @@ export function createAiSdkModelStepRunner(
         // says the approval is pending) and a restarted process (whose fresh
         // state would otherwise re-emit `start` into the run's stream).
         lifecycle.started = true;
-        lifecycle.approvalPending = false;
+        lifecycle.pendingApprovalIds.clear();
         lifecycle.stepAlreadyOpen = true;
       }
       lifecycleByGeneration.set(lifecycleKey, lifecycle);
@@ -628,19 +706,119 @@ export function createAiSdkModelStepRunner(
   };
 }
 
+/** A `tool-approval-request` part carried on a durable assistant message. */
+interface DurableApprovalRequest {
+  readonly approvalId: string;
+  readonly toolCallId: string;
+  readonly isAutomatic: boolean;
+}
+
+function messageParts(message: ModelMessage): readonly unknown[] {
+  return Array.isArray(message.content) ? message.content : [];
+}
+
+function partRecord(part: unknown): Record<string, unknown> | null {
+  return part !== null && typeof part === 'object' ? (part as Record<string, unknown>) : null;
+}
+
+/**
+ * The next approval this run has ASKED FOR and not yet been answered on.
+ *
+ * The durable checkpoint is the whole story: an assistant message carries one
+ * `tool-approval-request` per gated call of that step, and each answer appends
+ * a `tool-approval-response` naming its approval id. Anything requested,
+ * unanswered, and without a tool result is a question still owed to the user.
+ * Automatic requests are the SDK's bookkeeping for statuses that resolved
+ * inside the step (a ruleset deny) and always carry their own response.
+ */
+function nextUnansweredApproval(messages: readonly ModelMessage[]): SuspensionInfo | undefined {
+  const requests: DurableApprovalRequest[] = [];
+  const toolNameByCallId = new Map<string, string>();
+  const answered = new Set<string>();
+  const resulted = new Set<string>();
+  for (const message of messages) {
+    for (const part of messageParts(message)) {
+      const record = partRecord(part);
+      if (record === null) continue;
+      if (
+        message.role === 'assistant' &&
+        record.type === 'tool-call' &&
+        typeof record.toolCallId === 'string' &&
+        typeof record.toolName === 'string'
+      ) {
+        toolNameByCallId.set(record.toolCallId, record.toolName);
+        continue;
+      }
+      if (
+        message.role === 'assistant' &&
+        record.type === 'tool-approval-request' &&
+        typeof record.approvalId === 'string' &&
+        typeof record.toolCallId === 'string'
+      ) {
+        requests.push({
+          approvalId: record.approvalId,
+          toolCallId: record.toolCallId,
+          isAutomatic: record.isAutomatic === true,
+        });
+        continue;
+      }
+      if (message.role !== 'tool') continue;
+      if (record.type === 'tool-approval-response' && typeof record.approvalId === 'string') {
+        answered.add(record.approvalId);
+      }
+      if (record.type === 'tool-result' && typeof record.toolCallId === 'string') {
+        resulted.add(record.toolCallId);
+      }
+    }
+  }
+  for (const request of requests) {
+    if (request.isAutomatic) continue;
+    if (answered.has(request.approvalId)) continue;
+    if (resulted.has(request.toolCallId)) continue;
+    const toolName = toolNameByCallId.get(request.toolCallId);
+    if (toolName === undefined) continue;
+    return {
+      kind: 'approval',
+      approvalId: request.approvalId,
+      toolName,
+      toolCallId: request.toolCallId,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Collapse the trailing run of consecutive tool messages into one. The durable
+ * checkpoint appends exactly one message per approval answer; the SDK's resume
+ * collector reads the LAST message only. See the call site.
+ */
+function mergeTrailingToolMessages(messages: readonly ModelMessage[]): readonly ModelMessage[] {
+  let first = messages.length;
+  while (first > 0 && messages[first - 1]?.role === 'tool') first -= 1;
+  if (messages.length - first < 2) return messages;
+  const content = messages
+    .slice(first)
+    .flatMap((message) => (message.role === 'tool' ? [...message.content] : []));
+  return [...messages.slice(0, first), { role: 'tool', content }];
+}
+
 /**
  * Rebuild the approval/tool prefix a reset stream generation needs before the
  * SDK's resumed tool-output chunk. The collector receives none of these chunks:
  * it already has the suspended UIMessage seed. They exist only to make the new
  * durable/public generation self-contained after a provider retry reset.
+ *
+ * EVERY answered approval is replayed, not just the last one: a step that raised
+ * two cards resumes with two responses in its history, and a prefix carrying one
+ * of them would leave the reset generation's durable stream describing a call
+ * whose output it is about to receive (F-62).
  */
 function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessageChunk[] {
-  const response = [...input.messages]
-    .reverse()
+  const responses = input.messages
     .flatMap((message) =>
       message.role === 'tool' && Array.isArray(message.content) ? message.content : []
     )
-    .find(
+    .filter(
       (
         part
       ): part is {
@@ -655,8 +833,22 @@ function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessage
         typeof part.approvalId === 'string' &&
         typeof part.approved === 'boolean'
     );
-  if (!response) throw new TypeError('Approval resume response is missing');
+  if (responses.length === 0) throw new TypeError('Approval resume response is missing');
 
+  return [
+    uiMessageChunkSchema.parse({ type: 'start-step' }),
+    ...responses.flatMap((response) => approvalResetCallChunks(input, response)),
+  ];
+}
+
+function approvalResetCallChunks(
+  input: ModelStepInput,
+  response: {
+    readonly approvalId: string;
+    readonly approved: boolean;
+    readonly reason?: string;
+  }
+): readonly UIMessageChunk[] {
   const toolPart = input.resumeUiMessage?.parts.find((part) => {
     if (typeof part !== 'object' || part === null) return false;
     const record = part as Record<string, unknown>;
@@ -684,7 +876,6 @@ function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessage
   if (typeof toolCallId !== 'string') throw new TypeError('Approval resume call ID is missing');
 
   return [
-    uiMessageChunkSchema.parse({ type: 'start-step' }),
     uiMessageChunkSchema.parse({
       type: 'tool-input-start',
       toolCallId,
