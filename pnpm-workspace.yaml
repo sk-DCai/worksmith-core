@@ -6,3 +6,5 @@ allowBuilds:
   electron: true
   electron-winstaller: false
   esbuild: true
+minimumReleaseAgeExclude:
+  - read-excel-file@9.3.9

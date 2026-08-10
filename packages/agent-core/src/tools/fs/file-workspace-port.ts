@@ -6,6 +6,7 @@
 import type { FolderGrant, SafeToolError, SafeToolErrorCode } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
 import type { FileReadReceipts } from './read-receipts.js';
+import type { SpreadsheetAuthorPort } from './spreadsheet-author-port.js';
 
 /** Why a filesystem operation could not be performed. */
 export type FileWorkspaceErrorCode = SafeToolErrorCode;
@@ -240,4 +241,11 @@ export interface FsToolContext {
    * run-shaped lifetime instead of a turn-shaped one.
    */
   readonly readReceipts?: FileReadReceipts;
+  /**
+   * The binary-spreadsheet authoring boundary. Present only when the composition
+   * injects it: like the capability tools, `fs.write_sheet` is built into the
+   * model's tool set ONLY when a real backend exists, so a run with no author
+   * port never sees a tool it cannot use. Production always injects it.
+   */
+  readonly spreadsheetAuthor?: SpreadsheetAuthorPort;
 }
