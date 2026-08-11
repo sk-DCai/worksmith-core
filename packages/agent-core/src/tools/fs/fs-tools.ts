@@ -12,8 +12,12 @@ import { createSafeToolError, type FolderGrant } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
-import type { FsToolContext, WriteFileOptions } from './file-workspace-port.js';
-import { createInMemoryFileReadReceipts } from './read-receipts.js';
+import type {
+  FileWorkspacePort,
+  FolderGrantsSource,
+  WriteFileOptions,
+} from './file-workspace-port.js';
+import { createInMemoryFileReadReceipts, type FileReadReceipts } from './read-receipts.js';
 import {
   findMatchingLines,
   type LineMatch,
@@ -21,7 +25,7 @@ import {
   looksLikeARegex,
   matchesGlob,
 } from './search-matching.js';
-import type { SpreadsheetWorkbook } from './spreadsheet-author-port.js';
+import type { SpreadsheetAuthorPort, SpreadsheetWorkbook } from './spreadsheet-author-port.js';
 import {
   type FsSearchSummaryInput,
   summarizeEdit,
@@ -224,6 +228,43 @@ function longestCommonSubsequenceLength(a: readonly string[], b: readonly string
     previous = current;
   }
   return previous[cols] ?? 0;
+}
+
+/**
+ * Runtime-only context threaded into {@link buildFsTools}. The folder grants are
+ * set by trusted admission (model-never-sets); the port is the desktop-injected
+ * filesystem boundary. `homeDir` shortens user-friendly paths in summaries.
+ *
+ * It lives HERE, beside the builder it is threaded into, rather than in
+ * `file-workspace-port.ts`. That is what every other tool slice does
+ * (`ShellToolContext`, `FetchToolContext`, `CapabilityToolContext`), and it is
+ * also what keeps the port modules acyclic: this type names BOTH ports, so
+ * holding it in one of them made that port depend on its sibling while the
+ * sibling already depended back on it.
+ */
+export interface FsToolContext {
+  readonly port: FileWorkspacePort;
+  readonly grants: FolderGrantsSource;
+  /** Absolute home directory used to shorten paths to `~/…` in summaries. */
+  readonly homeDir?: string;
+  /**
+   * Where this tool set records what it has seen on disk, so a later write can
+   * refuse to overwrite bytes that moved (F-18).
+   *
+   * INJECT IT. The default is a private store with the tool set's own lifetime,
+   * and the tool set is rebuilt every turn — while the model now carries file
+   * contents across turns in its history, which is exactly the staleness the
+   * guard exists to catch. A store held by the composition gives the guard a
+   * run-shaped lifetime instead of a turn-shaped one.
+   */
+  readonly readReceipts?: FileReadReceipts;
+  /**
+   * The binary-spreadsheet authoring boundary. Present only when the composition
+   * injects it: like the capability tools, `fs.write_sheet` is built into the
+   * model's tool set ONLY when a real backend exists, so a run with no author
+   * port never sees a tool it cannot use. Production always injects it.
+   */
+  readonly spreadsheetAuthor?: SpreadsheetAuthorPort;
 }
 
 /**

@@ -5,8 +5,6 @@
 
 import type { FolderGrant, SafeToolError, SafeToolErrorCode } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
-import type { FileReadReceipts } from './read-receipts.js';
-import type { SpreadsheetAuthorPort } from './spreadsheet-author-port.js';
 
 /** Why a filesystem operation could not be performed. */
 export type FileWorkspaceErrorCode = SafeToolErrorCode;
@@ -219,33 +217,3 @@ export interface FileWorkspacePort {
  * takes effect at the next one. Production passes the provider form.
  */
 export type FolderGrantsSource = readonly FolderGrant[] | (() => readonly FolderGrant[]);
-
-/**
- * Runtime-only context threaded into {@link buildFsTools}. The folder grants are
- * set by trusted admission (model-never-sets); the port is the desktop-injected
- * filesystem boundary. `homeDir` shortens user-friendly paths in summaries.
- */
-export interface FsToolContext {
-  readonly port: FileWorkspacePort;
-  readonly grants: FolderGrantsSource;
-  /** Absolute home directory used to shorten paths to `~/…` in summaries. */
-  readonly homeDir?: string;
-  /**
-   * Where this tool set records what it has seen on disk, so a later write can
-   * refuse to overwrite bytes that moved (F-18).
-   *
-   * INJECT IT. The default is a private store with the tool set's own lifetime,
-   * and the tool set is rebuilt every turn — while the model now carries file
-   * contents across turns in its history, which is exactly the staleness the
-   * guard exists to catch. A store held by the composition gives the guard a
-   * run-shaped lifetime instead of a turn-shaped one.
-   */
-  readonly readReceipts?: FileReadReceipts;
-  /**
-   * The binary-spreadsheet authoring boundary. Present only when the composition
-   * injects it: like the capability tools, `fs.write_sheet` is built into the
-   * model's tool set ONLY when a real backend exists, so a run with no author
-   * port never sees a tool it cannot use. Production always injects it.
-   */
-  readonly spreadsheetAuthor?: SpreadsheetAuthorPort;
-}
