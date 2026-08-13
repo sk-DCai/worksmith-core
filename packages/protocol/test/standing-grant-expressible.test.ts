@@ -53,6 +53,17 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible('web.fetch')).toBe(false);
   });
 
+  it('says no for an agent message, whose target is however the model spelled it', () => {
+    // The fourth, and the only one that is normally ALLOWED outright — so this
+    // card is reached only where a user or a rule turned messaging into a
+    // question, which is exactly the case the list has to cover. The recipient
+    // is named by the sender as a roster name on one call and an id on the next,
+    // so a pattern minted from one spelling silently misses the other; and the
+    // category enum has no member for an agent, so the row would claim
+    // `folder_access` and record consent about files nobody gave.
+    expect(standingGrantExpressible('a2a.message')).toBe(false);
+  });
+
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
@@ -60,6 +71,7 @@ describe('standingGrantExpressible', () => {
       'shell.run',
       'capability.execute',
       'web.fetch',
+      'a2a.message',
     ]);
   });
 });

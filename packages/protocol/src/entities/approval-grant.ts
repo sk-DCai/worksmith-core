@@ -72,7 +72,18 @@ export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
  * and the evaluator has no way to match a pattern against an origin. This is
  * the entry most likely to be removed, and removing it needs both of those.
  *
- * NOTE for whoever adds the fourth: the gate reads THIS list through
+ * `a2a.message` — the fourth, and the only one on this list that is normally
+ * ALLOWED outright (see the compiler's defaults layer): messaging a peer agent
+ * inside the workspace asks nothing, so the card is reached only where a user or
+ * a rule has deliberately turned it into a question. That is exactly the case
+ * this list has to cover. A grant is a pattern over the target, and this tool's
+ * target is the recipient AS THE MODEL SPELLED IT — a roster name on one call
+ * and an id on the next — so "always allow" could mint a pattern that silently
+ * fails to match the same recipient tomorrow. The `category` enum has no member
+ * for an agent either, so the row would have to claim `folder_access` and record
+ * consent about files that nobody gave.
+ *
+ * NOTE for whoever adds the fifth: the gate reads THIS list through
  * {@link standingGrantExpressible} rather than repeating the keys, so adding a
  * name here is the whole change. It was not always so — when the capability
  * facade shipped, the gate refused to mint for `capability.execute` while this
@@ -84,6 +95,7 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   'shell.run',
   'capability.execute',
   'web.fetch',
+  'a2a.message',
 ];
 
 /**

@@ -145,6 +145,14 @@ export interface ToolRegistry {
   buildTools(input: {
     readonly agentId: string;
     readonly conversationId: string;
+    /**
+     * The runtime run these tools are being built for. Optional so a registry
+     * that does not care (and every caller written before it existed) is
+     * unchanged; supplied so a registry can apply per-RUN scoping — the desk's
+     * per-chat folder scope narrows the grants its fs tools resolve against,
+     * and without the run identity there is nothing to key that on.
+     */
+    readonly runId?: string;
     readonly taskId?: string;
     readonly projectId?: string;
     readonly localFileNodeId?: string;

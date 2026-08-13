@@ -266,6 +266,9 @@ async function buildTools(input: {
     const registeredTools = await input.ports.toolRegistry.buildTools({
       agentId: input.turn.agentId,
       conversationId: input.turn.conversationId,
+      // The runtime run identity, so a registry can scope its tools per RUN and
+      // not only per agent (the desk's per-chat folder scope).
+      runId: input.runId,
       ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
       ...(input.turn.projectId ? { projectId: input.turn.projectId } : {}),
       ...(input.turn.localFileNodeId ? { localFileNodeId: input.turn.localFileNodeId } : {}),

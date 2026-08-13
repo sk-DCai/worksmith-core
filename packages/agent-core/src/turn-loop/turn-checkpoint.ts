@@ -318,6 +318,29 @@ const OPAQUE_ZOD_TYPES = new Set([
   'ZodLazy',
 ]);
 
+/**
+ * `_def` slots that carry NO input-acceptance semantics, so a function sitting
+ * in one of them must not mark a schema as opaquely validating.
+ *
+ * - `shape` is the object's own field map, walked explicitly above.
+ * - `typeName` is a string tag.
+ * - `errorMap` is zod's MESSAGE formatter. zod v3 attaches one to every wrapper
+ *   built from an inner definition, and `.optional()` is the common case — so
+ *   counting it marked ordinary optional fields as opaque validation. Live
+ *   consequence (B7 triage, 2026-08-13): `fs.search`, `fs.write_sheet` and
+ *   `shell.run` each minted a PROCESS-UNIQUE identity, `toolDefinitionHash`
+ *   therefore differed across a utility restart, and every approved resume
+ *   after a restart was refused as a tool-definition change — the run settled
+ *   `failed` with the opaque boundary error, no file and no footprint. A
+ *   message formatter cannot change which inputs a schema accepts, so it is
+ *   irrelevant to "is this definition still the same contract".
+ *
+ * Genuinely opaque wrappers (`ZodEffects`, `ZodDefault`, `ZodCatch`, `ZodLazy`,
+ * `ZodFunction`) are still caught by {@link OPAQUE_ZOD_TYPES}, and any other
+ * function-valued `_def` slot still fails closed.
+ */
+const NON_VALIDATING_DEFINITION_KEYS = new Set(['shape', 'typeName', 'errorMap']);
+
 function hasOpaqueRuntimeValidation(value: unknown, seen = new Set<object>()): boolean {
   if (typeof value !== 'object' || value === null) return false;
   if (seen.has(value)) return false;
@@ -344,7 +367,7 @@ function hasOpaqueRuntimeValidation(value: unknown, seen = new Set<object>()): b
       }
     }
     return Object.entries(def).some(([key, item]) => {
-      if (key === 'shape' || key === 'typeName') return false;
+      if (NON_VALIDATING_DEFINITION_KEYS.has(key)) return false;
       if (typeof item === 'function') return true;
       if (Array.isArray(item)) {
         return item.some((child) => hasOpaqueRuntimeValidation(child, seen));

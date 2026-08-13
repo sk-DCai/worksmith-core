@@ -5,6 +5,7 @@
 // through the permission layer entirely ungated.
 
 import type { RiskProfile } from '@worksmith/protocol';
+import type { A2APermissionKey } from './a2a/permission-keys.js';
 import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
 import type { FetchPermissionKey } from './fetch/permission-keys.js';
 import type { FsPermissionKey, FsTargetFacts } from './fs/permission-keys.js';
@@ -20,7 +21,8 @@ export type ToolPermissionKey =
   | FsPermissionKey
   | ShellPermissionKey
   | CapabilityPermissionKey
-  | FetchPermissionKey;
+  | FetchPermissionKey
+  | A2APermissionKey;
 
 /**
  * What KIND of thing a gated tool's target names, and therefore which of the

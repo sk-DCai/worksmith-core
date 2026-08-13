@@ -1,0 +1,110 @@
+// The narrow boundary `message_agent` depends on. agent-core stays free of
+// SQLite, of the runtime service and of every process module for the same reason
+// it stays node:fs-free: this file is TYPES ONLY, and a composition injects the
+// concrete delivery service.
+//
+// The split is where the safety properties live, exactly as it is for
+// `shell.run` and `execute_capability`. The PORT resolves the recipient, writes
+// the pair thread and enqueues the recipient's run; it makes no decision about
+// whether the SENDER was allowed to speak — that is the gate's, upstream of
+// here. The TOOL owns the model-facing shape, the permission surface and the
+// refusal vocabulary, and hands the port a fully-validated request. Neither half
+// can widen the other: the port cannot invent a sender, and the tool cannot
+// reach another agent's inbox.
+
+/**
+ * Advisory provenance for the message row: WHERE the send came from.
+ *
+ * Nullable at the source rather than optional-and-forgotten. `agent_thread_messages`
+ * carries no foreign key into runs or tasks (a message outlives the run that
+ * sent it), so this is a deep-link handle for a transcript pill and never a
+ * correctness input.
+ */
+export interface AgentMessageProvenance {
+  readonly taskId: string;
+  /** The PRODUCT run id (`runs.id`), which is what a footprint and a pill key off. */
+  readonly runId: string;
+}
+
+/** A fully-validated send. Nothing here is re-validated downstream. */
+export interface AgentMessageDeliveryRequest {
+  /** The run's trusted identity — never anything the model wrote. */
+  readonly fromAgentId: string;
+  /** The recipient AS THE SENDER NAMED IT: a roster name or an agent id. */
+  readonly toAgent: string;
+  readonly body: string;
+  /** Whether the sender wants an answer back in the thread. */
+  readonly expectReply: boolean;
+  readonly provenance: AgentMessageProvenance | null;
+}
+
+/**
+ * Why a delivery did not happen. Each implies a different next move for the
+ * model, which is the whole reason they are apart (F-03 one tool later):
+ *
+ * - `unknown_agent`     — no agent by that name or id. Pick one from the list
+ *                         the refusal carries.
+ * - `ambiguous_agent`   — more than one agent answers to that name. Kept apart
+ *                         from `unknown_agent` because "no such agent" would be
+ *                         a lie, and because guessing one is the one outcome
+ *                         nobody could audit: the wrong colleague would be
+ *                         started and both desks would report it as intended.
+ *                         Address the intended one by its id.
+ * - `self_message`      — an agent addressed itself. There is no thread to
+ *                         hold that, and the store refuses the pair; the next
+ *                         move is to just do the thing.
+ * - `recipient_paused`  — the agent exists and is paused, so nothing would run.
+ *                         Tell the user rather than retry.
+ * - `hop_limit`         — this pair has said too much in the last hour
+ *                         (`A2A_DELIVERY_LIMITS`). Stop and report, because
+ *                         retrying is exactly the loop the bound exists to cut.
+ * - `delivery_failed`   — the message is recorded in the pair thread and the
+ *                         recipient's run could NOT be started, so nobody will
+ *                         act on it. Nothing on the model's side is wrong, and
+ *                         the sentence says both halves rather than claiming
+ *                         nothing happened.
+ */
+export type AgentMessageRefusal =
+  | 'unknown_agent'
+  | 'ambiguous_agent'
+  | 'self_message'
+  | 'recipient_paused'
+  | 'hop_limit'
+  | 'delivery_failed';
+
+/**
+ * What the delivery service did.
+ *
+ * `delivered: true` means the message is DURABLE and the recipient's run is
+ * enqueued — not that the recipient has answered. The reply lands in the pair
+ * thread whenever that run settles, which is minutes away at best, so the tool's
+ * note says so rather than letting the model wait for a value that never comes.
+ */
+export type AgentMessageDelivery =
+  | {
+      readonly delivered: true;
+      readonly threadId: string;
+      /** The recipient's roster name, for the sentence the model reads. */
+      readonly recipientName: string;
+      /** Echoed back so the note can promise a reply only when one was asked for. */
+      readonly replyExpected: boolean;
+    }
+  | {
+      readonly delivered: false;
+      readonly refusal: AgentMessageRefusal;
+      /** Present when the pair thread exists — a `hop_limit` still has one. */
+      readonly threadId: string | null;
+      /**
+       * Roster names the sender COULD have meant, carried only on
+       * `unknown_agent`. Named here rather than baked into the refusal sentence
+       * for the reason the shell allowlist is: the message is a compile-time
+       * constant and the roster is not, so a sentence carrying it would go stale
+       * the moment an agent is renamed.
+       */
+      readonly knownAgents?: readonly string[];
+    };
+
+/** The delivery boundary injected into `message_agent`. */
+export interface AgentMessengerPort {
+  deliver(request: AgentMessageDeliveryRequest): Promise<AgentMessageDelivery>;
+}

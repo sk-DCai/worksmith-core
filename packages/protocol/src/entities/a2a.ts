@@ -27,6 +27,53 @@ export const A2A_LIMITS = {
   bodyCharacters: 8_000,
   /** The optional human label the pair thread carries. */
   topicCharacters: 200,
+  /**
+   * How a sender may NAME a recipient in `message_agent` — a roster name or an
+   * agent id, so the bound covers whichever is longer. Deliberately generous
+   * and deliberately bounded: an unbounded name is a place to hide a paragraph
+   * of instructions aimed at whoever renders the refusal.
+   */
+  recipientCharacters: 200,
+} as const;
+
+/**
+ * The bounds on DELIVERY — the half of A2A that spends money and can run away.
+ *
+ * WHY A BOUND EXISTS AT ALL. A delivery enqueues a real run for the recipient,
+ * and that run may itself call `message_agent`. Nothing else in the loop stops
+ * A→B→A→B: each hop is an independently reasonable act by an agent that cannot
+ * see the chain it is in, every hop costs a full model turn, and no person is
+ * watching. This is the only place the cycle is visible, so this is where it is
+ * cut.
+ *
+ * WHY THE COUNT IS OVER MESSAGES AND NOT OVER "HOPS". A hop leaves up to two
+ * rows in `agent_thread_messages` — the delivery, and the reply harvested from
+ * the recipient's run — and the two are not distinguishable in the durable row
+ * (both carry run provenance). Counting rows therefore over-counts a hop by at
+ * most one, which is the conservative direction: the bound can only refuse
+ * EARLIER than the nominal four round trips, never later. Counting durable rows
+ * rather than an in-memory ledger is what makes the bound survive a restart,
+ * which matters because queued runs do.
+ *
+ * WHY PER THREAD AND PER HOUR. Per thread, because a pair that is looping is
+ * the unit that is looping — bounding an agent globally would let one runaway
+ * pair silence every other conversation that agent is in. Per hour, because a
+ * chain that is genuinely useful ("ask Ops, come back to me") completes in
+ * seconds, while a loop keeps going; an hour is long enough that the bound
+ * never fires on real work and short enough that a wedged pair recovers on its
+ * own without anyone clearing state.
+ */
+export const A2A_DELIVERY_LIMITS = {
+  /** Durable rows one pair may accumulate inside {@link A2A_DELIVERY_LIMITS.windowMs}. */
+  threadMessagesPerWindow: 8,
+  /** The rolling window the count is taken over. One hour. */
+  windowMs: 3_600_000,
+  /**
+   * How much of the pair's history rides into the recipient's run as context.
+   * Small on purpose: the thread is a briefing channel, not a transcript to
+   * re-read, and every message in the window is paid for on every hop.
+   */
+  contextMessages: 10,
 } as const;
 
 /**

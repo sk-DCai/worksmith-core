@@ -5,7 +5,7 @@
 // a call with it — and the approved-resume was refused as a tool-definition
 // change ('validation') before any dispatch.
 import { tool } from 'ai';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { registerToolSchemaSemanticIdentity } from '../tool-definition-fingerprint.js';
@@ -85,6 +85,63 @@ describe('fingerprintTools', () => {
     // validator accepts different inputs. Resume must fail closed across that
     // semantic change instead of trusting the lossy provider-facing schema.
     expect(greaterThanTen).not.toBe(positive);
+  });
+
+  // Live regression (B7 triage, 2026-08-13): the four Electron gate verticals
+  // that resume a run after the utility restarts (w3/w5/w7) all failed with a
+  // silent `validation` refusal. Cause: zod v3 hangs an `errorMap` FUNCTION off
+  // every `.optional()` wrapper's `_def`, the opacity probe read that function
+  // as runtime validation JSON Schema cannot express, and the fail-closed
+  // fallback minted a PROCESS-UNIQUE identity for `fs.search`,
+  // `fs.write_sheet` and `shell.run`. Rebuilding the identical toolset — which
+  // every resume does — therefore produced a different `toolDefinitionHash`,
+  // and the run failed before any dispatch with no file and no footprint.
+  it('hashes rebuilt schemas with optional fields identically (the resume path)', async () => {
+    const build = () => ({
+      'fs.search': tool({
+        description: 'Search inside a granted folder.',
+        inputSchema: z
+          .object({
+            path: z.string().min(1).max(4096),
+            containsText: z.string().min(1).max(500).optional(),
+            caseSensitive: z.boolean().optional(),
+          })
+          .strict(),
+        execute: async () => ({ ok: true, matches: [] }),
+      }),
+    });
+
+    expect(await fingerprintTools(build())).toBe(await fingerprintTools(build()));
+  });
+
+  // The same invariant under the condition that actually broke it: the utility
+  // process died and came back, so the fingerprint module itself is fresh. A
+  // per-process nonce leaking into the hash is invisible in a single process
+  // where the schema objects are module-level constants; a fresh module
+  // registry reproduces the restart exactly.
+  it('hashes the same toolset identically across a restarted fingerprint module', async () => {
+    const build = () => ({
+      'shell.run': tool({
+        description: 'Run one program inside a granted folder.',
+        inputSchema: z
+          .object({
+            path: z.string().min(1).max(4096),
+            command: z.string().min(1).max(4096),
+            args: z.array(z.string().min(1).max(4096)).max(64).optional(),
+          })
+          .strict(),
+        execute: async () => ({ ok: true, exitCode: 0 }),
+      }),
+    });
+
+    vi.resetModules();
+    const beforeRestart = await import('../turn-checkpoint.js');
+    const before = await beforeRestart.fingerprintTools(build());
+    vi.resetModules();
+    const afterRestart = await import('../turn-checkpoint.js');
+    const after = await afterRestart.fingerprintTools(build());
+
+    expect(after).toBe(before);
   });
 
   it('keeps rebuilt opaque validators stable only with an explicit semantic identity', async () => {

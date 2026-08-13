@@ -153,12 +153,33 @@ export const appToolMatrixSchema = z
 export type AppToolMatrix = z.infer<typeof appToolMatrixSchema>;
 
 /**
- * Why a connect-arc call could not be completed. The arc needs external I/O
- * (authConfigs, a browser round trip, a poll to ACTIVE), so Wave A answers
- * `not_implemented` rather than pretending; lane B4 widens this enum with the
- * failures a live vendor call can actually produce.
+ * Why a connect-arc call could not be completed.
+ *
+ * Every member is a DIFFERENT next move for the person reading it, which is why
+ * they are not flattened into one "could not connect": set a key, wait and
+ * re-check, pick a different app, or try again later. `not_implemented` is kept
+ * for the arcs no vendor supports rather than removed — an enum member that
+ * still describes a reachable state is not dead weight.
+ *
+ * - `offline`          no Composio key is configured, so nothing can be reached.
+ * - `unsupported`      the session cannot manage auth configs or accounts.
+ * - `toolkit_unknown`  the vendor does not offer that toolkit.
+ * - `not_connected`    the local row for that connection no longer exists.
+ * - `authorization_pending` the account exists and has not gone live yet; the
+ *                      user has more to do in the browser, and a re-check is
+ *                      the whole remedy.
+ * - `vendor_error`     the vendor was reached and refused or failed.
+ * - `not_implemented`  the arc itself does not exist for this connection kind.
  */
-export const appConnectFailureCodeSchema = z.enum(['not_implemented']);
+export const appConnectFailureCodeSchema = z.enum([
+  'offline',
+  'unsupported',
+  'toolkit_unknown',
+  'not_connected',
+  'authorization_pending',
+  'vendor_error',
+  'not_implemented',
+]);
 export type AppConnectFailureCode = z.infer<typeof appConnectFailureCodeSchema>;
 
 /**

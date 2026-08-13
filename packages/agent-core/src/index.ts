@@ -36,6 +36,7 @@ export * from './prompts/prompt-fragment.js';
 export * from './prompts/prompt-registry.js';
 export * from './shared/result.js';
 export * from './task-promotion/index.js';
+export * from './tools/a2a/index.js';
 export * from './tools/capabilities/index.js';
 export * from './tools/fetch/index.js';
 export * from './tools/fs/index.js';
