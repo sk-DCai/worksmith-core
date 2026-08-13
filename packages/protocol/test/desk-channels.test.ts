@@ -1,0 +1,351 @@
+import { describe, expect, it } from 'vitest';
+import {
+  A2A_LIMITS,
+  AGENT_ACTIVITY_LIMITS,
+  APP_LIMITS,
+  agentGroupSchema,
+  agentPairKey,
+  agentThreadSchema,
+  channelMap,
+  createPublicError,
+  GROUP_LIMITS,
+} from '../src/index.js';
+
+const AT = '2026-08-13T09:00:00.000Z';
+const ok = <T>(value: T) => ({ ok: true as const, value });
+
+const thread = {
+  id: 'thread-1',
+  pairKey: 'atlas|researcher',
+  agentAId: 'atlas',
+  agentBId: 'researcher',
+  topic: 'Standup',
+  messageCount: 2,
+  lastMessageAt: AT,
+  createdAt: AT,
+};
+
+const message = {
+  id: 'message-1',
+  threadId: 'thread-1',
+  fromAgentId: 'atlas',
+  toAgentId: 'researcher',
+  body: 'Take the scan — top three, one line each.',
+  taskId: 'task-1',
+  runId: 'run-1',
+  createdAt: AT,
+};
+
+const toolkit = {
+  slug: 'gmail',
+  name: 'Gmail',
+  description: 'Mail',
+  logoUrl: null,
+  toolCount: 10,
+  syncedAt: AT,
+};
+
+const tool = {
+  slug: 'GMAIL_SEND_MESSAGE',
+  toolkitSlug: 'gmail',
+  name: 'Send message',
+  description: 'Send a new email',
+  label: 'destructive' as const,
+  labelSource: 'classifier' as const,
+  syncedAt: AT,
+};
+
+const connection = {
+  connectionId: 'connection-gmail',
+  toolkitSlug: 'gmail',
+  accountLabel: 'alex@northwind.co',
+  status: 'connected' as const,
+  createdAt: AT,
+  updatedAt: AT,
+};
+
+const matrix = {
+  agentId: 'atlas',
+  connectionId: 'connection-gmail',
+  toolkitSlug: 'gmail',
+  capabilities: { read: 'allow', write: 'ask', send: 'ask', delete: 'block' },
+  readOnlyMode: false,
+  rows: [
+    {
+      tool,
+      policyMode: 'ask' as const,
+      bucketMode: 'deny' as const,
+      effectiveMode: 'ask' as const,
+    },
+  ],
+};
+
+const group = {
+  id: 'group-1',
+  name: 'Standup',
+  leadAgentId: 'atlas',
+  memberIds: ['atlas', 'researcher'],
+  createdAt: AT,
+};
+
+const activityEntry = {
+  id: 'footprint:footprint-1',
+  kind: 'footprint' as const,
+  verb: 'read',
+  target: '/Users/demo/Standup/source-3.md',
+  detail: null,
+  status: null,
+  taskId: 'task-1',
+  runId: 'run-1',
+  occurredAt: AT,
+};
+
+describe('desk namespaces', () => {
+  it('declares the a2a, apps and groups namespaces as plain invoke channels', () => {
+    expect(Object.keys(channelMap.a2a).sort()).toEqual(['listMessages', 'listThreads']);
+    expect(Object.keys(channelMap.apps).sort()).toEqual([
+      'completeConnect',
+      'connect',
+      'disconnect',
+      'getToolMatrix',
+      'listCatalog',
+      'listConnections',
+      'setToolPolicy',
+    ]);
+    expect(Object.keys(channelMap.groups).sort()).toEqual(['create', 'list']);
+    for (const namespace of [channelMap.a2a, channelMap.apps, channelMap.groups]) {
+      for (const channel of Object.values(namespace)) {
+        expect(channel.kind).toBe('invoke');
+      }
+    }
+  });
+
+  it('adds listActivity to the existing agents namespace', () => {
+    expect(Object.keys(channelMap.agents).sort()).toEqual([
+      'create',
+      'get',
+      'list',
+      'listActivity',
+      'update',
+    ]);
+  });
+});
+
+describe('agents.listActivity', () => {
+  const channel = channelMap.agents.listActivity;
+
+  it('defaults the limit and round-trips a page', () => {
+    expect(channel.request.parse({ agentId: 'atlas' })).toEqual({
+      agentId: 'atlas',
+      limit: AGENT_ACTIVITY_LIMITS.defaultLimit,
+    });
+    expect(() =>
+      channel.response.parse(ok({ agentId: 'atlas', entries: [activityEntry] }))
+    ).not.toThrow();
+  });
+
+  it('rejects unknown keys, a zero limit, and a limit past the page cap', () => {
+    expect(() => channel.request.parse({ agentId: 'atlas', extra: true })).toThrow();
+    expect(() => channel.request.parse({ agentId: 'atlas', limit: 0 })).toThrow();
+    expect(() =>
+      channel.request.parse({ agentId: 'atlas', limit: AGENT_ACTIVITY_LIMITS.entries + 1 })
+    ).toThrow();
+  });
+
+  it('rejects a page longer than one screen of log', () => {
+    const many = Array.from({ length: AGENT_ACTIVITY_LIMITS.entries + 1 }, (_unused, index) => ({
+      ...activityEntry,
+      id: `footprint:${index}`,
+    }));
+    expect(() => channel.response.parse(ok({ agentId: 'atlas', entries: many }))).toThrow();
+  });
+
+  it('carries a held approval as a first-class status', () => {
+    expect(() =>
+      channel.response.parse(
+        ok({
+          agentId: 'atlas',
+          entries: [
+            {
+              ...activityEntry,
+              id: 'approval:approval-1',
+              kind: 'approval',
+              verb: 'asked',
+              target: 'fs.write',
+              detail: 'Save the digest?',
+              status: 'held',
+            },
+          ],
+        })
+      )
+    ).not.toThrow();
+  });
+});
+
+describe('a2a channels', () => {
+  it('lists threads for one agent or for the whole workspace', () => {
+    expect(() => channelMap.a2a.listThreads.request.parse({ agentId: 'atlas' })).not.toThrow();
+    expect(() => channelMap.a2a.listThreads.request.parse({ agentId: null })).not.toThrow();
+    // The nullable id is how "every pair" is expressed; omission is not.
+    expect(() => channelMap.a2a.listThreads.request.parse({})).toThrow();
+    expect(() =>
+      channelMap.a2a.listThreads.response.parse(ok({ threads: [thread] }))
+    ).not.toThrow();
+  });
+
+  it('returns the thread beside its messages so the frame can title itself', () => {
+    expect(() =>
+      channelMap.a2a.listMessages.response.parse(ok({ thread, messages: [message] }))
+    ).not.toThrow();
+    expect(() =>
+      channelMap.a2a.listMessages.response.parse({
+        ok: false,
+        error: createPublicError('not_found'),
+      })
+    ).not.toThrow();
+  });
+
+  it('bounds a thread body and a message page', () => {
+    const huge = { ...message, body: 'b'.repeat(A2A_LIMITS.bodyCharacters + 1) };
+    expect(() =>
+      channelMap.a2a.listMessages.response.parse(ok({ thread, messages: [huge] }))
+    ).toThrow();
+    const many = Array.from({ length: A2A_LIMITS.messagesPerThread + 1 }, (_unused, index) => ({
+      ...message,
+      id: `message-${index}`,
+    }));
+    expect(() =>
+      channelMap.a2a.listMessages.response.parse(ok({ thread, messages: many }))
+    ).toThrow();
+  });
+
+  it('rejects a pair key that is not two ids joined by a pipe', () => {
+    expect(() => agentThreadSchema.parse({ ...thread, pairKey: 'atlas' })).toThrow();
+    expect(() => agentThreadSchema.parse({ ...thread, pairKey: 'atlas|res|earcher' })).toThrow();
+  });
+
+  it('sorts a pair the same way from either direction', () => {
+    expect(agentPairKey('researcher', 'atlas')).toBe('atlas|researcher');
+    expect(agentPairKey('atlas', 'researcher')).toBe(agentPairKey('researcher', 'atlas'));
+  });
+});
+
+describe('apps channels', () => {
+  it('round-trips connections, catalog and matrix', () => {
+    expect(() =>
+      channelMap.apps.listConnections.response.parse(ok({ connections: [connection] }))
+    ).not.toThrow();
+    expect(() =>
+      channelMap.apps.listCatalog.response.parse(
+        ok({ toolkits: [toolkit], tools: [tool], offline: true })
+      )
+    ).not.toThrow();
+    expect(() => channelMap.apps.getToolMatrix.response.parse(ok(matrix))).not.toThrow();
+  });
+
+  it('keeps the offline flag mandatory so fixtures can never pass as real', () => {
+    expect(() =>
+      channelMap.apps.listCatalog.response.parse(ok({ toolkits: [toolkit], tools: [tool] }))
+    ).toThrow();
+  });
+
+  it('allows a matrix for an agent with no key for the connection', () => {
+    expect(() =>
+      channelMap.apps.getToolMatrix.response.parse(ok({ ...matrix, capabilities: null }))
+    ).not.toThrow();
+  });
+
+  it('reports the unbuilt connect arc inside a SUCCESSFUL response', () => {
+    for (const channel of [
+      channelMap.apps.connect,
+      channelMap.apps.completeConnect,
+      channelMap.apps.disconnect,
+    ]) {
+      expect(() =>
+        channel.response.parse(ok({ ok: false, code: 'not_implemented' }))
+      ).not.toThrow();
+      expect(() => channel.response.parse(ok({ ok: false, code: 'made_up' }))).toThrow();
+    }
+    expect(() =>
+      channelMap.apps.connect.response.parse(
+        ok({ ok: true, connection, authorizationUrl: 'https://example.test/authorize' })
+      )
+    ).not.toThrow();
+  });
+
+  it('accepts a null policy mode as "inherit the bucket again"', () => {
+    const request = {
+      agentId: 'atlas',
+      connectionId: 'connection-gmail',
+      toolSlug: 'GMAIL_SEND_MESSAGE',
+      mode: null,
+    };
+    expect(() => channelMap.apps.setToolPolicy.request.parse(request)).not.toThrow();
+    expect(() =>
+      channelMap.apps.setToolPolicy.request.parse({ ...request, mode: 'deny' })
+    ).not.toThrow();
+    expect(() =>
+      channelMap.apps.setToolPolicy.request.parse({ ...request, mode: 'block' })
+    ).toThrow();
+    expect(() => channelMap.apps.setToolPolicy.request.parse({ ...request, extra: 1 })).toThrow();
+    expect(() => channelMap.apps.setToolPolicy.response.parse(ok({ matrix }))).not.toThrow();
+  });
+
+  it('bounds the catalog arrays', () => {
+    const manyTools = Array.from({ length: APP_LIMITS.tools + 1 }, (_unused, index) => ({
+      ...tool,
+      slug: `GMAIL_TOOL_${index}`,
+    }));
+    expect(() =>
+      channelMap.apps.listCatalog.response.parse(
+        ok({ toolkits: [toolkit], tools: manyTools, offline: false })
+      )
+    ).toThrow();
+  });
+});
+
+describe('groups channels', () => {
+  it('round-trips a create and a list', () => {
+    expect(() =>
+      channelMap.groups.create.request.parse({
+        name: 'Standup',
+        leadAgentId: 'atlas',
+        memberIds: ['researcher'],
+      })
+    ).not.toThrow();
+    expect(() => channelMap.groups.create.response.parse(ok({ group }))).not.toThrow();
+    expect(() => channelMap.groups.list.response.parse(ok({ groups: [group] }))).not.toThrow();
+  });
+
+  it('refuses a group whose lead is not one of its members', () => {
+    expect(() => agentGroupSchema.parse({ ...group, memberIds: ['researcher'] })).toThrow();
+  });
+
+  it('refuses a duplicated member and an over-full room', () => {
+    expect(() => agentGroupSchema.parse({ ...group, memberIds: ['atlas', 'atlas'] })).toThrow();
+    const crowd = Array.from(
+      { length: GROUP_LIMITS.membersPerGroup + 1 },
+      (_unused, index) => `agent-${index}`
+    );
+    expect(() =>
+      agentGroupSchema.parse({ ...group, leadAgentId: crowd[0], memberIds: crowd })
+    ).toThrow();
+  });
+
+  it('refuses a multi-line or over-long group name', () => {
+    expect(() =>
+      channelMap.groups.create.request.parse({
+        name: 'Line\nbreak',
+        leadAgentId: 'atlas',
+        memberIds: [],
+      })
+    ).toThrow();
+    expect(() =>
+      channelMap.groups.create.request.parse({
+        name: 'n'.repeat(GROUP_LIMITS.nameCharacters + 1),
+        leadAgentId: 'atlas',
+        memberIds: [],
+      })
+    ).toThrow();
+  });
+});

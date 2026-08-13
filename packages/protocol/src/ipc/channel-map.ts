@@ -1,14 +1,25 @@
 import { z } from 'zod';
 import {
+  A2A_LIMITS,
+  AGENT_ACTIVITY_LIMITS,
+  APP_LIMITS,
+  agentActivityPageSchema,
   agentCreateRequestSchema,
+  agentGroupSchema,
   agentPatchSchema,
   agentSchema,
+  agentThreadMessageSchema,
+  agentThreadSchema,
   analyticsReadModelSchema,
+  appCatalogSchema,
+  appConnectionSchema,
+  appConnectResultSchema,
   appendTaskTurnRequestSchema,
   approvalGrantSchema,
   approvalInboxItemSchema,
   approvalPostureSchema,
   approvalRequestSchema,
+  appToolMatrixSchema,
   archivedTaskListSchema,
   automationInboxItemSchema,
   automationListSchema,
@@ -18,12 +29,14 @@ import {
   channelPlatformSchema,
   channelStatusSchema,
   connectionStatusSchema,
+  createAgentGroupRequestSchema,
   createEventTriggerRequestSchema,
   createScheduleRequestSchema,
   deleteAutomationRequestSchema,
   deleteAutomationResultSchema,
   folderGrantSchema,
   footprintSchema,
+  GROUP_LIMITS,
   grantModeSchema,
   idSchema,
   isoTimestampSchema,
@@ -34,6 +47,7 @@ import {
   providerConnectionSchema,
   scheduleDefSchema,
   setAgentSkillAttachmentRequestSchema,
+  setAppToolPolicyRequestSchema,
   setAutomationEnabledRequestSchema,
   setAutomationEnabledResultSchema,
   setSkillEnabledRequestSchema,
@@ -442,6 +456,128 @@ export const channelMap = {
         'Agent-update request'
       ),
       response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+    }),
+    /**
+     * The Log chip (D-A8, narrowed). One agent's activity, newest first, merged
+     * from the four durable sources that already record it — footprints,
+     * approval requests, assistant messages and runs. Read-only: everything the
+     * Log can act on (Approve/Deny on a held row) travels on the approval
+     * channels that already exist.
+     */
+    listActivity: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            agentId: runtimeIdSchema,
+            limit: z
+              .number()
+              .int()
+              .min(1)
+              .max(AGENT_ACTIVITY_LIMITS.entries)
+              .default(AGENT_ACTIVITY_LIMITS.defaultLimit),
+          })
+          .strict(),
+        'Agent-activity request'
+      ),
+      response: publicResponseSchema(agentActivityPageSchema),
+    }),
+  },
+
+  /**
+   * Agent-to-agent pair threads (D-A5/D-A13). READ-ONLY by construction: there
+   * is no channel here that writes a message, because the only writer is the
+   * `message_agent` tool inside a gated run. A UI that could post into a pair
+   * thread would be a second, ungated path into another agent's inbox.
+   */
+  a2a: {
+    listThreads: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema.nullable() }).strict(),
+        'A2A-thread-list request'
+      ),
+      response: publicResponseSchema(
+        z.object({ threads: z.array(agentThreadSchema).max(A2A_LIMITS.threadsPerAgent) }).strict()
+      ),
+    }),
+    listMessages: defineChannel({
+      request: requestCap(
+        z.object({ threadId: runtimeIdSchema }).strict(),
+        'A2A-message-list request'
+      ),
+      response: publicResponseSchema(
+        z
+          .object({
+            thread: agentThreadSchema,
+            messages: z.array(agentThreadMessageSchema).max(A2A_LIMITS.messagesPerThread),
+          })
+          .strict()
+      ),
+    }),
+  },
+
+  /**
+   * The Apps chip (D-A4/D-A9/D-A10). Reads are real against the catalog cache
+   * and the existing connection/permission tables; the three connect-arc
+   * channels need vendor I/O and answer with a typed inner failure until the
+   * Composio lane lands, so no surface is ever shown a fabricated connection.
+   * Bucket writes are NOT here — they reuse `permissions.setAgentKey`.
+   */
+  apps: {
+    listConnections: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(
+        z.object({ connections: z.array(appConnectionSchema).max(APP_LIMITS.connections) }).strict()
+      ),
+    }),
+    listCatalog: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(appCatalogSchema),
+    }),
+    connect: defineChannel({
+      request: requestCap(
+        z.object({ toolkitSlug: runtimeIdSchema }).strict(),
+        'App-connect request'
+      ),
+      response: publicResponseSchema(appConnectResultSchema),
+    }),
+    completeConnect: defineChannel({
+      request: requestCap(
+        z.object({ connectionId: connectionIdSchema }).strict(),
+        'App-complete-connect request'
+      ),
+      response: publicResponseSchema(appConnectResultSchema),
+    }),
+    disconnect: defineChannel({
+      request: requestCap(
+        z.object({ connectionId: connectionIdSchema }).strict(),
+        'App-disconnect request'
+      ),
+      response: publicResponseSchema(appConnectResultSchema),
+    }),
+    getToolMatrix: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema, connectionId: connectionIdSchema }).strict(),
+        'App-tool-matrix request'
+      ),
+      response: publicResponseSchema(appToolMatrixSchema),
+    }),
+    setToolPolicy: defineChannel({
+      request: requestCap(setAppToolPolicyRequestSchema, 'App-tool-policy request'),
+      response: publicResponseSchema(z.object({ matrix: appToolMatrixSchema }).strict()),
+    }),
+  },
+
+  /** Multi-agent rooms (D-A6/D-A12). One lead per group; membership is a set. */
+  groups: {
+    list: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(
+        z.object({ groups: z.array(agentGroupSchema).max(GROUP_LIMITS.groups) }).strict()
+      ),
+    }),
+    create: defineChannel({
+      request: requestCap(createAgentGroupRequestSchema, 'Group-create request'),
+      response: publicResponseSchema(z.object({ group: agentGroupSchema }).strict()),
     }),
   },
 

@@ -1,0 +1,194 @@
+import { z } from 'zod';
+import { capabilityGrantsSchema } from './agent-key.js';
+import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
+import { connectionStatusSchema } from './connection.js';
+
+/**
+ * The Apps chip contracts (D-A4/D-A9/D-A10): Composio toolkits granted per
+ * agent, with policy attached to each TOOL rather than to the app.
+ *
+ * Two things are deliberately NOT here. There is no per-toolkit tool surface
+ * for the model — the agent still sees the two-tool capability façade
+ * (`search_capabilities` + `execute_capability`), and this catalog is what the
+ * PERSON reads. And there is no new grants table on the wire: bucket policy
+ * lives on the existing `agent_keys` row (read/write/send/delete ×
+ * allow|ask|block) and only the per-tool OVERRIDE is new.
+ */
+
+/**
+ * The three buckets the Apps matrix groups tools into (2a). They map onto the
+ * existing capability classes: `read` → read, `write_edit` → write,
+ * `destructive` → send + delete (the stricter of the two wins, because a bucket
+ * that says "auto" while `delete` says "block" would be a lie).
+ */
+export const appToolLabelSchema = z.enum(['read', 'write_edit', 'destructive']);
+export type AppToolLabel = z.infer<typeof appToolLabelSchema>;
+
+/**
+ * Where a tool's label came from, carried so the UI can be honest about a
+ * guess. `classifier` is the ported static risk table, `heuristic` the verb
+ * fallback for a tool the table does not name, `llm` the (later) dual-consensus
+ * labeler, and `manual` a human correction — which no automatic sync overwrites.
+ */
+export const appToolLabelSourceSchema = z.enum(['classifier', 'heuristic', 'llm', 'manual']);
+export type AppToolLabelSource = z.infer<typeof appToolLabelSourceSchema>;
+
+/**
+ * A per-tool policy decision. `deny` rather than `block` because this is the
+ * user-facing vocabulary of the matrix; the ruleset compiler reads it as the
+ * same verdict the capability classes spell `block`.
+ */
+export const appToolPolicyModeSchema = z.enum(['allow', 'ask', 'deny']);
+export type AppToolPolicyMode = z.infer<typeof appToolPolicyModeSchema>;
+
+export const APP_LIMITS = {
+  toolkits: 500,
+  tools: 2_000,
+  connections: 500,
+  slugCharacters: 128,
+  nameCharacters: 200,
+  descriptionCharacters: 1_000,
+} as const;
+
+const appSlugSchema = z
+  .string()
+  .min(1)
+  .max(APP_LIMITS.slugCharacters)
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._-]*$/u,
+    'Toolkit and tool slugs contain only alphanumerics, dot, underscore and dash'
+  );
+
+/** One cached toolkit (Gmail, Slack, Drive …) as the catalog knows it. */
+export const appToolkitSchema = z
+  .object({
+    slug: appSlugSchema,
+    name: z.string().min(1).max(APP_LIMITS.nameCharacters),
+    description: z.string().max(APP_LIMITS.descriptionCharacters),
+    logoUrl: z.string().max(2_048).nullable(),
+    toolCount: nonnegativeSafeIntegerSchema,
+    syncedAt: isoTimestampSchema,
+  })
+  .strict();
+export type AppToolkit = z.infer<typeof appToolkitSchema>;
+
+/** One cached tool, carrying the risk label the matrix groups it under. */
+export const appToolSchema = z
+  .object({
+    slug: appSlugSchema,
+    toolkitSlug: appSlugSchema,
+    name: z.string().min(1).max(APP_LIMITS.nameCharacters),
+    description: z.string().max(APP_LIMITS.descriptionCharacters),
+    label: appToolLabelSchema,
+    labelSource: appToolLabelSourceSchema,
+    syncedAt: isoTimestampSchema,
+  })
+  .strict();
+export type AppTool = z.infer<typeof appToolSchema>;
+
+export const appCatalogSchema = z
+  .object({
+    toolkits: z.array(appToolkitSchema).max(APP_LIMITS.toolkits),
+    tools: z.array(appToolSchema).max(APP_LIMITS.tools),
+    /**
+     * True when no Composio key is configured and the catalog is the offline
+     * fixture set. The UI must LABEL this — never render fixtures as real
+     * (D-A4).
+     */
+    offline: z.boolean(),
+  })
+  .strict();
+export type AppCatalog = z.infer<typeof appCatalogSchema>;
+
+/**
+ * One workspace-level app connection. This is a projection of the EXISTING
+ * `connections` row (the Composio port reuses it rather than adding a grants
+ * table), plus the toolkit it belongs to.
+ */
+export const appConnectionSchema = z
+  .object({
+    connectionId: idSchema,
+    toolkitSlug: appSlugSchema,
+    accountLabel: z.string().min(1).max(APP_LIMITS.nameCharacters),
+    status: connectionStatusSchema,
+    createdAt: isoTimestampSchema,
+    updatedAt: isoTimestampSchema,
+  })
+  .strict();
+export type AppConnection = z.infer<typeof appConnectionSchema>;
+
+/**
+ * One row of the per-tool matrix. `effectiveMode` is what would actually happen
+ * on a call: the per-tool override when there is one, otherwise the bucket the
+ * tool's label maps to. Both are carried so the UI can show an override as an
+ * override instead of silently replacing the inherited value.
+ */
+export const appToolMatrixRowSchema = z
+  .object({
+    tool: appToolSchema,
+    /** The explicit per-tool decision, or null when the tool inherits. */
+    policyMode: appToolPolicyModeSchema.nullable(),
+    /** What the tool's bucket says on this agent × connection. */
+    bucketMode: appToolPolicyModeSchema,
+    effectiveMode: appToolPolicyModeSchema,
+  })
+  .strict();
+export type AppToolMatrixRow = z.infer<typeof appToolMatrixRowSchema>;
+
+export const appToolMatrixSchema = z
+  .object({
+    agentId: idSchema,
+    connectionId: idSchema,
+    toolkitSlug: appSlugSchema,
+    /**
+     * The agent's bucket grants for this connection, straight off `agent_keys`.
+     * Null when the agent has no key for the connection at all — the app is
+     * connected to the workspace but not granted to this agent.
+     */
+    capabilities: capabilityGrantsSchema.nullable(),
+    readOnlyMode: z.boolean(),
+    rows: z.array(appToolMatrixRowSchema).max(APP_LIMITS.tools),
+  })
+  .strict();
+export type AppToolMatrix = z.infer<typeof appToolMatrixSchema>;
+
+/**
+ * Why a connect-arc call could not be completed. The arc needs external I/O
+ * (authConfigs, a browser round trip, a poll to ACTIVE), so Wave A answers
+ * `not_implemented` rather than pretending; lane B4 widens this enum with the
+ * failures a live vendor call can actually produce.
+ */
+export const appConnectFailureCodeSchema = z.enum(['not_implemented']);
+export type AppConnectFailureCode = z.infer<typeof appConnectFailureCodeSchema>;
+
+/**
+ * The result of a connect/complete/disconnect attempt. It is an inner envelope
+ * INSIDE the ordinary `{ok}` public response: the IPC round trip succeeding and
+ * the vendor arc succeeding are two different facts, and collapsing them would
+ * force "not implemented yet" to travel as a boundary error the renderer is
+ * told to retry.
+ */
+export const appConnectResultSchema = z.discriminatedUnion('ok', [
+  z
+    .object({
+      ok: z.literal(true),
+      /** Present once the account is live; null while authorization is pending. */
+      connection: appConnectionSchema.nullable(),
+      /** The URL the user must visit to authorize, when one is required. */
+      authorizationUrl: z.string().min(1).max(2_048).nullable(),
+    })
+    .strict(),
+  z.object({ ok: z.literal(false), code: appConnectFailureCodeSchema }).strict(),
+]);
+export type AppConnectResult = z.infer<typeof appConnectResultSchema>;
+
+export const setAppToolPolicyRequestSchema = z
+  .object({
+    agentId: idSchema,
+    connectionId: idSchema,
+    toolSlug: appSlugSchema,
+    /** Null clears the override so the tool inherits its bucket again. */
+    mode: appToolPolicyModeSchema.nullable(),
+  })
+  .strict();
+export type SetAppToolPolicyRequest = z.infer<typeof setAppToolPolicyRequestSchema>;
