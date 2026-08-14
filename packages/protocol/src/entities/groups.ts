@@ -16,6 +16,13 @@ export const GROUP_LIMITS = {
   groups: 200,
   membersPerGroup: 16,
   nameCharacters: 60,
+  /**
+   * The roster line under a room's name. Clamped rather than unbounded because
+   * it is a PREFIX of something a person typed: the store trims it to this, and
+   * a schema that accepted more would let a long first message widen every
+   * `groups.list` response by the size of a whole prompt.
+   */
+  lastLineCharacters: 200,
 } as const;
 
 export const agentGroupNameSchema = z
@@ -24,7 +31,35 @@ export const agentGroupNameSchema = z
   .max(GROUP_LIMITS.nameCharacters)
   .refine((value) => !/[\n\r]/u.test(value), { message: 'A group name is a single line' });
 
-export const agentGroupSchema = z
+/**
+ * The membership invariants, factored out so the summary shape below can carry
+ * the SAME two rules rather than a second, drifting copy of them.
+ */
+const refineGroupMembership = (
+  {
+    leadAgentId,
+    memberIds,
+  }: { readonly leadAgentId: string; readonly memberIds: readonly string[] },
+  context: z.RefinementCtx
+): void => {
+  if (!memberIds.includes(leadAgentId)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['memberIds'],
+      message: 'The lead agent must be a member of its own group',
+    });
+  }
+  if (new Set(memberIds).size !== memberIds.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['memberIds'],
+      message: 'An agent can join a group only once',
+    });
+  }
+};
+
+/** The room itself, before either refinement or the roster's activity line. */
+const agentGroupObjectSchema = z
   .object({
     id: idSchema,
     name: agentGroupNameSchema,
@@ -33,24 +68,53 @@ export const agentGroupSchema = z
     memberIds: z.array(idSchema).min(1).max(GROUP_LIMITS.membersPerGroup),
     createdAt: isoTimestampSchema,
   })
-  .strict()
-  .superRefine(({ leadAgentId, memberIds }, context) => {
-    if (!memberIds.includes(leadAgentId)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['memberIds'],
-        message: 'The lead agent must be a member of its own group',
-      });
-    }
-    if (new Set(memberIds).size !== memberIds.length) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['memberIds'],
-        message: 'An agent can join a group only once',
-      });
-    }
-  });
+  .strict();
+
+export const agentGroupSchema = agentGroupObjectSchema.superRefine(refineGroupMembership);
 export type AgentGroup = z.infer<typeof agentGroupSchema>;
+
+/**
+ * A room as the ROSTER reads it (Wave C2): the group, plus the one line under
+ * its name and when that line was said.
+ *
+ * `lastLine` is the last message SENT INTO the room, not the last reply out of
+ * it. That is a deliberate limit, not an oversight: the prompt of every turn is
+ * durable for every run, while a reply's text is only durable once a surface
+ * has mirrored it, so a line derived from replies would be present for some
+ * rooms and silently missing for others. One rule that always holds beats a
+ * richer one that intermittently lies.
+ *
+ * Both fields are `null` on a room nobody has spoken in yet — the roster says
+ * so rather than inventing a line.
+ */
+export const agentGroupSummarySchema = agentGroupObjectSchema
+  .extend({
+    lastLine: z.string().min(1).max(GROUP_LIMITS.lastLineCharacters).nullable(),
+    lastActivityAt: isoTimestampSchema.nullable(),
+  })
+  .strict()
+  .superRefine(refineGroupMembership);
+export type AgentGroupSummary = z.infer<typeof agentGroupSummarySchema>;
+
+/**
+ * Which task carries one member's side of one room.
+ *
+ * The composite `runs(task_id, agent_id) → tasks(id, agent_id)` key makes a
+ * task belong to exactly one agent, and we do not relax it — so a room is not
+ * one task with many agents in it, it is one task PER MEMBER, and this is the
+ * binding that says which. The group transcript is the merge of those tasks'
+ * turns; a member's second message continues its own bound task rather than
+ * opening a parallel conversation.
+ */
+export const groupTaskBindingSchema = z
+  .object({
+    groupId: idSchema,
+    agentId: idSchema,
+    taskId: idSchema,
+    createdAt: isoTimestampSchema,
+  })
+  .strict();
+export type GroupTaskBinding = z.infer<typeof groupTaskBindingSchema>;
 
 export const createAgentGroupRequestSchema = z
   .object({
@@ -64,3 +128,15 @@ export const createAgentGroupRequestSchema = z
   })
   .strict();
 export type CreateAgentGroupRequest = z.infer<typeof createAgentGroupRequestSchema>;
+
+/**
+ * Bind the task a member's side of a room runs on.
+ *
+ * Idempotent by `(groupId, agentId)`: the surface calls this after the FIRST
+ * send to each member, and a repeat (a retry, two sends racing) answers with
+ * the binding that already exists rather than opening a second conversation.
+ */
+export const bindGroupTaskRequestSchema = z
+  .object({ groupId: idSchema, agentId: idSchema, taskId: idSchema })
+  .strict();
+export type BindGroupTaskRequest = z.infer<typeof bindGroupTaskRequestSchema>;

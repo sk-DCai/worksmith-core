@@ -6,6 +6,7 @@ import {
   agentActivityPageSchema,
   agentCreateRequestSchema,
   agentGroupSchema,
+  agentGroupSummarySchema,
   agentPatchSchema,
   agentSchema,
   agentThreadMessageSchema,
@@ -23,6 +24,7 @@ import {
   archivedTaskListSchema,
   automationInboxItemSchema,
   automationListSchema,
+  bindGroupTaskRequestSchema,
   capabilityGrantsSchema,
   channelHistoryItemSchema,
   channelPairingInviteSchema,
@@ -38,6 +40,7 @@ import {
   footprintSchema,
   GROUP_LIMITS,
   grantModeSchema,
+  groupTaskBindingSchema,
   idSchema,
   isoTimestampSchema,
   markAutomationInboxReadRequestSchema,
@@ -567,17 +570,85 @@ export const channelMap = {
     }),
   },
 
-  /** Multi-agent rooms (D-A6/D-A12). One lead per group; membership is a set. */
+  /**
+   * Multi-agent rooms (D-A6/D-A12, built in Wave C2). One lead per group;
+   * membership is a set and is fixed at creation in v1.
+   *
+   * `list` answers with the ROSTER's shape — the room plus the one line under
+   * its name — because that is the only caller, and a second channel that
+   * derived the line separately could disagree with the rooms it labelled.
+   *
+   * `bindTask` is the write that makes a room's transcript possible without
+   * relaxing the durability spine: `runs(task_id, agent_id) → tasks(id,
+   * agent_id)` binds a task to one agent, so a room is one task PER MEMBER and
+   * this records which. It cannot start a run and it cannot widen anything —
+   * the run is started through the ordinary gated `agent.startRun` first, and
+   * this only records where it belongs.
+   */
   groups: {
     list: defineChannel({
       request: z.undefined(),
       response: publicResponseSchema(
-        z.object({ groups: z.array(agentGroupSchema).max(GROUP_LIMITS.groups) }).strict()
+        z.object({ groups: z.array(agentGroupSummarySchema).max(GROUP_LIMITS.groups) }).strict()
       ),
     }),
     create: defineChannel({
       request: requestCap(createAgentGroupRequestSchema, 'Group-create request'),
       response: publicResponseSchema(z.object({ group: agentGroupSchema }).strict()),
+    }),
+    listTasks: defineChannel({
+      request: requestCap(
+        z.object({ groupId: runtimeIdSchema }).strict(),
+        'Group-task-list request'
+      ),
+      response: publicResponseSchema(
+        z
+          .object({
+            bindings: z.array(groupTaskBindingSchema).max(GROUP_LIMITS.membersPerGroup),
+          })
+          .strict()
+      ),
+    }),
+    bindTask: defineChannel({
+      request: requestCap(bindGroupTaskRequestSchema, 'Group-task-bind request'),
+      response: publicResponseSchema(z.object({ binding: groupTaskBindingSchema }).strict()),
+    }),
+  },
+
+  /**
+   * The workspace's Composio API key (D-A11; lane B4's backend, wired in Wave
+   * C's integration). Like `models.connectProvider`, `setKey` carries a
+   * plaintext secret and TERMINATES IN MAIN, which wraps it with `safeStorage`
+   * and answers with nothing but "there is now a key".
+   *
+   * NOTHING READS THE KEY BACK. There is no `getKey` and there must never be
+   * one: a key a surface can render — even masked — is a key that reaches a
+   * screenshot. `getStatus` answers the only two bits any surface needs, and
+   * `encryptionAvailable` is what lets a card say "secure storage is locked"
+   * instead of failing a save with no explanation.
+   *
+   * `configured` means the VAULT holds a key. An environment-supplied
+   * `COMPOSIO_API_KEY` is a separate, equally valid source that this channel
+   * neither sees nor owns, so a `false` here does not mean the app is offline —
+   * the surfaces say exactly that.
+   */
+  composio: {
+    getStatus: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(
+        z.object({ configured: z.boolean(), encryptionAvailable: z.boolean() }).strict()
+      ),
+    }),
+    setKey: defineChannel({
+      request: requestCap(
+        z.object({ apiKey: z.string().min(1).max(512) }).strict(),
+        'Composio-key request'
+      ),
+      response: publicResponseSchema(z.object({ configured: z.literal(true) }).strict()),
+    }),
+    clearKey: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(z.object({ configured: z.literal(false) }).strict()),
     }),
   },
 

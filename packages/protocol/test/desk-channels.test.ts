@@ -112,7 +112,15 @@ describe('desk namespaces', () => {
       'listConnections',
       'setToolPolicy',
     ]);
-    expect(Object.keys(channelMap.groups).sort()).toEqual(['create', 'list']);
+    // `bindTask` / `listTasks` arrived with Wave C2: a room is one task PER
+    // MEMBER (the composite `runs → tasks` key is not relaxed), and these are
+    // the write and the read that record which task belongs to which member.
+    expect(Object.keys(channelMap.groups).sort()).toEqual([
+      'bindTask',
+      'create',
+      'list',
+      'listTasks',
+    ]);
     for (const namespace of [channelMap.a2a, channelMap.apps, channelMap.groups]) {
       for (const channel of Object.values(namespace)) {
         expect(channel.kind).toBe('invoke');
@@ -314,7 +322,57 @@ describe('groups channels', () => {
       })
     ).not.toThrow();
     expect(() => channelMap.groups.create.response.parse(ok({ group }))).not.toThrow();
-    expect(() => channelMap.groups.list.response.parse(ok({ groups: [group] }))).not.toThrow();
+    // `list` answers the ROSTER's shape: the room plus the line under its name
+    // (C2). Both halves are nullable, and a room nobody has spoken in must be
+    // representable — otherwise a fresh workspace could not list its own rooms.
+    expect(() =>
+      channelMap.groups.list.response.parse(
+        ok({ groups: [{ ...group, lastLine: '@Atlas your call.', lastActivityAt: AT }] })
+      )
+    ).not.toThrow();
+    expect(() =>
+      channelMap.groups.list.response.parse(
+        ok({ groups: [{ ...group, lastLine: null, lastActivityAt: null }] })
+      )
+    ).not.toThrow();
+    // A room without the line is NOT the same shape as a room whose line is
+    // null; the field is required so a producer cannot silently omit it.
+    expect(() => channelMap.groups.list.response.parse(ok({ groups: [group] }))).toThrow();
+  });
+
+  it('round-trips a member-task binding', () => {
+    const binding = {
+      groupId: 'group-1',
+      agentId: 'researcher',
+      taskId: 'task-researcher',
+      createdAt: AT,
+    };
+    expect(() =>
+      channelMap.groups.bindTask.request.parse({
+        groupId: 'group-1',
+        agentId: 'researcher',
+        taskId: 'task-researcher',
+      })
+    ).not.toThrow();
+    expect(() =>
+      channelMap.groups.bindTask.request.parse({ groupId: 'group-1', agentId: 'researcher' })
+    ).toThrow();
+    expect(() => channelMap.groups.bindTask.response.parse(ok({ binding }))).not.toThrow();
+    expect(() => channelMap.groups.listTasks.request.parse({ groupId: 'group-1' })).not.toThrow();
+    expect(() =>
+      channelMap.groups.listTasks.response.parse(ok({ bindings: [binding] }))
+    ).not.toThrow();
+    // Bounded by the membership cap: a room holds at most one task per member.
+    expect(() =>
+      channelMap.groups.listTasks.response.parse(
+        ok({
+          bindings: Array.from({ length: GROUP_LIMITS.membersPerGroup + 1 }, (_unused, index) => ({
+            ...binding,
+            agentId: `agent-${index}`,
+          })),
+        })
+      )
+    ).toThrow();
   });
 
   it('refuses a group whose lead is not one of its members', () => {
