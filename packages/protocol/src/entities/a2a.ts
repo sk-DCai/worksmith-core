@@ -142,3 +142,50 @@ export const agentThreadMessageSchema = z
   })
   .strict();
 export type AgentThreadMessage = z.infer<typeof agentThreadMessageSchema>;
+
+/**
+ * How a recipient's REPLY stands, when one is still owed.
+ *
+ * WHY THIS EXISTS AT ALL. A pair thread row carries a count and an instant and
+ * nothing else, so every surface that wanted to say "these two are talking right
+ * now" could only say "these two spoke recently" — and for the whole of Wave C
+ * the desk said the stronger thing with the weaker fact behind it (an animated
+ * dot on an exchange that had been finished for four minutes). The fact that
+ * makes the stronger claim honest is not on this table: a delivery starts a run
+ * for the recipient on the hidden per-(thread, recipient) task, and THAT run is
+ * either in flight or it is not. This is that fact, projected — never stored,
+ * because a liveness column would be a lie the moment a process died holding it.
+ *
+ * TWO STATES, BOTH READ OFF THE RUNTIME LEDGER:
+ *
+ *   running   — the reply run is queued or executing. Someone is composing an
+ *               answer as you read this; "now" is a true word.
+ *   suspended — the reply run stopped and can still continue: it is waiting on
+ *               an approval or a reconciliation. A reply is owed and is not
+ *               being written; "awaiting" is the true word.
+ *
+ * Every other runtime state — completed, failed, cancelled, cancel_requested,
+ * outcome_unknown — makes NO claim and produces no row here. A run being torn
+ * down or whose outcome nobody knows is not a reply anyone should be told to
+ * wait for, and the absence of a row means exactly "nothing is owed", which is
+ * what a surface should render when it has nothing.
+ */
+export const agentThreadReplyStateSchema = z.enum(['running', 'suspended']);
+export type AgentThreadReplyState = z.infer<typeof agentThreadReplyStateSchema>;
+
+/**
+ * One pair that is waiting on one agent, right now.
+ *
+ * `agentId` is the agent OWING the reply — the recipient of the newest message
+ * in the thread, which is the only side a run can be pending for (a reply is
+ * harvested and never enqueues anything back, so the other direction is settled
+ * by construction). Naming it lets a surface say WHO rather than "someone".
+ */
+export const agentThreadPendingReplySchema = z
+  .object({
+    threadId: idSchema,
+    agentId: idSchema,
+    state: agentThreadReplyStateSchema,
+  })
+  .strict();
+export type AgentThreadPendingReply = z.infer<typeof agentThreadPendingReplySchema>;

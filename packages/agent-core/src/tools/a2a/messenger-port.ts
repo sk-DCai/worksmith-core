@@ -58,6 +58,14 @@ export interface AgentMessageDeliveryRequest {
  * - `hop_limit`         — this pair has said too much in the last hour
  *                         (`A2A_DELIVERY_LIMITS`). Stop and report, because
  *                         retrying is exactly the loop the bound exists to cut.
+ * - `recipient_unready`  — the agent exists, is not paused, and STILL cannot be
+ *                         started: its configured model is not available on
+ *                         this machine (no connection for its provider, or the
+ *                         pair has left the catalog). Detected BEFORE anything
+ *                         durable is written, so nothing is recorded and the
+ *                         next move is a sentence to the user naming the fix.
+ *                         Kept apart from `delivery_failed`, which means the
+ *                         opposite about the record.
  * - `delivery_failed`   — the message is recorded in the pair thread and the
  *                         recipient's run could NOT be started, so nobody will
  *                         act on it. Nothing on the model's side is wrong, and
@@ -69,6 +77,7 @@ export type AgentMessageRefusal =
   | 'ambiguous_agent'
   | 'self_message'
   | 'recipient_paused'
+  | 'recipient_unready'
   | 'hop_limit'
   | 'delivery_failed';
 
@@ -102,6 +111,20 @@ export type AgentMessageDelivery =
        * the moment an agent is renamed.
        */
       readonly knownAgents?: readonly string[];
+      /**
+       * ONE short clause naming the concrete obstacle, when the port knows one
+       * the constant sentence cannot carry — "its model provider (Anthropic) is
+       * not connected", say. Carried separately for the same reason
+       * {@link knownAgents} is: the refusal notes are compile-time constants and
+       * this is workspace state.
+       *
+       * A drive on 2026-08-14 watched a message to the built-in Assistant fail
+       * because that agent still pointed at a provider the machine had no key
+       * for; every trace of the cause was inside a `delivery_failed` with no
+       * detail, so the sender could only say "could not be started" and nobody
+       * — model or user — could act on it.
+       */
+      readonly reason?: string;
     };
 
 /** The delivery boundary injected into `message_agent`. */

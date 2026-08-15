@@ -8,6 +8,7 @@ export const publicErrorCodeSchema = z.enum([
   'conflict',
   'credential_unavailable',
   'permission_denied',
+  'agent_paused',
   'runtime_unavailable',
   'stream_gap',
   'outcome_unknown',
@@ -48,6 +49,21 @@ export const PUBLIC_ERROR_DEFINITIONS = {
     action: 'unlock_credentials',
   },
   permission_denied: { message: 'Permission was not granted.', retryable: false },
+  /**
+   * The selected agent is paused, so admission refused before any provider work.
+   *
+   * Its own code because `permission_denied` — which this used to collapse into
+   * — answers a completely different question. A user who paused an agent and
+   * then messaged it was told "Permission was not granted.", with no mention of
+   * pausing and no way back: the chat's empty state had promised "Your first
+   * message starts a run on this agent" and the composer was fully enabled
+   * (drive 2026-08-15, D-35). Nothing was withheld from the user here; the
+   * agent is simply switched off, and saying so is the whole remedy.
+   */
+  agent_paused: {
+    message: 'This agent is paused, so nothing runs until you resume it.',
+    retryable: false,
+  },
   runtime_unavailable: {
     message: 'The agent runtime is unavailable.',
     retryable: true,

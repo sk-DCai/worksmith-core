@@ -201,9 +201,51 @@ describe('a2a channels', () => {
     ).not.toThrow();
   });
 
+  /**
+   * The pending-reply projection (Wave D). It rides beside the pairs rather than
+   * on them because it is not a durable column — it is the state of a reply run,
+   * re-derived per read — and it is what lets a surface say "now" about an
+   * exchange instead of "recently".
+   */
+  it('carries the pairs that are owed a reply, and claims none when it is silent', () => {
+    expect(() =>
+      channelMap.a2a.listThreads.response.parse(
+        ok({
+          threads: [thread],
+          pending: [{ threadId: thread.id, agentId: 'researcher', state: 'running' }],
+        })
+      )
+    ).not.toThrow();
+    // Absent defaults to "nothing is owed" — the claim-nothing reading — so a
+    // producer that has not been taught to project it cannot fail the page.
+    const silent = channelMap.a2a.listThreads.response.parse(ok({ threads: [thread] }));
+    expect(silent).toMatchObject({ ok: true, value: { pending: [] } });
+    // Only the two states the runtime ledger can establish.
+    expect(() =>
+      channelMap.a2a.listThreads.response.parse(
+        ok({
+          threads: [thread],
+          pending: [{ threadId: thread.id, agentId: 'researcher', state: 'maybe' }],
+        })
+      )
+    ).toThrow();
+  });
+
   it('returns the thread beside its messages so the frame can title itself', () => {
     expect(() =>
       channelMap.a2a.listMessages.response.parse(ok({ thread, messages: [message] }))
+    ).not.toThrow();
+    expect(
+      channelMap.a2a.listMessages.response.parse(ok({ thread, messages: [message] }))
+    ).toMatchObject({ ok: true, value: { pending: null } });
+    expect(() =>
+      channelMap.a2a.listMessages.response.parse(
+        ok({
+          thread,
+          messages: [message],
+          pending: { threadId: thread.id, agentId: 'researcher', state: 'suspended' },
+        })
+      )
     ).not.toThrow();
     expect(() =>
       channelMap.a2a.listMessages.response.parse({

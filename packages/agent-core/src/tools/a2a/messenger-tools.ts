@@ -109,6 +109,8 @@ const REFUSAL_NOTES: Readonly<Record<AgentMessageRefusal, string>> = {
     'That is this agent’s own name, and an agent cannot message itself. Do the work directly instead.',
   recipient_paused:
     'That agent is paused, so it would never pick the message up. Nothing was sent — tell the user it needs to be resumed first.',
+  recipient_unready:
+    'That agent cannot start work right now — its model is not available on this machine — so nothing was sent and nothing was recorded. Do not try again: tell the user which agent it was and that its model needs setting up in that agent’s settings.',
   hop_limit:
     'You and that agent have exchanged too many messages in the last hour, so this one was not sent. Stop here and report what you have; sending again will be refused the same way.',
   delivery_failed:
@@ -144,6 +146,10 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
           // Carried as a separate field rather than spliced into the sentence,
           // so the constant above never goes stale when an agent is renamed.
           ...(outcome.knownAgents === undefined ? {} : { agents: outcome.knownAgents }),
+          // The concrete obstacle, when the port knows one. Without it the model
+          // can only repeat "could not be started", which is what left a live
+          // drive with an unactionable dead end (see `reason` on the port).
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
         };
       }
       return {
