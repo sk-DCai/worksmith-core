@@ -95,6 +95,7 @@ const activityEntry = {
   target: '/Users/demo/Standup/source-3.md',
   detail: null,
   status: null,
+  reason: null,
   taskId: 'task-1',
   runId: 'run-1',
   occurredAt: AT,
@@ -187,6 +188,48 @@ describe('agents.listActivity', () => {
         })
       )
     ).not.toThrow();
+  });
+
+  /**
+   * D-61. A run used to be able to say only `running` or `ok`, so a SIGKILLed
+   * run crossed this channel wearing the same word a completed one does. The
+   * three settled outcomes are carried as first-class statuses now, and the
+   * reason travels with them — both ends parse this schema, so a reader that
+   * still expects the old set fails at the boundary rather than silently.
+   */
+  it('carries the three ways a run can end badly, and the reason with them', () => {
+    const ran = (status: string, reason: string | null) => ({
+      ...activityEntry,
+      id: `run:run-1`,
+      kind: 'run',
+      verb: 'ran',
+      target: 'Summarize the standup sources',
+      detail: '1 step · started by user',
+      status,
+      reason,
+    });
+    for (const entry of [
+      ran('failed', 'This run ran into a problem and stopped before it finished.'),
+      ran('interrupted', null),
+      ran('cancelled', null),
+      ran('ok', null),
+    ]) {
+      expect(() =>
+        channel.response.parse(ok({ agentId: 'atlas', entries: [entry] }))
+      ).not.toThrow();
+    }
+  });
+
+  it('refuses a status it does not define, and an entry with no reason field', () => {
+    expect(() =>
+      channel.response.parse(
+        ok({ agentId: 'atlas', entries: [{ ...activityEntry, status: 'outcome_unknown' }] })
+      )
+    ).toThrow();
+    const { reason: _dropped, ...withoutReason } = activityEntry;
+    expect(() =>
+      channel.response.parse(ok({ agentId: 'atlas', entries: [withoutReason] }))
+    ).toThrow();
   });
 });
 

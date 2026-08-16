@@ -34,6 +34,21 @@ export type AgentActivityKind = z.infer<typeof agentActivityKindSchema>;
  * How the entry ended, when the source knows. `held` is an approval still
  * waiting — the row the Log renders with inline Approve/Deny — and `null` means
  * the source records no outcome (a footprint is a fact, not an attempt).
+ *
+ * `interrupted` and `cancelled` were added for D-61. Before them a run had only
+ * `running` and `ok` to be said with, because `runs` records no status of its
+ * own — so a SIGKILLed run (`runtime_runs.status = outcome_unknown`, task
+ * `failed`) and a provider-interrupted one both reported "ok", the same word a
+ * genuinely completed run gets, on the one surface whose whole claim is that it
+ * reports what actually happened. The three settled outcomes a run can really
+ * have are distinct facts and the schema now lets the reader say which:
+ *
+ *   - `ok`          — it finished (runtime `completed`).
+ *   - `failed`      — it reported trouble and stopped (runtime `failed`).
+ *   - `interrupted` — its result was never observed (runtime `outcome_unknown`);
+ *                     the exact state the transcript calls "Interrupted — result
+ *                     unknown".
+ *   - `cancelled`   — it was stopped on purpose (runtime `cancelled`).
  */
 export const agentActivityStatusSchema = z.enum([
   'ok',
@@ -42,6 +57,8 @@ export const agentActivityStatusSchema = z.enum([
   'expired',
   'running',
   'failed',
+  'interrupted',
+  'cancelled',
 ]);
 export type AgentActivityStatus = z.infer<typeof agentActivityStatusSchema>;
 
@@ -56,6 +73,12 @@ export const agentActivityEntrySchema = z
     target: z.string().min(1).max(AGENT_ACTIVITY_LIMITS.targetCharacters),
     detail: z.string().max(AGENT_ACTIVITY_LIMITS.detailCharacters).nullable(),
     status: agentActivityStatusSchema.nullable(),
+    /**
+     * Why it ended badly, in the words the product already uses for it, or
+     * `null` when the source recorded none. Only a settled-badly row can carry
+     * one; `detail` stays what the row IS, this is what went wrong with it.
+     */
+    reason: z.string().max(AGENT_ACTIVITY_LIMITS.detailCharacters).nullable(),
     /** Advisory drill-in handles; nullable because not every source has both. */
     taskId: idSchema.nullable(),
     runId: idSchema.nullable(),
