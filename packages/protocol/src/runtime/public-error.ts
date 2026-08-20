@@ -9,6 +9,8 @@ export const publicErrorCodeSchema = z.enum([
   'credential_unavailable',
   'permission_denied',
   'agent_paused',
+  'workspace_suspended',
+  'spend_ceiling_reached',
   'runtime_unavailable',
   'stream_gap',
   'outcome_unknown',
@@ -62,6 +64,33 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    */
   agent_paused: {
     message: 'This agent is paused, so nothing runs until you resume it.',
+    retryable: false,
+  },
+  /**
+   * W0b: the WORKSPACE is stopped — a manual e-stop, a tripped spend cap, or
+   * both at once — so admission started nothing new.
+   *
+   * Its own code for the reason `agent_paused` got one (D-35): the nearest
+   * existing answers are all about something else. `permission_denied` says
+   * nothing was granted, `runtime_unavailable` says the product is broken, and
+   * `agent_paused` names the wrong subject entirely — a user who stopped the
+   * workspace and then watched a run refuse with "This agent is paused" would go
+   * looking at the agent. Not retryable: the remedy is a decision in Settings,
+   * and offering Retry would invite hammering a door that is deliberately shut.
+   */
+  workspace_suspended: {
+    message: 'Work is stopped for this workspace until you resume it.',
+    retryable: false,
+  },
+  /**
+   * W0b: the rolling spend window reached its ceiling. Distinct from
+   * `workspace_suspended` because the remedy is different and time-bound — the
+   * window rolls, or the user raises the limit — and because a person reading
+   * "stopped until you resume it" for a budget they set would look for a switch
+   * that is not the one they need.
+   */
+  spend_ceiling_reached: {
+    message: 'This workspace reached its spending limit for now.',
     retryable: false,
   },
   runtime_unavailable: {

@@ -42,7 +42,6 @@ import {
   GROUP_LIMITS,
   grantModeSchema,
   groupTaskBindingSchema,
-  idSchema,
   isoTimestampSchema,
   markAutomationInboxReadRequestSchema,
   memoryReceiptEntrySchema,
@@ -100,6 +99,9 @@ import {
   browserViewportBoundsSchema,
 } from './browser-navigation.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
+import { effectiveAccessChannel } from './effective-access-channel.js';
+import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
+import { workspaceChannels } from './workspace-channels.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
   withSerializedByteCap(schema, RUNTIME_LIMITS.responseBytes, label);
@@ -130,60 +132,6 @@ const providerKeyInputSchema = z.string().min(1).max(RUNTIME_LIMITS.requestBytes
 const providerBaseUrlSchema = z.string().min(1).max(2_048);
 
 const connectionIdSchema = runtimeIdSchema;
-
-/**
- * The category a memory row belongs to on the "What ‹agent› knows" page (W4 §D9).
- * The wire mirrors the durable column, which is nullable: a row the agent captured
- * without a category classification travels as `null` and the page's fallback
- * classifier places it.
- */
-const memoryCategorySchema = z.enum(['business', 'preferences', 'people']);
-
-/**
- * A memory row's lifecycle on the wire (W4 §D8). Derived by the utility adapter
- * from the durable row's `is_active`/`superseded_at` columns so the renderer never
- * reasons about the raw supersession chain: a live row is `active`, a soft-archived
- * row is `archived`, and a row a correction replaced is `superseded`.
- */
-const memoryItemStatusSchema = z.enum(['active', 'archived', 'superseded']);
-
-/**
- * The soft deep-link a memory row carries back to the moment it was learned
- * (W4 §D10). No foreign key crosses into runs/tasks — provenance is advisory, so
- * every field past the conversation is optional and the renderer treats it as a
- * label, never a lookup key. The whole object is itself optional on the item: a
- * row a user typed on the page was never learned in a conversation, so it carries
- * no provenance at all.
- */
-const memoryProvenanceSchema = z
-  .object({
-    conversationId: idSchema,
-    messageId: idSchema.optional(),
-    partId: idSchema.optional(),
-  })
-  .strict();
-
-/**
- * One durable memory row as the "What ‹agent› knows" page reads it (W4 §D8). The
- * shape is the utility adapter's projection of the store row: epoch-millis columns
- * become ISO strings, the supersession chain collapses to a `status`, and only the
- * page-facing fields cross (scope internals, search text, and confidence stay in
- * the utility). `content` is byte-capped like every other free-text field.
- */
-const memoryItemSchema = z
-  .object({
-    id: idSchema,
-    category: memoryCategorySchema.nullable(),
-    content: boundedTextSchema(RUNTIME_LIMITS.textBytes),
-    writtenBy: z.enum(['user', 'agent']),
-    pinned: z.boolean(),
-    provenance: memoryProvenanceSchema.optional(),
-    status: memoryItemStatusSchema,
-    version: nonnegativeSafeIntegerSchema,
-    createdAt: isoTimestampSchema,
-    updatedAt: isoTimestampSchema,
-  })
-  .strict();
 
 /**
  * One Regime-A "Apps" capability row (W3 §D `permissions.getEffectiveAccess`):
@@ -817,7 +765,15 @@ export const channelMap = {
    * reads or writes the product DB through the utility (the single writer); main
    * only proxies (ADDENDUM #7). Handlers land in a later slice.
    */
+  /**
+   * The workspace singleton, its rolling spend window, and its suspension set
+   * (plan §4.3 / §7 W0b item 6). Declared in `workspace-channels.ts`.
+   */
+  workspace: workspaceChannels,
+
   permissions: {
+    /** The ONE effective-access read model (plan §4.4) — see its own module. */
+    effectiveAccess: effectiveAccessChannel,
     getEffectiveAccess: defineChannel({
       request: requestCap(
         z.object({ agentId: runtimeIdSchema }).strict(),
