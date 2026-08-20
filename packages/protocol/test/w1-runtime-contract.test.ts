@@ -347,6 +347,9 @@ describe('W1 provider authority and run command schemas', () => {
 });
 
 describe('W1 strict AI SDK 7 UI chunk mirror', () => {
+  // "every union member" is enforced against the *installed* SDK by the type-level
+  // drift guard in ./fixtures/ai-sdk-7-ui-message-chunks.ts (typecheck, not runtime);
+  // this case only proves the mirror schema accepts each reviewed fixture.
   it('accepts one conformance fixture for every ai@7.0.18 union member', () => {
     for (const chunk of aiSdk7UIMessageChunkConformanceFixtures) {
       expect(uiMessageChunkSchema.safeParse(chunk).success, chunk.type).toBe(true);
@@ -633,24 +636,30 @@ describe('W1 strict AI SDK 7 UI chunk mirror', () => {
 
   it.each([
     [
-      { type: 'start' },
-      { type: 'text-delta', id: 'text-1', delta: 'before start' },
-      { type: 'finish' },
+      [
+        { type: 'start' },
+        { type: 'text-delta', id: 'text-1', delta: 'before start' },
+        { type: 'finish' },
+      ],
     ],
     [
-      { type: 'start' },
-      { type: 'text-start', id: 'text-1' },
-      { type: 'text-start', id: 'text-1' },
-      { type: 'abort' },
+      [
+        { type: 'start' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'abort' },
+      ],
     ],
     [
-      { type: 'start' },
-      { type: 'tool-output-available', toolCallId: 'call-1', output: {} },
-      { type: 'finish' },
+      [
+        { type: 'start' },
+        { type: 'tool-output-available', toolCallId: 'call-1', output: {} },
+        { type: 'finish' },
+      ],
     ],
-    [{ type: 'start' }, { type: 'start-step' }, { type: 'finish' }],
-    [{ type: 'start' }, { type: 'finish' }, { type: 'text-start', id: 'late' }],
-    [{ type: 'start' }],
+    [[{ type: 'start' }, { type: 'start-step' }, { type: 'finish' }]],
+    [[{ type: 'start' }, { type: 'finish' }, { type: 'text-start', id: 'late' }]],
+    [[{ type: 'start' }]],
   ])('rejects invalid lifecycle sequence %#', (chunks) => {
     expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(false);
   });
@@ -983,7 +992,7 @@ describe('W1 sequenced stream envelopes', () => {
       { op: 'append', chunk: { type: 'finish-step' } },
       { op: 'append', chunk: { type: 'finish', finishReason: 'stop' } },
       { op: 'terminal', status: 'completed' },
-    ];
+    ] as const;
     const invalidCases = [
       [{ op: 'append', chunk: { type: 'start-step' } }],
       [
