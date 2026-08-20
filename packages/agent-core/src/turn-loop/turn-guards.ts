@@ -59,9 +59,14 @@ function stepWorkSignature(toolCalls: readonly unknown[] | undefined): string | 
     } catch {
       return null;
     }
-    parts.push(`${toolName}#${String(serialized.length)}#${serialized.slice(0, WORK_INPUT_PREFIX)}`);
+    parts.push(
+      `${toolName}#${String(serialized.length)}#${serialized.slice(0, WORK_INPUT_PREFIX)}`
+    );
   }
-  return parts.join('\x00');
+  // A newline separates the calls because neither half of a part can contain
+  // one: a tool name is an identifier, and `JSON.stringify` escapes a newline
+  // inside a string rather than emitting it.
+  return parts.join('\n');
 }
 
 export interface TurnGuardTrip {

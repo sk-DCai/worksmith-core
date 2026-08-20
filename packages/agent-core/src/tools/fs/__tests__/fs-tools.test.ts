@@ -20,10 +20,7 @@ import {
   MAX_SEARCH_FILE_BYTES,
   MAX_SEARCH_RESULT_FILES,
 } from '../fs-tools.js';
-import {
-  FS_GRANT_GATED_PERMISSION_KEYS,
-  FS_OVERWRITE_PERMISSION_KEY,
-} from '../permission-keys.js';
+import { FS_GRANT_GATED_PERMISSION_KEYS, FS_OVERWRITE_PERMISSION_KEY } from '../permission-keys.js';
 
 const HOME = '/Users/casey';
 
