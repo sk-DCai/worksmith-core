@@ -5,6 +5,32 @@ export const permissionActionSchema = z.enum(['allow', 'ask', 'deny']);
 export type PermissionAction = z.infer<typeof permissionActionSchema>;
 
 export const permissionRuleSchema = z.object({
+  /**
+   * The DURABLE identity of the rule this compiled entry came from (plan §7 W0b
+   * item 7, §5 specificity row). Where a product row decided the rule this is
+   * that row's primary key — `folder_grants.id`, `agent_keys.id`,
+   * `approval_grants.id`, and `rules.id` for the ruleset table itself — so a
+   * verdict can name the thing a person can actually revoke. Rules the compiler
+   * synthesizes from no row (the built-in defaults, a posture's blanket
+   * broadening, a settings tier) carry a stable synthesized id instead; neither
+   * kind is positional, which is the whole point — an id that moves when a rule
+   * is inserted above it cannot survive the specificity rewrite that follows.
+   *
+   * OPTIONAL, and deliberately so: a ruleset can be assembled at runtime by a
+   * caller holding no row at all — the gate appends one in-memory session allow
+   * the moment the user answers "Always allow", before the recompile that reads
+   * the `approval_grants` row it just wrote. Such a rule still decides calls, so
+   * the evaluator falls back to a positional identifier rather than refusing to
+   * report one (see `evaluatePermission`). Every rule the compiler emits carries
+   * a real id.
+   *
+   * ONE ID CAN APPEAR ON SEVERAL COMPILED RULES: a writable folder grant emits
+   * an `fs.write` and an `fs.edit` rule, and on `approve-in-granted` emits them
+   * in the posture layer as well as the card layer. They are four projections of
+   * one durable grant, so they share its id; `matchedLayer` plus the call's own
+   * permission key distinguish which projection decided.
+   */
+  id: idSchema.optional(),
   permission: z.string().min(1),
   pattern: z.string().min(1),
   action: permissionActionSchema,
@@ -105,9 +131,13 @@ export const permissionMatchedLayerSchema = z.union([
 export type PermissionMatchedLayer = z.infer<typeof permissionMatchedLayerSchema>;
 
 /**
- * The pure evaluator's verdict (W3 §D3). `matchedRuleId` is the rule that
- * decided the effect, or the sentinel `'hardline'`/`'default'` when no ordinary
- * rule matched.
+ * The pure evaluator's verdict (W3 §D3). `matchedRuleId` is the DURABLE id of
+ * the rule that decided the effect ({@link permissionRuleSchema}'s `id` — a
+ * product row's primary key, or the compiler's stable synthesized id for a rule
+ * no row produced), or the sentinel `'hardline'`/`'default'` when no ordinary
+ * rule matched. Both sentinels name synthetic outcomes: the hardline blocklist
+ * is composed from absolute patterns the host supplies rather than from rows,
+ * and `'default'` is the absence of a match, which no rule can have an id for.
  */
 export const permissionDecisionSchema = z
   .object({
