@@ -14,6 +14,7 @@ import {
   EFFECTIVE_ACCESS_FAMILIES,
   EFFECTIVE_ACCESS_FS_FAMILIES,
   type EffectiveAccessProbe,
+  FS_GRANT_PREFLIGHT_RULE_ID,
   projectEffectiveAccess,
   workspaceScope,
 } from '../effective-access.js';
@@ -76,6 +77,18 @@ function entry(projection: EffectiveAccessProjection, family: string, scopeId: s
   );
 }
 
+/**
+ * The rows the EVALUATOR does not decide.
+ *
+ * A file call passes the compiled ruleset and the fs tools' folder-grant
+ * preflight, and only the first is in the ruleset. The unscoped baseline is a
+ * target inside no grant by construction, so the preflight refuses it whatever
+ * the ruleset says — and those rows report the refusal. Every other row is the
+ * evaluator's verdict, replayable, which the two tests below still hold to.
+ */
+const isPreflightRow = (row: EffectiveAccessProjection['entries'][number]): boolean =>
+  row.scope.kind === 'workspace' && EFFECTIVE_ACCESS_FS_FAMILIES.includes(row.family);
+
 describe('projectEffectiveAccess', () => {
   it('always answers every family at the unscoped baseline, first', () => {
     const projection = projectEffectiveAccess({
@@ -112,12 +125,13 @@ describe('projectEffectiveAccess', () => {
     });
 
     // Built-in default rule.
-    expect(entry(projection, 'fs.read', 'workspace')).toMatchObject({
+    expect(entry(projection, 'capability.search', 'workspace')).toMatchObject({
       effect: 'allow',
       source: { kind: 'rule', layer: 'defaults' },
     });
-    // The posture the user chose.
-    expect(entry(projection, 'fs.write', 'workspace')).toMatchObject({
+    // The posture the user chose. Read at the GRANT, because the unscoped fs
+    // rows answer for the preflight now — see the test below.
+    expect(entry(projection, 'fs.edit', 'grant-1')).toMatchObject({
       effect: 'ask',
       source: { kind: 'policy', layer: 'posture' },
     });
@@ -169,6 +183,7 @@ describe('projectEffectiveAccess', () => {
     });
 
     for (const row of projection.entries) {
+      if (isPreflightRow(row)) continue;
       const verdict = evaluatePermission(
         { permission: row.family, target: row.scope.target },
         LAYERED
@@ -176,6 +191,59 @@ describe('projectEffectiveAccess', () => {
       expect(row.source.ruleId).toBe(verdict.matchedRuleId);
       expect(row.source.layer).toBe(verdict.matchedLayer);
     }
+  });
+
+  /**
+   * The one overstatement this read model used to make, and the reason a
+   * projection that is ONLY the evaluator is not enough.
+   *
+   * Every fs tool resolves its target inside a folder grant before it does
+   * anything, so a file call outside every grant is refused whatever the ruleset
+   * says. Under a permissive ruleset the always-first "Anywhere else" row
+   * therefore reported `allow` for a place no fs call can reach — "Writes to:
+   * anywhere else" on an agent that cannot open a single file outside its
+   * grants. A permissions surface that overstates access is worse than one that
+   * omits it.
+   */
+  it('reports the folder-grant preflight at the unscoped baseline, over a permissive ruleset', () => {
+    // Full access, everywhere, in every fs family: the most permissive ruleset
+    // a real posture can compile to.
+    const permissive = ruleset([
+      layer(
+        'posture',
+        [...EFFECTIVE_ACCESS_FS_FAMILIES, 'shell.run'].map((permission) => ({
+          permission,
+          pattern: '**',
+          action: 'allow' as const,
+        }))
+      ),
+    ]);
+
+    const projection = projectEffectiveAccess({
+      agentId: 'assistant',
+      ruleset: permissive,
+      probes: [GRANT_PROBE],
+    });
+
+    for (const family of EFFECTIVE_ACCESS_FS_FAMILIES) {
+      // The evaluator really does say allow here — the correction is not the
+      // trivial case of a ruleset that already denied.
+      expect(
+        evaluatePermission({ permission: family, target: EFFECTIVE_ACCESS_ANY_TARGET }, permissive)
+          .effect
+      ).toBe('allow');
+      expect(entry(projection, family, 'workspace')).toMatchObject({
+        effect: 'deny',
+        source: { kind: 'rule', layer: 'defaults', ruleId: FS_GRANT_PREFLIGHT_RULE_ID },
+      });
+      // …and INSIDE the grant the preflight passes, so the ruleset's verdict is
+      // the whole answer again. Correcting both would understate access.
+      expect(entry(projection, family, 'grant-1')?.effect).toBe('allow');
+    }
+
+    // Only the fs families are corrected: nothing else goes through a folder
+    // grant, and denying them would be a different overstatement.
+    expect(entry(projection, 'shell.run', 'workspace')?.effect).toBe('allow');
   });
 
   /**
@@ -211,6 +279,7 @@ describe('projectEffectiveAccess', () => {
 
     expect(projection.entries.length).toBeGreaterThan(EFFECTIVE_ACCESS_FAMILIES.length);
     for (const row of projection.entries) {
+      if (isPreflightRow(row)) continue;
       expect(
         evaluatePermission({ permission: row.family, target: row.scope.target }, LAYERED).effect
       ).toBe(row.effect);
@@ -218,7 +287,7 @@ describe('projectEffectiveAccess', () => {
     // …and the scoped answers really do differ from the baseline, so the
     // agreement above is not the trivial one.
     expect(entry(projection, 'fs.write', 'grant-1')?.effect).toBe('allow');
-    expect(entry(projection, 'fs.write', 'workspace')?.effect).toBe('ask');
+    expect(entry(projection, 'fs.write', 'workspace')?.effect).toBe('deny');
     expect(entry(projection, 'capability.execute', 'GMAIL_SEND')?.effect).toBe('deny');
     expect(entry(projection, 'capability.execute', 'workspace')?.effect).toBe('ask');
     expect(entry(projection, 'app.delete', 'gmail')?.effect).toBe('deny');

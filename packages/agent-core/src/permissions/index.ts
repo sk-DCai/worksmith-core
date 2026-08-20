@@ -20,6 +20,7 @@ export {
   EFFECTIVE_ACCESS_FAMILIES,
   EFFECTIVE_ACCESS_FS_FAMILIES,
   type EffectiveAccessProbe,
+  FS_GRANT_PREFLIGHT_RULE_ID,
   type ProjectEffectiveAccessInput,
   projectEffectiveAccess,
   workspaceScope,

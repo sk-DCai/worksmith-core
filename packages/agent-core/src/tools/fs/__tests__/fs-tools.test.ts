@@ -20,6 +20,10 @@ import {
   MAX_SEARCH_FILE_BYTES,
   MAX_SEARCH_RESULT_FILES,
 } from '../fs-tools.js';
+import {
+  FS_GRANT_GATED_PERMISSION_KEYS,
+  FS_OVERWRITE_PERMISSION_KEY,
+} from '../permission-keys.js';
 
 const HOME = '/Users/casey';
 
@@ -200,6 +204,54 @@ describe('fs tool metadata', () => {
       permissionKey: 'fs.read',
       riskProfile: 'low',
     });
+  });
+
+  /**
+   * The pinning test for {@link FS_GRANT_GATED_PERMISSION_KEYS}.
+   *
+   * That constant is a CLAIM about these tools, made for a reader that must not
+   * re-derive the preflight: the effective-access read model, whose unscoped
+   * "Anywhere else" row reports `deny` for these families because no fs call can
+   * land outside a grant, whatever the compiled ruleset says. If a tool ever
+   * stopped preflighting, the constant would go on promising a refusal the tools
+   * no longer make — so the claim is checked against the tools, here, rather
+   * than trusted.
+   *
+   * Every built tool is driven at a path outside every grant, and every one of
+   * them must answer `out_of_grant`. `fs.overwrite` has no tool of its own: it
+   * is the key `fs.write`/`fs.edit` carry over an existing file, so it is
+   * covered by theirs and asserted to be exactly that.
+   */
+  it('refuses every fs tool outside a grant, which is what the gated-key list claims', async () => {
+    const ctx = {
+      port: makeFakePort({ '/Users/casey/Secrets/private.md': 'passphrase' }),
+      grants: [grant],
+      homeDir: HOME,
+    };
+    const tools = buildFsTools(ctx);
+    const outside = '/Users/casey/Secrets/private.md';
+
+    for (const [name, input] of [
+      ['fs.read', { path: outside }],
+      ['fs.list', { path: '/Users/casey/Secrets' }],
+      ['fs.write', { path: outside, contents: 'x' }],
+      ['fs.edit', { path: outside, contents: 'x' }],
+      ['fs.search', { path: '/Users/casey/Secrets', containsText: 'x' }],
+    ] as const) {
+      expect(await toolOf(name, ctx).execute(input)).toEqual({
+        ok: false,
+        error: createSafeToolError('out_of_grant'),
+      });
+    }
+
+    // …and the list names exactly the keys those tools are judged under.
+    const declared = new Set(
+      Object.values(tools).map((tool) => getGatedToolMetadata(tool)?.permissionKey)
+    );
+    for (const key of FS_GRANT_GATED_PERMISSION_KEYS) {
+      expect(key === 'fs.overwrite' || declared.has(key)).toBe(true);
+    }
+    expect([...FS_GRANT_GATED_PERMISSION_KEYS]).toContain(FS_OVERWRITE_PERMISSION_KEY);
   });
 
   it('summarize produces a plain-language question and risk profile', () => {

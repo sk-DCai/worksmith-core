@@ -16,6 +16,31 @@ export type FsPermissionKey = 'fs.read' | 'fs.write' | 'fs.edit' | 'fs.overwrite
 export const FS_OVERWRITE_PERMISSION_KEY = 'fs.overwrite' as const;
 
 /**
+ * The fs families whose every tool resolves its target INSIDE a folder grant
+ * before doing anything else, and answers `out_of_grant` when it cannot
+ * (`fs-tools.ts`: `port.resolveWithinGrant(...) === null → OUT_OF_GRANT`).
+ *
+ * The contract, stated once, for readers that need to know what the fs tools do
+ * outside a grant WITHOUT re-deriving the preflight. There is one today: the
+ * effective-access read model, whose unscoped "Anywhere else" row otherwise
+ * reports the compiled ruleset's verdict for a place no fs call can reach —
+ * "Writes to: anywhere else" on an agent that cannot open a file outside its
+ * grants. A projection that overstates access is worse than one that omits it.
+ *
+ * It is a constant rather than a function because it does not depend on
+ * anything: the preflight runs for EVERY fs call, on every one of these keys,
+ * whatever the ruleset says. `fs-tools.test.ts` pins the list against the tools
+ * themselves, so a family that stops preflighting fails there rather than
+ * quietly widening what a permissions surface promises.
+ */
+export const FS_GRANT_GATED_PERMISSION_KEYS: readonly FsPermissionKey[] = [
+  'fs.read',
+  'fs.write',
+  'fs.edit',
+  FS_OVERWRITE_PERMISSION_KEY,
+];
+
+/**
  * What the gate learned about the target from the real filesystem, passed into
  * the summary author so the card's wording and the call's permission key both
  * reflect disk truth rather than tool input alone.

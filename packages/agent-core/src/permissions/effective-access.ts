@@ -20,6 +20,13 @@
 // the property the gate test asserts, and it holds by construction rather than
 // by agreement between two hand-written implementations.
 //
+// THE ONE PLACE THE RULESET IS NOT THE WHOLE GATE. A file call passes the
+// compiled ruleset AND the fs tools' folder-grant preflight, and the ruleset
+// does not model the second. So the unscoped baseline's fs rows report the
+// preflight's refusal rather than the evaluator's verdict — see {@link entryFor}
+// — using the list of families the preflight covers, imported from the tools
+// rather than restated here.
+//
 // WHAT A SCOPE IS. Rules are pattern-scoped, so a family has no single answer:
 // `fs.write` may be allowed inside a granted folder and ask everywhere else.
 // A scope is therefore a concrete target plus the identity of the thing it
@@ -47,7 +54,11 @@ import {
   CAPABILITY_SEARCH_PERMISSION_KEY,
 } from '../tools/capabilities/permission-keys.js';
 import { WEB_FETCH_PERMISSION_KEY } from '../tools/fetch/permission-keys.js';
-import { FS_OVERWRITE_PERMISSION_KEY, type FsPermissionKey } from '../tools/fs/permission-keys.js';
+import {
+  FS_GRANT_GATED_PERMISSION_KEYS,
+  FS_OVERWRITE_PERMISSION_KEY,
+  type FsPermissionKey,
+} from '../tools/fs/permission-keys.js';
 import { SHELL_RUN_PERMISSION_KEY } from '../tools/shell/permission-keys.js';
 import { evaluatePermission } from './evaluate-permission.js';
 
@@ -183,12 +194,51 @@ export function projectEffectiveAccess(
   return { agentId: input.agentId, entries, omittedScopes };
 }
 
+/**
+ * The id the folder-grant preflight's refusal is reported under.
+ *
+ * A sentinel rather than a durable row id, in the same spirit as the evaluator's
+ * own `hardline` and `default` — the rule it names is built into the fs tools
+ * and there is nothing for a user to revoke. Stated as a constant so a surface
+ * can recognise the row and a test can pin it.
+ */
+export const FS_GRANT_PREFLIGHT_RULE_ID = 'fs.folder-grant-preflight';
+
+/** Membership test over the fs tools' own contract; see the constant's doc. */
+const REFUSED_OUTSIDE_GRANTS: ReadonlySet<string> = new Set(FS_GRANT_GATED_PERMISSION_KEYS);
+
 /** One row: the gate's own verdict for this family at this scope's target. */
 function entryFor(
   family: string,
   scope: EffectiveAccessScope,
   ruleset: CompiledRuleset
 ): EffectiveAccessEntry {
+  // THE GATE FOR A FILE CALL IS TWO THINGS, and the ruleset is only one of them.
+  //
+  // Every fs tool resolves its target inside a folder grant BEFORE it does
+  // anything else and answers `out_of_grant` when it cannot
+  // ({@link FS_GRANT_GATED_PERMISSION_KEYS}). The compiled ruleset does not
+  // model that preflight, so at the unscoped baseline — a target that is inside
+  // no grant, by construction — the evaluator happily answered `allow` under a
+  // full-access posture for a place no fs call can reach. The always-first
+  // "Anywhere else" row then read "Writes to: anywhere else" on an agent that
+  // cannot open a single file outside its grants. A read model that OVERSTATES
+  // access is worse than one that omits it: this is the row a person checks
+  // before deciding what they are comfortable leaving running.
+  //
+  // Only the unscoped baseline is corrected. A folder scope is probed at a
+  // target INSIDE its grant, where the preflight passes and the ruleset's
+  // verdict is the whole answer. Nothing here re-derives the preflight — it
+  // imports the list of families the preflight covers, and `fs-tools.test.ts`
+  // pins that list against the tools themselves.
+  if (scope.kind === 'workspace' && REFUSED_OUTSIDE_GRANTS.has(family)) {
+    return {
+      family,
+      scope,
+      effect: 'deny',
+      source: { kind: 'rule', layer: 'defaults', ruleId: FS_GRANT_PREFLIGHT_RULE_ID },
+    };
+  }
   const decision = evaluatePermission({ permission: family, target: scope.target }, ruleset);
   return {
     family,
