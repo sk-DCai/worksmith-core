@@ -18,6 +18,7 @@ import type { MemoryScope } from '../memory/scope.js';
 import type { MemoryWriteRedaction } from '../memory/write-authority.js';
 import type { ModelRoutingPolicy } from '../model-routing/select-model.js';
 import type { TimelineProjection } from '../projection/timeline-projection.js';
+import type { TranscriptProjectionPort } from '../projection/transcript-projection.js';
 import type { Result } from '../shared/result.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 
@@ -594,6 +595,15 @@ export interface RunAgentTurnPorts {
   readonly history: HistoryProvider;
   readonly toolRegistry: ToolRegistry;
   readonly timelineProjection: TimelineProjection;
+  /**
+   * Seam 3 of the W1a dual write (transcript RFC C-33) — the runtime's own
+   * record, written whether or not a view existed. OPTIONAL because the turn
+   * loop must keep running for every composition that predates the transcript
+   * (hermetic smoke, subagents, the many test doubles); production names it, and
+   * the port manifest maps over `Required<…>` so an absent one is a decision
+   * somebody has to write down rather than an omission.
+   */
+  readonly transcriptProjection?: TranscriptProjectionPort;
   readonly modelStepRunner: ModelStepRunner;
   readonly providerDescriptor: ProviderDescriptorPort;
   readonly turnDurability: TurnDurabilityPort;

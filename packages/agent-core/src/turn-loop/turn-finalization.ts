@@ -210,6 +210,14 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
   for (const message of assistantMessages(input.stream.uiMessages)) {
     const messageId = uiMessageId(message);
     sequence += 1;
+    // Ahead of the timeline's own guard below: the transcript is a separate
+    // durable record and must not be skipped by a key the OTHER sink could not
+    // compose.
+    await projectTranscriptMessage(input, {
+      messageId,
+      seq: sequence,
+      text: uiMessageText(message),
+    });
     const key = buildIdempotencyKey({
       agentRunId: input.runId,
       seq: sequence,
@@ -247,6 +255,58 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
     }
   }
   return projected;
+}
+
+/**
+ * Seam 3 of the W1a dual write (transcript RFC C-33): the same assistant message
+ * as the timeline row above, but with its WORDS, in the conversation that
+ * outlives the task.
+ *
+ * WHY IT IS BESIDE THE TIMELINE WRITE RATHER THAN INSIDE IT. This is the only
+ * seam that fires for a run with no mounted view — automation, channel ingress,
+ * A2A — which is exactly the history the transcript exists to stop losing
+ * (`message-timeline.ts:16-26`). It is a second port rather than a widened
+ * `MessageTimelineInput` because `message_timeline` is deliberately ids-only and
+ * W1c deletes it; folding content into it would grow the table W1 is retiring.
+ *
+ * WHY IT DOES NOT DECIDE ANYTHING. No id guard, no conversation derivation, no
+ * clock: an unidentifiable or unwritable message is the ADAPTER's to refuse,
+ * with a typed error and an allowlisted degraded line — the lesson of F-61, where
+ * the caller's own skip reported itself through a `logger` production composes as
+ * a no-op, disabling the feature and its only diagnostic together.
+ *
+ * NEVER THROWS. A transcript is a secondary record of a turn that has already
+ * happened; failing the turn to record it would be the wrong trade twice over.
+ */
+async function projectTranscriptMessage(
+  input: FinalizationInput,
+  message: { readonly messageId: string; readonly seq: number; readonly text: string }
+): Promise<void> {
+  const port = input.ports.transcriptProjection;
+  if (port === undefined) return;
+  try {
+    const result = await port.writeAssistantMessage({
+      agentId: input.turn.agentId,
+      ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
+      agentRunId: input.runId,
+      messageId: message.messageId,
+      seq: message.seq,
+      text: message.text,
+    });
+    if (!result.ok) {
+      input.ports.logger.warn('transcriptProjection.writeAssistantMessage returned err', {
+        runId: input.runId,
+        messageId: message.messageId,
+        error: result.error.kind,
+      });
+    }
+  } catch {
+    input.ports.logger.warn('transcript projection failed', {
+      runId: input.runId,
+      messageId: message.messageId,
+      ...safeLogContext('transcript_projection_failed'),
+    });
+  }
 }
 
 async function writeMemories(input: FinalizationInput): Promise<void> {

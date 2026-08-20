@@ -99,6 +99,10 @@ function childSafePorts(
     },
     toolRegistry: scopeToolRegistry(parent.toolRegistry, input.allowedToolNames),
     timelineProjection: isolatedProjection(),
+    // A child's messages are not lines in the parent agent's forever transcript
+    // (transcript RFC C-33): the child speaks only through the typed
+    // SubagentResult, and its isolated run id names no product run.
+    transcriptProjection: { writeAssistantMessage: async () => ok(undefined) },
     modelStepRunner,
     runtimeMetadata: { getRunId: () => subagentRunId },
     memoryRead: {
