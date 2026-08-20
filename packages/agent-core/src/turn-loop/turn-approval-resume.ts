@@ -1,0 +1,126 @@
+/**
+ * Resuming a turn that stopped at an approval card.
+ *
+ * WHY THIS IS ITS OWN MODULE. `runAgentTurn` is the dispatch loop: prepare,
+ * dispatch, settle, advance. Picking a suspended run back up is a different
+ * job with a different failure mode — it reads a durable resolution somebody
+ * wrote minutes or restarts later, revalidates it against the suspension it
+ * claims to answer, and rebuilds the checkpoint the SDK re-executes the paused
+ * call from. Keeping it beside the loop meant every edit to the loop had to
+ * read past it (and the loop had passed its 800-line ceiling).
+ *
+ * The chunk half of the same resume — the synthetic lifecycle prefix a RESET
+ * generation replays — lives in `approval-resume-chunks.ts`. This is the
+ * checkpoint half.
+ */
+
+import { runtimeIdSchema, uiMessageChunkSchema } from '@worksmith/protocol';
+import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai';
+import { z } from 'zod';
+
+import { err, ok, type Result } from '../shared/result.js';
+import { sanitizeDurableModelValue } from './model-step-sanitizer.js';
+import { safeTurnError } from './safe-errors.js';
+import { advanceCheckpointForApproval } from './turn-checkpoint.js';
+import type { RunAgentTurnError, RunAgentTurnPorts, TurnCheckpoint } from './types.js';
+
+const approvalResolutionSchema = z
+  .object({
+    resolutionId: runtimeIdSchema,
+    approvalId: runtimeIdSchema,
+    toolCallId: runtimeIdSchema,
+    approved: z.boolean(),
+    reason: z.string().optional(),
+  })
+  .strict();
+
+/**
+ * The suspended assistant UI message a resumed-approval dispatch continues.
+ * Present exactly when the checkpoint's LAST model message is the durable
+ * tool-approval response — the state the SDK re-executes the paused call from.
+ * (Live regression: without this seed the resumed stream's tool output had no
+ * invocation to land on, the read failed, and the approved effect's result —
+ * file, footprint, receipt — was reported as a run failure instead.)
+ */
+export function approvalResumeUiMessage(checkpoint: TurnCheckpoint): UIMessage | undefined {
+  const lastMessage = checkpoint.messages.at(-1);
+  if (lastMessage?.role !== 'tool' || !Array.isArray(lastMessage.content)) return undefined;
+  const hasApprovalResponse = lastMessage.content.some(
+    (part) =>
+      typeof part === 'object' &&
+      part !== null &&
+      (part as { readonly type?: unknown }).type === 'tool-approval-response'
+  );
+  if (!hasApprovalResponse) return undefined;
+  const lastUiMessage = checkpoint.privateUiMessage ?? checkpoint.uiMessages.at(-1);
+  return lastUiMessage?.role === 'assistant' ? lastUiMessage : undefined;
+}
+
+export async function resumeApprovalIfResolved(
+  checkpoint: TurnCheckpoint,
+  ports: RunAgentTurnPorts
+): Promise<Result<TurnCheckpoint, RunAgentTurnError>> {
+  const suspension = checkpoint.terminalSuspension;
+  if (suspension?.kind !== 'approval' || !suspension.approvalId || !ports.approvalResolution) {
+    return ok(checkpoint);
+  }
+  let rawResolution: unknown | null;
+  try {
+    rawResolution = await ports.approvalResolution.getResolution({
+      runId: checkpoint.runId,
+      approvalId: suspension.approvalId,
+      toolCallId: suspension.toolCallId,
+    });
+  } catch {
+    return err(safeTurnError('tool_lifecycle_failed'));
+  }
+  if (rawResolution === null) return ok(checkpoint);
+  const resolution = approvalResolutionSchema.safeParse(rawResolution);
+  if (
+    !resolution.success ||
+    resolution.data.approvalId !== suspension.approvalId ||
+    resolution.data.toolCallId !== suspension.toolCallId
+  ) {
+    return err(safeTurnError('validation'));
+  }
+  const responseChunk = uiMessageChunkSchema.safeParse({
+    type: 'tool-approval-response',
+    approvalId: resolution.data.approvalId,
+    approved: resolution.data.approved,
+    ...(resolution.data.reason === undefined ? {} : { reason: resolution.data.reason }),
+  });
+  if (!responseChunk.success) return err(safeTurnError('validation'));
+  const safeResponseChunk = uiMessageChunkSchema.safeParse(
+    sanitizeDurableModelValue(responseChunk.data)
+  );
+  if (!safeResponseChunk.success || safeResponseChunk.data.type !== 'tool-approval-response') {
+    return err(safeTurnError('validation'));
+  }
+  const responseMessage: ModelMessage = {
+    role: 'tool',
+    content: [
+      {
+        type: 'tool-approval-response',
+        approvalId: resolution.data.approvalId,
+        approved: resolution.data.approved,
+        ...(safeResponseChunk.data.reason === undefined
+          ? {}
+          : { reason: safeResponseChunk.data.reason }),
+      },
+    ],
+  };
+  const nextCheckpoint = await advanceCheckpointForApproval(checkpoint, responseMessage);
+  try {
+    return ok(
+      await ports.turnDurability.applyApprovalResolution({
+        checkpoint,
+        resolutionId: resolution.data.resolutionId,
+        responseMessage,
+        responseChunk: safeResponseChunk.data as UIMessageChunk,
+        nextCheckpoint,
+      })
+    );
+  } catch {
+    return err(safeTurnError('model_outcome_unknown'));
+  }
+}

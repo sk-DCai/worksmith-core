@@ -36,7 +36,7 @@
 
 import { ModelDispatchError } from './model-dispatch-error.js';
 import { effectiveDispatchOutcome } from './recovery-policy.js';
-import type { ModelStepResult } from './types.js';
+import type { ModelStepResult, RunAgentTurnErrorKind } from './types.js';
 
 /** Why the ledger would not admit this dispatch. A closed set. */
 export type AttemptSpendRefusal = 'over_ceiling' | 'suspended' | 'unpriced_model';
@@ -81,6 +81,27 @@ export const ATTEMPT_SPEND_REFUSAL_REASON: Readonly<Record<AttemptSpendRefusal, 
   over_ceiling: 'the workspace spend ceiling refused this model dispatch',
   suspended: 'the workspace is suspended and refused this model dispatch',
   unpriced_model: 'this model has no catalog price and no per-source maximum set',
+};
+
+/**
+ * The turn error each refusal ENDS THE RUN under.
+ *
+ * Three kinds, not one, because the reason is the whole value of the refusal:
+ * the remedies are "wait or raise the ceiling", "resume the workspace" and
+ * "price the model", and they are not interchangeable. The generic
+ * `model_stream_failed` this used to collapse into publishes as "A safe
+ * response could not be read." — which describes a defect the user cannot act
+ * on, about a control that fired exactly as designed.
+ *
+ * It lives beside the refusal set rather than in the turn loop so that a fourth
+ * refusal cannot be added without answering for how the run reports it.
+ */
+export const ATTEMPT_SPEND_REFUSAL_TURN_ERROR: Readonly<
+  Record<AttemptSpendRefusal, RunAgentTurnErrorKind>
+> = {
+  over_ceiling: 'spend_ceiling_reached',
+  suspended: 'workspace_suspended',
+  unpriced_model: 'model_unpriced',
 };
 
 /**

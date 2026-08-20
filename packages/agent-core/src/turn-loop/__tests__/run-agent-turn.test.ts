@@ -1656,17 +1656,21 @@ describe('runAgentTurn resumable coordinator', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
-    expect(durability.attempts.map((attempt) => attempt.certainty)).toEqual([
-      'pre_acceptance',
-      'pre_acceptance',
-    ]);
+    // ONE attempt, not two. `isSafeToRetry` admits a pre-acceptance failure —
+    // it is safe to redispatch, nothing was generated — and that is all it can
+    // say. The recovery classifier narrows within that admission: a 400 is
+    // `invalid_request`, a DETERMINISTIC refusal that will be refused
+    // identically a millisecond later, so a second dispatch of the same
+    // malformed request is a billed round trip with a known answer. The budget
+    // stays for the transient categories that a retry can actually clear.
+    expect(durability.attempts.map((attempt) => attempt.certainty)).toEqual(['pre_acceptance']);
     expect(durability.attempts[0]).toMatchObject({
       status: 'interrupted',
       reason: 'model provider rejected the request before generation',
       billing: { status: 'none' },
     });
-    // No spend was reported for either doomed dispatch.
-    expect(cost.records.map((record) => record.billingStatus)).toEqual(['none', 'none']);
+    // No spend was reported for the doomed dispatch.
+    expect(cost.records.map((record) => record.billingStatus)).toEqual(['none']);
     // And nothing of the provider's message reached the durable record.
     expect(JSON.stringify(durability.attempts)).not.toContain('ValidationException');
 

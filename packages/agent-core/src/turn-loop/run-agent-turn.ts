@@ -1,8 +1,12 @@
-import { runtimeIdSchema, uiMessageChunkSchema } from '@worksmith/protocol';
-import type { ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
-import { z } from 'zod';
+import type { ModelMessage, ToolSet } from 'ai';
 
 import { err, ok, type Result } from '../shared/result.js';
+import {
+  ATTEMPT_SPEND_REFUSAL_REASON,
+  ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
+  type AttemptSpendRefusal,
+  isAttemptSpendRefusedError,
+} from './attempt-spend-checkpoint.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -16,17 +20,18 @@ import {
   ModelDispatchError,
 } from './model-dispatch-error.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
-import { sanitizeDurableModelValue, sanitizeModelStepResult } from './model-step-sanitizer.js';
+import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import {
   classifyPreAcceptanceRejection,
   isModelContentChunk,
   PRE_ACCEPTANCE_REJECTION_REASON,
   type PreAcceptanceRejection,
 } from './pre-acceptance-rejection.js';
+import { classifyRecovery } from './recovery-policy.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
+import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
 import {
-  advanceCheckpointForApproval,
   buildCheckpoint,
   describeProvider,
   fingerprintTools,
@@ -38,7 +43,7 @@ import {
 } from './turn-checkpoint.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';
-import { checkCancellation, stepToolNames } from './turn-helpers.js';
+import { checkCancellation, stepToolNames, waitForBackoff } from './turn-helpers.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
 import type {
   ModelAttempt,
@@ -78,16 +83,6 @@ const DEFAULT_MAX_STEPS = 120;
  */
 const DEFAULT_MAX_MODEL_ATTEMPTS = 2;
 const DEFAULT_DIGEST_LIMIT = 5;
-
-const approvalResolutionSchema = z
-  .object({
-    resolutionId: runtimeIdSchema,
-    approvalId: runtimeIdSchema,
-    toolCallId: runtimeIdSchema,
-    approved: z.boolean(),
-    reason: z.string().optional(),
-  })
-  .strict();
 
 export interface RunAgentTurnOptions {
   readonly maxOutputTokens?: number;
@@ -325,6 +320,12 @@ export async function runAgentTurn(
         const modelFailure = preAcceptanceRejection
           ? new ModelDispatchError('pre_acceptance', reportedFailure.message, cause)
           : reportedFailure;
+        // W0b checkpoint (b): the ledger refused this dispatch before the
+        // credential lease. It is a `ModelDispatchError` like any other, so
+        // everything below records it correctly — but the REASON is the point,
+        // and without it the run reports the generic interruption for a control
+        // that fired exactly as designed.
+        const spendRefusal = isAttemptSpendRefusedError(cause) ? cause.refused : undefined;
         const interruption = {
           attemptId: attempt.attemptId,
           reason: interruptionReason({
@@ -332,6 +333,7 @@ export async function runAgentTurn(
             lifecycleFailure,
             dispatchRecorded,
             duringCallCancellation: duringCallCancellation !== null,
+            spendRefusal,
             preAcceptanceRejection,
             streamStalled,
           }),
@@ -385,12 +387,48 @@ export async function runAgentTurn(
         if (streamStalled) {
           return err(safeTurnError('model_stream_failed'));
         }
+        // A refused reservation is a workspace DECISION, and nothing about it
+        // changes inside this run: a retry would only mint a second refused
+        // attempt and a second identical row. Stop here, under the kind that
+        // names the remedy — the ceiling, the stop switch, or the price.
+        if (spendRefusal !== undefined) {
+          return err(safeTurnError(ATTEMPT_SPEND_REFUSAL_TURN_ERROR[spendRefusal]));
+        }
         if (!isSafeToRetry(modelFailure.certainty)) {
           return err(safeTurnError('model_outcome_unknown'));
         }
         if (dispatch + 1 >= maxAttempts.value) {
           return err(safeTurnError('model_stream_failed'));
         }
+        // §3.2-3: the recovery classifier decides WITHIN what `isSafeToRetry`
+        // has already admitted — it narrows and never widens, so nothing that
+        // was unsafe to redispatch becomes retryable here. What it adds is the
+        // two things a bare `isSafeToRetry` loop had no way to know: that a
+        // deterministic refusal (a malformed request, a rejected credential)
+        // will be refused identically a millisecond later, and that a transient
+        // one deserves a jittered wait rather than an immediate hammer.
+        //
+        // The provider's own `Retry-After` is NOT read here: the observation
+        // rides the attempt row's snapshot (the middleware is under the runner,
+        // which the loop cannot see into), so the backoff is pure jitter over
+        // the capped exponential curve. That is the conservative half — a
+        // provider-stated wait can only make the delay LONGER.
+        const recovery = classifyRecovery({
+          cause,
+          attemptNumber: dispatch + 1,
+          maxAttempts: maxAttempts.value,
+          modelContentStreamed,
+        });
+        if (recovery.action !== 'backoff-with-jitter') {
+          // Visible rather than silent: the category is a closed vocabulary, so
+          // it can be recorded without carrying a word the provider wrote.
+          ports.logger.warn('model recovery refused a retry', {
+            runId,
+            ...safeLogContext(recovery.refusedRetryBecause ?? recovery.category),
+          });
+          return err(safeTurnError('model_stream_failed'));
+        }
+        await waitForBackoff(recovery.delayMs, ports.cancellation.abortSignal);
         currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
           checkpoint: currentCheckpoint,
           reason: 'retry',
@@ -566,6 +604,7 @@ function interruptionReason(input: {
   readonly lifecycleFailure: boolean;
   readonly dispatchRecorded: boolean;
   readonly duringCallCancellation: boolean;
+  readonly spendRefusal: AttemptSpendRefusal | undefined;
   readonly preAcceptanceRejection: PreAcceptanceRejection | undefined;
   readonly streamStalled: boolean;
 }): string {
@@ -573,102 +612,16 @@ function interruptionReason(input: {
   if (input.lifecycleFailure) return 'mandatory tool lifecycle interrupted';
   if (!input.dispatchRecorded) return 'model dispatch marker failed';
   if (input.duringCallCancellation) return 'model attempt cancelled';
+  // Ahead of the pre-acceptance branch because a spend refusal IS a
+  // pre-acceptance failure and would otherwise be described as one — accurate
+  // about the certainty, silent about the cause. Nothing here is provider
+  // prose: the strings are ours, fixed, and shared with the refusal itself.
+  if (input.spendRefusal) return ATTEMPT_SPEND_REFUSAL_REASON[input.spendRefusal];
   if (input.preAcceptanceRejection) {
     return PRE_ACCEPTANCE_REJECTION_REASON[input.preAcceptanceRejection.kind];
   }
   if (input.streamStalled) return 'model stream inactivity watchdog fired';
   return 'model generation interrupted';
-}
-
-/**
- * The suspended assistant UI message a resumed-approval dispatch continues.
- * Present exactly when the checkpoint's LAST model message is the durable
- * tool-approval response — the state the SDK re-executes the paused call from.
- * (Live regression: without this seed the resumed stream's tool output had no
- * invocation to land on, the read failed, and the approved effect's result —
- * file, footprint, receipt — was reported as a run failure instead.)
- */
-function approvalResumeUiMessage(checkpoint: TurnCheckpoint): UIMessage | undefined {
-  const lastMessage = checkpoint.messages.at(-1);
-  if (lastMessage?.role !== 'tool' || !Array.isArray(lastMessage.content)) return undefined;
-  const hasApprovalResponse = lastMessage.content.some(
-    (part) =>
-      typeof part === 'object' &&
-      part !== null &&
-      (part as { readonly type?: unknown }).type === 'tool-approval-response'
-  );
-  if (!hasApprovalResponse) return undefined;
-  const lastUiMessage = checkpoint.privateUiMessage ?? checkpoint.uiMessages.at(-1);
-  return lastUiMessage?.role === 'assistant' ? lastUiMessage : undefined;
-}
-
-async function resumeApprovalIfResolved(
-  checkpoint: TurnCheckpoint,
-  ports: RunAgentTurnPorts
-): Promise<Result<TurnCheckpoint, RunAgentTurnError>> {
-  const suspension = checkpoint.terminalSuspension;
-  if (suspension?.kind !== 'approval' || !suspension.approvalId || !ports.approvalResolution) {
-    return ok(checkpoint);
-  }
-  let rawResolution: unknown | null;
-  try {
-    rawResolution = await ports.approvalResolution.getResolution({
-      runId: checkpoint.runId,
-      approvalId: suspension.approvalId,
-      toolCallId: suspension.toolCallId,
-    });
-  } catch {
-    return err(safeTurnError('tool_lifecycle_failed'));
-  }
-  if (rawResolution === null) return ok(checkpoint);
-  const resolution = approvalResolutionSchema.safeParse(rawResolution);
-  if (
-    !resolution.success ||
-    resolution.data.approvalId !== suspension.approvalId ||
-    resolution.data.toolCallId !== suspension.toolCallId
-  ) {
-    return err(safeTurnError('validation'));
-  }
-  const responseChunk = uiMessageChunkSchema.safeParse({
-    type: 'tool-approval-response',
-    approvalId: resolution.data.approvalId,
-    approved: resolution.data.approved,
-    ...(resolution.data.reason === undefined ? {} : { reason: resolution.data.reason }),
-  });
-  if (!responseChunk.success) return err(safeTurnError('validation'));
-  const safeResponseChunk = uiMessageChunkSchema.safeParse(
-    sanitizeDurableModelValue(responseChunk.data)
-  );
-  if (!safeResponseChunk.success || safeResponseChunk.data.type !== 'tool-approval-response') {
-    return err(safeTurnError('validation'));
-  }
-  const responseMessage: ModelMessage = {
-    role: 'tool',
-    content: [
-      {
-        type: 'tool-approval-response',
-        approvalId: resolution.data.approvalId,
-        approved: resolution.data.approved,
-        ...(safeResponseChunk.data.reason === undefined
-          ? {}
-          : { reason: safeResponseChunk.data.reason }),
-      },
-    ],
-  };
-  const nextCheckpoint = await advanceCheckpointForApproval(checkpoint, responseMessage);
-  try {
-    return ok(
-      await ports.turnDurability.applyApprovalResolution({
-        checkpoint,
-        resolutionId: resolution.data.resolutionId,
-        responseMessage,
-        responseChunk: safeResponseChunk.data as UIMessageChunk,
-        nextCheckpoint,
-      })
-    );
-  } catch {
-    return err(safeTurnError('model_outcome_unknown'));
-  }
 }
 
 function checkpointResult(

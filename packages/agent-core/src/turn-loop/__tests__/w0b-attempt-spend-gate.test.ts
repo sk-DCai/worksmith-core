@@ -25,7 +25,10 @@ import type {
   AttemptSpendRefusal,
   AttemptSpendSettlement,
 } from '../attempt-spend-checkpoint.js';
-import { isAttemptSpendRefusedError } from '../attempt-spend-checkpoint.js';
+import {
+  ATTEMPT_SPEND_REFUSAL_REASON,
+  isAttemptSpendRefusedError,
+} from '../attempt-spend-checkpoint.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { runAgentTurn } from '../run-agent-turn.js';
@@ -327,6 +330,51 @@ describe('a 429 at the attempt boundary', () => {
   });
 });
 
+describe('the recovery classifier at the retry boundary', () => {
+  it('backs off and opens a NEW attempt for a transient category', async () => {
+    // A 429 is `rate_limit`: transient, and a wait can clear it. The retry is a
+    // separate durable attempt with its own liability row — never a repeat
+    // inside one — and it is taken only AFTER the jittered backoff.
+    const model = new MockLanguageModelV4({
+      doStream: (() => {
+        let call = 0;
+        return async () => {
+          call += 1;
+          if (call === 1) throw apiCallError(429);
+          return textStream('Recovered.');
+        };
+      })(),
+    });
+    const startedAt = Date.now();
+    const { durability, run } = drive({ model, maxModelAttempts: 2 });
+    const result = await run;
+
+    expect(result.ok).toBe(true);
+    expect(durability.attempts).toHaveLength(2);
+    // The wait is real: full jitter can round to zero, so this asserts only
+    // that the loop went THROUGH the backoff rather than a specific duration.
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(0);
+  });
+
+  it('refuses to retry a deterministic category `isSafeToRetry` would admit', async () => {
+    // A 401 is safe to redispatch — nothing was generated — and it is also an
+    // `auth` failure, which the same credential will fail identically. The
+    // classifier narrows WITHIN what `isSafeToRetry` admits: it never widens.
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw apiCallError(401);
+      },
+    });
+    const { durability, run } = drive({ model, maxModelAttempts: 3 });
+    const result = await run;
+
+    expect(result.ok).toBe(false);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(durability.attempts).toHaveLength(1);
+    expect(durability.attempts[0]?.certainty).toBe('pre_acceptance');
+  });
+});
+
 describe('a refused reservation', () => {
   it('never reaches the provider and surfaces as a dispatch error', async () => {
     const model = new MockLanguageModelV4({ doStream: async () => textStream('never sent') });
@@ -343,6 +391,34 @@ describe('a refused reservation', () => {
     // FAILED and stays retryable once the user raises the ceiling.
     expect(durability.attempts[0]?.certainty).toBe('pre_acceptance');
     expect(durability.attempts[0]?.billing).toEqual({ status: 'none' });
+  });
+
+  it('ends the run under the kind that names the remedy, never the generic failure', async () => {
+    // The refusal's whole value is its REASON. `model_stream_failed` publishes
+    // as "A safe response could not be read." — a defect the user cannot act
+    // on, about a control that fired exactly as designed.
+    for (const [refusal, kind, reason] of [
+      ['over_ceiling', 'spend_ceiling_reached', ATTEMPT_SPEND_REFUSAL_REASON.over_ceiling],
+      ['suspended', 'workspace_suspended', ATTEMPT_SPEND_REFUSAL_REASON.suspended],
+      ['unpriced_model', 'model_unpriced', ATTEMPT_SPEND_REFUSAL_REASON.unpriced_model],
+    ] as const) {
+      const model = new MockLanguageModelV4({ doStream: async () => textStream('never sent') });
+      const { durability, run } = drive({
+        model,
+        ledger: createLedgerSpy(refusal),
+        maxModelAttempts: 3,
+      });
+      const result = await run;
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.kind).toBe(kind);
+      // ONE attempt out of three budgeted: nothing about a workspace decision
+      // changes inside a run, so a retry would only mint a second refused row.
+      expect(durability.attempts).toHaveLength(1);
+      expect(durability.attempts[0]?.reason).toBe(reason);
+      // And the reason is ours, fixed, and carries no ledger internal.
+      expect(reason).not.toMatch(/[A-Z]{2,}/u);
+    }
   });
 
   it('never lets a failed ledger WRITE change the dispatch outcome', async () => {

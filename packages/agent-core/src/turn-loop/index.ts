@@ -17,6 +17,7 @@ export {
 } from './attachment-parts.js';
 export {
   ATTEMPT_SPEND_REFUSAL_REASON,
+  ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
   type AttemptSpendCheckpointPort,
   type AttemptSpendRefusal,
   AttemptSpendRefusedError,

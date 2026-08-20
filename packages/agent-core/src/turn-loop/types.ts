@@ -116,7 +116,15 @@ export type RunAgentTurnErrorKind =
   // same thing — each terminalized under its OWN kind so the run records which
   // guard stopped it rather than a generic stream failure.
   | 'empty_responses_exceeded'
-  | 'repetition_detected';
+  | 'repetition_detected'
+  // W0b checkpoint (b) (§7 item 6): the attempt-boundary ledger refused the
+  // NEXT dispatch of a run that was already admitted. Three kinds rather than
+  // one because the three refusals have three different remedies — wait for the
+  // window or raise the ceiling, resume the workspace, or price the model — and
+  // a run that ends with the generic stream failure tells the user none of them.
+  | 'spend_ceiling_reached'
+  | 'workspace_suspended'
+  | 'model_unpriced';
 
 export interface RunAgentTurnError {
   readonly kind: RunAgentTurnErrorKind;

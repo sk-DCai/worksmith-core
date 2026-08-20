@@ -11,6 +11,7 @@ export const publicErrorCodeSchema = z.enum([
   'agent_paused',
   'workspace_suspended',
   'spend_ceiling_reached',
+  'model_unpriced',
   'runtime_unavailable',
   'stream_gap',
   'outcome_unknown',
@@ -91,6 +92,23 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    */
   spend_ceiling_reached: {
     message: 'This workspace reached its spending limit for now.',
+    retryable: false,
+  },
+  /**
+   * W0b checkpoint (b): the attempt-boundary ledger could not price this model,
+   * so it refused the dispatch rather than reserving a guess (§10.2's
+   * fail-closed missing-price rule).
+   *
+   * Its own code because none of the neighbours is true. `spend_ceiling_reached`
+   * would send the user to raise a limit that is not what stopped them,
+   * `validation_error` blames a request that was perfectly well formed, and
+   * `internal_boundary_error` — which is what this refusal surfaced as before it
+   * had a code — says the product broke when in fact a deliberate control fired.
+   * Not retryable: the same model at the same price is refused identically, and
+   * the way through is a setting (a per-source maximum) or a different model.
+   */
+  model_unpriced: {
+    message: 'This model has no price set, so it cannot run under a spending limit.',
     retryable: false,
   },
   runtime_unavailable: {

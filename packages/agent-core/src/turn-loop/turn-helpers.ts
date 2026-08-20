@@ -15,6 +15,31 @@ export async function checkCancellation(
   };
 }
 
+/**
+ * Wait out a recovery backoff, and stop waiting the moment the run is cancelled.
+ *
+ * The delay itself comes from `classifyRecovery` (full jitter over a capped
+ * exponential curve, floored by whatever the provider's own `Retry-After`
+ * said). The waiting is HERE, in the loop, rather than in the policy, because
+ * the policy is pure and because only the loop holds the abort signal: a user
+ * who presses stop during a 30-second rate-limit backoff must not watch the run
+ * sit there for the rest of it. A cancelled wait returns normally — the caller's
+ * next cancellation check is what turns it into a cancelled run.
+ */
+export function waitForBackoff(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (delayMs <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    timer = setTimeout(finish, delayMs);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
 function abortReason(reason: unknown): string | null {
   if (reason instanceof Error) return reason.message;
   if (typeof reason === 'string') return reason;
