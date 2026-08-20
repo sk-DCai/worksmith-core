@@ -6,6 +6,7 @@ import {
   projectToolFinishEvidence,
   projectUserMessageEvidence,
 } from '../memory/evidence-capture.js';
+import { createToolResultSpill } from '../spill/policy.js';
 import { assembleUserContent } from './attachment-parts.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
@@ -288,11 +289,19 @@ async function buildTools(input: {
     });
     return {
       ok: true,
-      value: wrapToolsWithToolFinishCallback(tools, callback, input.now, input.ports.logger, {
-        runId: input.runId,
-        port: input.ports.toolLifecycle,
-        cancellation: input.ports.cancellation,
-      }),
+      value: wrapToolsWithToolFinishCallback(
+        tools,
+        callback,
+        input.now,
+        input.ports.logger,
+        {
+          runId: input.runId,
+          port: input.ports.toolLifecycle,
+          cancellation: input.ports.cancellation,
+        },
+        // The spill policy (§3.2-8): scoped per run, best-effort, `read` exempt.
+        createToolResultSpill({ scopeId: input.runId, logger: input.ports.logger })
+      ),
     };
   } catch {
     return {

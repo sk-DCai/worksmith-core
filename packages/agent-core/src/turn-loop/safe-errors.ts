@@ -14,6 +14,8 @@ const TURN_ERROR_MESSAGES = {
   step_limit_exceeded: 'The model step limit was reached.',
   projection_failed: 'The result could not be saved.',
   memory_failed: 'Memory could not be updated.',
+  empty_responses_exceeded: 'The model returned empty replies and the turn was stopped.',
+  repetition_detected: 'The model repeated itself and the turn was stopped.',
 } as const satisfies Record<RunAgentTurnErrorKind, string>;
 
 /** Public and durable turn errors never reflect provider or adapter details. */

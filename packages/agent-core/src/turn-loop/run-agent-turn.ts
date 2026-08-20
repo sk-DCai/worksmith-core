@@ -23,7 +23,7 @@ import {
   PRE_ACCEPTANCE_REJECTION_REASON,
   type PreAcceptanceRejection,
 } from './pre-acceptance-rejection.js';
-import { safeTurnError } from './safe-errors.js';
+import { safeLogContext, safeTurnError } from './safe-errors.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
 import {
   advanceCheckpointForApproval,
@@ -37,6 +37,7 @@ import {
   terminalError,
 } from './turn-checkpoint.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
+import { createTurnGuards } from './turn-guards.js';
 import { checkCancellation, stepToolNames } from './turn-helpers.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
 import type {
@@ -214,6 +215,7 @@ export async function runAgentTurn(
     await ports.turnDurability.saveInitialCheckpoint(checkpoint);
   }
 
+  const turnGuards = createTurnGuards();
   let currentCheckpoint: TurnCheckpoint = checkpoint;
   while (true) {
     const cancelled = await checkCancellation(ports);
@@ -424,6 +426,23 @@ export async function runAgentTurn(
       !pendingSuspension &&
       !unresolvedToolFailure &&
       currentCheckpoint.stepIndex + 1 >= currentCheckpoint.maxSteps;
+    // Not consulted for a step that is already terminal for another reason: a
+    // suspended approval reports no text and calls nothing, and reading it as
+    // "the model said nothing" would log the wrong cause for a healthy pause.
+    const guardTrip =
+      pendingSuspension || unresolvedToolFailure
+        ? null
+        : turnGuards.observe(
+            stepResult,
+            `${currentCheckpoint.provider.modelId}|${stepResult.finishReason}`
+          );
+    if (guardTrip) {
+      ports.logger.warn('turn guard tripped', {
+        runId,
+        stepIndex: currentCheckpoint.stepIndex,
+        ...safeLogContext(guardTrip.reasonCode),
+      });
+    }
     // Every reason this step is terminal-and-bad, decided BEFORE the commit.
     // A suspension is not a failure, so it wins over the finish reason; the two
     // tool-calls shapes keep their more specific kinds. What must never happen
@@ -435,7 +454,9 @@ export async function runAgentTurn(
         ? safeTurnError('step_limit_exceeded')
         : pendingSuspension
           ? undefined
-          : (finishReasonError(stepResult.finishReason) ?? undefined);
+          : guardTrip
+            ? safeTurnError(guardTrip.kind)
+            : (finishReasonError(stepResult.finishReason) ?? undefined);
     const next = await buildCheckpoint({
       ports,
       runId,
