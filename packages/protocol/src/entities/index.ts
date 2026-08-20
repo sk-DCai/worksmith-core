@@ -25,3 +25,4 @@ export * from './skill-pack.js';
 export * from './skill-settings.js';
 export * from './task.js';
 export * from './task-turn.js';
+export * from './workspace-settings.js';
