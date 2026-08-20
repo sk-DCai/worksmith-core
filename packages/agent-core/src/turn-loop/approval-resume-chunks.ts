@@ -18,7 +18,8 @@
  * have no idea a provider exists.
  */
 
-import { uiMessageChunkSchema } from '@worksmith/protocol';
+import { vendorChunkFromMirror } from './vendor-chunk.js';
+import { } from '@worksmith/protocol';
 import type { ModelMessage, UIMessageChunk } from 'ai';
 
 import type { ModelStepInput, ModelStepResult, SuspensionInfo } from './types.js';
@@ -157,7 +158,7 @@ export function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UI
   if (responses.length === 0) throw new TypeError('Approval resume response is missing');
 
   return [
-    uiMessageChunkSchema.parse({ type: 'start-step' }),
+    vendorChunkFromMirror({ type: 'start-step' }),
     ...responses.flatMap((response) => approvalResetCallChunks(input, response)),
   ];
 }
@@ -197,23 +198,23 @@ function approvalResetCallChunks(
   if (typeof toolCallId !== 'string') throw new TypeError('Approval resume call ID is missing');
 
   return [
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-input-start',
       toolCallId,
       toolName,
     }),
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-input-available',
       toolCallId,
       toolName,
       input: toolPart.input,
     }),
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-approval-request',
       approvalId: response.approvalId,
       toolCallId,
     }),
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-approval-response',
       approvalId: response.approvalId,
       approved: response.approved,
