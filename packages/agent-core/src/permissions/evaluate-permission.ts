@@ -26,6 +26,16 @@ import { matchesPattern } from './wildcard-matcher.js';
  *
  * Both a rule's `permission` and `pattern` fields are wildcard-matched against
  * the input's `permission` and `target`. Matching is case sensitive.
+ *
+ * The verdict's `matchedRuleId` is the DURABLE id the matched rule carries — the
+ * product row's own primary key where a row decided it (plan §7 W0b item 7).
+ * Nothing about the algorithm above changed when that landed: the order, the
+ * hardline precedence, the last-match rule and the `ask` fallthrough are
+ * identical, and only the *name* the verdict reports for the deciding rule moved
+ * from a position to an identity. That distinction is the point — a position
+ * renumbers when a rule is inserted above it, so it cannot be the thing the
+ * specificity rewrite (D4) logs its disagreements against, nor the thing the
+ * effective-access projection cites as the reason a run may reach something.
  */
 export function evaluatePermission(
   input: PermissionEvaluationInput,
@@ -52,7 +62,7 @@ export function evaluatePermission(
         return {
           effect: rule.action,
           matchedLayer: currentLayer.layer,
-          matchedRuleId: ruleId(currentLayer.layer, ruleIndex),
+          matchedRuleId: rule.id ?? positionalRuleId(currentLayer.layer, ruleIndex),
         };
       }
     }
@@ -68,11 +78,26 @@ function ruleMatches(rule: PermissionRule, input: PermissionEvaluationInput): bo
 }
 
 /**
- * A stable, non-empty identifier for the deciding rule. Compiled rules carry no
- * durable id in the protocol shape, so we derive one from the rule's position;
- * it satisfies {@link permissionDecisionSchema}'s `idSchema` and is
- * deterministic for the same compiled ruleset.
+ * The FALLBACK identifier, for a matched rule that carries no durable id.
+ *
+ * Every rule `compileRulesetForAgent` emits carries one, so in the product this
+ * is reached by exactly one path: the gate appends an in-memory session allow
+ * the instant the user answers "Always allow", and that rule is minted at the
+ * gate rather than compiled from the `approval_grants` row being written beside
+ * it. The rule is transient — the next recompile reads the durable row and the
+ * session rule comes back with the grant's real id — but it decides calls while
+ * it exists, and a rule that decides a call must be reportable.
+ *
+ * Positional, and therefore explicitly NOT durable: it is stable for a given
+ * compiled ruleset and moves the moment a rule is inserted above it. It is the
+ * honest answer to "which rule?" when the ruleset was assembled from no row, not
+ * a second identity scheme. Callers that need durable identity should treat a
+ * `layer#index` value as "unattributed".
+ *
+ * TODO(W0b): thread the minted `approval_grants.id` into the gate's
+ * `appendSessionAllow` so even the transient rule is durable-identified; the
+ * gate is another wave item's file.
  */
-function ruleId(layer: RulesetLayerTag, ruleIndex: number): string {
+function positionalRuleId(layer: RulesetLayerTag, ruleIndex: number): string {
   return `${layer}#${ruleIndex}`;
 }

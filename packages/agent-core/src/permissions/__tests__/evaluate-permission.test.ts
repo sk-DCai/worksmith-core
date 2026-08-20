@@ -21,6 +21,7 @@ function ruleset(
 
 const READ = { permission: 'fs.read', target: '~/Design/hero.md' } as const;
 const WRITE = { permission: 'fs.write', target: '~/Design/hero.md' } as const;
+const WRITE_ASK = { permission: 'fs.write', pattern: '**', action: 'ask' } as const;
 
 describe('evaluatePermission', () => {
   it('returns ask for an empty ruleset (no match defaults to ask)', () => {
@@ -162,6 +163,62 @@ describe('evaluatePermission', () => {
     expect(decision.matchedRuleId).not.toBe('hardline');
     expect(typeof decision.matchedRuleId).toBe('string');
     expect(decision.matchedRuleId.length).toBeGreaterThan(0);
+  });
+
+  // Plan §7 W0b item 7 / §5 specificity row. The verdict has to name the rule a
+  // person can revoke, not a slot in an array.
+  it('reports the DURABLE id the deciding rule carries, not its position', () => {
+    const rs = ruleset([
+      layer('card', [
+        { id: 'folder-grant-7', permission: 'fs.write', pattern: '~/Design/**', action: 'allow' },
+      ]),
+    ]);
+    expect(evaluatePermission(WRITE, rs).matchedRuleId).toBe('folder-grant-7');
+  });
+
+  it('the durable id survives rules being inserted above it — the point of not being positional', () => {
+    const deciding = {
+      id: 'approval-grant-42',
+      permission: 'fs.write',
+      pattern: '~/Design/**',
+      action: 'allow',
+    } as const;
+    const before = ruleset([layer('session', [deciding])]);
+    const after = ruleset([
+      layer('defaults', [{ id: 'builtin:defaults:fs.write', ...WRITE_ASK }]),
+      layer('session', [
+        { id: 'approval-grant-41', permission: 'fs.write', pattern: '~/Other/**', action: 'allow' },
+        deciding,
+      ]),
+    ]);
+    // The rule moved from index 0 of the first layer to index 1 of the second.
+    // A positional identifier would have changed; a durable one does not.
+    expect(evaluatePermission(WRITE, before).matchedRuleId).toBe('approval-grant-42');
+    expect(evaluatePermission(WRITE, after).matchedRuleId).toBe('approval-grant-42');
+  });
+
+  it('falls back to a positional identifier for a rule assembled with no durable id', () => {
+    // The gate's in-run "Always allow" appends exactly this shape before the
+    // recompile that reads the `approval_grants` row gives it a real id. It
+    // still decides the call, so it still has to be reportable.
+    const rs = ruleset([
+      layer('session', [{ permission: 'fs.write', pattern: '~/Design/**', action: 'allow' }]),
+    ]);
+    expect(evaluatePermission(WRITE, rs).matchedRuleId).toBe('session#0');
+  });
+
+  it('a hardline match reports the sentinel even when the rule carries an id', () => {
+    const rs = ruleset(
+      [
+        layer('session', [
+          { id: 'grant-1', permission: 'fs.write', pattern: '**', action: 'allow' },
+        ]),
+      ],
+      [{ id: 'hardline-1', permission: 'fs.write', pattern: '/etc/**', action: 'deny' }]
+    );
+    const decision = evaluatePermission({ permission: 'fs.write', target: '/etc/passwd' }, rs);
+    expect(decision.matchedLayer).toBe('hardline');
+    expect(decision.matchedRuleId).toBe('hardline');
   });
 
   it('empty permission or empty target in the input is rejected by the schema (never matches silently)', () => {
