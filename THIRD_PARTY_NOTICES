@@ -1,0 +1,152 @@
+THIRD_PARTY_NOTICES
+===================
+
+Worksmith includes portions of the third-party works listed below.
+
+Generated from docs/dev/THIRD_PARTY_PROVENANCE.md by scripts/generate-third-party-notices.mjs.
+Do not edit by hand — change the inventory and regenerate.
+
+------------------------------------------------------------------------------
+manifest — MNFST, Inc
+
+  Portions of the following files are derived from it:
+    packages/protocol/src/providers/registry.ts
+      from packages/shared/src/providers.ts at 189a6eb (adapt)
+
+  MIT License
+
+  Copyright (c) 2026 MNFST, Inc
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+------------------------------------------------------------------------------
+t3code — T3 Tools Inc.
+
+  Portions of the following files are derived from it:
+    apps/desktop/src/renderer/app/styles/globals.css
+      from the .chat-markdown spacing rhythm (block, heading, li + li, list indent) at 89c5a192f4 (adapt)
+    apps/desktop/src/renderer/features/tasks/highlight-cache.ts
+      from apps/web/src/components/ChatMarkdown.tsx:128-146 at 89c5a192f4 (adapt)
+    apps/desktop/src/renderer/features/tasks/stable-rows.ts
+      from apps/web/src/components/chat/MessagesTimeline.logic.ts:577-640 at 89c5a192f4 (adapt)
+
+  MIT License
+
+  Copyright (c) 2026 T3 Tools Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+------------------------------------------------------------------------------
+Other in-tree portions, recorded for completeness
+
+  These carry no third-party licence notice: the donor tree ships no licence and
+  reuse authority is recorded in the inventory instead.
+
+  revsmith-convex — Worksmith owner (§3)
+  Licence: none — donor tree carries no licence (see §3)
+  Licence: none — donor tree carries no licence; per-mark upstream unestablished (§7.2)
+
+    apps/desktop/src/agent/capabilities-composio/executor.ts
+      from packages/capabilities/src/adapters/composio/wrapped-call.ts:401 (988 ln file) at 27b6f66d (adapt)
+    apps/desktop/src/renderer/features/agent/memory-model.ts
+      from apps/desktop/src/renderer/memory-model.ts (368 ln) at 27b6f66d (adapt)
+    apps/desktop/src/renderer/features/desk/frames/apps-frame/apps-model.ts
+      from apps/desktop/src/renderer/apps-model.ts (717 ln) at 27b6f66d (adapt)
+    design-prototypes/agent-desktop/src/brands.js
+      from apps/web/public/brands/*.svg (29 files; 20 inlined here) at 27b6f66d (copy)
+    packages/agent-core/src/agents/identity-context.ts
+      from packages/agent-core/src/employees/identity-context.ts (65 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/approvals/connection-lookup-port.ts
+      from packages/agent-core/src/approvals/connection-lookup-port.ts (131 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/approvals/in-memory-connection-lookup.ts
+      from packages/agent-core/src/approvals/in-memory-connection-lookup.ts (95 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/artifact-promotion/artifact-draft.ts
+      from packages/agent-core/src/artifact-promotion/artifact-draft.ts (83 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/artifact-promotion/artifact-promotion-policy.ts
+      from packages/agent-core/src/artifact-promotion/artifact-promotion-policy.ts (103 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/credentials/credential-broker-port.ts
+      from packages/agent-core/src/credentials/credential-broker-port.ts (29 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/credentials/credential-request.ts
+      from packages/agent-core/src/credentials/credential-request.ts (40 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/credentials/credential-result.ts
+      from packages/agent-core/src/credentials/credential-result.ts (85 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/credentials/credential-type.ts
+      from packages/agent-core/src/credentials/credential-type.ts (27 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/credentials/in-memory-credential-broker.ts
+      from packages/agent-core/src/credentials/in-memory-credential-broker.ts (149 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/memory/evidence-capture.ts
+      from packages/agent-core/src/memory/evidence-capture.ts (499 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/memory/in-memory-memory-store.ts
+      from packages/agent-core/src/memory/in-memory-memory-store.ts (242 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/memory/memory-store-port.ts
+      from packages/agent-core/src/memory/memory-store-port.ts (171 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/memory/redact-sensitive.ts
+      from packages/agent-core/src/memory/write/redact-sensitive.ts (63 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/memory/retrieval/weight-and-budget.ts
+      from packages/agent-core/src/memory/retrieval/weight-and-budget.ts (221 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/memory/scope.ts
+      from packages/agent-core/src/memory/scope.ts (113 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/turn-loop/default-prompt-builder.ts
+      from packages/agent-core/src/turn-loop/default-prompt-builder.ts (150 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/turn-loop/runtime-identity.ts
+      from packages/agent-core/src/turn-loop/runtime-identity.ts (52 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/turn-loop/subagent-runner.ts
+      from packages/agent-core/src/turn-loop/subagent-runner.ts (336 ln) at 27b6f66d (adapt)
+    packages/agent-core/src/turn-loop/types.ts
+      from packages/agent-core/src/turn-loop/types.ts (599 ln) at 27b6f66d (adapt)
+    packages/composio/src/connect.ts
+      from packages/convex/convex/composioConnect.ts:346 :456 :539 (731 ln file) at 27b6f66d (adapt)
+    packages/composio/src/discover-tools.ts
+      from packages/capabilities/src/adapters/composio/discover-tools.ts (434 ln) at 27b6f66d (adapt)
+    packages/composio/src/intent-classifier.ts
+      from packages/capabilities/src/adapters/composio/intent-classifier.ts (132 ln) at 27b6f66d (adapt)
+    packages/composio/src/redact-args.ts
+      from packages/capabilities/src/adapters/composio/redact-args.ts (99 ln) at 27b6f66d (copy)
+    packages/composio/src/risk.ts
+      from packages/capabilities/src/adapters/composio/risk.ts (280 ln) at 27b6f66d (copy)
+    packages/composio/src/session.ts
+      from packages/capabilities/src/adapters/composio/composio-session.ts (335 ln) at 27b6f66d (adapt)
+    packages/composio/src/toolkit-slug.ts
+      from packages/capabilities/src/adapters/composio/composio-session.ts:35 and vendor-session.ts:363 at 27b6f66d (adapt)
+    packages/composio/src/vendor-error-classifier.ts
+      from packages/capabilities/src/adapters/composio/vendor-error-classifier.ts (134 ln) at 27b6f66d (adapt)
+    packages/composio/src/vendor-session.ts
+      from packages/capabilities/src/adapters/composio/vendor-session.ts (372 ln) at 27b6f66d (adapt)
+
+------------------------------------------------------------------------------
+
+Reuse recorded in the inventory as clean-reimplementation or idea-only carries no
+notice obligation and is not listed here. The full record — every borrowed module,
+its donor commit and its reuse mode — is docs/dev/THIRD_PARTY_PROVENANCE.md.
