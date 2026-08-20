@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { utf8ByteLength } from '../../runtime/limits.js';
 import {
   capTranscriptBody,
   readTranscriptBody,
@@ -14,7 +13,8 @@ import {
   transcriptConversationId,
   transcriptMessageSchema,
   transcriptSearchText,
-} from '../transcript-message.js';
+} from '../src/entities/transcript-message.js';
+import { utf8ByteLength } from '../src/runtime/limits.js';
 
 const body = (overrides: Partial<TranscriptBodyDraft> = {}): TranscriptBodyDraft =>
   transcriptBodyDraftSchema.parse({

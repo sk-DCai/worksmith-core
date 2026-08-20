@@ -349,49 +349,91 @@ export const transcriptAttachmentSchema = z
   .strict();
 export type TranscriptAttachment = z.infer<typeof transcriptAttachmentSchema>;
 
-/** One message as a reader receives it. */
+/**
+ * Everything a message is EXCEPT its body, so the durable record and the read
+ * view below cannot drift apart: they differ in exactly one field, and one
+ * refinement governs both.
+ */
+const transcriptMessageIdentity = {
+  id: runtimeIdSchema,
+  conversationKind: transcriptConversationKindSchema,
+  conversationId: runtimeIdSchema,
+  ordinal: nonnegativeSafeIntegerSchema,
+  kind: transcriptMessageKindSchema,
+  authorKind: transcriptAuthorKindSchema,
+  authorId: runtimeIdSchema,
+  appendKey: transcriptAppendKeySchema,
+  runId: runtimeIdSchema.nullable(),
+  taskId: runtimeIdSchema.nullable(),
+  replyToId: runtimeIdSchema.nullable(),
+  threadRootId: runtimeIdSchema.nullable(),
+  supersedesId: runtimeIdSchema.nullable(),
+  supersededById: runtimeIdSchema.nullable(),
+  createdAt: isoTimestampSchema,
+  attachments: z.array(transcriptAttachmentSchema).max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
+} as const;
+
+const refineMessageScope = (
+  message: {
+    readonly conversationKind: TranscriptConversationKind;
+    readonly conversationId: string;
+    readonly authorKind: TranscriptAuthorKind;
+    readonly authorId: string;
+  },
+  context: z.RefinementCtx
+): void => {
+  const prefix = TRANSCRIPT_CONVERSATION_PREFIXES[message.conversationKind];
+  if (
+    !message.conversationId.startsWith(prefix) ||
+    message.conversationId.length === prefix.length
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['conversationId'],
+      message: `A ${message.conversationKind} conversation id must start with "${prefix}"`,
+    });
+  }
+  const isSystemAuthorId = (TRANSCRIPT_SYSTEM_AUTHOR_IDS as readonly string[]).includes(
+    message.authorId
+  );
+  if ((message.authorKind === 'system') !== isSystemAuthorId) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['authorId'],
+      message: 'Only a system message may carry a system author id, and it must carry one',
+    });
+  }
+};
+
+/** One message with a body that has already been read successfully. */
 export const transcriptMessageSchema = z
-  .object({
-    id: runtimeIdSchema,
-    conversationKind: transcriptConversationKindSchema,
-    conversationId: runtimeIdSchema,
-    ordinal: nonnegativeSafeIntegerSchema,
-    kind: transcriptMessageKindSchema,
-    authorKind: transcriptAuthorKindSchema,
-    authorId: runtimeIdSchema,
-    body: transcriptBodySchema,
-    appendKey: transcriptAppendKeySchema,
-    runId: runtimeIdSchema.nullable(),
-    taskId: runtimeIdSchema.nullable(),
-    replyToId: runtimeIdSchema.nullable(),
-    threadRootId: runtimeIdSchema.nullable(),
-    supersedesId: runtimeIdSchema.nullable(),
-    supersededById: runtimeIdSchema.nullable(),
-    createdAt: isoTimestampSchema,
-    attachments: z.array(transcriptAttachmentSchema).max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
-  })
+  .object({ ...transcriptMessageIdentity, body: transcriptBodySchema })
   .strict()
-  .superRefine((message, context) => {
-    const prefix = TRANSCRIPT_CONVERSATION_PREFIXES[message.conversationKind];
-    if (
-      !message.conversationId.startsWith(prefix) ||
-      message.conversationId.length === prefix.length
-    ) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['conversationId'],
-        message: `A ${message.conversationKind} conversation id must start with "${prefix}"`,
-      });
-    }
-    const isSystemAuthorId = (TRANSCRIPT_SYSTEM_AUTHOR_IDS as readonly string[]).includes(
-      message.authorId
-    );
-    if ((message.authorKind === 'system') !== isSystemAuthorId) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['authorId'],
-        message: 'Only a system message may carry a system author id, and it must carry one',
-      });
-    }
-  });
+  .superRefine(refineMessageScope);
 export type TranscriptMessage = z.infer<typeof transcriptMessageSchema>;
+
+/** {@link TranscriptBodyRead} on the wire — the three answers a read can give. */
+export const transcriptBodyReadSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ok'), body: transcriptBodySchema }).strict(),
+  z
+    .object({
+      status: z.literal('unsupported_version'),
+      version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
+  z.object({ status: z.literal('unreadable') }).strict(),
+]);
+
+/**
+ * One message as a READER receives it (C-11).
+ *
+ * The body is a read RESULT rather than an envelope, because "written by a newer
+ * version of Worksmith" is a legitimate answer a surface has to render — and a
+ * read model that could only carry a parsed envelope would force every caller
+ * back into best-effort parsing, which is the thing C-11 forbids.
+ */
+export const transcriptMessageViewSchema = z
+  .object({ ...transcriptMessageIdentity, body: transcriptBodyReadSchema })
+  .strict()
+  .superRefine(refineMessageScope);
+export type TranscriptMessageView = z.infer<typeof transcriptMessageViewSchema>;
