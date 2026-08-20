@@ -15,6 +15,20 @@ export {
   assembleUserContent,
   type InboundAttachment,
 } from './attachment-parts.js';
+export {
+  ATTEMPT_SPEND_REFUSAL_REASON,
+  type AttemptSpendCheckpointPort,
+  type AttemptSpendRefusal,
+  AttemptSpendRefusedError,
+  type AttemptSpendReservation,
+  type AttemptSpendSettlement,
+  isAttemptSpendRefusedError,
+  type OpenAttemptReservation,
+  openAttemptReservation,
+  type ReserveAttemptSpendInput,
+  settlementForFailure,
+  settlementForResult,
+} from './attempt-spend-checkpoint.js';
 export { canonicalSha256Hex } from './canonical-hash.js';
 export {
   type AssembleStepContextResult,
@@ -64,6 +78,26 @@ export {
   prepareStepMessages,
   selectTaskActiveToolNames,
 } from './prepare-task-step.js';
+export {
+  createRateLimitObservationMiddleware,
+  isEmptyRateLimitObservation,
+  type RateLimitObservation,
+  readRateLimitHeaders,
+} from './rate-limit-observation.js';
+export {
+  BASE_BACKOFF_MS,
+  backoffDelayMs,
+  type ClassifyRecoveryInput,
+  classifyRecovery,
+  type EffectiveDispatchOutcome,
+  effectiveDispatchOutcome,
+  MAX_AUTOMATIC_WAIT_MS,
+  MAX_BACKOFF_MS,
+  type RecoveryAction,
+  type RecoveryCategory,
+  type RecoveryDecision,
+  type RetryRefusal,
+} from './recovery-policy.js';
 export {
   requiredMediaKindsFromAttachments,
   resolveTurnModelId,

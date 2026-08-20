@@ -1,6 +1,15 @@
 packages:
   - "apps/*"
   - "packages/*"
+# `ai` is exact-pinned like the @ai-sdk provider libraries (implementation plan
+# §3.2-3). Two reasons it cannot stay a caret range: a floated minor changes the
+# dispatch code path that the never-double-bill property depends on, and a
+# workspace package that resolves a DIFFERENT `ai` puts two @ai-sdk/provider
+# instances in the tree, which makes streamText reject a provider client at
+# runtime with a spec error. The override is here rather than in each manifest
+# because pnpm 11 reads overrides only from this file.
+overrides:
+  ai: "7.0.18"
 allowBuilds:
   better-sqlite3: true
   electron: true

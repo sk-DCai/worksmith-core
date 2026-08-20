@@ -1,4 +1,3 @@
-import { uiMessageChunkSchema } from '@worksmith/protocol';
 import {
   type LanguageModel,
   type ModelMessage,
@@ -8,13 +7,26 @@ import {
   type ToolSet,
   type UIMessage,
   type UIMessageChunk,
+  wrapLanguageModel,
 } from 'ai';
 
 import {
   type RuntimeIdentityContext,
   RuntimeIdentityContextSchema,
 } from '../agents/identity-context.js';
+import {
+  approvalResetLifecyclePrefix,
+  approvalSuspensionFromSdkStep,
+  mergeTrailingToolMessages,
+  nextUnansweredApproval,
+} from './approval-resume-chunks.js';
 import { assistantMessageIdFor } from './assistant-message-id.js';
+import {
+  type AttemptSpendCheckpointPort,
+  openAttemptReservation,
+  settlementForFailure,
+  settlementForResult,
+} from './attempt-spend-checkpoint.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
 import {
   dispatchError,
@@ -23,12 +35,15 @@ import {
 } from './model-dispatch-error.js';
 import { sanitizeModelStepResult, sanitizePublicModelValue } from './model-step-sanitizer.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
+import {
+  createRateLimitObservationMiddleware,
+  type RateLimitObservation,
+} from './rate-limit-observation.js';
 import type {
   ModelStepInput,
   ModelStepResult,
   ModelStepRunner,
   ProviderDescriptor,
-  SuspensionInfo,
 } from './types.js';
 
 /** The closed status set the SDK's tool-approval seam understands. */
@@ -110,6 +125,23 @@ export interface CreateAiSdkModelStepRunnerOptions {
    * connection, which is why the two windows differ.
    */
   readonly firstChunkTimeoutMs?: number;
+  /**
+   * The attempt-boundary spend checkpoint. Reserved before the credential lease
+   * and settled once, on every exit path, by {@link openAttemptReservation}.
+   * Omitted (tests, ledger-less compositions) means no spend control, never a
+   * blocked dispatch.
+   */
+  readonly spendCheckpoint?: AttemptSpendCheckpointPort;
+  /**
+   * Observes the rate-limit headers of each provider response. Called for
+   * failed dispatches too — a 429's headers are the ones that matter. The
+   * observation is also attached to the returned step snapshot, which is what
+   * carries it into the durable attempt row.
+   */
+  readonly onRateLimitObservation?: (
+    observation: RateLimitObservation,
+    context: { readonly runId: string; readonly attemptId: string }
+  ) => void;
 }
 
 /** Generous default: any live generation emits chunks far more often. */
@@ -455,450 +487,326 @@ export function createAiSdkModelStepRunner(
           usage: {},
         };
       }
-      const attemptAbortController = new AbortController();
-      const dispatchSignal = AbortSignal.any([input.abortSignal, attemptAbortController.signal]);
-      // Provider clients and key material are reconstructed only at dispatch.
-      let model: LanguageModel;
-      try {
-        model = await options.resolveModel({
-          descriptor: input.provider,
-          abortSignal: dispatchSignal,
-        });
-      } catch (cause) {
-        throw dispatchError(cause, 'pre_acceptance');
-      }
-      const tools = attachIdentityContext(input.tools, dispatchSignal);
-      let resetApprovalPrefix: readonly UIMessageChunk[] = [];
-      if (input.resumeUiMessage && input.resumeStreamMode === 'reset') {
-        try {
-          resetApprovalPrefix = approvalResetLifecyclePrefix(input);
-        } catch (cause) {
-          throw dispatchError(cause, 'pre_acceptance');
-        }
-      }
-      // Derived before dispatch so the whole generation — durable chunk, public
-      // chunk, collected message — agrees on one identity (F-61).
-      const derivedMessageId = await assistantMessageIdFor({
+      // The spend checkpoint brackets the DISPATCH and nothing else, so one
+      // dispatch is one liability row on every exit path — including the
+      // throwing ones. The deferred-approval return above never reaches it,
+      // because a question for the user is not a provider call.
+      const agentId = agentIdFromRuntimeContext(input.runtimeContext);
+      const reservation = await openAttemptReservation(options.spendCheckpoint, {
+        attemptId: input.attemptId,
         runId: input.runId,
-        stepIndex: input.stepIndex,
-        ...(input.resumeUiMessage ? { resumeUiMessage: input.resumeUiMessage } : {}),
+        providerId: input.provider.providerId,
+        modelId: input.provider.modelId,
+        ...(agentId === undefined ? {} : { agentId }),
       });
-      let trustedLifecycleFailure: Error | null = null;
-      const toolApproval = buildToolApprovalOption(options.toolApproval, input);
-      const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
-      const firstChunkTimeoutMs = options.firstChunkTimeoutMs ?? DEFAULT_FIRST_CHUNK_TIMEOUT_MS;
-      let stallFailure: ModelDispatchError | null = null;
-      let stallTimer: ReturnType<typeof setTimeout> | null = null;
-      let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
-      let activeToolExecutions = 0;
-      let sawChunk = false;
-      const stalled = new Promise<never>((_, reject) => {
-        rejectOnStall = (failure) => reject(failure);
-      });
-      const armStallTimer = () => {
-        if (stallFailure !== null || activeToolExecutions > 0) return;
-        if (stallTimer !== null) clearTimeout(stallTimer);
-        // Every arm re-reads the window. `sawChunk` is a one-way latch set by
-        // the first chunk of real model output, so the long allowance covers
-        // the pre-first-token phase and can never extend a mid-stream gap.
-        const windowMs = sawChunk ? stallTimeoutMs : firstChunkTimeoutMs;
-        stallTimer = setTimeout(() => {
-          stallTimer = null;
-          const failure = new ModelStreamStallError(windowMs);
-          stallFailure = failure;
-          attemptAbortController.abort(failure);
-          rejectOnStall?.(failure);
-        }, windowMs);
-      };
-      const pauseStallTimerForTool = () => {
-        activeToolExecutions += 1;
-        if (stallTimer !== null) clearTimeout(stallTimer);
-        stallTimer = null;
-      };
-      const resumeStallTimerAfterTool = () => {
-        activeToolExecutions = Math.max(0, activeToolExecutions - 1);
-        if (activeToolExecutions === 0) armStallTimer();
-      };
-      const result = streamText<IdentityAwareToolSet, RuntimeIdentityContext>({
-        model,
-        instructions: input.instructions,
-        // Sequential cards append ONE tool message per answer (the durable
-        // resolution transaction advances the checkpoint by exactly one
-        // message). The SDK's resume collector reads approval responses from
-        // the LAST message only, so a step answered over two cards would
-        // execute the second call and silently drop the first. Merging the
-        // trailing tool messages is the same normalization the SDK itself
-        // applies when it builds the provider prompt.
-        messages: mergeTrailingToolMessages(input.messages) as ModelMessage[],
-        tools,
-        activeTools: [...input.activeTools],
-        ...(toolApproval ? { toolApproval } : {}),
-        toolsContext: Object.fromEntries(
-          Object.keys(tools).map((toolName) => [
-            toolName,
-            RuntimeIdentityContextSchema.parse(input.toolsContext[toolName]),
-          ])
-        ),
-        maxOutputTokens: input.maxOutputTokens,
-        // Provider retries must be visible as separate durable attempts.
-        maxRetries: 0,
-        runtimeContext: input.runtimeContext,
-        abortSignal: dispatchSignal,
-        onToolExecutionStart: pauseStallTimerForTool,
-        onToolExecutionEnd: ({ toolOutput }) => {
-          resumeStallTimerAfterTool();
-          if (toolOutput.type !== 'tool-error') return;
-          trustedLifecycleFailure = trustedToolLifecycleError(toolOutput.error);
-        },
-        onError: () => {},
-      });
-
-      let responseMessage: UIMessage | undefined;
-      let streamError: unknown;
-      let durableFailure: unknown;
-      const rawUiStream = result.toUIMessageStream({
-        // Without this the SDK omits `messageId` from its `start` chunk and the
-        // collector keeps the empty id it seeds with (F-61).
-        generateMessageId: options.generateMessageId ?? (() => derivedMessageId),
-        onError: (error) => {
-          streamError = error;
-          return SAFE_UI_CHUNK_ERROR_TEXT.model;
-        },
-      });
-      const lifecycleKey = `${input.runId}:${input.generation}`;
-      const lifecycle = lifecycleByGeneration.get(lifecycleKey) ?? {
-        started: false,
-        terminal: false,
-        pendingApprovalIds: new Set<string>(),
-        deniedClosed: new Set<string>(),
-        stepAlreadyOpen: false,
-      };
-      if (input.resumeUiMessage && input.resumeStreamMode !== 'reset') {
-        // An approval resume dispatches against a durable stream that already
-        // holds the run's `start`, an unclosed `start-step`, and the resolved
-        // approval response (appended by the resolution transaction, never
-        // through this runner). Seed the normalization state with that durable
-        // truth — for BOTH a same-process resume (whose in-memory state still
-        // says the approval is pending) and a restarted process (whose fresh
-        // state would otherwise re-emit `start` into the run's stream).
-        lifecycle.started = true;
-        lifecycle.pendingApprovalIds.clear();
-        lifecycle.stepAlreadyOpen = true;
-      }
-      lifecycleByGeneration.set(lifecycleKey, lifecycle);
-      // Stall watchdog: armed across provider-facing stream consumption
-      // (the pre-first-chunk connect/load/think phase gets its own, longer
-      // window), re-armed on every chunk, and paused while one or more SDK
-      // tools are executing. It measures SILENCE only — a generation that keeps
-      // emitting chunks runs as long as it needs to.
-      // A fire aborts the attempt AND rejects the race below — abort alone is
-      // not enough, because a dead provider stream's pending read never
-      // resolves and abort propagation cannot be assumed for every adapter.
-      // (Observed live: a local provider connection died mid-stream and the
-      // run sat "working" indefinitely.)
-      const collectStream = persistBeforeCollection(
-        rawUiStream,
-        input,
-        options,
-        lifecycle,
-        attemptAbortController,
-        (cause) => {
-          durableFailure = cause;
-        },
-        resetApprovalPrefix,
-        (rawChunk) => {
-          if (stallFailure !== null) return;
-          // Only MODEL OUTPUT ends the pre-first-chunk phase. Stream scaffolding
-          // does not: the SDK enqueues `{type:'start'}` in the UI stream's own
-          // `start()`, before the provider request even resolves, so treating
-          // any chunk as "tokens are flowing" discarded the entire pre-first-
-          // token allowance at t≈0 and ran a minutes-long thinking phase on the
-          // between-chunk window (STREAMING-FEEL §7).
-          if (isModelContentChunk(rawChunk)) sawChunk = true;
-          armStallTimer();
-        }
-      );
-      const consume = async () => {
-        for await (const message of readUIMessageStream({
-          stream: collectStream,
-          terminateOnError: true,
-          // An approved-resume dispatch CONTINUES the suspended assistant
-          // message: its tool part exists only in that prior state, and the
-          // stream's tool-output chunk fails with "No tool invocation found"
-          // against a fresh message. Cloned because the checkpoint snapshot is
-          // immutable and the stream reader mutates its seed in place.
-          ...(input.resumeUiMessage
-            ? { message: structuredClone(input.resumeUiMessage) as UIMessage }
-            : {}),
-        })) {
-          responseMessage = message;
-        }
-      };
-      armStallTimer();
+      // Whether the provider streamed anything the model actually generated.
+      // It decides whether a failure is a whole-request refusal (release the
+      // reservation) or a mid-stream interrupt (keep it, counted as unknown).
+      let modelContentStreamed = false;
       try {
-        const consumption = consume();
-        // A stall abandons the pending read; its eventual settlement must not
-        // surface as an unhandled rejection.
-        consumption.catch(() => {});
-        await Promise.race([consumption, stalled]);
+        const result = await dispatchModelStep(options, input, lifecycleByGeneration, () => {
+          modelContentStreamed = true;
+        });
+        await reservation.settle(settlementForResult(result));
+        return result;
       } catch (cause) {
-        lifecycleByGeneration.delete(lifecycleKey);
-        if (durableFailure) throw dispatchError(durableFailure, 'partial');
-        if (stallFailure) throw stallFailure;
-        const trusted = trustedToolLifecycleError(streamError ?? cause);
-        if (trusted) throw trusted;
-        throw dispatchError(streamError ?? cause, 'unknown');
-      } finally {
-        if (stallTimer !== null) clearTimeout(stallTimer);
+        await reservation.settle(settlementForFailure(cause, modelContentStreamed));
+        throw cause;
       }
-
-      const [steps, responseMessages] = await Promise.all([result.steps, result.responseMessages]);
-      if (steps.length !== 1 || !steps[0]) {
-        lifecycleByGeneration.delete(lifecycleKey);
-        throw new Error(
-          `ModelStepRunner expected exactly one generation, received ${steps.length}`
-        );
-      }
-      const step = steps[0];
-      const lifecycleFailure = trustedLifecycleFailure as Error | null;
-      if (lifecycleFailure) {
-        lifecycleByGeneration.delete(lifecycleKey);
-        throw lifecycleFailure;
-      }
-      if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
-      const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
-      return sanitizeModelStepResult({
-        uiMessages: responseMessage ? [responseMessage] : [],
-        ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
-        responseMessages: responseMessages as ModelMessage[],
-        step: {
-          callId: step.callId,
-          stepNumber: step.stepNumber,
-          model: step.model,
-          content: step.content,
-          text: step.text,
-          reasoning: step.reasoning,
-          reasoningText: step.reasoningText,
-          files: step.files,
-          sources: step.sources,
-          toolCalls: step.toolCalls,
-          staticToolCalls: step.staticToolCalls,
-          dynamicToolCalls: step.dynamicToolCalls,
-          toolResults: step.toolResults,
-          staticToolResults: step.staticToolResults,
-          dynamicToolResults: step.dynamicToolResults,
-          finishReason: step.finishReason,
-          rawFinishReason: step.rawFinishReason,
-          usage: step.usage,
-          performance: step.performance,
-          warnings: step.warnings,
-          response: step.response,
-          providerMetadata: step.providerMetadata,
-        },
-        finishReason: step.finishReason,
-        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
-        usage: {
-          inputTokens: totalTokenCount(step.usage.inputTokens),
-          outputTokens: totalTokenCount(step.usage.outputTokens),
-        },
-      });
     },
   };
 }
 
-/** A `tool-approval-request` part carried on a durable assistant message. */
-interface DurableApprovalRequest {
-  readonly approvalId: string;
-  readonly toolCallId: string;
-  readonly isAutomatic: boolean;
-}
-
-function messageParts(message: ModelMessage): readonly unknown[] {
-  return Array.isArray(message.content) ? message.content : [];
-}
-
-function partRecord(part: unknown): Record<string, unknown> | null {
-  return part !== null && typeof part === 'object' ? (part as Record<string, unknown>) : null;
-}
-
 /**
- * The next approval this run has ASKED FOR and not yet been answered on.
+ * One provider generation, from credential lease to collected step.
  *
- * The durable checkpoint is the whole story: an assistant message carries one
- * `tool-approval-request` per gated call of that step, and each answer appends
- * a `tool-approval-response` naming its approval id. Anything requested,
- * unanswered, and without a tool result is a question still owed to the user.
- * Automatic requests are the SDK's bookkeeping for statuses that resolved
- * inside the step (a ruleset deny) and always carry their own response.
+ * Split out of {@link createAiSdkModelStepRunner} so the spend reservation can
+ * BRACKET it: every exit from this function, normal or thrown, is a settlement
+ * in the caller. Nothing in here knows the ledger exists.
  */
-function nextUnansweredApproval(messages: readonly ModelMessage[]): SuspensionInfo | undefined {
-  const requests: DurableApprovalRequest[] = [];
-  const toolNameByCallId = new Map<string, string>();
-  const answered = new Set<string>();
-  const resulted = new Set<string>();
-  for (const message of messages) {
-    for (const part of messageParts(message)) {
-      const record = partRecord(part);
-      if (record === null) continue;
-      if (
-        message.role === 'assistant' &&
-        record.type === 'tool-call' &&
-        typeof record.toolCallId === 'string' &&
-        typeof record.toolName === 'string'
-      ) {
-        toolNameByCallId.set(record.toolCallId, record.toolName);
-        continue;
-      }
-      if (
-        message.role === 'assistant' &&
-        record.type === 'tool-approval-request' &&
-        typeof record.approvalId === 'string' &&
-        typeof record.toolCallId === 'string'
-      ) {
-        requests.push({
-          approvalId: record.approvalId,
-          toolCallId: record.toolCallId,
-          isAutomatic: record.isAutomatic === true,
+async function dispatchModelStep(
+  options: CreateAiSdkModelStepRunnerOptions,
+  input: ModelStepInput,
+  lifecycleByGeneration: Map<string, RunLifecycleState>,
+  onModelContent: () => void
+): Promise<ModelStepResult> {
+  const attemptAbortController = new AbortController();
+  const dispatchSignal = AbortSignal.any([input.abortSignal, attemptAbortController.signal]);
+  // Provider clients and key material are reconstructed only at dispatch.
+  let model: LanguageModel;
+  try {
+    model = await options.resolveModel({
+      descriptor: input.provider,
+      abortSignal: dispatchSignal,
+    });
+  } catch (cause) {
+    throw dispatchError(cause, 'pre_acceptance');
+  }
+  // OBSERVE BELOW, DECIDE ABOVE. The middleware reads the response's
+  // rate-limit headers and does nothing about them; `maxRetries: 0` below is
+  // untouched, so a 429 is still exactly one HTTP request and one durable
+  // attempt. What to do about it is the recovery policy's call, at the attempt
+  // boundary, where a retry can be a new durable attempt with its own
+  // liability row.
+  let rateLimit: RateLimitObservation | undefined;
+  // A `LanguageModel` may also be a bare model-id string resolved through a
+  // global provider registry. There is no model object to wrap in that case;
+  // our composition always hands back a client, so this is a type guard rather
+  // than a supported mode.
+  if (typeof model !== 'string') {
+    model = wrapLanguageModel({
+      model,
+      middleware: createRateLimitObservationMiddleware((observation) => {
+        rateLimit = observation;
+        options.onRateLimitObservation?.(observation, {
+          runId: input.runId,
+          attemptId: input.attemptId,
         });
-        continue;
-      }
-      if (message.role !== 'tool') continue;
-      if (record.type === 'tool-approval-response' && typeof record.approvalId === 'string') {
-        answered.add(record.approvalId);
-      }
-      if (record.type === 'tool-result' && typeof record.toolCallId === 'string') {
-        resulted.add(record.toolCallId);
-      }
+      }),
+    });
+  }
+  const tools = attachIdentityContext(input.tools, dispatchSignal);
+  let resetApprovalPrefix: readonly UIMessageChunk[] = [];
+  if (input.resumeUiMessage && input.resumeStreamMode === 'reset') {
+    try {
+      resetApprovalPrefix = approvalResetLifecyclePrefix(input);
+    } catch (cause) {
+      throw dispatchError(cause, 'pre_acceptance');
     }
   }
-  for (const request of requests) {
-    if (request.isAutomatic) continue;
-    if (answered.has(request.approvalId)) continue;
-    if (resulted.has(request.toolCallId)) continue;
-    const toolName = toolNameByCallId.get(request.toolCallId);
-    if (toolName === undefined) continue;
-    return {
-      kind: 'approval',
-      approvalId: request.approvalId,
-      toolName,
-      toolCallId: request.toolCallId,
-    };
+  // Derived before dispatch so the whole generation — durable chunk, public
+  // chunk, collected message — agrees on one identity (F-61).
+  const derivedMessageId = await assistantMessageIdFor({
+    runId: input.runId,
+    stepIndex: input.stepIndex,
+    ...(input.resumeUiMessage ? { resumeUiMessage: input.resumeUiMessage } : {}),
+  });
+  let trustedLifecycleFailure: Error | null = null;
+  const toolApproval = buildToolApprovalOption(options.toolApproval, input);
+  const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
+  const firstChunkTimeoutMs = options.firstChunkTimeoutMs ?? DEFAULT_FIRST_CHUNK_TIMEOUT_MS;
+  let stallFailure: ModelDispatchError | null = null;
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
+  let activeToolExecutions = 0;
+  let sawChunk = false;
+  const stalled = new Promise<never>((_, reject) => {
+    rejectOnStall = (failure) => reject(failure);
+  });
+  const armStallTimer = () => {
+    if (stallFailure !== null || activeToolExecutions > 0) return;
+    if (stallTimer !== null) clearTimeout(stallTimer);
+    // Every arm re-reads the window. `sawChunk` is a one-way latch set by
+    // the first chunk of real model output, so the long allowance covers
+    // the pre-first-token phase and can never extend a mid-stream gap.
+    const windowMs = sawChunk ? stallTimeoutMs : firstChunkTimeoutMs;
+    stallTimer = setTimeout(() => {
+      stallTimer = null;
+      const failure = new ModelStreamStallError(windowMs);
+      stallFailure = failure;
+      attemptAbortController.abort(failure);
+      rejectOnStall?.(failure);
+    }, windowMs);
+  };
+  const pauseStallTimerForTool = () => {
+    activeToolExecutions += 1;
+    if (stallTimer !== null) clearTimeout(stallTimer);
+    stallTimer = null;
+  };
+  const resumeStallTimerAfterTool = () => {
+    activeToolExecutions = Math.max(0, activeToolExecutions - 1);
+    if (activeToolExecutions === 0) armStallTimer();
+  };
+  const result = streamText<IdentityAwareToolSet, RuntimeIdentityContext>({
+    model,
+    instructions: input.instructions,
+    // Sequential cards append ONE tool message per answer (the durable
+    // resolution transaction advances the checkpoint by exactly one
+    // message). The SDK's resume collector reads approval responses from
+    // the LAST message only, so a step answered over two cards would
+    // execute the second call and silently drop the first. Merging the
+    // trailing tool messages is the same normalization the SDK itself
+    // applies when it builds the provider prompt.
+    messages: mergeTrailingToolMessages(input.messages) as ModelMessage[],
+    tools,
+    activeTools: [...input.activeTools],
+    ...(toolApproval ? { toolApproval } : {}),
+    toolsContext: Object.fromEntries(
+      Object.keys(tools).map((toolName) => [
+        toolName,
+        RuntimeIdentityContextSchema.parse(input.toolsContext[toolName]),
+      ])
+    ),
+    maxOutputTokens: input.maxOutputTokens,
+    // Provider retries must be visible as separate durable attempts.
+    maxRetries: 0,
+    runtimeContext: input.runtimeContext,
+    abortSignal: dispatchSignal,
+    onToolExecutionStart: pauseStallTimerForTool,
+    onToolExecutionEnd: ({ toolOutput }) => {
+      resumeStallTimerAfterTool();
+      if (toolOutput.type !== 'tool-error') return;
+      trustedLifecycleFailure = trustedToolLifecycleError(toolOutput.error);
+    },
+    onError: () => {},
+  });
+
+  let responseMessage: UIMessage | undefined;
+  let streamError: unknown;
+  let durableFailure: unknown;
+  const rawUiStream = result.toUIMessageStream({
+    // Without this the SDK omits `messageId` from its `start` chunk and the
+    // collector keeps the empty id it seeds with (F-61).
+    generateMessageId: options.generateMessageId ?? (() => derivedMessageId),
+    onError: (error) => {
+      streamError = error;
+      return SAFE_UI_CHUNK_ERROR_TEXT.model;
+    },
+  });
+  const lifecycleKey = `${input.runId}:${input.generation}`;
+  const lifecycle = lifecycleByGeneration.get(lifecycleKey) ?? {
+    started: false,
+    terminal: false,
+    pendingApprovalIds: new Set<string>(),
+    deniedClosed: new Set<string>(),
+    stepAlreadyOpen: false,
+  };
+  if (input.resumeUiMessage && input.resumeStreamMode !== 'reset') {
+    // An approval resume dispatches against a durable stream that already
+    // holds the run's `start`, an unclosed `start-step`, and the resolved
+    // approval response (appended by the resolution transaction, never
+    // through this runner). Seed the normalization state with that durable
+    // truth — for BOTH a same-process resume (whose in-memory state still
+    // says the approval is pending) and a restarted process (whose fresh
+    // state would otherwise re-emit `start` into the run's stream).
+    lifecycle.started = true;
+    lifecycle.pendingApprovalIds.clear();
+    lifecycle.stepAlreadyOpen = true;
   }
-  return undefined;
-}
-
-/**
- * Collapse the trailing run of consecutive tool messages into one. The durable
- * checkpoint appends exactly one message per approval answer; the SDK's resume
- * collector reads the LAST message only. See the call site.
- */
-function mergeTrailingToolMessages(messages: readonly ModelMessage[]): readonly ModelMessage[] {
-  let first = messages.length;
-  while (first > 0 && messages[first - 1]?.role === 'tool') first -= 1;
-  if (messages.length - first < 2) return messages;
-  const content = messages
-    .slice(first)
-    .flatMap((message) => (message.role === 'tool' ? [...message.content] : []));
-  return [...messages.slice(0, first), { role: 'tool', content }];
-}
-
-/**
- * Rebuild the approval/tool prefix a reset stream generation needs before the
- * SDK's resumed tool-output chunk. The collector receives none of these chunks:
- * it already has the suspended UIMessage seed. They exist only to make the new
- * durable/public generation self-contained after a provider retry reset.
- *
- * EVERY answered approval is replayed, not just the last one: a step that raised
- * two cards resumes with two responses in its history, and a prefix carrying one
- * of them would leave the reset generation's durable stream describing a call
- * whose output it is about to receive (F-62).
- */
-function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessageChunk[] {
-  const responses = input.messages
-    .flatMap((message) =>
-      message.role === 'tool' && Array.isArray(message.content) ? message.content : []
-    )
-    .filter(
-      (
-        part
-      ): part is {
-        readonly type: 'tool-approval-response';
-        readonly approvalId: string;
-        readonly approved: boolean;
-        readonly reason?: string;
-      } =>
-        typeof part === 'object' &&
-        part !== null &&
-        part.type === 'tool-approval-response' &&
-        typeof part.approvalId === 'string' &&
-        typeof part.approved === 'boolean'
-    );
-  if (responses.length === 0) throw new TypeError('Approval resume response is missing');
-
-  return [
-    uiMessageChunkSchema.parse({ type: 'start-step' }),
-    ...responses.flatMap((response) => approvalResetCallChunks(input, response)),
-  ];
-}
-
-function approvalResetCallChunks(
-  input: ModelStepInput,
-  response: {
-    readonly approvalId: string;
-    readonly approved: boolean;
-    readonly reason?: string;
+  lifecycleByGeneration.set(lifecycleKey, lifecycle);
+  // Stall watchdog: armed across provider-facing stream consumption
+  // (the pre-first-chunk connect/load/think phase gets its own, longer
+  // window), re-armed on every chunk, and paused while one or more SDK
+  // tools are executing. It measures SILENCE only — a generation that keeps
+  // emitting chunks runs as long as it needs to.
+  // A fire aborts the attempt AND rejects the race below — abort alone is
+  // not enough, because a dead provider stream's pending read never
+  // resolves and abort propagation cannot be assumed for every adapter.
+  // (Observed live: a local provider connection died mid-stream and the
+  // run sat "working" indefinitely.)
+  const collectStream = persistBeforeCollection(
+    rawUiStream,
+    input,
+    options,
+    lifecycle,
+    attemptAbortController,
+    (cause) => {
+      durableFailure = cause;
+    },
+    resetApprovalPrefix,
+    (rawChunk) => {
+      if (stallFailure !== null) return;
+      // Only MODEL OUTPUT ends the pre-first-chunk phase. Stream scaffolding
+      // does not: the SDK enqueues `{type:'start'}` in the UI stream's own
+      // `start()`, before the provider request even resolves, so treating
+      // any chunk as "tokens are flowing" discarded the entire pre-first-
+      // token allowance at t≈0 and ran a minutes-long thinking phase on the
+      // between-chunk window (STREAMING-FEEL §7).
+      if (isModelContentChunk(rawChunk)) {
+        sawChunk = true;
+        onModelContent();
+      }
+      armStallTimer();
+    }
+  );
+  const consume = async () => {
+    for await (const message of readUIMessageStream({
+      stream: collectStream,
+      terminateOnError: true,
+      // An approved-resume dispatch CONTINUES the suspended assistant
+      // message: its tool part exists only in that prior state, and the
+      // stream's tool-output chunk fails with "No tool invocation found"
+      // against a fresh message. Cloned because the checkpoint snapshot is
+      // immutable and the stream reader mutates its seed in place.
+      ...(input.resumeUiMessage
+        ? { message: structuredClone(input.resumeUiMessage) as UIMessage }
+        : {}),
+    })) {
+      responseMessage = message;
+    }
+  };
+  armStallTimer();
+  try {
+    const consumption = consume();
+    // A stall abandons the pending read; its eventual settlement must not
+    // surface as an unhandled rejection.
+    consumption.catch(() => {});
+    await Promise.race([consumption, stalled]);
+  } catch (cause) {
+    lifecycleByGeneration.delete(lifecycleKey);
+    if (durableFailure) throw dispatchError(durableFailure, 'partial');
+    if (stallFailure) throw stallFailure;
+    const trusted = trustedToolLifecycleError(streamError ?? cause);
+    if (trusted) throw trusted;
+    throw dispatchError(streamError ?? cause, 'unknown');
+  } finally {
+    if (stallTimer !== null) clearTimeout(stallTimer);
   }
-): readonly UIMessageChunk[] {
-  const toolPart = input.resumeUiMessage?.parts.find((part) => {
-    if (typeof part !== 'object' || part === null) return false;
-    const record = part as Record<string, unknown>;
-    const approval = record.approval;
-    return (
-      typeof record.toolCallId === 'string' &&
-      typeof approval === 'object' &&
-      approval !== null &&
-      (approval as { readonly id?: unknown }).id === response.approvalId &&
-      Object.hasOwn(record, 'input')
-    );
-  }) as Record<string, unknown> | undefined;
-  if (!toolPart) throw new TypeError('Approval resume tool state is missing');
-  const type = toolPart.type;
-  const toolName =
-    type === 'dynamic-tool'
-      ? toolPart.toolName
-      : typeof type === 'string' && type.startsWith('tool-')
-        ? type.slice('tool-'.length)
-        : undefined;
-  if (typeof toolName !== 'string' || toolName.length === 0) {
-    throw new TypeError('Approval resume tool name is missing');
-  }
-  const toolCallId = toolPart.toolCallId;
-  if (typeof toolCallId !== 'string') throw new TypeError('Approval resume call ID is missing');
 
-  return [
-    uiMessageChunkSchema.parse({
-      type: 'tool-input-start',
-      toolCallId,
-      toolName,
-    }),
-    uiMessageChunkSchema.parse({
-      type: 'tool-input-available',
-      toolCallId,
-      toolName,
-      input: toolPart.input,
-    }),
-    uiMessageChunkSchema.parse({
-      type: 'tool-approval-request',
-      approvalId: response.approvalId,
-      toolCallId,
-    }),
-    uiMessageChunkSchema.parse({
-      type: 'tool-approval-response',
-      approvalId: response.approvalId,
-      approved: response.approved,
-      ...(response.reason === undefined ? {} : { reason: response.reason }),
-    }),
-  ];
+  const [steps, responseMessages] = await Promise.all([result.steps, result.responseMessages]);
+  if (steps.length !== 1 || !steps[0]) {
+    lifecycleByGeneration.delete(lifecycleKey);
+    throw new Error(`ModelStepRunner expected exactly one generation, received ${steps.length}`);
+  }
+  const step = steps[0];
+  const lifecycleFailure = trustedLifecycleFailure as Error | null;
+  if (lifecycleFailure) {
+    lifecycleByGeneration.delete(lifecycleKey);
+    throw lifecycleFailure;
+  }
+  if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
+  const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
+  return sanitizeModelStepResult({
+    uiMessages: responseMessage ? [responseMessage] : [],
+    ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
+    responseMessages: responseMessages as ModelMessage[],
+    step: {
+      callId: step.callId,
+      stepNumber: step.stepNumber,
+      model: step.model,
+      content: step.content,
+      text: step.text,
+      reasoning: step.reasoning,
+      reasoningText: step.reasoningText,
+      files: step.files,
+      sources: step.sources,
+      toolCalls: step.toolCalls,
+      staticToolCalls: step.staticToolCalls,
+      dynamicToolCalls: step.dynamicToolCalls,
+      toolResults: step.toolResults,
+      staticToolResults: step.staticToolResults,
+      dynamicToolResults: step.dynamicToolResults,
+      finishReason: step.finishReason,
+      rawFinishReason: step.rawFinishReason,
+      usage: step.usage,
+      performance: step.performance,
+      warnings: step.warnings,
+      response: step.response,
+      providerMetadata: step.providerMetadata,
+      // The observation rides the step snapshot because that snapshot IS the
+      // attempt row's durable metadata (`outputSnapshotJson`). Only parsed
+      // NUMBERS travel: the durable sanitizer drops keys named `headers` /
+      // `responseHeaders` precisely because a raw header map carries cookies,
+      // request ids and authorization echoes.
+      ...(rateLimit ? { rateLimit } : {}),
+    },
+    finishReason: step.finishReason,
+    ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+    usage: {
+      inputTokens: totalTokenCount(step.usage.inputTokens),
+      outputTokens: totalTokenCount(step.usage.outputTokens),
+    },
+  });
 }
 
 /**
@@ -934,31 +842,4 @@ function agentIdFromRuntimeContext(runtimeContext: unknown): string | undefined 
   if (runtimeContext === null || typeof runtimeContext !== 'object') return undefined;
   const agentId = (runtimeContext as { readonly agentId?: unknown }).agentId;
   return typeof agentId === 'string' && agentId.length > 0 ? agentId : undefined;
-}
-
-function approvalSuspensionFromSdkStep(
-  content: readonly unknown[]
-): ModelStepResult['suspension'] | undefined {
-  for (const part of content) {
-    if (part === null || typeof part !== 'object') continue;
-    const record = part as Record<string, unknown>;
-    if (record.type !== 'tool-approval-request') continue;
-    // Automatic requests are the SDK's bookkeeping for `approved`/`denied`
-    // statuses that already resolved inside this step — the run must ADVANCE,
-    // never suspend, on those (a denied ruleset verdict is a typed denied tool
-    // output, not a question for the user).
-    if (record.isAutomatic === true) continue;
-    if (typeof record.approvalId !== 'string') continue;
-    const toolCall = record.toolCall;
-    if (toolCall === null || typeof toolCall !== 'object') continue;
-    const call = toolCall as Record<string, unknown>;
-    if (typeof call.toolName !== 'string' || typeof call.toolCallId !== 'string') continue;
-    return {
-      kind: 'approval',
-      approvalId: record.approvalId,
-      toolName: call.toolName,
-      toolCallId: call.toolCallId,
-    };
-  }
-  return undefined;
 }
