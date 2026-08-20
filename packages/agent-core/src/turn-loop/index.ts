@@ -120,6 +120,7 @@ export {
   toolEffectExecutionContextKey,
 } from './tool-execution-context.js';
 export { toolOperationId } from './tool-operation-identity.js';
+export { createTurnGuards, type TurnGuards, type TurnGuardTrip } from './turn-guards.js';
 export {
   type AgentProvider,
   type AgentRuntimeSnapshot,

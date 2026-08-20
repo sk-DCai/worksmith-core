@@ -110,7 +110,13 @@ export type RunAgentTurnErrorKind =
   | 'output_limit_exceeded'
   | 'step_limit_exceeded'
   | 'projection_failed'
-  | 'memory_failed';
+  | 'memory_failed'
+  // W0b guards (§7 item 11): the two runaway shapes a step ceiling alone never
+  // catches — a model that answers with nothing, and one that answers with the
+  // same thing — each terminalized under its OWN kind so the run records which
+  // guard stopped it rather than a generic stream failure.
+  | 'empty_responses_exceeded'
+  | 'repetition_detected';
 
 export interface RunAgentTurnError {
   readonly kind: RunAgentTurnErrorKind;

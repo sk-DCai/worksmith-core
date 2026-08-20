@@ -4,6 +4,7 @@ import {
   getToolResultSummarizer,
   type ToolResultEvidenceSummary,
 } from '../capability-boundary/tool-evidence.js';
+import type { ToolResultSpill } from '../spill/policy.js';
 import { canonicalSha256Hex } from './canonical-hash.js';
 import {
   AmbiguousToolEffectError,
@@ -54,7 +55,16 @@ export function wrapToolsWithToolFinishCallback(
     readonly runId: string;
     readonly port: ToolLifecyclePort;
     readonly cancellation: Cancellation;
-  }
+  },
+  /**
+   * The spill policy (§3.2-8), applied to a settled tool result BEFORE the
+   * durable lifecycle records it — so the attempt ledger, a replayed cached
+   * result and the model all carry byte-identical text, and a replay never
+   * spills a second time. Omitted leaves every result inline (today's
+   * behaviour); a spill failure inside it returns the original, so this can
+   * never fail a tool call.
+   */
+  spill?: ToolResultSpill
 ): ToolSet {
   let fallbackSequence = 0;
   return Object.fromEntries(
@@ -121,7 +131,11 @@ export function wrapToolsWithToolFinishCallback(
             if (lifecycle && (await isCancelled(lifecycle.cancellation, options))) {
               throw cancellationError();
             }
-            const result = await execute(input, executionOptions);
+            const settled = await execute(input, executionOptions);
+            // Streaming results are not a measurable model-visible payload, so
+            // they bypass the policy rather than being buffered to size them.
+            const result =
+              spill && !isAsyncIterable(settled) ? await spill(toolName, settled) : settled;
             if (isAsyncIterable(result)) {
               return wrapAsyncIterable(
                 result,
