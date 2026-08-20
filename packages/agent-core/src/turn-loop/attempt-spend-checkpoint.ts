@@ -39,7 +39,24 @@ import { effectiveDispatchOutcome } from './recovery-policy.js';
 import type { ModelStepResult, RunAgentTurnErrorKind } from './types.js';
 
 /** Why the ledger would not admit this dispatch. A closed set. */
-export type AttemptSpendRefusal = 'over_ceiling' | 'suspended' | 'unpriced_model';
+export type AttemptSpendRefusal =
+  | 'over_ceiling'
+  | 'suspended'
+  | 'unpriced_model'
+  /**
+   * The ledger already holds a DIFFERENT liability under this attempt id — a
+   * settled row, or a reservation at another amount.
+   *
+   * It is the odd one out: the first three are controls firing as designed, and
+   * this one is an invariant violation on our side. It is a refusal all the same
+   * because of what the ledger did with it: the conflict is raised by the
+   * compare-and-reserve, BEFORE the credential lease, so the dispatch provably
+   * never happened. Left as a bare throw it escaped the checkpoint uncaught, the
+   * turn loop found no certainty to downgrade, and the run parked in
+   * `outcome_unknown` — a dead end asking the user to reconcile a provider call
+   * that was never made. Naming it here is what makes it classifiable.
+   */
+  | 'duplicate_attempt';
 
 export type AttemptSpendReservation =
   | { readonly ok: true }
@@ -81,20 +98,26 @@ export const ATTEMPT_SPEND_REFUSAL_REASON: Readonly<Record<AttemptSpendRefusal, 
   over_ceiling: 'the workspace spend ceiling refused this model dispatch',
   suspended: 'the workspace is suspended and refused this model dispatch',
   unpriced_model: 'this model has no catalog price and no per-source maximum set',
+  duplicate_attempt: 'the spend ledger already holds a liability for this attempt',
 };
 
 /**
  * The turn error each refusal ENDS THE RUN under.
  *
- * Three kinds, not one, because the reason is the whole value of the refusal:
+ * Distinct kinds, not one, because the reason is the whole value of the refusal:
  * the remedies are "wait or raise the ceiling", "resume the workspace" and
  * "price the model", and they are not interchangeable. The generic
  * `model_stream_failed` this used to collapse into publishes as "A safe
  * response could not be read." — which describes a defect the user cannot act
  * on, about a control that fired exactly as designed.
  *
- * It lives beside the refusal set rather than in the turn loop so that a fourth
- * refusal cannot be added without answering for how the run reports it.
+ * It lives beside the refusal set rather than in the turn loop so that a further
+ * refusal cannot be added without answering for how the run reports it —
+ * `duplicate_attempt` being the case in point. It is the one refusal with NO
+ * user remedy: nothing the user configures caused it and nothing they change
+ * fixes it, so it reports as `validation` (published as
+ * `internal_boundary_error`, "ours to fix, worth retrying") rather than claiming
+ * a spending or workspace decision the user never made.
  */
 export const ATTEMPT_SPEND_REFUSAL_TURN_ERROR: Readonly<
   Record<AttemptSpendRefusal, RunAgentTurnErrorKind>
@@ -102,6 +125,7 @@ export const ATTEMPT_SPEND_REFUSAL_TURN_ERROR: Readonly<
   over_ceiling: 'spend_ceiling_reached',
   suspended: 'workspace_suspended',
   unpriced_model: 'model_unpriced',
+  duplicate_attempt: 'validation',
 };
 
 /**

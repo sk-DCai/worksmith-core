@@ -401,6 +401,12 @@ describe('a refused reservation', () => {
       ['over_ceiling', 'spend_ceiling_reached', ATTEMPT_SPEND_REFUSAL_REASON.over_ceiling],
       ['suspended', 'workspace_suspended', ATTEMPT_SPEND_REFUSAL_REASON.suspended],
       ['unpriced_model', 'model_unpriced', ATTEMPT_SPEND_REFUSAL_REASON.unpriced_model],
+      // The one refusal with no user remedy: nothing they set caused it, so it
+      // reports as OURS (`validation` → `internal_boundary_error`) rather than
+      // blaming a spending or workspace decision they never made. What it must
+      // NOT do is what it did before — escape uncaught and park the run in
+      // `outcome_unknown`, asking for reconciliation of a call never made.
+      ['duplicate_attempt', 'validation', ATTEMPT_SPEND_REFUSAL_REASON.duplicate_attempt],
     ] as const) {
       const model = new MockLanguageModelV4({ doStream: async () => textStream('never sent') });
       const { durability, run } = drive({
