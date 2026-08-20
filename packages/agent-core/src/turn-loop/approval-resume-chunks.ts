@@ -18,10 +18,9 @@
  * have no idea a provider exists.
  */
 
-import { vendorChunkFromMirror } from './vendor-chunk.js';
 import type { ModelMessage, UIMessageChunk } from 'ai';
-
 import type { ModelStepInput, ModelStepResult, SuspensionInfo } from './types.js';
+import { vendorChunkFromMirror } from './vendor-chunk.js';
 
 /** A `tool-approval-request` part carried on a durable assistant message. */
 interface DurableApprovalRequest {
