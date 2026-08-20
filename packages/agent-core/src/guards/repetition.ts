@@ -12,14 +12,31 @@
  * trip:
  *
  * 1. WITHIN one response: a single long verbatim window (60+ chars) whose
- *    occurrences cover at least half the text. This is the donor's detector.
- * 2. ACROSS steps: the same response text repeated back-to-back. Our loop can
- *    keep stepping after a response the donor's continuation path never sees, so
- *    a model that answers identically step after step burns the step budget
- *    without the intra-response signature ever appearing. `DoomLoopTracker`
- *    (permissions/doom-loop.ts) is the same idea one layer down — it watches
- *    identical TOOL CALLS; this watches identical TEXT, and the two do not
- *    overlap.
+ *    occurrences COVER at least half the text. This is the donor's detector.
+ * 2. ACROSS steps: the same response text repeated back-to-back while the step
+ *    does the same work. Our loop can keep stepping after a response the donor's
+ *    continuation path never sees, so a model that answers identically step
+ *    after step burns the step budget without the intra-response signature ever
+ *    appearing. `DoomLoopTracker` (permissions/doom-loop.ts) is the same idea one
+ *    layer down — it watches identical TOOL CALLS; this watches identical TEXT,
+ *    and the two do not overlap.
+ *
+ * BOTH DETECTORS WERE MEASURING THE WRONG THING (W0b review, finding on
+ * repetition false positives), and in the same direction — they counted
+ * SIGHTINGS of a repeat rather than asking whether the turn was actually going
+ * in circles:
+ *
+ *  - the intra-response window slides one character at a time, so an 80-character
+ *    run of `=` produces 21 sightings of the same 60-character window; pricing
+ *    each at a fresh 60 characters claimed 1,260 characters of "repetition" out
+ *    of 80 actually there. Measured trips came in at 1.5-7% real repetition. A
+ *    horizontal rule, or a stack of identical SQL predicate lines, killed a
+ *    healthy turn. {@link repeatedCoverage} now counts each character ONCE;
+ *  - the cross-step check compared TEXT alone, so three steps that read three
+ *    DIFFERENT files behind the same one-line preamble looked exactly like a
+ *    model stuck saying the same thing. It now additionally requires that the
+ *    step did the SAME WORK, and that the repeated text is long enough to be an
+ *    answer rather than scaffolding.
  *
  * State is per instance and in-memory only, exactly like `DoomLoopTracker`:
  * no table, no cross-crash persistence.
@@ -57,6 +74,24 @@ const MAX_SCAN_LENGTH = 65_536;
 /** Consecutive identical responses that trip the cross-step detector. */
 export const DEFAULT_REPETITION_THRESHOLD = 3;
 
+/**
+ * How long a repeated step response must be before it counts toward the
+ * cross-step streak.
+ *
+ * A one-line preamble — "Let me check the next file." — is scaffolding, not an
+ * answer, and a model emitting the same preamble over three steps while reading
+ * three different files is doing exactly what it was asked to. Requiring a real
+ * answer's worth of text is the cheap half of not calling that a loop; the
+ * expensive half is the no-progress condition beside it.
+ *
+ * Well under {@link REPETITION_MIN_TEXT_LENGTH}: the intra-response detector
+ * needs 400 characters to see a pattern INSIDE one answer, while repeating a
+ * whole answer verbatim across steps is a signal at a much smaller size. The
+ * short-text case this leaves uncovered — the same brief line plus the same tool
+ * call, over and over — is precisely `DoomLoopTracker`'s.
+ */
+export const REPETITION_MIN_STEP_TEXT_LENGTH = 120;
+
 /** The durable reason codes this guard reports; a closed, app-authored vocabulary. */
 export const REPETITION_DOMINATED_REASON = 'repetition_dominated_response';
 export const REPEATED_RESPONSE_REASON = 'repeated_identical_responses';
@@ -78,15 +113,54 @@ export function isRepetitionDominated(text: string): boolean {
 
   // General path: fixed-size exact-repeat windows sliding one character at a
   // time, so a loop that does not align to line boundaries is still caught.
-  const needed = Math.max(MIN_REPEAT_COUNT, Math.ceil((length * DOMINANCE_RATIO) / REPEAT_WINDOW));
+  //
+  // TWO PASSES, because the sliding window over-reports by design. A window that
+  // occurs at positions 0..20 has 21 sightings of 60 characters each and covers
+  // 80 characters of text. The first pass counts sightings — cheap, and a
+  // NECESSARY condition, since n sightings can never cover more than n × 60. The
+  // second pass measures what those sightings actually cover, which is the
+  // SUFFICIENT one. Pricing a sighting at a fresh 60 characters (as this did) is
+  // what turned a horizontal rule into a repetition-dominated response.
+  const dominant = Math.ceil(length * DOMINANCE_RATIO);
+  const needed = Math.max(MIN_REPEAT_COUNT, Math.ceil(dominant / REPEAT_WINDOW));
   const counts = new Map<string, number>();
   for (let index = 0; index + REPEAT_WINDOW <= length; index += 1) {
     const window = scanned.slice(index, index + REPEAT_WINDOW);
-    const count = (counts.get(window) ?? 0) + 1;
-    if (count >= needed) return true;
-    counts.set(window, count);
+    counts.set(window, (counts.get(window) ?? 0) + 1);
+  }
+  // Positions are collected only for windows that cleared the cheap bound, so
+  // the second pass holds nothing for the overwhelming majority of a response.
+  const starts = new Map<string, number[]>();
+  for (let index = 0; index + REPEAT_WINDOW <= length; index += 1) {
+    const window = scanned.slice(index, index + REPEAT_WINDOW);
+    if ((counts.get(window) ?? 0) < needed) continue;
+    const positions = starts.get(window);
+    if (positions === undefined) starts.set(window, [index]);
+    else positions.push(index);
+  }
+  for (const positions of starts.values()) {
+    if (repeatedCoverage(positions) >= dominant) return true;
   }
   return false;
+}
+
+/**
+ * Characters this window's occurrences actually cover — every character counted
+ * ONCE, however many overlapping windows contain it.
+ *
+ * `starts` arrives ascending (it is built by a left-to-right scan), so the
+ * occurrences are merged in one pass: each one contributes only the part of
+ * itself that reaches past the merged run so far.
+ */
+function repeatedCoverage(starts: readonly number[]): number {
+  let covered = 0;
+  let mergedEnd = -1;
+  for (const start of starts) {
+    const end = start + REPEAT_WINDOW;
+    covered += end - Math.max(start, mergedEnd);
+    mergedEnd = end;
+  }
+  return covered;
 }
 
 function isLineRepetitionDominated(text: string, length: number): boolean {
@@ -102,9 +176,28 @@ function isLineRepetitionDominated(text: string, length: number): boolean {
   return false;
 }
 
+/** One step, as the cross-step detector reads it. */
+export interface RepetitionObservation {
+  /** The model-visible answer this step produced. */
+  readonly text: string;
+  /**
+   * What this step DID — a fingerprint of the work it started, or `null` when
+   * the caller cannot tell.
+   *
+   * It is what separates a loop from progress. Three steps that read three
+   * different files behind the same one-line preamble produce identical TEXT and
+   * three different fingerprints, and the difference is the whole answer to
+   * "is this turn getting anywhere". `null` reads as "cannot tell", which
+   * resets the streak: a guard that cannot see progress must not assume there is
+   * none.
+   */
+  readonly progress: string | null;
+}
+
 export class RepetitionGuard {
   private readonly threshold: number;
   private previous: string | null = null;
+  private previousProgress: string | null = null;
   private streak = 0;
 
   constructor(threshold: number = DEFAULT_REPETITION_THRESHOLD) {
@@ -112,27 +205,41 @@ export class RepetitionGuard {
   }
 
   /**
-   * Record one response and report the durable reason code when either detector
+   * Record one step and report the durable reason code when either detector
    * fires, or `null` while the turn is still allowed to continue.
    *
    * Blank responses clear the streak and are otherwise ignored: an empty reply
    * is the empty-response guard's business, and letting blanks chain here would
    * report the wrong cause for the abort.
+   *
+   * The cross-step streak advances only when ALL THREE hold: the text repeats
+   * verbatim, the step did the same work as the last one, and the repeated text
+   * is long enough to be an answer. Any one of them failing is evidence the turn
+   * is still going somewhere, and resets the streak to this step.
    */
-  observe(text: string): string | null {
-    const normalized = text.trim();
+  observe(input: RepetitionObservation): string | null {
+    const normalized = input.text.trim();
     if (normalized.length === 0) {
       this.previous = null;
+      this.previousProgress = null;
       this.streak = 0;
       return null;
     }
-    if (isRepetitionDominated(text)) {
+    if (isRepetitionDominated(input.text)) {
       this.previous = normalized;
+      this.previousProgress = input.progress;
       this.streak = 1;
       return REPETITION_DOMINATED_REASON;
     }
-    this.streak = normalized === this.previous ? this.streak + 1 : 1;
+    const sameText = normalized === this.previous;
+    const sameWork =
+      input.progress !== null &&
+      this.previousProgress !== null &&
+      input.progress === this.previousProgress;
+    const longEnough = normalized.length >= REPETITION_MIN_STEP_TEXT_LENGTH;
+    this.streak = sameText && sameWork && longEnough ? this.streak + 1 : 1;
     this.previous = normalized;
+    this.previousProgress = input.progress;
     return this.streak >= this.threshold ? REPEATED_RESPONSE_REASON : null;
   }
 }

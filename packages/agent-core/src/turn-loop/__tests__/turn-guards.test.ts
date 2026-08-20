@@ -21,6 +21,12 @@ const MODEL_ID = 'test/model';
 const NO_REDACTION_RECEIPT = { redaction: { applied: false, patterns: [] } } as const;
 /** A 70-character fragment: longer than the guard's 60-character repeat window. */
 const LOOP_FRAGMENT = 'I will now carefully re-check that same thing one more time for you.\n';
+/** A whole answer, repeated verbatim — long enough that repeating it is a loop. */
+const STUCK_ANSWER =
+  'I have re-checked the ledger and there is nothing further to change: the reservation, the settlement and the sweep all line up exactly as described above.';
+/** The one-line preamble a healthy multi-file turn puts in front of every step. */
+const STANDING_PREAMBLE =
+  'Reading the next file in the list before I answer. Nothing surprising so far, so I will keep going through them one at a time.';
 
 function assistantUi(id: string, text: string): UIMessage {
   return { id, role: 'assistant', parts: [{ type: 'text', text }] };
@@ -47,12 +53,18 @@ function step(input: {
   };
 }
 
-/** A step that keeps the agentic loop going: one tool call, resolved. */
-function toolStep(text: string): ModelStepResult {
+/**
+ * A step that keeps the agentic loop going: one tool call, resolved.
+ *
+ * `input` is what the repetition guard reads as the step's WORK. It defaults to
+ * the same call every time — the stuck shape — and a caller passing a different
+ * one is a step that got somewhere.
+ */
+function toolStep(text: string, input: Record<string, unknown> = {}): ModelStepResult {
   return step({
     text,
     finishReason: 'tool-calls',
-    toolCalls: [{ toolCallId: 'c1', toolName: 'noop', input: {} }],
+    toolCalls: [{ toolCallId: 'c1', toolName: 'noop', input }],
     toolResults: [{ toolCallId: 'c1', toolName: 'noop', output: 'ok' }],
   });
 }
@@ -221,14 +233,14 @@ describe('W0b turn guards', () => {
     });
   });
 
-  it('aborts the run when the model repeats the same reply step after step', async () => {
+  it('aborts the run when the model repeats the same answer over the same work', async () => {
     const warnings = collectWarnings();
 
     const result = await runAgentTurn(
       baseInput(),
       basePorts({
         logger: warnings.logger,
-        modelStepRunner: runner([toolStep('checking that again')]),
+        modelStepRunner: runner([toolStep(STUCK_ANSWER)]),
       })
     );
 
@@ -238,6 +250,43 @@ describe('W0b turn guards', () => {
       message: 'turn guard tripped',
       context: expect.objectContaining({ errorCode: 'repeated_identical_responses' }),
     });
+  });
+
+  /*
+   * The healthy turn the cross-step check used to kill (W0b review): an agent
+   * working through a list of files behind one standing preamble. Same text
+   * every step, different work every step — and the difference is what the old
+   * TEXT-only comparison could not see.
+   *
+   * End to end rather than on the guard alone, because the fix has two halves
+   * and only one of them lives in `guards/`: the other is `turn-guards.ts`
+   * reading the step's tool calls and handing them over. A shim that stopped
+   * doing so would leave the unit test green and this one red.
+   */
+  it('keeps going when the same preamble sits in front of different work', async () => {
+    const warnings = collectWarnings();
+    // A fresh file on every step for as long as the loop keeps asking — the
+    // shared `runner` clamps to its last step, which would BE the stuck shape.
+    let file = 0;
+    const readingFiles: ModelStepRunner = {
+      async runModelStep(_input: ModelStepInput) {
+        file += 1;
+        return toolStep(STANDING_PREAMBLE, { path: `file-${String(file)}.ts` });
+      },
+    };
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ logger: warnings.logger, modelStepRunner: readingFiles })
+    );
+
+    // The turn is not stopped by a guard. It ends on the step budget, which is
+    // the loop's own business — what matters is the cause.
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('step_limit_exceeded');
+    expect(warnings.entries).not.toContainEqual(
+      expect.objectContaining({ message: 'turn guard tripped' })
+    );
   });
 
   // The wiring proof: the spill policy must be LIVE on the production tool path,

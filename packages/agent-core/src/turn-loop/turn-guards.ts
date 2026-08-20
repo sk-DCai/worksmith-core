@@ -23,6 +23,47 @@ import type { ModelStepResult, RunAgentTurnErrorKind } from './types.js';
  */
 const STEP_EMPTY_RESPONSE_THRESHOLD = 1;
 
+/**
+ * How much of one tool call's input goes into the work fingerprint.
+ *
+ * The fingerprint only has to tell two calls APART, and it never leaves this
+ * process — it is not logged, not persisted and not published. A prefix plus the
+ * full length distinguishes a 4KB write from a 4KB write of something else
+ * without holding a second copy of every tool argument for the length of a turn.
+ */
+const WORK_INPUT_PREFIX = 512;
+
+/**
+ * What a step DID, as a string two steps can be compared on.
+ *
+ * `null` means "cannot tell", and the repetition guard reads that as progress:
+ * a guard that cannot see what a step did must not conclude it did nothing new.
+ * The tool NAME alone is not enough — three reads of three different files share
+ * it — so the input rides along, which is why this is built defensively: model
+ * arguments are parsed JSON in practice, and a value that will not serialize
+ * tells us nothing either way.
+ */
+function stepWorkSignature(toolCalls: readonly unknown[] | undefined): string | null {
+  if (!Array.isArray(toolCalls)) return null;
+  if (toolCalls.length === 0) return '';
+  const parts: string[] = [];
+  for (const call of toolCalls) {
+    if (typeof call !== 'object' || call === null) return null;
+    // `toolCallId` is deliberately NOT read: it is unique per call, so including
+    // it would make every step look like new work and switch the guard off.
+    const { toolName, input } = call as { toolName?: unknown; input?: unknown };
+    if (typeof toolName !== 'string') return null;
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(input) ?? 'undefined';
+    } catch {
+      return null;
+    }
+    parts.push(`${toolName}#${String(serialized.length)}#${serialized.slice(0, WORK_INPUT_PREFIX)}`);
+  }
+  return parts.join('\x00');
+}
+
 export interface TurnGuardTrip {
   /** The terminal error kind the turn fails under. */
   readonly kind: RunAgentTurnErrorKind;
@@ -65,7 +106,13 @@ export function createTurnGuards(): TurnGuards {
           : {}),
         signature,
       });
-      const repetitionReason = repetitionGuard.observe(text);
+      // The tool calls are what makes the repetition guard's cross-step check
+      // able to tell a loop from progress. They are read here rather than in the
+      // guard because `guards/` holds policy and this shim holds the step shape.
+      const repetitionReason = repetitionGuard.observe({
+        text,
+        progress: stepWorkSignature(snapshot.toolCalls),
+      });
       if (emptyReason) return { kind: 'empty_responses_exceeded', reasonCode: emptyReason };
       if (repetitionReason) return { kind: 'repetition_detected', reasonCode: repetitionReason };
       return null;
