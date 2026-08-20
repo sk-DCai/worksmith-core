@@ -74,11 +74,20 @@ export function serializedByteLength(value: unknown): number {
   }
 }
 
+/**
+ * Wraps `schema` in a serialized-byte ceiling while preserving its inferred
+ * types. The return annotation is load-bearing: without it TypeScript infers
+ * `ZodEffects<T, any, any>`, because `.refine()` resolves `Output`/`Input`
+ * against the `z.ZodTypeAny` constraint (`ZodType<any, ZodTypeDef, any>`)
+ * rather than against `T`. Every schema built through this helper — the UI
+ * message chunk mirror included — would then infer as `any`, and any assertion
+ * made against it would pass vacuously.
+ */
 export function withSerializedByteCap<T extends z.ZodTypeAny>(
   schema: T,
   maximumBytes: number,
   label: string
-) {
+): z.ZodEffects<T, z.output<T>, z.input<T>> {
   return schema.refine((value) => serializedByteLength(value) <= maximumBytes, {
     message: `${label} exceeds the ${maximumBytes}-byte limit`,
   });

@@ -91,8 +91,28 @@ export interface AnyStreamChannelDef {
 
 export type AnyChannelDef = ChannelDef<z.ZodTypeAny, z.ZodTypeAny> | AnyStreamChannelDef;
 
+/**
+ * A request as a HANDLER receives it — after `channel.request.parse()`, so every
+ * schema default is filled in and nothing optional-by-default is missing.
+ */
 export type ChannelRequest<C> = C extends { readonly request: infer Req extends z.ZodTypeAny }
   ? z.infer<Req>
+  : never;
+
+/**
+ * A request as a CALLER sends it — before parse, so a field carrying a
+ * `.default(...)` may be omitted.
+ *
+ * These are genuinely different types, and conflating them is a real bug rather
+ * than pedantry: `startRun` defaults `agentId` to the built-in assistant and
+ * `acknowledgeSensitiveContent` to `false` precisely so that a caller which
+ * omits them behaves like a pre-W5 caller, and typing the send side with the
+ * OUTPUT type makes both mandatory at every call site — inverting those
+ * defaults. It went unnoticed because request schemas wrapped in
+ * `withSerializedByteCap` all inferred `any` until that helper was annotated.
+ */
+export type ChannelRequestInput<C> = C extends { readonly request: infer Req extends z.ZodTypeAny }
+  ? z.input<Req>
   : never;
 
 export type ChannelResponse<C> = C extends { readonly response: infer Res extends z.ZodTypeAny }

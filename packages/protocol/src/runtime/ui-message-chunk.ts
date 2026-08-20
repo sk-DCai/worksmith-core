@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   boundedPayloadSchema,
   boundedTextSchema,
+  type JSONValue,
   jsonObjectSchema,
   RUNTIME_LIMITS,
   runtimeIdSchema,
@@ -14,7 +15,32 @@ import {
  * Reviewed Zod 3 mirror of the AI SDK 7.0.18 UIMessageChunk subset used by W1.
  * This package intentionally does not import the AI SDK or its Zod 4 runtime.
  */
-const providerMetadataSchema = jsonObjectSchema;
+
+/** Provider metadata is one object per provider name, never a bare scalar. */
+export type ProviderMetadataMirror = {
+  readonly [providerName: string]: { readonly [key: string]: JSONValue };
+};
+
+const isJsonObject = (value: JSONValue): value is { readonly [key: string]: JSONValue } =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The vendor's `ProviderMetadata` is `Record<string, JSONObject>` — keyed by
+ * provider name, with an *object* per provider (ai@7.0.18 `ProviderMetadata` →
+ * `SharedV4ProviderMetadata`, @ai-sdk/provider@4.0.2 index.d.ts:100).
+ *
+ * Mirroring it as a bare JSON object accepted one level too few: `{anthropic:
+ * null}` and `{anthropic: 3}` both passed, neither of which the vendor can
+ * produce. Under-validating a provider-controlled field on the W1 stream
+ * boundary is the failure this mirror exists to prevent, so the nesting is
+ * enforced here. The check is layered on `jsonObjectSchema` rather than written
+ * as `z.record(...)` so the existing key-length, depth, node-count and
+ * control-character bounds all still apply to the outer object.
+ */
+const providerMetadataSchema = jsonObjectSchema.refine(
+  (value): value is ProviderMetadataMirror => Object.values(value).every(isJsonObject),
+  { message: 'Provider metadata must map each provider name to an object' }
+);
 const toolMetadataSchema = jsonObjectSchema;
 const optionalProviderMetadata = { providerMetadata: providerMetadataSchema.optional() };
 
@@ -260,9 +286,33 @@ const reasoningFileSchema = z
     providerMetadata: providerMetadataSchema.optional(),
   })
   .strict();
+/**
+ * Accepts exactly the `data-*` family. The pattern already guarantees every
+ * accepted value starts with `data-`, but a Zod 3 `ZodString` cannot carry that
+ * into the inferred type, so the `data-*` member would infer `type: string`.
+ *
+ * That is not cosmetic: a union member whose discriminant is `string` is never
+ * excluded by `chunk.type === '…'`, so it silently survives into every narrowed
+ * arm and merges its own optional fields in — which is exactly how
+ * `ui-message-lifecycle.ts` ended up reading `chunk.id` as `string | undefined`
+ * and `chunk.toolCallId` as missing. The assertion below (sound by the pattern
+ * on the same expression, and asserted at runtime by the `data-*` conformance
+ * tests) restores the real discriminated union and matches the vendor, which
+ * types this member as `` `data-${NAME}` `` (ai@7.0.18 `DataUIMessageChunk`).
+ *
+ * Runtime behaviour is unchanged: this is a type assertion, not a new check.
+ */
+const dataChunkTypeSchema = z
+  .string()
+  .regex(/^data-[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u) as z.ZodType<
+  `data-${string}`,
+  z.ZodStringDef,
+  string
+>;
+
 const dataSchema = z
   .object({
-    type: z.string().regex(/^data-[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u),
+    type: dataChunkTypeSchema,
     id: runtimeIdSchema.optional(),
     data: boundedPayloadSchema,
     transient: z.boolean().optional(),
