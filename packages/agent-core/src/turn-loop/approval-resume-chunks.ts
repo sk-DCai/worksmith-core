@@ -19,7 +19,6 @@
  */
 
 import { vendorChunkFromMirror } from './vendor-chunk.js';
-import { } from '@worksmith/protocol';
 import type { ModelMessage, UIMessageChunk } from 'ai';
 
 import type { ModelStepInput, ModelStepResult, SuspensionInfo } from './types.js';
