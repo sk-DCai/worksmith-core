@@ -1,4 +1,3 @@
-import { uiMessageChunkSchema } from '@worksmith/protocol';
 import {
   type LanguageModel,
   type ModelMessage,
@@ -30,6 +29,7 @@ import type {
   ProviderDescriptor,
   SuspensionInfo,
 } from './types.js';
+import { vendorChunkFromMirror } from './vendor-chunk.js';
 
 /** The closed status set the SDK's tool-approval seam understands. */
 export type ToolApprovalStatusValue = 'not-applicable' | 'approved' | 'denied' | 'user-approval';
@@ -836,7 +836,7 @@ function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessage
   if (responses.length === 0) throw new TypeError('Approval resume response is missing');
 
   return [
-    uiMessageChunkSchema.parse({ type: 'start-step' }),
+    vendorChunkFromMirror({ type: 'start-step' }),
     ...responses.flatMap((response) => approvalResetCallChunks(input, response)),
   ];
 }
@@ -876,23 +876,23 @@ function approvalResetCallChunks(
   if (typeof toolCallId !== 'string') throw new TypeError('Approval resume call ID is missing');
 
   return [
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-input-start',
       toolCallId,
       toolName,
     }),
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-input-available',
       toolCallId,
       toolName,
       input: toolPart.input,
     }),
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-approval-request',
       approvalId: response.approvalId,
       toolCallId,
     }),
-    uiMessageChunkSchema.parse({
+    vendorChunkFromMirror({
       type: 'tool-approval-response',
       approvalId: response.approvalId,
       approved: response.approved,

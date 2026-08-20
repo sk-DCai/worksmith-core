@@ -50,6 +50,25 @@ import {
 } from '../src/index.js';
 import { aiSdk7UIMessageChunkConformanceFixtures } from './fixtures/ai-sdk-7-ui-message-chunks.js';
 
+/*
+ * The mirror's real guarantees are TYPE-level and live in that fixture module:
+ * the chunk-type set, the per-chunk FIELD sets, and — underneath both — that
+ * `z.infer` of the mirror is not `any`. All of them pass VACUOUSLY against
+ * `any`, which is the state the mirror was actually in, so `MirrorChunkIsNotAny`
+ * is the load-bearing one.
+ *
+ * They are enforced by `tsc -p tsconfig.test.json`, whose `include` compiles the
+ * whole `test` directory — no import is needed to keep them live — and not by
+ * vitest. The runtime case below pins the behaviour they protect.
+ */
+
+/**
+ * UI sequences are branded, so a bare `0` is not a `UISequence`. Minting them
+ * through the schema is what the production senders do; the tests do the same
+ * rather than assert against an unbranded literal.
+ */
+const uiSequence = (value: number) => uiSequenceSchema.parse(value);
+
 const timestamp = '2026-07-19T12:00:00.000Z';
 const provider = {
   providerId: 'anthropic',
@@ -347,6 +366,30 @@ describe('W1 provider authority and run command schemas', () => {
 });
 
 describe('W1 strict AI SDK 7 UI chunk mirror', () => {
+  /**
+   * The mirror's real guarantees are type-level and live in
+   * ./fixtures/ai-sdk-7-ui-message-chunks.ts: the chunk-type set, the per-chunk
+   * FIELD sets, and — underneath both — that `z.infer` of the mirror is not
+   * `any`. Every one of those assertions passes vacuously against `any`, which
+   * is the state the mirror was actually in, so `MirrorChunkIsNotAny` is the
+   * load-bearing one.
+   *
+   * They are enforced by `tsc -p tsconfig.test.json` (see the package's
+   * `typecheck` script), not by vitest. This case exists so the runtime suite
+   * fails too if that file stops being compiled at all — importing the guard
+   * types is what keeps them wired to the build.
+   */
+  /**
+   * A runtime companion to `MirrorChunkIsNotAny`. If the mirror's inferred type
+   * collapses to `any` again, `.strict()` is usually the first thing to go
+   * silent, so this pins the behaviour the type guard protects: an unknown
+   * field on a known chunk is REJECTED, never stripped.
+   */
+  it('rejects an unknown field on a known chunk rather than stripping it', () => {
+    const drifted = { type: 'text-start', id: 'text-1', vendorAddedField: 'surprise' };
+    expect(uiMessageChunkSchema.safeParse(drifted).success).toBe(false);
+  });
+
   // "every union member" is enforced against the *installed* SDK by the type-level
   // drift guard in ./fixtures/ai-sdk-7-ui-message-chunks.ts (typecheck, not runtime);
   // this case only proves the mirror schema accepts each reviewed fixture.
@@ -1445,8 +1488,8 @@ describe('W1 MessagePort and legacy channel declarations', () => {
           subscriptionId: 'subscription-1',
           runId: 'run-1',
           afterSequence: null,
-          replayFromSequence: 0,
-          latestSequence: 10,
+          replayFromSequence: uiSequence(0),
+          latestSequence: uiSequence(10),
           status: 'running',
           transport: 'message-port',
           protocolVersion: 1,
@@ -1546,15 +1589,15 @@ describe('W1 MessagePort and legacy channel declarations', () => {
     expect(() =>
       channelMap.agent.subscribeRun.createStateValidator(
         {
-          request: { runId: 'run-1', afterSequence: 0 },
+          request: { runId: 'run-1', afterSequence: uiSequence(0) },
           response: {
             ok: true,
             value: {
               subscriptionId: 'subscription-terminal',
               runId: 'run-1',
-              afterSequence: 0,
+              afterSequence: uiSequence(0),
               replayFromSequence: null,
-              latestSequence: 0,
+              latestSequence: uiSequence(0),
               status: 'completed',
               transport: 'message-port',
               protocolVersion: 1,
