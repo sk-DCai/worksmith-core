@@ -30,14 +30,16 @@ describe('renderMemoryContextPrompt', () => {
   it('renders repetitive content when the user explicitly pinned it', () => {
     const text = Array.from({ length: 12 }, () => 'alpha beta gamma').join(' ');
     const rendered = renderMemoryContextPrompt({
-      snippets: [{ kind: 'durable', text, pinnedByUser: true }],
+      snippets: [{ kind: 'durable', text, pinnedByUser: true, provenanceKind: 'taught' }],
     });
     expect(rendered).toContain(text);
   });
 
   it('renders the durable block with its header only when real items exist', () => {
     const rendered = renderMemoryContextPrompt({
-      snippets: [{ kind: 'durable', text: 'The fiscal year ends in April.' } as never],
+      snippets: [
+        { kind: 'durable', text: 'The fiscal year ends in April.', provenanceKind: 'taught' },
+      ],
     });
     expect(rendered).toContain(DURABLE_MEMORY_PROMPT_HEADER);
     expect(rendered).toContain('- The fiscal year ends in April.');

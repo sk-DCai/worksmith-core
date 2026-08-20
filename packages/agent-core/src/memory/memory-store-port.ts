@@ -1,4 +1,5 @@
 // Provenance: ported from revsmith memory/memory-store-port.ts; storage implementation deferred to W4.
+import { memoryProvenanceKindSchema } from '@worksmith/protocol';
 import { z } from 'zod';
 
 import { nonnegativeSafeIntegerSchema } from '../shared/integer-schemas.js';
@@ -38,6 +39,20 @@ export const MemoryItemSchema = z
     lastConfirmedAt: nonnegativeSafeIntegerSchema,
     supersededAt: nonnegativeSafeIntegerSchema.nullable(),
     supersededBy: z.string().nullable(),
+    /**
+     * WHO authored this fact (§3.2-13) — the taint discriminator the digest
+     * fences on. NOT to be confused with `sourceConversationId`, the soft deep
+     * link back to where it was learned: one asks whose bytes these are, the
+     * other asks where they were seen.
+     *
+     * Optional on the model, resolved at the store boundary. The store is the
+     * one place with the whole picture — the stamped column for a row that has
+     * one, and the documented fallback (`writtenBy === 'user' ⇒ taught`,
+     * otherwise `derived`) for a draft written before this field existed — and a
+     * required field here would have forced the same fallback into every
+     * unrelated draft constructor, including ones this wave must not touch.
+     */
+    provenanceKind: memoryProvenanceKindSchema.optional(),
   })
   .strict();
 export type MemoryItem = z.infer<typeof MemoryItemSchema>;

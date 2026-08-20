@@ -22,6 +22,11 @@
 // Model-backed synthesis (Dreaming-style) is a reserved seam: `CurationModelPort`
 // is DECLARED here but intentionally not implemented in W4.
 
+import {
+  DEFAULT_MEMORY_PROVENANCE_KIND,
+  leastTrustedProvenance,
+  type MemoryProvenanceKind,
+} from '@worksmith/protocol';
 import { isMemoryContentEligible } from './content-quality.js';
 import type { MemoryItemDraft } from './memory-store-port.js';
 import type { MemoryScope } from './scope.js';
@@ -52,6 +57,12 @@ export interface CurationEvidenceRecord {
     readonly partId?: string | null;
   }[];
   readonly createdAt: number;
+  /**
+   * WHO authored the bytes in `text` (§3.2-13). Absent means the row predates
+   * the column; it then falls back to the same rule the backfill used, which
+   * fences.
+   */
+  readonly provenanceKind?: MemoryProvenanceKind;
   /**
    * Optional terminal provenance supplied by richer callers. It is intentionally
    * not used to discard explicit user teaches: the evidence kind is the authority
@@ -112,6 +123,33 @@ function messageIdFromRefs(record: CurationEvidenceRecord): string | undefined {
   return messageRef?.id;
 }
 
+/**
+ * The provenance a promoted draft inherits — the MONOTONIC rule, applied at the
+ * one place curation turns evidence into a durable fact (§3.2-13, second review
+ * §6.10).
+ *
+ * Promotion is a consolidation: one or more evidence rows become one memory row.
+ * Provenance therefore travels DOWNWARD only — the durable fact inherits the
+ * LEAST-trusted contributing evidence row and can never come out more trusted
+ * than what went in. That is what stops a curation pass from laundering an
+ * external claim into a taught one by restating it, and it is why this is a
+ * function over the contributors rather than a field copy: the multi-row
+ * synthesis seam (`CurationModelPort`) has to obey the same rule when it lands,
+ * and it will get it by calling this.
+ *
+ * `writtenBy: 'user'` below is NOT the same claim. It records that curation is
+ * transporting something the user intended to say; provenance records whose
+ * bytes those were. A row can be both user-intended and externally-authored
+ * ("remember what this page says"), and the fence follows the bytes.
+ */
+export function consolidatedProvenance(
+  records: readonly CurationEvidenceRecord[]
+): MemoryProvenanceKind {
+  return leastTrustedProvenance(
+    records.map((record) => record.provenanceKind ?? DEFAULT_MEMORY_PROVENANCE_KIND)
+  );
+}
+
 function promotionDraft(record: CurationEvidenceRecord, content: string): MemoryItemDraft {
   return {
     scope: evidenceScope(record.agentId),
@@ -129,6 +167,7 @@ function promotionDraft(record: CurationEvidenceRecord, content: string): Memory
     sourceConversationId: record.conversationId,
     pinnedByUser: false,
     pinnedAt: null,
+    provenanceKind: consolidatedProvenance([record]),
   };
 }
 

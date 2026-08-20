@@ -1,6 +1,6 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
 
-import type { ProviderDescriptor } from '@worksmith/protocol';
+import type { MemoryProvenanceKind, ProviderDescriptor } from '@worksmith/protocol';
 import type { FinishReason, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
 import type { RuntimeIdentityContext } from '../agents/identity-context.js';
@@ -416,6 +416,13 @@ export interface DurableMemorySnippet {
   readonly score?: number;
   /** Explicit user pins bypass automated junk filtering. */
   readonly pinnedByUser?: boolean;
+  /**
+   * WHO authored this fact (§3.2-13). Set by the digest builder at freeze time;
+   * the prompt renders `taught` unfenced and delimiter-fences everything else.
+   * Optional only for snapshots frozen before the column existed — those read
+   * back as the fail-closed default and are fenced.
+   */
+  readonly provenanceKind?: MemoryProvenanceKind;
 }
 
 export interface EvidenceMemorySnippet {
@@ -437,6 +444,8 @@ export interface EvidenceMemorySnippet {
   readonly createdAt?: number;
   readonly conversationId?: string;
   readonly taskId?: string | null;
+  /** See {@link DurableMemorySnippet.provenanceKind}. */
+  readonly provenanceKind?: MemoryProvenanceKind;
 }
 
 export type MemoryRecallSnippet = DurableMemorySnippet | EvidenceMemorySnippet;
