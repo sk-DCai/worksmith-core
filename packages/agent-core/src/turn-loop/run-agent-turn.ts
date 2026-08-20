@@ -29,6 +29,11 @@ import {
 } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
+import {
+  appendDispatchRef,
+  consultSourceFailover,
+  sourceFailoverLogReason,
+} from './source-failover.js';
 import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
 import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
 import {
@@ -49,6 +54,8 @@ import type {
   ModelAttempt,
   ModelAttemptBilling,
   ModelStepResult,
+  ProviderDescriptor,
+  ProviderDispatchRef,
   RunAgentTurnError,
   RunAgentTurnInput,
   RunAgentTurnPorts,
@@ -223,14 +230,33 @@ export async function runAgentTurn(
     let completedAttempt: ModelAttempt | undefined;
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
+    // W4 §3.2-4: the rung this step is dispatching on. It is the checkpoint's
+    // own provider — the pinned source — until a source fallback moves it, and
+    // it is a STEP-LOCAL variable rather than a checkpoint edit because the
+    // durability adapter validates a retry checkpoint BY HASH: the checkpoint
+    // handed to `advanceGenerationAndReset` has to stay byte-identical to the
+    // stored one. The rung becomes durable on the next commit, where
+    // `buildCheckpoint` writes it as the checkpoint's provider — so the step
+    // AFTER a fallback starts where the fallback left off, and a resumed run
+    // reads the same rung out of storage.
+    let fallbackProvider: ProviderDescriptor | null = null;
+    let dispatchProvider: ProviderDescriptor = currentCheckpoint.provider;
+    let attemptedProviders: readonly ProviderDispatchRef[] = [];
     for (let dispatch = 0; dispatch < maxAttempts.value; dispatch += 1) {
       const beforeDispatch = await checkCancellation(ports);
       if (beforeDispatch) return ok(beforeDispatch);
+      // Re-read every attempt: a generation advance replaces `currentCheckpoint`
+      // with a freshly parsed object, so a rung held by reference would go stale.
+      dispatchProvider = fallbackProvider ?? currentCheckpoint.provider;
+      attemptedProviders = appendDispatchRef(attemptedProviders, dispatchProvider);
       const attempt = await ports.turnDurability.beginModelAttempt({
         runId,
         generation: currentCheckpoint.generation,
         stepIndex: currentCheckpoint.stepIndex,
         inputHash: currentCheckpoint.inputHash,
+        // Named only when it DIFFERS from the checkpoint, so an adapter that
+        // ignores it is wrong about nothing until a fallback actually happens.
+        ...(fallbackProvider === null ? {} : { provider: fallbackProvider }),
       });
       let dispatchRecorded = false;
       // Whether the provider streamed anything the model actually generated.
@@ -249,7 +275,7 @@ export async function runAgentTurn(
             generation: currentCheckpoint.generation,
             stepIndex: currentCheckpoint.stepIndex,
             attemptId: attempt.attemptId,
-            provider: currentCheckpoint.provider,
+            provider: dispatchProvider,
             instructions: currentCheckpoint.instructions,
             messages: currentCheckpoint.messages,
             tools,
@@ -352,7 +378,7 @@ export async function runAgentTurn(
           turn,
           ports,
           runId,
-          modelId: currentCheckpoint.provider.modelId,
+          modelId: dispatchProvider.modelId,
           stepIndex: currentCheckpoint.stepIndex,
           attemptId: attempt.attemptId,
           attemptNumber: attempt.attemptNumber,
@@ -365,7 +391,7 @@ export async function runAgentTurn(
             turn,
             ports,
             runId,
-            modelId: currentCheckpoint.provider.modelId,
+            modelId: dispatchProvider.modelId,
             checkpoint: currentCheckpoint,
             suspension: {
               kind: 'ambiguous_effect',
@@ -419,6 +445,45 @@ export async function runAgentTurn(
           maxAttempts: maxAttempts.value,
           modelContentStreamed,
         });
+        // W4 §3.2-4, at the SAME seam and strictly inside it: a rate limit is
+        // the one failure whose remedy can be a different source rather than a
+        // longer wait. The consultation happens BEFORE the abort branch below
+        // on purpose — a provider that answers "come back in four hours"
+        // produces `wait_too_long`, and that is precisely the case a fallback
+        // exists for. It cannot widen anything: `sourceFailoverEligibility`
+        // re-applies `isSafeToRetry` and the unknown-spend refusal, and
+        // `fallbackIsLegal` on the far side narrows again to `pre_acceptance`.
+        const failover = await consultSourceFailover({
+          port: ports.sourceFailover,
+          decision: recovery,
+          failure: {
+            runId,
+            agentId: turn.agentId,
+            attemptId: attempt.attemptId,
+            attemptNumber: attempt.attemptNumber,
+            stepIndex: currentCheckpoint.stepIndex,
+            generation: currentCheckpoint.generation,
+            provider: dispatchProvider,
+            attempted: attemptedProviders,
+          },
+        });
+        if (failover.kind !== 'declined') {
+          ports.logger.warn('model source failover', {
+            runId,
+            ...safeLogContext(sourceFailoverLogReason(failover)),
+          });
+        }
+        if (failover.kind === 'fallback') {
+          // A fallback is a NEW durable attempt on the FALLBACK source, not a
+          // retry of the frozen one — so no backoff: the wait was the frozen
+          // source's window, and the rung we are moving to does not share it.
+          fallbackProvider = failover.target.provider;
+          currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
+            checkpoint: currentCheckpoint,
+            reason: 'retry',
+          });
+          continue;
+        }
         if (recovery.action !== 'backoff-with-jitter') {
           // Visible rather than silent: the category is a closed vocabulary, so
           // it can be recorded without carrying a word the provider wrote.
@@ -470,10 +535,7 @@ export async function runAgentTurn(
     const guardTrip =
       pendingSuspension || unresolvedToolFailure
         ? null
-        : turnGuards.observe(
-            stepResult,
-            `${currentCheckpoint.provider.modelId}|${stepResult.finishReason}`
-          );
+        : turnGuards.observe(stepResult, `${dispatchProvider.modelId}|${stepResult.finishReason}`);
     if (guardTrip) {
       ports.logger.warn('turn guard tripped', {
         runId,
@@ -502,7 +564,7 @@ export async function runAgentTurn(
       revision: currentCheckpoint.revision + 1,
       generation: currentCheckpoint.generation,
       stepIndex: currentCheckpoint.stepIndex + 1,
-      provider: currentCheckpoint.provider,
+      provider: dispatchProvider,
       instructions: currentCheckpoint.instructions,
       runtimeContext: currentCheckpoint.runtimeContext,
       toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
@@ -553,7 +615,7 @@ export async function runAgentTurn(
       turn,
       ports,
       runId,
-      modelId: currentCheckpoint.provider.modelId,
+      modelId: dispatchProvider.modelId,
       stepIndex: currentCheckpoint.stepIndex,
       attemptId: completedAttempt.attemptId,
       attemptNumber: completedAttempt.attemptNumber,
@@ -571,7 +633,7 @@ export async function runAgentTurn(
         turn,
         ports,
         runId,
-        modelId: currentCheckpoint.provider.modelId,
+        modelId: dispatchProvider.modelId,
         stream: execution,
         suspension: pendingSuspension,
       });
@@ -588,7 +650,7 @@ export async function runAgentTurn(
       turn,
       ports,
       runId,
-      modelId: currentCheckpoint.provider.modelId,
+      modelId: dispatchProvider.modelId,
       stream: execution,
     });
   }
