@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@worksmith/protocol": "workspace:*",
-    "ai": "^7.0.18",
+    "ai": "7.0.18",
     "zod": "^3.25.76"
   },
   "devDependencies": {
