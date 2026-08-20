@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { idSchema } from '../entities/common.js';
+import { permissionActionSchema, permissionMatchedLayerSchema } from '../entities/ruleset.js';
 import {
   publicResponseSchema,
   RUNTIME_LIMITS,
@@ -20,19 +22,111 @@ import { defineChannel } from './channel.js';
  * Regime-A Apps card reads it); this channel is the projection everything drawn
  * after W0b reads instead.
  *
- * WHAT IT ANSWERS WITH TODAY. Nothing. The projection is built in agent-core by
- * the effective-access work item of this same wave; this module declares the
- * contract so the channel exists once, with one name, rather than being invented
- * twice. The response value is an EMPTY strict object and main answers `{}`
- * — an honest "no projection yet" rather than a plausible-looking shape nobody
- * computed. Widening this schema is the projection's landing.
- *
- * TODO(W0b:effective-access): replace {@link effectiveAccessProjectionSchema}
- * with the agent-core projection (apps capability rows + machine grants +
- * posture + standing grants, each with the rule id that produced it) and route
- * the main handler at it.
+ * WHAT IT ANSWERS WITH NOW. One row per (scope × permission-key family): the
+ * effect the gate would enforce, and WHICH source decided it. The rows are
+ * produced by `projectEffectiveAccess` in `@worksmith/agent-core`, which calls
+ * the very evaluator the gate calls — the projection cannot disagree with the
+ * gate because it IS the gate's verdict, recorded rather than re-derived. The
+ * shapes live here (not in agent-core) only because the channel has to validate
+ * them and protocol is a DAG leaf.
  */
-export const effectiveAccessProjectionSchema = z.object({}).strict();
+
+/**
+ * What kind of thing a row's scope addresses. `workspace` is the unscoped
+ * baseline — the answer for a target no scoped rule names; the others each carry
+ * the concrete target their scope is probed at.
+ */
+export const effectiveAccessScopeKindSchema = z.enum([
+  'workspace',
+  'folder',
+  'connection',
+  'capability',
+]);
+export type EffectiveAccessScopeKind = z.infer<typeof effectiveAccessScopeKindSchema>;
+
+/**
+ * The vocabulary §4.4 asks the read model to answer in: which SOURCE decided
+ * this row. It is a lossless label over the evaluator's own `matchedLayer`
+ * (carried verbatim beside it) — `defaults` is a built-in `rule`, `posture` and
+ * `card` are user `policy`, `session` is a standing `grant`, and the two
+ * sentinels keep their names. Both fields ship because a surface wants the word
+ * and an audit wants the layer.
+ */
+export const effectiveAccessSourceKindSchema = z.enum([
+  'hardline',
+  'rule',
+  'policy',
+  'grant',
+  'default',
+]);
+export type EffectiveAccessSourceKind = z.infer<typeof effectiveAccessSourceKindSchema>;
+
+/** The scope a row was evaluated in, carrying the exact target it was probed at. */
+export const effectiveAccessScopeSchema = z
+  .object({
+    kind: effectiveAccessScopeKindSchema,
+    /** Stable identity within the kind (grant id, connection id, tool slug). */
+    id: idSchema,
+    /** What a person calls it (the granted path, the app, the capability). */
+    label: z.string().min(1),
+    /**
+     * The literal target the evaluator was asked about. Stated rather than
+     * implied: a read model that reported an effect without naming what it is an
+     * effect ON would be unverifiable, and this is the field that lets any
+     * reader replay the same question through the gate and get the same answer.
+     */
+    target: z.string().min(1),
+  })
+  .strict();
+export type EffectiveAccessScope = z.infer<typeof effectiveAccessScopeSchema>;
+
+/** One (scope × family) answer, with the source that decided it. */
+export const effectiveAccessEntrySchema = z
+  .object({
+    /** The permission-key family, e.g. `fs.write` — the key as the gate sees it. */
+    family: z.string().min(1),
+    scope: effectiveAccessScopeSchema,
+    effect: permissionActionSchema,
+    source: z
+      .object({
+        kind: effectiveAccessSourceKindSchema,
+        /** The evaluator's `matchedLayer`, verbatim. */
+        layer: permissionMatchedLayerSchema,
+        /**
+         * The evaluator's `matchedRuleId`, verbatim. Positional today
+         * (`<layer>#<index>`); durable once W0b's rule-id item lands. This
+         * projection passes it through either way and never mints its own.
+         */
+        ruleId: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+export type EffectiveAccessEntry = z.infer<typeof effectiveAccessEntrySchema>;
+
+/**
+ * How many rows one projection may carry.
+ *
+ * A read model over a 2 000-tool catalog would not fit the 512KB response cap,
+ * and a response that fails to serialize is a permissions surface that shows
+ * nothing at all. The bound is stated here, the overflow is REPORTED
+ * (`omittedScopes`) rather than silently dropped, and the caller orders scopes
+ * strictest-first so what falls off the end is the permissive tail.
+ */
+export const EFFECTIVE_ACCESS_MAX_ENTRIES = 512;
+
+export const effectiveAccessProjectionSchema = z
+  .object({
+    agentId: idSchema,
+    entries: z.array(effectiveAccessEntrySchema).max(EFFECTIVE_ACCESS_MAX_ENTRIES),
+    /**
+     * Scopes the caller offered that did not fit {@link EFFECTIVE_ACCESS_MAX_ENTRIES}.
+     * Non-zero means "this list is not everything" — a surface must say so
+     * rather than reading absence as permission.
+     */
+    omittedScopes: z.number().int().nonnegative(),
+  })
+  .strict();
 export type EffectiveAccessProjection = z.infer<typeof effectiveAccessProjectionSchema>;
 
 export const effectiveAccessChannel = defineChannel({
@@ -41,5 +135,8 @@ export const effectiveAccessChannel = defineChannel({
     RUNTIME_LIMITS.requestBytes,
     'Effective-access projection request'
   ),
+  // `publicResponseSchema` already caps the serialized envelope at
+  // `RUNTIME_LIMITS.responseBytes`; `EFFECTIVE_ACCESS_MAX_ENTRIES` is what keeps
+  // a large catalog from reaching that cap in the first place.
   response: publicResponseSchema(effectiveAccessProjectionSchema),
 });

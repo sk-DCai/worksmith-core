@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   channelMap,
   DEFAULT_MEMORY_PROVENANCE_KIND,
+  EFFECTIVE_ACCESS_MAX_ENTRIES,
   effectiveAccessProjectionSchema,
   leastTrustedProvenance,
   MEMORY_PROVENANCE_KINDS,
@@ -59,11 +60,71 @@ describe('permissions.effectiveAccess', () => {
     expect(channelMap.permissions.getEffectiveAccess.kind).toBe('invoke');
   });
 
-  it('answers the empty projection until the agent-core read model lands', () => {
-    // An honest "no projection yet". A plausible-looking shape nobody computed
-    // is how a security surface ships a lie.
-    expect(effectiveAccessProjectionSchema.safeParse({}).success).toBe(true);
-    expect(effectiveAccessProjectionSchema.safeParse({ apps: [] }).success).toBe(false);
+  it('carries the agent-core projection: an effect AND the source that decided it', () => {
+    // The stub's empty object is gone — the projection landed (§7 W0b
+    // effective-access). A row without its deciding source would be a security
+    // surface that can show an answer and not say why, which is the divergence
+    // §4.4 exists to close.
+    expect(effectiveAccessProjectionSchema.safeParse({}).success).toBe(false);
+    expect(
+      effectiveAccessProjectionSchema.safeParse({
+        agentId: 'assistant',
+        entries: [],
+        omittedScopes: 0,
+      }).success
+    ).toBe(true);
+    const row = {
+      family: 'fs.write',
+      scope: {
+        kind: 'folder',
+        id: 'grant-1',
+        label: '/home/tester/Design',
+        target: '/home/tester/Design/(any file)',
+      },
+      effect: 'allow',
+      source: { kind: 'policy', layer: 'card', ruleId: 'card#1' },
+    };
+    expect(
+      effectiveAccessProjectionSchema.safeParse({
+        agentId: 'assistant',
+        entries: [row],
+        omittedScopes: 0,
+      }).success
+    ).toBe(true);
+    // A row that names an effect but no source is refused at the boundary.
+    expect(
+      effectiveAccessProjectionSchema.safeParse({
+        agentId: 'assistant',
+        entries: [{ ...row, source: undefined }],
+        omittedScopes: 0,
+      }).success
+    ).toBe(false);
+  });
+
+  it('bounds the projection so a large catalog cannot silently drop rows', () => {
+    const row = {
+      family: 'capability.execute',
+      scope: { kind: 'capability', id: 'T', label: 'T', target: 'capability:composio/T' },
+      effect: 'ask',
+      source: { kind: 'rule', layer: 'defaults', ruleId: 'defaults#3' },
+    };
+    const overflowing = Array.from({ length: EFFECTIVE_ACCESS_MAX_ENTRIES + 1 }, () => row);
+
+    expect(
+      effectiveAccessProjectionSchema.safeParse({
+        agentId: 'assistant',
+        entries: overflowing,
+        omittedScopes: 0,
+      }).success
+    ).toBe(false);
+    // Truncation is REPORTED, never implied by a short list.
+    expect(
+      effectiveAccessProjectionSchema.safeParse({
+        agentId: 'assistant',
+        entries: [row],
+        omittedScopes: -1,
+      }).success
+    ).toBe(false);
   });
 });
 
