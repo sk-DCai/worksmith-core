@@ -1,7 +1,9 @@
 // Provenance: ported from revsmith memory/evidence-capture.ts; employee renamed to agent and org tenancy removed.
+import type { MemoryProvenanceKind } from '@worksmith/protocol';
 import type { ToolResultEvidenceSummary } from '../capability-boundary/tool-evidence.js';
 import { redactSecrets } from '../shared/redact-secrets.js';
 import { err, ok, type Result } from '../shared/result.js';
+import { classifyToolEvidenceProvenance } from './provenance.js';
 
 const TITLE_LIMIT = 240;
 const TEXT_LIMIT = 6_000;
@@ -42,6 +44,17 @@ export interface EvidenceCaptureInput {
   readonly externalIds?: readonly string[];
   readonly sourceRefs: readonly EvidenceSourceRefInput[];
   readonly sourceKey: string;
+  /**
+   * WHO authored the bytes this row carries (§3.2-13). Stamped at capture and
+   * REQUIRED, not optional: an evidence row whose origin the capture path did
+   * not state is one the digest cannot fence correctly, and the two projections
+   * below are the only constructors, so there is no caller left to default for.
+   *
+   * `sourceRefs[].kind` does NOT answer this question — it classifies the source
+   * OBJECT (`message`, `tool_call`, …), not its author. See
+   * `@worksmith/protocol` entities/memory-provenance.ts.
+   */
+  readonly provenance: MemoryProvenanceKind;
   readonly createdAt?: number;
   readonly expiresAt: number;
   readonly curationStatus?: 'uncurated' | 'promoted' | 'ignored';
@@ -129,6 +142,10 @@ export function projectUserMessageEvidence(input: {
     title: sanitize(`User message: ${firstLine(anchor)}`, TITLE_LIMIT),
     text: sanitize(`User said: ${anchor}`, TEXT_LIMIT),
     sourceRefs: [{ kind: 'message', id: input.messageId }],
+    // The user's own turn — the ONE origin the digest may render unfenced. This
+    // is the teach flow the backfill policy calls "identifiable by origin"; it is
+    // first-class here so nothing downstream has to re-derive it from `kind`.
+    provenance: 'taught',
     sourceKey: `message:${input.messageId}`,
     createdAt: input.createdAt,
     expiresAt: input.createdAt + EVIDENCE_TTL_MS,
@@ -178,6 +195,16 @@ export function projectToolFinishEvidence(input: {
     ...(paths.length > 0 ? { paths: [...new Set(paths)] } : {}),
     ...(summary?.apps ? { apps: [...new Set(summary.apps)] } : {}),
     ...(summary?.externalIds ? { externalIds: [...new Set(summary.externalIds)] } : {}),
+    // Never `taught`: a tool result is the agent working, not the user speaking.
+    // `external` when the bytes were authored outside this workspace (a fetched
+    // page, a connector record, another agent's message), `derived` when the
+    // agent read the user's own machine.
+    provenance: classifyToolEvidenceProvenance({
+      toolName,
+      summaryKind: summary?.kind,
+      apps: summary?.apps,
+      externalIds: summary?.externalIds,
+    }),
     sourceRefs: refs,
     sourceKey: `tool_call:${input.agentRunId}:${input.event.toolCall.toolCallId}`,
     createdAt: input.createdAt,

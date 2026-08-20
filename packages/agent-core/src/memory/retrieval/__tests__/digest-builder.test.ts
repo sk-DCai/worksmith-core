@@ -21,6 +21,39 @@ function item(overrides: Partial<FusedCandidate> = {}): FusedCandidate {
   };
 }
 
+describe('buildRecallDigest provenance (W0b item 10)', () => {
+  it('freezes each snippet with the origin its candidate carried', () => {
+    const digest = buildRecallDigest({
+      items: [
+        { ...item({ id: 'taught' }), provenanceKind: 'taught' },
+        { ...item({ id: 'external', rrfScore: 0.5 }), provenanceKind: 'external' },
+      ],
+      evidence: [
+        {
+          id: 'e-1',
+          text: 'A fetched page said something about the release notes.',
+          score: 1,
+          provenanceKind: 'external',
+        },
+      ],
+      context: { now: NOW },
+    });
+    expect(digest.snippets.map((snippet) => snippet.provenanceKind)).toEqual([
+      'taught',
+      'external',
+      'external',
+    ]);
+  });
+
+  it('resolves an unstamped candidate to the fail-closed default', () => {
+    // Freeze time is the last chance to answer: the snapshot is what every later
+    // turn of the conversation renders, so a snippet that left without an origin
+    // could never get one back.
+    const digest = buildRecallDigest({ items: [item()], context: { now: NOW } });
+    expect(digest.snippets[0]?.provenanceKind).toBe('derived');
+  });
+});
+
 describe('buildRecallDigest', () => {
   it('maps durable items to durable snippets in policy order', () => {
     const digest = buildRecallDigest({
