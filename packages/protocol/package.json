@@ -10,13 +10,14 @@
     }
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "ai": "^7.0.18",
     "typescript": "^5.9.2",
     "vitest": "^4.1.10"
   }
