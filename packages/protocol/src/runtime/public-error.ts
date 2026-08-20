@@ -12,6 +12,7 @@ export const publicErrorCodeSchema = z.enum([
   'workspace_suspended',
   'spend_ceiling_reached',
   'model_unpriced',
+  'progress_stalled',
   'runtime_unavailable',
   'stream_gap',
   'outcome_unknown',
@@ -109,6 +110,26 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    */
   model_unpriced: {
     message: 'This model has no price set, so it cannot run under a spending limit.',
+    retryable: false,
+  },
+  /**
+   * W0b: one of the turn guards stopped a runaway turn — the model returned
+   * empty replies over and over, or repeated itself until it was clear it was
+   * not going anywhere.
+   *
+   * NOT RETRYABLE, and that is the whole reason it has its own code. These runs
+   * published as `internal_boundary_error`, which is retryable and offers "Try
+   * again" — on a failure that is DETERMINISTIC. The same history and the same
+   * prompt produce the same loop, so the offer burns another run and another
+   * bill to arrive at the same place. Nothing broke, either: the guard is a
+   * control that fired, and "A safe response could not be read." describes a
+   * defect instead.
+   *
+   * No `action`: the way out is to change the request, and there is no canned
+   * gesture for that this envelope can name honestly.
+   */
+  progress_stalled: {
+    message: 'The agent stopped making progress, so this run was ended.',
     retryable: false,
   },
   runtime_unavailable: {
