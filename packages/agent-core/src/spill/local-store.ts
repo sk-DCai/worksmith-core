@@ -15,9 +15,15 @@
  * - The filename is derived through an INJECTIVE segment encoding, so an
  *   attacker-influenced tool name can neither traverse (`../`), nor collide with
  *   another tool's spill, nor produce an empty segment.
- * - The write is `open(path, 'wx', 0o600)`: exclusive, so it fails on ANY
- *   existing path (symlink included) rather than following a planted target, and
- *   owner-only, so the file is no more readable than the directory holding it.
+ * - The write is `open(path, 'wx', 0o600)` followed by an explicit `fchmod`:
+ *   exclusive, so it fails on ANY existing path (symlink included) rather than
+ *   following a planted target, and owner-only, so the file is no more readable
+ *   than the directory holding it. The mode passed to `open` is a REQUEST the
+ *   host's umask is subtracted from, so what lands on disk is `0o600 & ~umask` —
+ *   the mode this module claims to set only under the umask the developer
+ *   happened to be running. `fchmod` states it outright, on the descriptor we
+ *   already hold (never on a path something could swap underneath us) and before
+ *   a byte of content exists.
  *
  * This is the only module in agent-core that touches the filesystem; the policy
  * that decides WHEN to spill is `spill/policy.ts` and stays pure.
@@ -118,6 +124,14 @@ export function createLocalSpillStore(options: CreateLocalSpillStoreOptions = {}
       const path = join(dir, `${randomPrefix()}-${encodeSegment(input.suggestedName)}`);
       const handle = await open(path, 'wx', 0o600);
       try {
+        // The umask does not get a vote on THIS. `open`'s mode is masked by the
+        // process umask, so the file this module documents as `0o600` is really
+        // `0o600 & ~umask` — a mode set by the host rather than by us, and one
+        // no caller can rely on. A spill is whatever the agent just read or
+        // fetched, so its mode is worth stating rather than requesting.
+        // `fchmod` sets the bits on the descriptor we already hold, before a
+        // byte of content is written to it.
+        await handle.chmod(0o600);
         await handle.writeFile(input.text, 'utf8');
       } finally {
         await handle.close();

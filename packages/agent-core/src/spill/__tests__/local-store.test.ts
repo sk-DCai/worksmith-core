@@ -82,6 +82,32 @@ describe('createLocalSpillStore', () => {
     expect(dirname(ref.locator)).toBe(spillScopeDir(root, 'run-1'));
   });
 
+  it('sets the mode itself rather than leaving it to the host umask', async () => {
+    // `open`'s mode argument is masked by the process umask, so the assertion
+    // above passes on a 0o022 developer machine and says nothing about a host
+    // whose umask touches the owner bits. Under this umask the CREATE alone
+    // yields 0o400 — readable, and not writable by the owner who made it.
+    const store = createLocalSpillStore({ root: tempRoot() });
+    // The scope directory is created under the ordinary umask, so this test
+    // isolates the FILE's mode: every umask bit that would strip owner-write
+    // from the file strips it from the directory too, and a directory nothing
+    // may write to fails before the mode under test is ever reached.
+    await store.saveText({ scopeId: 'run-umask', suggestedName: 'first', text: 'x' });
+    const previous = process.umask(0o377);
+    try {
+      const ref = await store.saveText({
+        scopeId: 'run-umask',
+        suggestedName: 'shell.run.txt',
+        text: 'secret',
+      });
+
+      expect(statSync(ref.locator).mode & 0o777).toBe(0o600);
+      expect(await readFile(ref.locator, 'utf8')).toBe('secret');
+    } finally {
+      process.umask(previous);
+    }
+  });
+
   it('reports UTF-8 bytes, not characters', async () => {
     const store = createLocalSpillStore({ root: tempRoot() });
 
