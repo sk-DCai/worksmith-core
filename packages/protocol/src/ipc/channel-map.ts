@@ -23,8 +23,6 @@ import {
   approvalRequestSchema,
   appToolMatrixSchema,
   archivedTaskListSchema,
-  automationInboxItemSchema,
-  automationListSchema,
   bindGroupTaskRequestSchema,
   capabilityGrantsSchema,
   channelHistoryItemSchema,
@@ -32,25 +30,18 @@ import {
   channelPlatformSchema,
   channelStatusSchema,
   createAgentGroupRequestSchema,
-  createEventTriggerRequestSchema,
-  createScheduleRequestSchema,
-  deleteAutomationRequestSchema,
-  deleteAutomationResultSchema,
   folderGrantSchema,
   footprintSchema,
   GROUP_LIMITS,
   grantModeSchema,
   groupTaskBindingSchema,
   isoTimestampSchema,
-  markAutomationInboxReadRequestSchema,
   memoryReceiptEntrySchema,
   nonnegativeSafeIntegerSchema,
   projectSchema,
   scheduleDefSchema,
   setAgentSkillAttachmentRequestSchema,
   setAppToolPolicyRequestSchema,
-  setAutomationEnabledRequestSchema,
-  setAutomationEnabledResultSchema,
   setSkillEnabledRequestSchema,
   setTaskArchivedRequestSchema,
   skillSettingsSchema,
@@ -58,7 +49,6 @@ import {
   taskLifecycleUpdateRequestSchema,
   taskSchema,
   taskTurnSchema,
-  triggerDefSchema,
 } from '../entities/index.js';
 import {
   ackRunRequestSchema,
@@ -84,6 +74,7 @@ import {
   withSerializedByteCap,
 } from '../runtime/index.js';
 import { artifactContentSchema, artifactTargetSchema } from './artifact-content.js';
+import { automationChannels } from './automation-channels.js';
 import {
   BROWSER_URL_MAX_LENGTH,
   browserNavigationAckSequenceSchema,
@@ -94,6 +85,7 @@ import { defineChannel, defineStreamChannel } from './channel.js';
 import { effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
+import { transcriptChannels } from './transcript-channels.js';
 import { workspaceChannels } from './workspace-channels.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -248,34 +240,11 @@ export const channelMap = {
     }),
   },
 
-  /** W6 durable scheduler and hermetic external-event ingress surface. */
-  automation: {
-    list: defineChannel({
-      request: z.undefined(),
-      response: publicResponseSchema(automationListSchema),
-    }),
-    createSchedule: defineChannel({
-      request: requestCap(createScheduleRequestSchema, 'Create-schedule request'),
-      response: publicResponseSchema(z.object({ schedule: scheduleDefSchema }).strict()),
-    }),
-    createEventTrigger: defineChannel({
-      request: requestCap(createEventTriggerRequestSchema, 'Create-event-trigger request'),
-      response: publicResponseSchema(z.object({ trigger: triggerDefSchema }).strict()),
-    }),
-    markInboxRead: defineChannel({
-      request: requestCap(markAutomationInboxReadRequestSchema, 'Mark-work-read request'),
-      response: publicResponseSchema(z.object({ item: automationInboxItemSchema }).strict()),
-    }),
-    /** Pause/resume: the persisted flag the claim filter and admission gate read. */
-    setEnabled: defineChannel({
-      request: requestCap(setAutomationEnabledRequestSchema, 'Set-automation-enabled request'),
-      response: publicResponseSchema(setAutomationEnabledResultSchema),
-    }),
-    delete: defineChannel({
-      request: requestCap(deleteAutomationRequestSchema, 'Delete-automation request'),
-      response: publicResponseSchema(deleteAutomationResultSchema),
-    }),
-  },
+  /**
+   * W6 durable scheduler and hermetic external-event ingress surface. Declared
+   * in `automation-channels.ts`.
+   */
+  automation: automationChannels,
 
   /** W6 accounting read model over authoritative tasks/runs/usage/footprints. */
   analytics: {
@@ -690,6 +659,12 @@ export const channelMap = {
    * (plan §4.3 / §7 W0b item 6). Declared in `workspace-channels.ts`.
    */
   workspace: workspaceChannels,
+
+  /**
+   * The durable transcript's two READS — writes stay runtime-internal (plan §7
+   * W1 Contracts, transcript RFC C-34). Declared in `transcript-channels.ts`.
+   */
+  transcript: transcriptChannels,
 
   permissions: {
     /** The ONE effective-access read model (plan §4.4) — see its own module. */

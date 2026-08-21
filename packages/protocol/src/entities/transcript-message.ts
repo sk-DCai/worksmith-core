@@ -1,0 +1,439 @@
+import { z } from 'zod';
+import {
+  boundedTextSchema,
+  RUNTIME_LIMITS,
+  runtimeIdSchema,
+  utf8ByteLength,
+} from '../runtime/limits.js';
+import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
+
+/**
+ * One durable transcript message on the wire, and the versioned envelope its
+ * body is carried in (transcript RFC §1, §3, §4, §5 — C-1..C-15).
+ *
+ * The transcript is the app's spine: one conversation per agent (or room, or
+ * thread, or A2A pair) that outlives every task, every run and the agent itself.
+ * What lives HERE rather than in `@worksmith/db` is everything four independent
+ * writers — the composer, the turn loop, the automation drain and A2A delivery —
+ * must spell identically: the conversation-id derivation, the append-key
+ * vocabulary, the body envelope and its size bound. A writer that composes its
+ * own key or its own conversation id is a writer that duplicates messages, which
+ * is the failure the natural key exists to make impossible.
+ */
+
+/** `conversation_kind` — "one transcript per agent" is a kind, not the only kind (C-3). */
+export const transcriptConversationKindSchema = z.enum(['agent', 'group', 'thread', 'a2a']);
+export type TranscriptConversationKind = z.infer<typeof transcriptConversationKindSchema>;
+
+/** What a row IS: a chat line, a work-unit receipt, or a system event (C-1). */
+export const transcriptMessageKindSchema = z.enum(['chat', 'work_unit', 'system_event']);
+export type TranscriptMessageKind = z.infer<typeof transcriptMessageKindSchema>;
+
+/** WHO spoke, as a class. Always accompanied by an `authorId` (C-8). */
+export const transcriptAuthorKindSchema = z.enum(['user', 'agent', 'routine', 'a2a', 'system']);
+export type TranscriptAuthorKind = z.infer<typeof transcriptAuthorKindSchema>;
+
+/**
+ * The CLOSED `system:*` vocabulary (C-10). An open system-author space becomes a
+ * junk drawer that the export and the model context must both interpret; day and
+ * session dividers are derived from the window rendered, never stored as rows.
+ */
+export const TRANSCRIPT_SYSTEM_AUTHOR_IDS = [
+  'system:migration',
+  'system:work-unit',
+  'system:compaction',
+  'system:crash-repair',
+  'system:capability-epoch',
+] as const;
+export const transcriptSystemAuthorIdSchema = z.enum(TRANSCRIPT_SYSTEM_AUTHOR_IDS);
+export type TranscriptSystemAuthorId = z.infer<typeof transcriptSystemAuthorIdSchema>;
+
+/** There is no users table, so the single local person has one durable id (C-8). */
+export const TRANSCRIPT_LOCAL_USER_AUTHOR_ID = 'local-user';
+
+/** The prefix per conversation kind. `conversation_id` carries no foreign key (C-3). */
+export const TRANSCRIPT_CONVERSATION_PREFIXES = {
+  agent: 'conv-agent-',
+  group: 'conv-group-',
+  thread: 'conv-thread-',
+  a2a: 'conv-a2a-',
+} as const satisfies Readonly<Record<TranscriptConversationKind, string>>;
+
+/**
+ * The transcript's conversation id, derived (C-3) — never the runtime's.
+ *
+ * Admission mints `stableId('conversation', request.taskId)` per TASK (C-4);
+ * copying that id gives every chat its own "forever transcript", which is the
+ * thing W1 exists to end. `ownerId` is the agent, the room, the thread root, or
+ * the A2A **pair** — never the direction.
+ */
+export function transcriptConversationId(
+  kind: TranscriptConversationKind,
+  ownerId: string
+): string {
+  if (ownerId.length === 0) throw new RangeError('A conversation owner id must not be empty');
+  return `${TRANSCRIPT_CONVERSATION_PREFIXES[kind]}${ownerId}`;
+}
+
+/** Per-message bounds. One number governs the body: the runtime's own text cap (C-12). */
+export const TRANSCRIPT_LIMITS = {
+  /** 64 KiB — `RUNTIME_LIMITS.textBytes`, 2x the legacy assistant cap (C-12). */
+  bodyBytes: RUNTIME_LIMITS.textBytes,
+  partsPerMessage: RUNTIME_LIMITS.jsonArrayItems,
+  /** The bound `message_timeline.idempotency_key` already uses (C-15). */
+  appendKeyCharacters: 256,
+  /** One "Show earlier" page (C-26). */
+  windowPageMessages: 60,
+  /** Q3, corrected by C-31: attachments are denormalized beside the message. */
+  attachmentsPerMessage: 4,
+  attachmentBytes: 25 * 1_024 * 1_024,
+  attachmentBytesPerMessage: 50 * 1_024 * 1_024,
+} as const;
+
+/** The envelope version readers compare against. A row above it is refused, never guessed (C-11). */
+export const TRANSCRIPT_BODY_VERSION = 1;
+
+/** The disclosure part a capped body carries beside its `truncated` field (C-12). */
+export const TRANSCRIPT_TRUNCATION_PART_TYPE = 'truncation';
+
+export const transcriptTruncationSchema = z
+  .object({
+    droppedBytes: nonnegativeSafeIntegerSchema,
+    reason: z.enum(['body_cap']),
+  })
+  .strict();
+export type TranscriptTruncation = z.infer<typeof transcriptTruncationSchema>;
+
+/**
+ * What redaction leaves behind (C-14). The retained size and hash are what let a
+ * user verify a redacted message against their own export; the row, its id and
+ * its ordinal survive so every reply, thread root and compaction range that
+ * referenced it keeps resolving.
+ */
+export const transcriptRedactionSchema = z
+  .object({
+    at: isoTimestampSchema,
+    by: z.enum(['user']),
+    bytes: nonnegativeSafeIntegerSchema,
+    sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  })
+  .strict();
+export type TranscriptRedaction = z.infer<typeof transcriptRedactionSchema>;
+
+/**
+ * The capability epoch stamped on assistant messages (C-38), carried with its
+ * algorithm version so a later change to the epoch's input set is one announced
+ * rebuild rather than a silent cache bust of every transcript. Open by design:
+ * W1b adds fields here without a migration, under C-13's preservation rule.
+ */
+export const transcriptProvenanceSchema = z
+  .object({
+    epoch: z.string().min(1).max(RUNTIME_LIMITS.idCharacters).optional(),
+    epochAlgo: nonnegativeSafeIntegerSchema.optional(),
+  })
+  .passthrough();
+export type TranscriptProvenance = z.infer<typeof transcriptProvenanceSchema>;
+
+/**
+ * One body part, typed only by its `type` (C-13).
+ *
+ * Unknown parts are DATA, not errors: W3 adds attachment, choice-card and
+ * connector-card parts, and a W1-era reader that dropped them on a
+ * read-modify-write would turn a forward-compatible store into a lossy one. Only
+ * a message's owning writer replaces a whole envelope; every other consumer
+ * treats the body as opaque and re-emits what it did not recognise, in order.
+ */
+export const transcriptPartSchema = z
+  .object({ type: z.string().min(1).max(RUNTIME_LIMITS.jsonKeyCharacters) })
+  .passthrough();
+export type TranscriptPart = z.infer<typeof transcriptPartSchema>;
+
+/**
+ * The versioned body envelope (C-11). `passthrough` for the same reason parts
+ * are preserved: a reader that silently drops a key it does not know is how a
+ * downgrade destroys content.
+ */
+export const transcriptBodySchema = z
+  .object({
+    v: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    parts: z.array(transcriptPartSchema).max(TRANSCRIPT_LIMITS.partsPerMessage),
+    text: boundedTextSchema(TRANSCRIPT_LIMITS.bodyBytes).optional(),
+    truncated: transcriptTruncationSchema.optional(),
+    provenance: transcriptProvenanceSchema.optional(),
+    redacted: transcriptRedactionSchema.optional(),
+    /** C-9: in an A2A conversation the author is the SENDER; this names the recipient. */
+    a2a: z.object({ to_agent_id: runtimeIdSchema }).passthrough().optional(),
+  })
+  .passthrough();
+export type TranscriptBody = z.infer<typeof transcriptBodySchema>;
+
+/**
+ * The envelope a writer COMPOSES, before the cap is applied — same shape, with
+ * the text bound lifted.
+ *
+ * The distinction is the whole point of C-12: content arrives over-cap (a long
+ * answer, a clamped legacy snapshot) and the boundary's job is to cut it down
+ * and say so, not to reject the message. A draft is an in-process value; only a
+ * `TranscriptBody` — the output of {@link capTranscriptBody} — is ever stored or
+ * put on the wire.
+ */
+export const transcriptBodyDraftSchema = transcriptBodySchema.extend({
+  text: boundedTextSchema(Number.MAX_SAFE_INTEGER).optional(),
+});
+export type TranscriptBodyDraft = z.infer<typeof transcriptBodyDraftSchema>;
+
+const serializedBodyBytes = (body: TranscriptBodyDraft): number => {
+  const encoded = JSON.stringify(body);
+  return encoded === undefined ? Number.POSITIVE_INFINITY : utf8ByteLength(encoded);
+};
+
+const withTruncationDisclosed = (
+  body: TranscriptBodyDraft,
+  keptText: string,
+  droppedBytes: number
+): TranscriptBodyDraft => {
+  const truncated = { droppedBytes, reason: 'body_cap' } as const;
+  const parts = [
+    ...body.parts.filter((part) => part.type !== TRANSCRIPT_TRUNCATION_PART_TYPE),
+    { type: TRANSCRIPT_TRUNCATION_PART_TYPE, ...truncated },
+  ];
+  const disclosed = { ...body, parts, truncated };
+  if (keptText.length > 0) return { ...disclosed, text: keptText };
+  const { text: _omitted, ...withoutText } = disclosed;
+  return withoutText;
+};
+
+/**
+ * The 64 KiB bound, applied with the truncation DISCLOSED (C-12).
+ *
+ * Over-cap content is cut head-ward — the tail of a message is what was said
+ * last — and the loss is recorded twice: as `truncated` for a reader that only
+ * looks at the envelope, and as a part for a renderer that walks them. The
+ * authoritative bytes stay in `runtime_stream_events` either way.
+ *
+ * A body whose non-text remainder alone exceeds the cap throws rather than
+ * silently dropping parts: parts are the writer's own structured content, and a
+ * writer that produced 64 KiB of them has a bug this must not hide.
+ */
+export function capTranscriptBody(body: TranscriptBodyDraft): TranscriptBody {
+  if (serializedBodyBytes(body) <= TRANSCRIPT_LIMITS.bodyBytes) {
+    return transcriptBodySchema.parse(body);
+  }
+  const characters = [...(body.text ?? '')];
+  const totalTextBytes = utf8ByteLength(body.text ?? '');
+  const dropped = (kept: number): number =>
+    totalTextBytes - utf8ByteLength(characters.slice(characters.length - kept).join(''));
+  const candidate = (kept: number): TranscriptBodyDraft =>
+    withTruncationDisclosed(
+      body,
+      characters.slice(characters.length - kept).join(''),
+      dropped(kept)
+    );
+  if (serializedBodyBytes(candidate(0)) > TRANSCRIPT_LIMITS.bodyBytes) {
+    throw new RangeError(
+      `A transcript body without text still exceeds ${TRANSCRIPT_LIMITS.bodyBytes} bytes`
+    );
+  }
+  let low = 0;
+  let high = characters.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (serializedBodyBytes(candidate(middle)) <= TRANSCRIPT_LIMITS.bodyBytes) low = middle;
+    else high = middle - 1;
+  }
+  return transcriptBodySchema.parse(candidate(low));
+}
+
+/** The envelope redaction leaves in place of a body (C-14). */
+export function redactedTranscriptBody(input: {
+  readonly at: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}): TranscriptBody {
+  return transcriptBodySchema.parse({
+    v: TRANSCRIPT_BODY_VERSION,
+    parts: [],
+    redacted: { at: input.at, by: 'user', bytes: input.bytes, sha256: input.sha256 },
+  });
+}
+
+export type TranscriptBodyRead =
+  | { readonly status: 'ok'; readonly body: TranscriptBody }
+  | { readonly status: 'unsupported_version'; readonly version: number }
+  | { readonly status: 'unreadable' };
+
+/**
+ * Read a stored body, failing CLOSED on a newer version (C-11).
+ *
+ * The version is read before the document is parsed, because one integer at a
+ * fixed path is the only signal a reader can find without first understanding
+ * the document. A row above this build's version is never parsed best-effort and
+ * never rewritten — it renders as "written by a newer version of Worksmith" and
+ * is excluded from `loadHistory`. This is the row-level twin of the store's
+ * `user_version` guard.
+ */
+export function readTranscriptBody(bodyJson: string): TranscriptBodyRead {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyJson);
+  } catch {
+    return { status: 'unreadable' };
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { status: 'unreadable' };
+  }
+  const version = (parsed as { readonly v?: unknown }).v;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    return { status: 'unreadable' };
+  }
+  if (version > TRANSCRIPT_BODY_VERSION) return { status: 'unsupported_version', version };
+  const result = transcriptBodySchema.safeParse(parsed);
+  return result.success ? { status: 'ok', body: result.data } : { status: 'unreadable' };
+}
+
+/** The FTS projection of a body: what a person typed or an agent said (C-27). */
+export function transcriptSearchText(body: TranscriptBody): string {
+  return body.redacted === undefined ? (body.text ?? '') : '';
+}
+
+export const transcriptAppendKeySchema = z
+  .string()
+  .min(1)
+  .max(TRANSCRIPT_LIMITS.appendKeyCharacters);
+
+/**
+ * The append-key vocabulary (C-15). Four independent writers target one
+ * conversation; without a NATURAL key a resumed run appends the same message
+ * twice. Spelled once, here, so no writer invents its own dialect.
+ */
+export const transcriptAppendKey = {
+  /** The runtime's own assistant message, keyed by the run and the UI message. */
+  runtimeAssistant: (input: { readonly runId: string; readonly uiMessageId: string }): string =>
+    `run:${input.runId}:msg:${input.uiMessageId}`,
+  /** A composer send, keyed by the client request that carried it. */
+  composer: (clientRequestId: string): string => `client:${clientRequestId}`,
+  /** One firing of one automation. */
+  routine: (input: { readonly automationId: string; readonly firedAtIso: string }): string =>
+    `routine:${input.automationId}:${input.firedAtIso}`,
+  /** One delivered agent-to-agent message. */
+  a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
+  /** One member's share of one room fan-out batch (C-23). */
+  groupFanOut: (input: {
+    readonly groupId: string;
+    readonly batchKey: string;
+    readonly memberAgentId: string;
+  }): string => `group:${input.groupId}:${input.batchKey}:${input.memberAgentId}`,
+  /** One legacy turn's user or assistant half (C-20). Versioned, so a v2 re-runs clean. */
+  backfill: (input: {
+    readonly taskId: string;
+    readonly runId: string;
+    readonly slot: 'user' | 'assistant';
+  }): string => `backfill:v1:${input.taskId}:${input.runId}:${input.slot}`,
+} as const;
+
+/**
+ * An attachment as the transcript renders it (C-31). `artifactId` carries NO
+ * foreign key and `bytes`/`sha256`/`name` are denormalized, so a message renders
+ * and verifies even after the artifact it pointed at is gone.
+ */
+export const transcriptAttachmentSchema = z
+  .object({
+    artifactId: runtimeIdSchema,
+    kind: z.enum(['image', 'pdf', 'text']),
+    bytes: nonnegativeSafeIntegerSchema.max(TRANSCRIPT_LIMITS.attachmentBytes),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+    name: z.string().min(1).max(255),
+    mimeType: z.string().min(1).max(255).nullable(),
+    createdAt: isoTimestampSchema,
+  })
+  .strict();
+export type TranscriptAttachment = z.infer<typeof transcriptAttachmentSchema>;
+
+/**
+ * Everything a message is EXCEPT its body, so the durable record and the read
+ * view below cannot drift apart: they differ in exactly one field, and one
+ * refinement governs both.
+ */
+const transcriptMessageIdentity = {
+  id: runtimeIdSchema,
+  conversationKind: transcriptConversationKindSchema,
+  conversationId: runtimeIdSchema,
+  ordinal: nonnegativeSafeIntegerSchema,
+  kind: transcriptMessageKindSchema,
+  authorKind: transcriptAuthorKindSchema,
+  authorId: runtimeIdSchema,
+  appendKey: transcriptAppendKeySchema,
+  runId: runtimeIdSchema.nullable(),
+  taskId: runtimeIdSchema.nullable(),
+  replyToId: runtimeIdSchema.nullable(),
+  threadRootId: runtimeIdSchema.nullable(),
+  supersedesId: runtimeIdSchema.nullable(),
+  supersededById: runtimeIdSchema.nullable(),
+  createdAt: isoTimestampSchema,
+  attachments: z.array(transcriptAttachmentSchema).max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
+} as const;
+
+const refineMessageScope = (
+  message: {
+    readonly conversationKind: TranscriptConversationKind;
+    readonly conversationId: string;
+    readonly authorKind: TranscriptAuthorKind;
+    readonly authorId: string;
+  },
+  context: z.RefinementCtx
+): void => {
+  const prefix = TRANSCRIPT_CONVERSATION_PREFIXES[message.conversationKind];
+  if (
+    !message.conversationId.startsWith(prefix) ||
+    message.conversationId.length === prefix.length
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['conversationId'],
+      message: `A ${message.conversationKind} conversation id must start with "${prefix}"`,
+    });
+  }
+  const isSystemAuthorId = (TRANSCRIPT_SYSTEM_AUTHOR_IDS as readonly string[]).includes(
+    message.authorId
+  );
+  if ((message.authorKind === 'system') !== isSystemAuthorId) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['authorId'],
+      message: 'Only a system message may carry a system author id, and it must carry one',
+    });
+  }
+};
+
+/** One message with a body that has already been read successfully. */
+export const transcriptMessageSchema = z
+  .object({ ...transcriptMessageIdentity, body: transcriptBodySchema })
+  .strict()
+  .superRefine(refineMessageScope);
+export type TranscriptMessage = z.infer<typeof transcriptMessageSchema>;
+
+/** {@link TranscriptBodyRead} on the wire — the three answers a read can give. */
+export const transcriptBodyReadSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ok'), body: transcriptBodySchema }).strict(),
+  z
+    .object({
+      status: z.literal('unsupported_version'),
+      version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
+  z.object({ status: z.literal('unreadable') }).strict(),
+]);
+
+/**
+ * One message as a READER receives it (C-11).
+ *
+ * The body is a read RESULT rather than an envelope, because "written by a newer
+ * version of Worksmith" is a legitimate answer a surface has to render — and a
+ * read model that could only carry a parsed envelope would force every caller
+ * back into best-effort parsing, which is the thing C-11 forbids.
+ */
+export const transcriptMessageViewSchema = z
+  .object({ ...transcriptMessageIdentity, body: transcriptBodyReadSchema })
+  .strict()
+  .superRefine(refineMessageScope);
+export type TranscriptMessageView = z.infer<typeof transcriptMessageViewSchema>;

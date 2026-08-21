@@ -33,6 +33,7 @@ export * from './model-routing/model-capabilities.js';
 export * from './model-routing/select-model.js';
 export * from './permissions/index.js';
 export * from './projection/timeline-projection.js';
+export * from './projection/transcript-projection.js';
 export * from './prompts/build-system-prompt.js';
 export * from './prompts/fragment-builders.js';
 export * from './prompts/memory-context-prompt.js';
