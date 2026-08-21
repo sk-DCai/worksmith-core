@@ -6,4 +6,5 @@ export * from './channel-map.js';
 export * from './effective-access-channel.js';
 export * from './memory-channel-schemas.js';
 export * from './transcript-channels.js';
+export * from './transcript-read-model-stages.js';
 export * from './workspace-channels.js';
