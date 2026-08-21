@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
+import { modelPinSchema } from './agent-model-pin.js';
+import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
+import { modelCapabilitySchema } from './inference-source.js';
 
 /**
  * The ONE workspace singleton (implementation plan §4.3 / §7 W0a item 5).
@@ -59,22 +61,24 @@ export const relayEndpointSchema = z
 
 /**
  * One workspace-default model pin — the agent-less half of W4's
- * `agent_model_pins(agent_id, capability, source_id, model_id, effort)`. The
- * capability key stays a bounded id here; W4 narrows it to its own enum when it
- * lands the sources schema.
+ * `agent_model_pins(agent_id, capability, source_id, model_id, effort)`.
+ *
+ * NARROWED BY W4, as this module's own substrate note said it would be: the pin
+ * IS `modelPinSchema` (one shape for the agent row and the workspace default,
+ * so the picker cannot write an effort to one that the other would refuse), and
+ * the map key is the capability enum rather than a bounded id. The alias is kept
+ * under its W0a name so no existing reader has to be touched.
  */
-export const workspaceModelPinSchema = z
-  .object({
-    sourceId: idSchema,
-    modelId: idSchema,
-    effort: idSchema.nullable(),
-  })
-  .strict();
+export const workspaceModelPinSchema = modelPinSchema;
 export type WorkspaceModelPin = z.infer<typeof workspaceModelPinSchema>;
 
-/** The workspace defaults every agent inherits until it pins its own. */
+/**
+ * The workspace defaults every agent inherits until it pins its own. PARTIAL by
+ * construction: a capability with no default is a capability the workspace has
+ * never configured, which is a different fact from one defaulted to nothing.
+ */
 export const workspaceDefaultPinsSchema = z
-  .record(idSchema, workspaceModelPinSchema)
+  .record(modelCapabilitySchema, workspaceModelPinSchema)
   .refine((pins) => Object.keys(pins).length <= WORKSPACE_SETTINGS_LIMITS.defaultPinCapabilities, {
     message: 'Too many workspace default pins',
   });

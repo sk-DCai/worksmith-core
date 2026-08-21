@@ -7,6 +7,7 @@ import type {
   ModelDispatchCertainty,
   ModelDispatchRecord,
   ModelStepResult,
+  ProviderDescriptor,
   RunResumeState,
   TurnCheckpoint,
   TurnDurabilityPort,
@@ -19,6 +20,12 @@ export interface InMemoryAttemptRecord {
   readonly stepIndex: number;
   readonly inputHash: string;
   readonly attemptNumber: number;
+  /**
+   * The rung this attempt dispatched against when it is NOT the checkpoint's own
+   * — a W4 source fallback, and nothing else. Absent means the checkpoint's
+   * provider, which is what makes the field readable as "this attempt moved".
+   */
+  readonly provider?: ProviderDescriptor;
   readonly status: 'running' | 'completed' | 'interrupted';
   readonly dispatchStage: 'prepared' | ModelDispatchRecord['stage'];
   readonly billing?: ModelAttemptBilling;

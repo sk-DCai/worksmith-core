@@ -106,6 +106,16 @@ export {
 export { type RunAgentTurnOptions, runAgentTurn } from './run-agent-turn.js';
 export { runtimeIdentityFromContext } from './runtime-identity.js';
 export {
+  appendDispatchRef,
+  type ConsultSourceFailoverInput,
+  consultSourceFailover,
+  type SourceFailoverEligibility,
+  type SourceFailoverRefusal,
+  type SourceFailoverStep,
+  sourceFailoverEligibility,
+  sourceFailoverLogReason,
+} from './source-failover.js';
+export {
   type CreateSubagentRunnerOptions,
   createSpawnSubagentTool,
   createSubagentRunner,
@@ -154,6 +164,7 @@ export {
   type PromptBuilderInput,
   type ProviderDescriptor,
   type ProviderDescriptorPort,
+  type ProviderDispatchRef,
   type RunAgentTurnCancelled,
   type RunAgentTurnError,
   type RunAgentTurnErrorKind,
@@ -166,6 +177,12 @@ export {
   type RunResumeState,
   type RuntimeMetadata,
   type SkillContextProvider,
+  type SourceDispatchFailure,
+  type SourceDispatchFailureReason,
+  type SourceFailoverOutcome,
+  type SourceFailoverPort,
+  type SourceFallbackRefusal,
+  type SourceFallbackTarget,
   type StepSnapshot,
   type Suspension,
   type SuspensionInfo,
