@@ -180,13 +180,28 @@ function collectLoadedToolNames(value: unknown, loaded: Set<string>, depth = 0):
  * and cost the model its history, while three messages carrying a 200 KB tool
  * result did not trip it at all, which is the only case that actually overflows.
  * The message-count budgets below survive as the SHAPE of the cut; what decides
- * whether to cut at all is now the estimated token weight of the surface.
- *
- * The floor is kept as a second condition rather than removed: below the
- * retention count there is nothing this can do that does not simply delete
- * recent turns, whatever the token weight says.
+ * whether to cut at all is the estimated token weight of the surface.
  */
 const DEFAULT_STEP_TRIGGER_TOKENS = 60_000;
+
+/**
+ * The count bound, DEMOTED rather than deleted — and the reason is a risk the
+ * token trigger alone would have taken silently.
+ *
+ * Neither bound is capacity-aware: nothing in this package knows the routed
+ * model's context window (that arrives with W4's catalog, which is where the
+ * donor reads it from too). So while `DEFAULT_STEP_TRIGGER_TOKENS` is the right
+ * rule for the 100K–200K models this product routes to, removing the count
+ * bound outright would leave a small-window model — a local Ollama build, say —
+ * with no structural bound at all until 60K tokens, seven times past where it
+ * overflows. It used to have one at 18 messages.
+ *
+ * 400 is therefore a backstop, not a rule: far above the point where the old
+ * bound was cutting healthy conversations, and far below "unbounded". The
+ * honest statement is that a capacity-aware trigger is the real fix and it is
+ * W4's; until then a surface that is enormous by EITHER measure gets cut.
+ */
+const DEFAULT_STEP_MESSAGE_CEILING = 400;
 
 export function prepareStepMessages<T>(
   messages: readonly T[],
@@ -197,6 +212,8 @@ export function prepareStepMessages<T>(
     readonly toolRetentionMessages?: number;
     /** Estimated-token weight this engages at. `0` means "already decided; cut". */
     readonly triggerTokens?: number;
+    /** The count backstop. `0` disables it, leaving the token trigger alone. */
+    readonly messageCeiling?: number;
   } = {}
 ): readonly T[] {
   const maxMessages = options.maxMessages ?? DEFAULT_MAX_MESSAGES;
@@ -204,8 +221,13 @@ export function prepareStepMessages<T>(
   const tailMessages = options.tailMessages ?? DEFAULT_TAIL_MESSAGES;
   const retention = options.toolRetentionMessages ?? DEFAULT_TOOL_RETENTION_MESSAGES;
   const triggerTokens = options.triggerTokens ?? DEFAULT_STEP_TRIGGER_TOKENS;
+  const messageCeiling = options.messageCeiling ?? DEFAULT_STEP_MESSAGE_CEILING;
+  // The floor stays a hard precondition: below the retention count there is
+  // nothing this can do that is not simply deleting recent turns, whatever
+  // either measure says.
   if (messages.length <= retention) return messages;
-  if (estimateMessageTokens(messages) < triggerTokens) return messages;
+  const overCeiling = messageCeiling > 0 && messages.length >= messageCeiling;
+  if (!overCeiling && estimateMessageTokens(messages) < triggerTokens) return messages;
 
   const pruned = pruneMessages({
     messages: [...messages] as unknown as ModelMessage[],

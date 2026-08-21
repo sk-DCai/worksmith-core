@@ -38,7 +38,7 @@ import {
   hasResolvedToolCalls,
   positiveOption,
 } from './turn-checkpoint.js';
-import { createTurnCompactionHooks } from './turn-compaction.js';
+import { createTurnCompactionHooks, type TurnCompactionOptions } from './turn-compaction.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';
 import { checkCancellation, stepToolNames, waitForBackoff } from './turn-helpers.js';
@@ -120,6 +120,13 @@ export interface RunAgentTurnOptions {
   readonly capabilityEpochTracker?: CapabilityEpochTracker;
   /** Named for the compaction summary's `(source, model)` key (RFC C-37). */
   readonly inferenceSourceId?: string;
+  /**
+   * The compaction budgets. Defaulted here and threaded through so a caller
+   * that KNOWS the routed model's context window can supply it — which is what
+   * W4's catalog makes possible and what turns the token trigger from a good
+   * constant into a capacity-aware one.
+   */
+  readonly compaction?: TurnCompactionOptions;
 }
 
 export async function runAgentTurn(
@@ -259,6 +266,7 @@ export async function runAgentTurn(
     ...(ports.historySummarizer ? { summarizer: ports.historySummarizer } : {}),
     epoch: capabilityEpoch,
     ...(ports.cancellation.abortSignal ? { abortSignal: ports.cancellation.abortSignal } : {}),
+    ...(options.compaction ? { options: options.compaction } : {}),
   });
 
   if (!checkpoint) {
