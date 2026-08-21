@@ -5,11 +5,7 @@ import {
   ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
   isAttemptSpendRefusedError,
 } from './attempt-spend-checkpoint.js';
-import {
-  type CapabilityEpoch,
-  type CapabilityEpochTracker,
-  createCapabilityEpochTracker,
-} from './capability-epoch.js';
+import { type CapabilityEpoch, createCapabilityEpochTracker } from './capability-epoch.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -26,6 +22,13 @@ import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
+import {
+  DEFAULT_DIGEST_LIMIT,
+  DEFAULT_MAX_MODEL_ATTEMPTS,
+  DEFAULT_MAX_OVERFLOW_RETRIES,
+  DEFAULT_MAX_STEPS,
+  type RunAgentTurnOptions,
+} from './run-agent-turn-options.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   appendDispatchRef,
@@ -43,7 +46,7 @@ import {
   hasResolvedToolCalls,
   positiveOption,
 } from './turn-checkpoint.js';
-import { createTurnCompactionHooks, type TurnCompactionOptions } from './turn-compaction.js';
+import { createTurnCompactionHooks } from './turn-compaction.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';
 import { checkCancellation, stepToolNames, waitForBackoff } from './turn-helpers.js';
@@ -70,38 +73,7 @@ import type {
 } from './types.js';
 import { RunAgentTurnInputSchema } from './types.js';
 
-/**
- * Step ceiling for one turn. A step is one provider generation plus that
- * generation's tool batch, so this bounds how many times a run may loop through
- * the model — the runaway-cost guard. Raised from 50 for genuinely long agentic
- * work: hitting it is a HARD failure (`step_limit_exceeded` terminalizes the
- * turn and discards the work), so a ceiling low enough to be reached by real
- * multi-file work is a bug, not a safety net. Cost is bounded by three other
- * controls that fire long before this one — per-step `maxOutputTokens`, the
- * inactivity watchdog, and user cancellation — and typical turns settle in well
- * under twenty steps, so raising the ceiling changes worst-case spend only for
- * runs that are already pathological.
- */
-const DEFAULT_MAX_STEPS = 120;
-/**
- * Dispatch attempts per step. One retry only, and only for failures classified
- * safe to retry (`isSafeToRetry`): a retry replays the ENTIRE step against the
- * provider and is billed again, and a mid-stream failure discards the partial
- * generation. Watchdog stalls and outcome-unknown failures are deliberately not
- * retried at all. Two is the right number for a long run: it absorbs a single
- * transient connect failure without turning a flapping provider into an
- * unbounded, billed retry loop.
- */
-const DEFAULT_MAX_MODEL_ATTEMPTS = 2;
-const DEFAULT_DIGEST_LIMIT = 5;
-/**
- * How many times ONE turn may recover from a provider-confirmed context
- * overflow. Each attempt is authorized only by a moved `replaceGeneration`
- * (plan §3.2-6b), so this is a belt on a brace: the shrink signal already makes
- * a non-shrinking compaction unable to retry at all, and this bounds the case
- * where every pass DOES shrink and the request still will not fit.
- */
-const DEFAULT_MAX_OVERFLOW_RETRIES = 2;
+export type { RunAgentTurnOptions } from './run-agent-turn-options.js';
 
 /**
  * The process's capability-epoch memory (plan §3.2-5).
@@ -113,28 +85,6 @@ const DEFAULT_MAX_OVERFLOW_RETRIES = 2;
  * nothing durable.
  */
 const capabilityEpochTracker = createCapabilityEpochTracker();
-
-export interface RunAgentTurnOptions {
-  readonly maxOutputTokens?: number;
-  readonly maxSteps?: number;
-  readonly maxModelAttempts?: number;
-  readonly digestLimit?: number;
-  readonly now?: () => number;
-  readonly onToolStepFinish?: (toolNames: readonly string[]) => Promise<void>;
-  readonly enableSubagents?: boolean;
-  readonly maxOverflowRetries?: number;
-  /** Test seam. Production shares the module tracker so rebuilds are countable across turns. */
-  readonly capabilityEpochTracker?: CapabilityEpochTracker;
-  /** Named for the compaction summary's `(source, model)` key (RFC C-37). */
-  readonly inferenceSourceId?: string;
-  /**
-   * The compaction budgets. Defaulted here and threaded through so a caller
-   * that KNOWS the routed model's context window can supply it — which is what
-   * W4's catalog makes possible and what turns the token trigger from a good
-   * constant into a capacity-aware one.
-   */
-  readonly compaction?: TurnCompactionOptions;
-}
 
 export async function runAgentTurn(
   rawInput: RunAgentTurnInput,
