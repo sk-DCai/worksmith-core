@@ -312,6 +312,13 @@ describe('§3.2-6b — a non-shrinking compaction does not loop', () => {
     write: async () => ok(undefined),
   };
 
+  /** A history heavy enough that the overflow pass has a region to condense. */
+  const heavyHistory = (): readonly ModelMessage[] =>
+    Array.from({ length: 400 }, (_unused, index) => ({
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: `turn ${index} `.repeat(20),
+    })) as ModelMessage[];
+
   it('refuses to retry an overflow the compaction could not shrink', async () => {
     const dispatches = { count: 0 };
     // No summarizer and an empty history: the overflow pass has nothing to
@@ -334,16 +341,11 @@ describe('§3.2-6b — a non-shrinking compaction does not loop', () => {
   it('retries once when the compaction provably shrank the surface, then gives up', async () => {
     const dispatches = { count: 0 };
     const summarizer: HistorySummarizerPort = { summarize: async () => 'CONDENSED' };
-    // A history heavy enough that the overflow pass has a region to condense.
-    const history: readonly ModelMessage[] = Array.from({ length: 400 }, (_unused, index) => ({
-      role: index % 2 === 0 ? 'user' : 'assistant',
-      content: `turn ${index} `.repeat(20),
-    })) as ModelMessage[];
 
     const result = await runAgentTurn(
       baseInput(),
       buildPorts({
-        history: { loadHistory: async () => history, loadInboundAttachments: async () => [] },
+        history: { loadHistory: async () => heavyHistory(), loadInboundAttachments: async () => [] },
         modelStepRunner: overflowingRunner(dispatches),
         transcriptSummaries: summaries,
         historySummarizer: summarizer,
@@ -355,6 +357,41 @@ describe('§3.2-6b — a non-shrinking compaction does not loop', () => {
     // The first refusal shrank the surface and earned exactly one retry; the
     // second refusal found nothing left to remove, so it stopped. Bounded, and
     // bounded by the shrink signal rather than by a timer.
+    expect(dispatches.count).toBe(2);
+  });
+
+  /**
+   * THE ORDER OF THE TWO GUARDS, pinned.
+   *
+   * `run-agent-turn.ts` states it in prose — "which is why this arm sits AHEAD
+   * of the attempt-exhaustion check below rather than behind it. A step whose
+   * dispatch budget is spent can still be worth sending once more if the
+   * request itself got smaller" — and nothing tested it: moving
+   * `if (dispatch + 1 >= maxAttempts.value) return err(…)` above the compress
+   * arm survived the whole suite, and quietly turned "make it smaller and send
+   * it" into "give up" for every overflow on a last attempt. Which, with the
+   * shipped attempt budget, is the second one.
+   */
+  it('compresses an overflow that lands on the LAST permitted attempt', async () => {
+    const dispatches = { count: 0 };
+    const summarizer: HistorySummarizerPort = { summarize: async () => 'CONDENSED' };
+
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        history: { loadHistory: async () => heavyHistory(), loadInboundAttachments: async () => [] },
+        modelStepRunner: overflowingRunner(dispatches),
+        transcriptSummaries: summaries,
+        historySummarizer: summarizer,
+      }),
+      // ONE dispatch attempt: the very first refusal is already at the budget.
+      { maxModelAttempts: 1, maxOverflowRetries: 1 }
+    );
+
+    expect(result.ok).toBe(false);
+    // TWO dispatches, not one. The compressed retry is a DIFFERENT request —
+    // it has its own budget (`maxOverflowRetries`) — so an exhausted attempt
+    // budget must not swallow it.
     expect(dispatches.count).toBe(2);
   });
 });

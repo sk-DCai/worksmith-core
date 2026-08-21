@@ -46,9 +46,16 @@ export interface TranscriptAssistantMessage {
    * as `body_json.provenance = {epoch, epochAlgo}`.
    *
    * Optional because a composition without the epoch must keep writing
-   * messages: an unstamped row is a row compaction will refuse to summarize
-   * from, which is the conservative half of C-38 and strictly better than a row
-   * that never existed.
+   * messages: a row is always better than no row.
+   *
+   * WHAT THE STAMP IS ACTUALLY READ FOR, stated precisely because the earlier
+   * wording here claimed more than ships. Compaction does NOT inspect the epoch
+   * of the rows it summarizes FROM — `turn-compaction.ts` matches the epoch on
+   * the STORED SUMMARY (`readCachedSummary`), so a summary written under a
+   * different capability surface is discarded and recomputed. An unstamped
+   * message therefore costs nothing at compaction time; the stamp is the
+   * transcript's own record of which surface produced the words, and the cache
+   * key that keeps a stale summary from being replayed.
    */
   readonly provenance?: { readonly epoch: string; readonly epochAlgo: number };
 }
