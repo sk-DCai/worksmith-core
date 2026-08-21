@@ -229,7 +229,15 @@ export type SourceFallbackRefusal =
   | 'chain_exhausted'
   | 'target_frozen'
   | 'target_ineligible'
-  | 'target_not_dispatchable';
+  | 'target_not_dispatchable'
+  /**
+   * The rung is outside the set THIS run attested at its open (W4 §3.2-3) — a
+   * policy edited while the run was live. Its own word rather than
+   * `target_not_dispatchable`, because the remedy is different in kind: the
+   * source is perfectly dispatchable and will serve the next run; it is this
+   * run's reach that was fixed before the edit existed.
+   */
+  | 'target_not_attested';
 
 /** The rung the next dispatch takes. Its descriptor is the fallback source's. */
 export interface SourceFallbackTarget {
