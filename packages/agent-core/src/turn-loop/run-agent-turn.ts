@@ -529,8 +529,9 @@ export async function runAgentTurn(
         //
         // Its budget is its OWN (`maxOverflowRetries`), because a compressed
         // retry is a different request rather than another try at this one —
-        // which is also why the attempt-exhaustion check above lets a
-        // context-overflow failure through to reach this branch.
+        // which is why this arm sits AHEAD of the attempt-exhaustion check
+        // below rather than behind it. A step whose dispatch budget is spent can
+        // still be worth sending once more if the request itself got smaller.
         if (recovery.action === 'compress') {
           if (overflowRetries >= maxOverflowRetries.value) {
             ports.logger.warn('context overflow recovery exhausted its retries', {
