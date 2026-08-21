@@ -297,9 +297,38 @@ export interface ModelAttempt {
   readonly generation: number;
 }
 
+/**
+ * §3.2-7's two recovery codes. The values live in `crash-repair.ts`; the type is
+ * here because {@link RunResumeState} carries it across the port boundary and
+ * the contract types may not depend on the module that implements them.
+ */
+export type CrashRepairCode = 'TOOL_NOT_STARTED' | 'TOOL_OUTCOME_UNKNOWN';
+
+/** One interrupted tool call, classified. See `crash-repair.ts`. */
+export interface ToolCallRepair {
+  readonly code: CrashRepairCode;
+  readonly toolCallId: string;
+  readonly toolName: string;
+  /** W0b's certainty axis, unwidened. */
+  readonly certainty: ModelDispatchCertainty;
+  /** Always false for `TOOL_OUTCOME_UNKNOWN`. */
+  readonly retryable: boolean;
+  readonly guidance: string;
+}
+
 export interface RunResumeState {
   readonly checkpoint: TurnCheckpoint | null;
   readonly outcomeUnknownAttemptIds: readonly string[];
+  /**
+   * §3.2-7: tool calls this resume repaired, when the crash left any open.
+   *
+   * The repair is already IN `checkpoint` — the adapter writes the repaired
+   * revision before returning, so the model's context carries the guidance
+   * whether or not anybody reads this. It is reported separately because the
+   * classification (which tool, and whether its outcome is unknown) is what the
+   * run's error surface needs and the message text cannot be re-derived from.
+   */
+  readonly toolRepairs?: readonly ToolCallRepair[];
 }
 
 export interface TurnDurabilityPort {

@@ -26,8 +26,17 @@ export const AGENT_ACTIVITY_LIMITS = {
   detailCharacters: 512,
 } as const;
 
-/** Which durable record produced the entry. */
-export const agentActivityKindSchema = z.enum(['footprint', 'approval', 'message', 'run']);
+/**
+ * Which durable record produced the entry.
+ *
+ * `tool` is §3.2-7's user-facing half: a tool call the runtime dispatched and
+ * never saw the end of. It is NOT a footprint — a footprint is a fact about
+ * something that provably happened, and the whole point of this row is that
+ * nobody knows whether it did. It is projected from `runtime_effect_ledger`,
+ * the same durable call-start record the crash-repair classifier reads, so the
+ * Log can never claim an uncertainty the ledger does not hold.
+ */
+export const agentActivityKindSchema = z.enum(['footprint', 'approval', 'message', 'run', 'tool']);
 export type AgentActivityKind = z.infer<typeof agentActivityKindSchema>;
 
 /**
