@@ -32,6 +32,16 @@ export {
 } from './attempt-spend-checkpoint.js';
 export { canonicalSha256Hex } from './canonical-hash.js';
 export {
+  CAPABILITY_EPOCH_ALGORITHM_VERSION,
+  type CapabilityEpoch,
+  type CapabilityEpochInput,
+  capabilityEpochMatches,
+  type CapabilityEpochTracker,
+  computeCapabilityEpoch,
+  createCapabilityEpochTracker,
+  type ResolvedCapabilityEpoch,
+} from './capability-epoch.js';
+export {
   type AssembleStepContextResult,
   assembleStepContext,
   type CreateDefaultCompactionHooksOptions,
@@ -41,6 +51,13 @@ export {
   type CreateDefaultPromptBuilderOptions,
   createDefaultPromptBuilder,
 } from './default-prompt-builder.js';
+export {
+  buildSummarizationRequest,
+  COMPACTION_INSTRUCTION,
+  type HistorySummarizationRequest,
+  type HistorySummarizerPort,
+  SUMMARY_ALGORITHM_VERSION,
+} from './history-summarizer.js';
 export {
   createInMemoryApprovalResolution,
   type InMemoryApprovalResolution,
@@ -74,6 +91,25 @@ export {
   sanitizeModelStepResult,
   sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
+export { estimateMessageTokens } from './token-estimate.js';
+export {
+  codePointLength,
+  pruneToolResults,
+  resolveToolResultPruneConfig,
+  TOOL_RESULT_PRUNE_DEFAULTS,
+  TOOL_RESULT_PRUNE_MARKER,
+  type ToolResultPruneConfig,
+  type ToolResultPruneResult,
+} from './tool-result-pruner.js';
+export {
+  type CompactionSurface,
+  createTurnCompactionHooks,
+  DEFAULT_RETAIN_TOKENS,
+  selectCompactionCut,
+  type TurnCompaction,
+  type TurnCompactionInput,
+  type TurnCompactionOptions,
+} from './turn-compaction.js';
 export {
   loadedToolNamesFromSteps,
   prepareStepMessages,

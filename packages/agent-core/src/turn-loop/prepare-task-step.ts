@@ -1,5 +1,7 @@
 import { type ModelMessage, pruneMessages } from 'ai';
 
+import { estimateMessageTokens } from './token-estimate.js';
+
 const INITIAL_READ_TOOL_NAMES = new Set([
   'tool_search',
   'tool_load',
@@ -168,6 +170,24 @@ function collectLoadedToolNames(value: unknown, loaded: Set<string>, depth = 0):
   }
 }
 
+/**
+ * THE TRIGGER IS TOKENS (plan §3.2-6; build-decisions §13 as corrected
+ * 2026-08-20).
+ *
+ * This function used to engage on `messages.length <= retention` — "more than 18
+ * messages" — which is a proxy for context pressure that is wrong in both
+ * directions at once: forty one-line exchanges tripped a cut that saved nothing
+ * and cost the model its history, while three messages carrying a 200 KB tool
+ * result did not trip it at all, which is the only case that actually overflows.
+ * The message-count budgets below survive as the SHAPE of the cut; what decides
+ * whether to cut at all is now the estimated token weight of the surface.
+ *
+ * The floor is kept as a second condition rather than removed: below the
+ * retention count there is nothing this can do that does not simply delete
+ * recent turns, whatever the token weight says.
+ */
+const DEFAULT_STEP_TRIGGER_TOKENS = 60_000;
+
 export function prepareStepMessages<T>(
   messages: readonly T[],
   options: {
@@ -175,13 +195,17 @@ export function prepareStepMessages<T>(
     readonly headMessages?: number;
     readonly tailMessages?: number;
     readonly toolRetentionMessages?: number;
+    /** Estimated-token weight this engages at. `0` means "already decided; cut". */
+    readonly triggerTokens?: number;
   } = {}
 ): readonly T[] {
   const maxMessages = options.maxMessages ?? DEFAULT_MAX_MESSAGES;
   const headMessages = options.headMessages ?? DEFAULT_HEAD_MESSAGES;
   const tailMessages = options.tailMessages ?? DEFAULT_TAIL_MESSAGES;
   const retention = options.toolRetentionMessages ?? DEFAULT_TOOL_RETENTION_MESSAGES;
+  const triggerTokens = options.triggerTokens ?? DEFAULT_STEP_TRIGGER_TOKENS;
   if (messages.length <= retention) return messages;
+  if (estimateMessageTokens(messages) < triggerTokens) return messages;
 
   const pruned = pruneMessages({
     messages: [...messages] as unknown as ModelMessage[],

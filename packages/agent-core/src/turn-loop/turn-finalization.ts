@@ -8,6 +8,7 @@ import { extractPersistableTeachCandidates, type TeachCandidate } from '../memor
 import { buildIdempotencyKey } from '../projection/timeline-projection.js';
 import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
+import type { CapabilityEpoch } from './capability-epoch.js';
 import { safeLogContext } from './safe-errors.js';
 import { uiMessageId, uiMessageText } from './turn-helpers.js';
 import type {
@@ -65,6 +66,8 @@ export async function finalizeAgentTurn(input: {
   readonly modelId: string;
   readonly stream: TurnExecutionResult;
   readonly suspension?: SuspensionInfo;
+  /** C-38's stamp for this turn, carried from the checkpoint. */
+  readonly capabilityEpoch?: CapabilityEpoch;
 }): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
   await promoteArtifacts(input);
   await promoteRunOutputs(input);
@@ -217,6 +220,12 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
       messageId,
       seq: sequence,
       text: uiMessageText(message),
+      // C-38: the capability surface this turn ran under. Taken from the
+      // CHECKPOINT rather than recomputed so seam 2 (settlement) stamps the
+      // identical value — both writers target one append key and the first to
+      // land wins the body, so a stamp either of them could compute
+      // independently would depend on which one raced ahead.
+      ...(input.capabilityEpoch ? { provenance: input.capabilityEpoch } : {}),
     });
     const key = buildIdempotencyKey({
       agentRunId: input.runId,
@@ -280,7 +289,12 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
  */
 async function projectTranscriptMessage(
   input: FinalizationInput,
-  message: { readonly messageId: string; readonly seq: number; readonly text: string }
+  message: {
+    readonly messageId: string;
+    readonly seq: number;
+    readonly text: string;
+    readonly provenance?: { readonly epoch: string; readonly epochAlgo: number };
+  }
 ): Promise<void> {
   const port = input.ports.transcriptProjection;
   if (port === undefined) return;
@@ -292,6 +306,7 @@ async function projectTranscriptMessage(
       messageId: message.messageId,
       seq: message.seq,
       text: message.text,
+      ...(message.provenance ? { provenance: message.provenance } : {}),
     });
     if (!result.ok) {
       input.ports.logger.warn('transcriptProjection.writeAssistantMessage returned err', {

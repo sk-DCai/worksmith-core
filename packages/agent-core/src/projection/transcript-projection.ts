@@ -41,6 +41,16 @@ export interface TranscriptAssistantMessage {
   readonly seq: number;
   /** The visible words. The adapter composes the C-11 envelope around them. */
   readonly text: string;
+  /**
+   * The capability epoch this turn ran under (RFC C-38), stamped by the adapter
+   * as `body_json.provenance = {epoch, epochAlgo}`.
+   *
+   * Optional because a composition without the epoch must keep writing
+   * messages: an unstamped row is a row compaction will refuse to summarize
+   * from, which is the conservative half of C-38 and strictly better than a row
+   * that never existed.
+   */
+  readonly provenance?: { readonly epoch: string; readonly epochAlgo: number };
 }
 
 export interface TranscriptProjectionPort {
