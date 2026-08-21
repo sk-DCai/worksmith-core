@@ -7,7 +7,9 @@
  * - `offloadedByteCount` equals the sum of each removed message's standalone
  *   JSON serialization measured in UTF-8 bytes
  *   (`new TextEncoder().encode(JSON.stringify(message)).byteLength`).
- * - Tool-call/tool-result pairs are never split across the retained boundary.
+ * - Tool-call/tool-result pairs PRESENT IN THE INPUT are never split across the
+ *   retained boundary. A call whose result has not arrived yet (an approval
+ *   suspended mid-step) is not a pair, so retaining or dropping it is legal.
  * A violation throws and fails the turn (fail-loud by design — a broken hook
  * would otherwise corrupt the model's context or the offload accounting).
  */

@@ -35,6 +35,39 @@ export interface PreparedAgentTurn {
   readonly instructions: string;
   readonly tools: ToolSet;
   readonly identity: ReturnType<typeof buildRuntimeIdentityContext>;
+  /**
+   * The capability-epoch inputs this preparation resolved (plan §3.2-5), minus
+   * the tool fingerprint the caller already computes.
+   *
+   * Surfaced from here rather than re-derived because THIS is where the prompt's
+   * inputs are actually assembled — and hashing the finished `instructions`
+   * instead would fold in the memory digest and the explicit-teach note, both of
+   * which change with the user's sentence. That is the per-turn drift §3.2-5
+   * forbids: the epoch must move when the AGENT changes, never when the question
+   * does.
+   */
+  readonly capabilitySurface: PreparedCapabilitySurface;
+}
+
+/** The prompt-rendered half of {@link CapabilityEpochInput}. */
+export interface PreparedCapabilitySurface {
+  readonly persona: string | null;
+  readonly title: string | null;
+  /**
+   * Always null today: `AgentRuntimeSnapshot` carries no description, and the
+   * epoch names the field so adding one is a value change under a bumped
+   * algorithm version rather than a new field nobody notices.
+   */
+  readonly description: string | null;
+  readonly skillIndex: string | null;
+  /**
+   * The rules text the prompt renders. Today that is the design-system fragment
+   * — the only agent-scoped, prompt-rendered, rules-shaped input that exists;
+   * the base system rules are a build constant and cannot move within one
+   * version. W5's authored rules join it, which is exactly the widening
+   * `CAPABILITY_EPOCH_ALGORITHM_VERSION` exists to announce.
+   */
+  readonly rulesText: string | null;
 }
 
 export type PrepareAgentTurnError = {
@@ -129,6 +162,13 @@ export async function prepareAgentTurn(input: {
         conversationId: input.turn.conversationId,
         taskId: input.turn.taskId ?? null,
       }),
+      capabilitySurface: {
+        persona: agentPersona(agentSnapshot),
+        title: agentTitle(agentSnapshot),
+        description: null,
+        skillIndex: promptContext.skillContextSection,
+        rulesText: promptContext.designSystem,
+      },
     },
   };
 }
@@ -186,6 +226,12 @@ function resolveModelHint(turn: RunAgentTurnInput, agent: AgentRuntimeSnapshot |
     ok: false as const,
     error: safeTurnError('validation'),
   };
+}
+
+/** The display name as the identity block renders it: real text, or nothing at all. */
+function agentTitle(agent: AgentRuntimeSnapshot | null): string | null {
+  const title = agent?.displayName;
+  return typeof title === 'string' && title.trim().length > 0 ? title : null;
 }
 
 /** The persona as the prompt builder wants it: real text, or nothing at all. */

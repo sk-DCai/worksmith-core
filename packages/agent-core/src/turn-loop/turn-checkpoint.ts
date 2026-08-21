@@ -1,8 +1,10 @@
 import { providerDescriptorSchema } from '@worksmith/protocol';
 import { asSchema, type FlexibleSchema, type ModelMessage, type ToolSet } from 'ai';
 
+import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import { err, ok, type Result } from '../shared/result.js';
 import { canonicalHash } from './canonical-hash.js';
+import type { CapabilityEpoch } from './capability-epoch.js';
 import { assembleStepContext } from './context-compaction.js';
 import {
   loadedToolNamesFromSteps,
@@ -48,12 +50,30 @@ export async function buildCheckpoint(input: {
   readonly terminalError?: RunAgentTurnError;
   readonly terminalSuspension?: TurnCheckpoint['terminalSuspension'];
   readonly skipAssembly?: boolean;
+  /**
+   * The turn's compaction hooks — the DEFAULT, which an explicitly composed
+   * `ports.assembleContextHooks` overrides.
+   *
+   * Compaction is per turn, not per composition: the summary key, the capability
+   * epoch, the system prompt and the tool set are all turn-scoped (plan §3.2-6,
+   * RFC C-37/C-38), and a port composed once at startup cannot hold any of them.
+   * So the turn builds them, and production leaves the port absent.
+   *
+   * The port still WINS where it is named, because a composition that supplies
+   * its own hooks is making a deliberate statement about this run's context
+   * assembly — a test pinning the boundary's failure mode, or a host with its own
+   * policy — and per-turn defaults that silently outrank it would make that
+   * statement unobservable.
+   */
+  readonly hooks?: AssembleContextHooks;
+  /** C-38's stamp for this turn, carried onto the checkpoint for seam 2. */
+  readonly capabilityEpoch?: CapabilityEpoch;
 }): Promise<Result<TurnCheckpoint, RunAgentTurnError>> {
   try {
     const assembled = input.skipAssembly
       ? { messages: input.messages }
       : await assembleStepContext({
-          hooks: input.ports.assembleContextHooks,
+          hooks: input.ports.assembleContextHooks ?? input.hooks,
           messages: input.messages,
         });
     const messages = input.skipAssembly
@@ -87,6 +107,7 @@ export async function buildCheckpoint(input: {
       ...(input.terminalFinishReason ? { terminalFinishReason: input.terminalFinishReason } : {}),
       ...(input.terminalError ? { terminalError: input.terminalError } : {}),
       ...(input.terminalSuspension ? { terminalSuspension: input.terminalSuspension } : {}),
+      ...(input.capabilityEpoch ? { capabilityEpoch: input.capabilityEpoch } : {}),
       inputHash: await checkpointInputHash({ ...input, messages, activeTools }),
     });
   } catch {

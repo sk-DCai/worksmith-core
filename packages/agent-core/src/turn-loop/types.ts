@@ -19,8 +19,11 @@ import type { MemoryWriteRedaction } from '../memory/write-authority.js';
 import type { ModelRoutingPolicy } from '../model-routing/select-model.js';
 import type { TimelineProjection } from '../projection/timeline-projection.js';
 import type { TranscriptProjectionPort } from '../projection/transcript-projection.js';
+import type { TranscriptSummaryPort } from '../projection/transcript-summary-port.js';
 import type { Result } from '../shared/result.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
+import type { CapabilityEpoch } from './capability-epoch.js';
+import type { HistorySummarizerPort } from './history-summarizer.js';
 
 export type { ProviderDescriptor } from '@worksmith/protocol';
 export type { CostMeter } from '../cost/cost-meter.js';
@@ -395,6 +398,22 @@ export interface TurnCheckpoint {
   readonly terminalFinishReason?: FinishReason;
   readonly terminalError?: RunAgentTurnError;
   readonly terminalSuspension?: SuspensionInfo;
+  /**
+   * The capability surface this turn ran under (plan §3.2-5, RFC C-38).
+   *
+   * ON THE CHECKPOINT so that seam 2 stamps the SAME value seam 3 did. Both
+   * write one assistant message under one append key and the first to land wins
+   * the body (C-15's DO NOTHING), so an epoch the turn loop held and settlement
+   * did not would make the stored stamp depend on which writer raced ahead.
+   * Settlement has no tools, no roster and no prompt — it has the checkpoint —
+   * so the checkpoint is where the answer has to live.
+   *
+   * NOT part of `inputHash`: the hash fences a RESUME against a changed
+   * question, and the epoch is an observation about the turn rather than an
+   * input to it. Absent on a checkpoint written before the epoch existed, which
+   * a resumed run must tolerate rather than refuse.
+   */
+  readonly capabilityEpoch?: CapabilityEpoch;
 }
 
 export interface ModelAttempt {
@@ -722,6 +741,19 @@ export interface RunAgentTurnPorts {
    * somebody has to write down rather than an omission.
    */
   readonly transcriptProjection?: TranscriptProjectionPort;
+  /**
+   * Compaction's durable side (RFC C-37): summaries are their own table, keyed
+   * per `(source, model)`. OPTIONAL for the same reason `transcriptProjection`
+   * is — every composition that predates the transcript must keep running — and
+   * absent means "compact without a durable cache", never "do not compact".
+   */
+  readonly transcriptSummaries?: TranscriptSummaryPort;
+  /**
+   * The auxiliary summarization dispatch (plan §3.2-6c). OPTIONAL and absent by
+   * default: without it compaction still runs its model-free pass, which is the
+   * whole remedy for most transcripts, and never calls a model.
+   */
+  readonly historySummarizer?: HistorySummarizerPort;
   readonly modelStepRunner: ModelStepRunner;
   readonly providerDescriptor: ProviderDescriptorPort;
   readonly turnDurability: TurnDurabilityPort;

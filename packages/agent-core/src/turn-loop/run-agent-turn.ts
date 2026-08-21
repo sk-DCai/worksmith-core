@@ -2,11 +2,14 @@ import type { ModelMessage, ToolSet } from 'ai';
 
 import { err, ok, type Result } from '../shared/result.js';
 import {
-  ATTEMPT_SPEND_REFUSAL_REASON,
   ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
-  type AttemptSpendRefusal,
   isAttemptSpendRefusedError,
 } from './attempt-spend-checkpoint.js';
+import {
+  type CapabilityEpoch,
+  type CapabilityEpochTracker,
+  createCapabilityEpochTracker,
+} from './capability-epoch.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -21,12 +24,7 @@ import {
 } from './model-dispatch-error.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
-import {
-  classifyPreAcceptanceRejection,
-  isModelContentChunk,
-  PRE_ACCEPTANCE_REJECTION_REASON,
-  type PreAcceptanceRejection,
-} from './pre-acceptance-rejection.js';
+import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
 import {
@@ -44,11 +42,18 @@ import {
   hasErroredToolCalls,
   hasResolvedToolCalls,
   positiveOption,
-  terminalError,
 } from './turn-checkpoint.js';
+import { createTurnCompactionHooks, type TurnCompactionOptions } from './turn-compaction.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';
 import { checkCancellation, stepToolNames, waitForBackoff } from './turn-helpers.js';
+import {
+  checkpointResult,
+  fallbackCompletedCheckpoint,
+  finalizeSuspension,
+  interruptionReason,
+} from './turn-outcomes.js';
+import { compactForOverflow } from './turn-overflow-recovery.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
 import type {
   ModelAttempt,
@@ -60,7 +65,6 @@ import type {
   RunAgentTurnInput,
   RunAgentTurnPorts,
   RunAgentTurnResult,
-  SuspensionInfo,
   TurnCheckpoint,
   TurnExecutionResult,
 } from './types.js';
@@ -90,6 +94,25 @@ const DEFAULT_MAX_STEPS = 120;
  */
 const DEFAULT_MAX_MODEL_ATTEMPTS = 2;
 const DEFAULT_DIGEST_LIMIT = 5;
+/**
+ * How many times ONE turn may recover from a provider-confirmed context
+ * overflow. Each attempt is authorized only by a moved `replaceGeneration`
+ * (plan §3.2-6b), so this is a belt on a brace: the shrink signal already makes
+ * a non-shrinking compaction unable to retry at all, and this bounds the case
+ * where every pass DOES shrink and the request still will not fit.
+ */
+const DEFAULT_MAX_OVERFLOW_RETRIES = 2;
+
+/**
+ * The process's capability-epoch memory (plan §3.2-5).
+ *
+ * Module-scoped and bounded, because "rebuilt ONCE on change" is a claim about
+ * a sequence of turns and there is nothing else in this runtime that outlives
+ * one. Its only observable effect is `rebuilt`; the epoch VALUE is a pure
+ * function of the capability surface, so a cold or evicted tracker changes
+ * nothing durable.
+ */
+const capabilityEpochTracker = createCapabilityEpochTracker();
 
 export interface RunAgentTurnOptions {
   readonly maxOutputTokens?: number;
@@ -99,6 +122,18 @@ export interface RunAgentTurnOptions {
   readonly now?: () => number;
   readonly onToolStepFinish?: (toolNames: readonly string[]) => Promise<void>;
   readonly enableSubagents?: boolean;
+  readonly maxOverflowRetries?: number;
+  /** Test seam. Production shares the module tracker so rebuilds are countable across turns. */
+  readonly capabilityEpochTracker?: CapabilityEpochTracker;
+  /** Named for the compaction summary's `(source, model)` key (RFC C-37). */
+  readonly inferenceSourceId?: string;
+  /**
+   * The compaction budgets. Defaulted here and threaded through so a caller
+   * that KNOWS the routed model's context window can supply it — which is what
+   * W4's catalog makes possible and what turns the token trigger from a good
+   * constant into a capacity-aware one.
+   */
+  readonly compaction?: TurnCompactionOptions;
 }
 
 export async function runAgentTurn(
@@ -120,6 +155,12 @@ export async function runAgentTurn(
     'maxModelAttempts'
   );
   if (!maxAttempts.ok) return maxAttempts;
+  const maxOverflowRetries = positiveOption(
+    options.maxOverflowRetries,
+    DEFAULT_MAX_OVERFLOW_RETRIES,
+    'maxOverflowRetries'
+  );
+  if (!maxOverflowRetries.ok) return maxOverflowRetries;
   const runId = ports.runtimeMetadata.getRunId();
   if (turn.agentRunId !== runId) {
     return err(safeTurnError('validation'));
@@ -185,6 +226,56 @@ export async function runAgentTurn(
   if (checkpoint && checkpoint.toolDefinitionHash !== toolDefinitionHash) {
     return err(safeTurnError('validation'));
   }
+
+  // THE CAPABILITY EPOCH (plan §3.2-5, RFC C-38), composed from the two
+  // fingerprints that already exist: `fingerprintTools` above and the
+  // prompt-rendered surface `prepareAgentTurn` resolved. Compared per turn;
+  // `rebuilt` is true only on the turn it actually moved.
+  const epochResolution = await (options.capabilityEpochTracker ?? capabilityEpochTracker).resolve(
+    `agent:${turn.agentId}`,
+    {
+      ...prepared.value.capabilitySurface,
+      toolRoster: availableToolNames,
+      toolDefinitionHash,
+    }
+  );
+  const capabilityEpoch: CapabilityEpoch = {
+    epoch: epochResolution.epoch,
+    epochAlgo: epochResolution.epochAlgo,
+  };
+  if (epochResolution.rebuilt) {
+    ports.logger.info('capability epoch rebuilt', {
+      runId,
+      epochAlgo: capabilityEpoch.epochAlgo,
+    });
+  }
+
+  // Compaction, wired (plan §3.2-6). Built here because every input is
+  // turn-scoped: the conversation's own system prompt and tools (the prefix the
+  // summary call must reuse), the `(source, model)` summary key, and the epoch a
+  // cached summary has to match.
+  const compaction = createTurnCompactionHooks({
+    logger: ports.logger,
+    instructions: prepared.value.instructions,
+    tools,
+    modelId: prepared.value.modelId,
+    summaryKey: {
+      agentId: turn.agentId,
+      ...(turn.taskId ? { taskId: turn.taskId } : {}),
+      // Until W4 names the source on the turn, the model IS the source: two
+      // models are already two keys, so a fallback cannot serve the primary's
+      // summary. Naming the field now is what makes W4's real source id a value
+      // change rather than a schema one.
+      source: options.inferenceSourceId ?? prepared.value.modelId,
+      model: prepared.value.modelId,
+    },
+    ...(ports.transcriptSummaries ? { summaries: ports.transcriptSummaries } : {}),
+    ...(ports.historySummarizer ? { summarizer: ports.historySummarizer } : {}),
+    epoch: capabilityEpoch,
+    ...(ports.cancellation.abortSignal ? { abortSignal: ports.cancellation.abortSignal } : {}),
+    ...(options.compaction ? { options: options.compaction } : {}),
+  });
+
   if (!checkpoint) {
     const provider = await describeProvider(ports, turn.agentId, prepared.value.modelId);
     if (!provider.ok) return provider;
@@ -211,6 +302,8 @@ export async function runAgentTurn(
       steps: [],
       uiMessages: [],
       availableToolNames,
+      hooks: compaction.hooks,
+      capabilityEpoch,
     });
     if (!built.ok) return built;
     checkpoint = built.value;
@@ -219,6 +312,7 @@ export async function runAgentTurn(
 
   const turnGuards = createTurnGuards();
   let currentCheckpoint: TurnCheckpoint = checkpoint;
+  let overflowRetries = 0;
   while (true) {
     const cancelled = await checkCancellation(ports);
     if (cancelled) return ok(cancelled);
@@ -228,6 +322,10 @@ export async function runAgentTurn(
 
     let stepResult: ModelStepResult | undefined;
     let completedAttempt: ModelAttempt | undefined;
+    // Set when a provider-confirmed context overflow was recovered by a
+    // compaction that PROVABLY shrank the surface, so this step is dispatched
+    // again from the smaller checkpoint with a fresh attempt budget.
+    let overflowRecovered = false;
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
     // W4 §3.2-4: the rung this step is dispatching on. It is the checkpoint's
@@ -423,9 +521,6 @@ export async function runAgentTurn(
         if (!isSafeToRetry(modelFailure.certainty)) {
           return err(safeTurnError('model_outcome_unknown'));
         }
-        if (dispatch + 1 >= maxAttempts.value) {
-          return err(safeTurnError('model_stream_failed'));
-        }
         // §3.2-3: the recovery classifier decides WITHIN what `isSafeToRetry`
         // has already admitted — it narrows and never widens, so nothing that
         // was unsafe to redispatch becomes retryable here. What it adds is the
@@ -445,6 +540,56 @@ export async function runAgentTurn(
           maxAttempts: maxAttempts.value,
           modelContentStreamed,
         });
+        // §3.2-6b — THE OVERFLOW ARM, and the ONE signal that authorizes it.
+        //
+        // `classifyRecovery` has classified `context_overflow` as `compress`
+        // since W0b, and this is the wiring its own comment said was deferred to
+        // W1. The remedy for "the request does not fit" is never "send it
+        // again": it is to make it smaller and then send it. So the recovery
+        // runs the compaction pass with the threshold bypassed, and the retry is
+        // authorized IF AND ONLY IF the monotonic `replaceGeneration` moved —
+        // that is, the context really did shrink. A compaction that changed
+        // nothing cannot loop, which is exactly what the donor's generation
+        // counter is for; it fails visibly here instead of billing the same
+        // oversized request until an attempt budget runs out.
+        //
+        // Its budget is its OWN (`maxOverflowRetries`), because a compressed
+        // retry is a different request rather than another try at this one —
+        // which is why this arm sits AHEAD of the attempt-exhaustion check
+        // below rather than behind it. A step whose dispatch budget is spent can
+        // still be worth sending once more if the request itself got smaller.
+        if (recovery.action === 'compress') {
+          if (overflowRetries >= maxOverflowRetries.value) {
+            ports.logger.warn('context overflow recovery exhausted its retries', {
+              runId,
+              ...safeLogContext('context_overflow_retries_exhausted'),
+            });
+            return err(safeTurnError('model_stream_failed'));
+          }
+          const before = compaction.surface.replaceGeneration;
+          const compressed = await compactForOverflow({
+            ports,
+            turn,
+            checkpoint: currentCheckpoint,
+            hooks: compaction.overflowHooks,
+            capabilityEpoch,
+            availableToolNames,
+          });
+          if (compressed === null || compaction.surface.replaceGeneration <= before) {
+            ports.logger.warn('context overflow compaction did not shrink the surface', {
+              runId,
+              ...safeLogContext('context_overflow_not_shrunk'),
+            });
+            return err(safeTurnError('model_stream_failed'));
+          }
+          currentCheckpoint = compressed;
+          overflowRetries += 1;
+          overflowRecovered = true;
+          break;
+        }
+        if (dispatch + 1 >= maxAttempts.value) {
+          return err(safeTurnError('model_stream_failed'));
+        }
         // W4 §3.2-4, at the SAME seam and strictly inside it: a rate limit is
         // the one failure whose remedy can be a different source rather than a
         // longer wait. The consultation happens BEFORE the abort branch below
@@ -500,6 +645,7 @@ export async function runAgentTurn(
         });
       }
     }
+    if (overflowRecovered) continue;
     if (!stepResult || !completedAttempt) {
       return err(safeTurnError('model_stream_failed'));
     }
@@ -579,6 +725,8 @@ export async function runAgentTurn(
           ? { privateUiMessage: currentCheckpoint.privateUiMessage }
           : {}),
       availableToolNames,
+      hooks: compaction.hooks,
+      capabilityEpoch,
       ...(durableStepError ? { terminalError: durableStepError } : {}),
       ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
       ...(!durableStepError && !pendingSuspension && stepResult.finishReason !== 'tool-calls'
@@ -595,6 +743,7 @@ export async function runAgentTurn(
           steps,
           uiMessages,
           availableToolNames,
+          capabilityEpoch,
           error: next.error,
         });
     const billing: ModelAttemptBilling = {
@@ -636,6 +785,7 @@ export async function runAgentTurn(
         modelId: dispatchProvider.modelId,
         stream: execution,
         suspension: pendingSuspension,
+        capabilityEpoch,
       });
     }
 
@@ -652,130 +802,7 @@ export async function runAgentTurn(
       runId,
       modelId: dispatchProvider.modelId,
       stream: execution,
+      capabilityEpoch,
     });
   }
-}
-
-/**
- * The durable interruption reason for a failed model attempt. Every branch is a
- * fixed string from a closed vocabulary — the durable record and the audit trail
- * must never carry provider or adapter detail.
- */
-function interruptionReason(input: {
-  readonly interruptedDelivery: boolean;
-  readonly lifecycleFailure: boolean;
-  readonly dispatchRecorded: boolean;
-  readonly duringCallCancellation: boolean;
-  readonly spendRefusal: AttemptSpendRefusal | undefined;
-  readonly preAcceptanceRejection: PreAcceptanceRejection | undefined;
-  readonly streamStalled: boolean;
-}): string {
-  if (input.interruptedDelivery) return 'tool delivery ownership ended before effect execution';
-  if (input.lifecycleFailure) return 'mandatory tool lifecycle interrupted';
-  if (!input.dispatchRecorded) return 'model dispatch marker failed';
-  if (input.duringCallCancellation) return 'model attempt cancelled';
-  // Ahead of the pre-acceptance branch because a spend refusal IS a
-  // pre-acceptance failure and would otherwise be described as one — accurate
-  // about the certainty, silent about the cause. Nothing here is provider
-  // prose: the strings are ours, fixed, and shared with the refusal itself.
-  if (input.spendRefusal) return ATTEMPT_SPEND_REFUSAL_REASON[input.spendRefusal];
-  if (input.preAcceptanceRejection) {
-    return PRE_ACCEPTANCE_REJECTION_REASON[input.preAcceptanceRejection.kind];
-  }
-  if (input.streamStalled) return 'model stream inactivity watchdog fired';
-  return 'model generation interrupted';
-}
-
-function checkpointResult(
-  checkpoint: TurnCheckpoint | null,
-  turn: RunAgentTurnInput,
-  ports: RunAgentTurnPorts,
-  runId: string
-): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> | null {
-  if (!checkpoint) return null;
-  if (checkpoint.terminalError) {
-    return Promise.resolve(err(safeTurnError(checkpoint.terminalError.kind)));
-  }
-  if (checkpoint.terminalSuspension) {
-    return finalizeSuspension({
-      turn,
-      ports,
-      runId,
-      modelId: checkpoint.provider.modelId,
-      checkpoint,
-      suspension: checkpoint.terminalSuspension,
-    });
-  }
-  if (!checkpoint.terminalFinishReason) return null;
-  const terminal: TurnExecutionResult = {
-    uiMessages: checkpoint.uiMessages,
-    steps: checkpoint.steps,
-    finishReason: checkpoint.terminalFinishReason,
-  };
-  if (checkpoint.terminalFinishReason !== 'stop') {
-    return Promise.resolve(terminalError(checkpoint.terminalFinishReason, checkpoint.maxSteps));
-  }
-  return finalizeAgentTurn({
-    turn,
-    ports,
-    runId,
-    modelId: checkpoint.provider.modelId,
-    stream: terminal,
-  });
-}
-
-async function fallbackCompletedCheckpoint(input: {
-  readonly checkpoint: TurnCheckpoint;
-  readonly turn: RunAgentTurnInput;
-  readonly ports: RunAgentTurnPorts;
-  readonly messages: readonly ModelMessage[];
-  readonly steps: TurnCheckpoint['steps'];
-  readonly uiMessages: TurnCheckpoint['uiMessages'];
-  readonly availableToolNames: readonly string[];
-  readonly error: RunAgentTurnError;
-}): Promise<TurnCheckpoint> {
-  const fallback = await buildCheckpoint({
-    ports: input.ports,
-    runId: input.checkpoint.runId,
-    inputMessageId: input.turn.inputMessageId,
-    revision: input.checkpoint.revision + 1,
-    generation: input.checkpoint.generation,
-    stepIndex: input.checkpoint.stepIndex + 1,
-    provider: input.checkpoint.provider,
-    instructions: input.checkpoint.instructions,
-    runtimeContext: input.checkpoint.runtimeContext,
-    toolDefinitionHash: input.checkpoint.toolDefinitionHash,
-    maxOutputTokens: input.checkpoint.maxOutputTokens,
-    maxSteps: input.checkpoint.maxSteps,
-    messages: input.messages,
-    steps: input.steps,
-    uiMessages: input.uiMessages,
-    availableToolNames: input.availableToolNames,
-    terminalError: input.error,
-    skipAssembly: true,
-  });
-  if (!fallback.ok) throw fallback.error;
-  return fallback.value;
-}
-
-function finalizeSuspension(input: {
-  readonly turn: RunAgentTurnInput;
-  readonly ports: RunAgentTurnPorts;
-  readonly runId: string;
-  readonly modelId: string;
-  readonly checkpoint: TurnCheckpoint;
-  readonly suspension: SuspensionInfo;
-}) {
-  return finalizeAgentTurn({
-    turn: input.turn,
-    ports: input.ports,
-    runId: input.runId,
-    modelId: input.modelId,
-    stream: {
-      uiMessages: input.checkpoint.uiMessages,
-      steps: input.checkpoint.steps,
-      finishReason: 'tool-calls',
-    },
-    suspension: input.suspension,
-  });
 }

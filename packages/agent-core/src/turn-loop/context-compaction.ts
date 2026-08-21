@@ -3,9 +3,9 @@ import type { ModelMessage } from 'ai';
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 import { prepareStepMessages } from './prepare-task-step.js';
+import { estimateMessageTokens } from './token-estimate.js';
+import { DEFAULT_CONTEXT_LIMIT_TOKENS, DEFAULT_TRIGGER_RATIO } from './turn-compaction.js';
 
-const DEFAULT_CONTEXT_LIMIT_TOKENS = 100_000;
-const DEFAULT_TRIGGER_RATIO = 0.8;
 const DEFAULT_RECENT_MESSAGES = 10;
 const SUMMARY_OPEN = '<UNTRUSTED_HISTORY_SUMMARY>';
 const SUMMARY_CLOSE = '</UNTRUSTED_HISTORY_SUMMARY>';
@@ -29,10 +29,6 @@ interface HistoryOffloadResult {
   readonly offloadedByteCount: number;
 }
 
-function estimateTokens(messages: ReadonlyArray<unknown>): number {
-  return Math.ceil(JSON.stringify(messages).length / 4);
-}
-
 function messageByteCount(message: unknown): number {
   return new TextEncoder().encode(JSON.stringify(message)).byteLength;
 }
@@ -47,12 +43,16 @@ export function createDefaultCompactionHooks(
 
   return {
     compactMessages(messages) {
-      if (estimateTokens(messages) < trigger) return messages;
+      if (estimateMessageTokens(messages) < trigger) return messages;
       return prepareStepMessages(messages as readonly ModelMessage[], {
         maxMessages: Math.max(recent, 2),
         headMessages: 0,
         tailMessages: Math.max(recent, 2),
         toolRetentionMessages: Math.max(recent, 2),
+        // Already past the token trigger, so the structural cut must not be
+        // gated a second time by its own budget (plan §3.2-6: the trigger is
+        // tokens; this hook has already answered that question).
+        triggerTokens: 0,
       });
     },
   };
@@ -174,16 +174,35 @@ function sameMessage(left: unknown, right: unknown): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
+/**
+ * The hook must not SPLIT a tool call from its result — which is a claim about
+ * what the hook did, not about what the surface already was.
+ *
+ * ONLY IDS THAT WERE PAIRED IN THE INPUT ARE CHECKED. The earlier version walked
+ * every id in the input and demanded the retained surface hold both halves or
+ * neither, which quietly asserted that the INPUT was always fully paired. It is
+ * not: a turn suspended on a tool approval carries a `tool-call` whose result
+ * does not exist yet, and that is the surface the very next checkpoint is built
+ * from. The assertion never fired only because `summarizeHistory` had no
+ * production caller — the moment compaction supplied one, every approval
+ * suspension failed context assembly and terminalized the turn
+ * `model_stream_failed` (caught by the multi-call approval and approved-replay
+ * suites the first time these hooks were wired).
+ *
+ * Nothing is weakened: the retained list is already required to be an in-order
+ * SUBSEQUENCE, so a hook cannot invent a half. Dropping the head of a pair while
+ * keeping its result — the actual corruption — is still a paired id and still
+ * throws.
+ */
 function validateToolPairing(
   originalMessages: ReadonlyArray<unknown>,
   retainedMessages: ReadonlyArray<unknown>
 ): void {
   const originalPairs = toolPartIds(originalMessages);
   const retainedPairs = toolPartIds(retainedMessages);
-  for (const id of new Set([...originalPairs.calls, ...originalPairs.results])) {
-    const retainedCall = retainedPairs.calls.has(id);
-    const retainedResult = retainedPairs.results.has(id);
-    if (retainedCall !== retainedResult) {
+  for (const id of originalPairs.calls) {
+    if (!originalPairs.results.has(id)) continue;
+    if (retainedPairs.calls.has(id) !== retainedPairs.results.has(id)) {
       throw new Error(`history hook broke tool-call/result pairing for ${id}`);
     }
   }
