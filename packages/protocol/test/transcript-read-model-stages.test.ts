@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   TRANSCRIPT_READ_MODEL_DEFAULTS,
   TRANSCRIPT_READ_MODEL_ENV,
+  TRANSCRIPT_READ_MODEL_NONE,
   TRANSCRIPT_READ_MODEL_QUERY_PARAM,
   TRANSCRIPT_READ_MODEL_ROLLBACK_ORDER,
   TRANSCRIPT_READ_MODEL_STAGES,
@@ -42,15 +43,31 @@ describe('the transcript reader cutover flag', () => {
     ]);
   });
 
-  it('ships with every stage OFF', () => {
+  it('ships with C-34 stages 1 and 2 ON, and the last two OFF', () => {
+    // W1b's flip: the two visible readers are cut over, the two whose regressions
+    // are invisible until the model answers wrong wait for C-35's bake gate.
     expect(TRANSCRIPT_READ_MODEL_DEFAULTS).toEqual({
-      renderers: false,
-      'room-preview': false,
+      renderers: true,
+      'room-preview': true,
       consumers: false,
       'load-history': false,
     });
     expect(transcriptReadModelStages(undefined)).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
     expect(transcriptReadModelStagesFromEnvironment({})).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+    // An EMPTY value is unset, not off: an exported-but-blank variable must not
+    // read as a rollback nobody asked for.
+    expect(transcriptReadModelStages('')).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+    expect(transcriptReadModelStages('   ')).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+  });
+
+  it('keeps NONE meaning every stage off, now that the default is not', () => {
+    expect(TRANSCRIPT_READ_MODEL_NONE).toEqual({
+      renderers: false,
+      'room-preview': false,
+      consumers: false,
+      'load-history': false,
+    });
+    expect(TRANSCRIPT_READ_MODEL_NONE).not.toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
   });
 
   it('enables exactly the stages named, and nothing near them', () => {
@@ -109,27 +126,21 @@ describe('the transcript reader cutover flag', () => {
 
     expect(
       transcriptReadModelStagesFromEnvironment({ [TRANSCRIPT_READ_MODEL_ENV]: 'none' })
-    ).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+    ).toEqual(TRANSCRIPT_READ_MODEL_NONE);
   });
 
-  it.each([
-    'none',
-    'off',
-    'no',
-    'false',
-    '0',
-    '',
-    '   ',
-  ])('reads %o as every stage off', (value) => {
-    expect(transcriptReadModelStages(value)).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+  it.each(['none', 'off', 'no', 'false', '0'])('reads %o as every stage off', (value) => {
+    expect(transcriptReadModelStages(value)).toEqual(TRANSCRIPT_READ_MODEL_NONE);
   });
 
   it('turns nothing on for a token it does not recognise', () => {
-    expect(transcriptReadModelStages('renderes')).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
-    expect(transcriptReadModelStages('through:everything')).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+    // A typo does not inherit the shipped default: an explicit value states the
+    // WHOLE position, and failing closed is the direction this flag is trusted in.
+    expect(transcriptReadModelStages('renderes')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
+    expect(transcriptReadModelStages('through:everything')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
     // An off-token anywhere wins outright: a switch whose job is to stop must
     // stop even when somebody typed both halves of their mind into it.
-    expect(transcriptReadModelStages('all,none')).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
+    expect(transcriptReadModelStages('all,none')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
   });
 
   it('round-trips through the renderer handshake main stamps', () => {
@@ -149,11 +160,14 @@ describe('the transcript reader cutover flag', () => {
     ).toMatchObject({ renderers: true, consumers: true, 'room-preview': false });
   });
 
-  it('adds no parameter at all while every stage is off', () => {
-    expect(transcriptReadModelSearchValue(TRANSCRIPT_READ_MODEL_DEFAULTS)).toBe('');
-    // Which the renderer then reads as the same "off" an explicit `none` gives.
-    expect(transcriptReadModelStagesFromSearch('?vibrancy=1')).toEqual(
-      TRANSCRIPT_READ_MODEL_DEFAULTS
+  it('stamps the shipped stages, and adds no parameter when none are on', () => {
+    expect(transcriptReadModelSearchValue(TRANSCRIPT_READ_MODEL_DEFAULTS)).toBe(
+      'renderers,room-preview'
     );
+    expect(transcriptReadModelSearchValue(TRANSCRIPT_READ_MODEL_NONE)).toBe('');
+    // An ABSENT parameter is a rolled-back renderer, not a defaulted one: main
+    // stamps what it resolved, so nothing to stamp means every stage is off and
+    // the renderer must read it that way rather than re-defaulting on its own.
+    expect(transcriptReadModelStagesFromSearch('?vibrancy=1')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
   });
 });

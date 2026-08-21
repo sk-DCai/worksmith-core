@@ -27,8 +27,20 @@
  * utility, `window.location.search` in the renderer — so the module stays a
  * pure-Zod-leaf citizen and is safe in a browser bundle.
  *
- * DEFAULT TODAY: every stage OFF. Nothing consumes the read model yet, and a
- * cutover flag that ships on is not a cutover, it IS the cutover.
+ * DEFAULT TODAY: stages 1 and 2 ON, stages 3 and 4 OFF (W1b, 2026-08-21).
+ *
+ * Stages `renderers` and `room-preview` were flipped once their gate passed —
+ * component tests for both transcript renderers at both flag positions, the W4
+ * memory gate through the transcript, and the UI smoke driving the real renderer
+ * against `transcript:listWindow`. The two that stay off are the two C-34 puts
+ * last on purpose: a regression in a new `transcript:*` consumer or in
+ * `loadHistory` is invisible until the model answers the wrong question, and
+ * C-35's bake gate — seven green days of dual-running readers on a real
+ * workspace — is what is supposed to buy that confidence, not a green suite.
+ *
+ * `WORKSMITH_TRANSCRIPT_READ_MODEL=none` remains the rollback and still means
+ * every stage off; it is NOT the same answer as an unset flag any more, which is
+ * exactly what a shipped default plus an override is for.
  */
 
 /**
@@ -73,8 +85,25 @@ const stagesWhere = (
     ) as Record<TranscriptReadModelStage, boolean>
   );
 
-/** Every stage off — today's shipped position, and what an unset flag means. */
-export const TRANSCRIPT_READ_MODEL_DEFAULTS: TranscriptReadModelStages = stagesWhere(() => false);
+/**
+ * Every stage off — what `none`/`off`/`0` means, and the state C-35 rolls back
+ * to. Kept as its own constant rather than reusing the defaults below: once a
+ * stage ships on, "unset" and "explicitly off" stop being the same answer, and a
+ * rollback switch that resolved to the shipped default would be a switch that
+ * does nothing.
+ */
+export const TRANSCRIPT_READ_MODEL_NONE: TranscriptReadModelStages = stagesWhere(() => false);
+
+/** The stages that are ON when the flag is unset — the SHIPPED cutover position. */
+const SHIPPED_STAGES: ReadonlySet<TranscriptReadModelStage> = new Set<TranscriptReadModelStage>([
+  'renderers',
+  'room-preview',
+]);
+
+/** What an unset flag means: W1b's shipped position (see the header note). */
+export const TRANSCRIPT_READ_MODEL_DEFAULTS: TranscriptReadModelStages = stagesWhere((stage) =>
+  SHIPPED_STAGES.has(stage)
+);
 
 /** The one variable. Read by main and by the utility; never by the renderer. */
 export const TRANSCRIPT_READ_MODEL_ENV = 'WORKSMITH_TRANSCRIPT_READ_MODEL';
@@ -102,11 +131,17 @@ const stageIndex = (token: string): number =>
  * Resolve the stage set from a raw flag value.
  *
  * GRAMMAR, kept small enough to type correctly under pressure:
- *   - unset / empty / `none` `off` `no` `false` `0` → every stage off
+ *   - unset / empty                                 → the SHIPPED default
+ *   - `none` `off` `no` `false` `0`                 → every stage off (C-35 rollback)
  *   - `all`                                         → every stage on
  *   - `through:<stage>`                             → that stage and every earlier one
  *   - a comma- or space-separated list of stage names → exactly those
  * Tokens may be combined; the result is the union.
+ *
+ * AN EXPLICIT VALUE REPLACES THE DEFAULT, it does not add to it — `renderers`
+ * means that stage and no other, whatever ships on. An operator naming stages is
+ * stating the whole position, and a value that quietly kept a stage they did not
+ * name would make the flag useless for turning one off.
  *
  * FAIL CLOSED ON NONSENSE. An unrecognised token enables nothing. The only
  * thing a typo could otherwise do is switch on a stage the operator did not
@@ -118,8 +153,13 @@ export function transcriptReadModelStages(raw: string | undefined): TranscriptRe
     .split(/[\s,]+/u)
     .map((token) => token.trim().toLowerCase())
     .filter((token) => token.length > 0);
+  // An EMPTY value is unset, not "off": `FOO=` is what an unset variable looks
+  // like to a shell that exported it anyway.
   if (tokens.length === 0) return TRANSCRIPT_READ_MODEL_DEFAULTS;
-  if (tokens.some((token) => NONE_TOKENS.has(token))) return TRANSCRIPT_READ_MODEL_DEFAULTS;
+  // …but a NAMED off-value is the rollback, and it wins over everything in the
+  // string: an operator typing `none` at 2am must not get the shipped default
+  // back because a stage name was also present.
+  if (tokens.some((token) => NONE_TOKENS.has(token))) return TRANSCRIPT_READ_MODEL_NONE;
   const enabled = new Set<TranscriptReadModelStage>();
   for (const token of tokens) {
     if (token === ALL_TOKEN) {
@@ -177,9 +217,19 @@ function searchParamValue(search: string, key: string): string | undefined {
 /**
  * The renderer-side reader: hand in `window.location.search`. Mirrors
  * `applyNativeVibrancyClass`, which reads its own handshake the same way.
+ *
+ * THE RENDERER HAS NO DEFAULT OF ITS OWN, and an ABSENT parameter means every
+ * stage off. Main resolves the flag once and stamps what it resolved, so the
+ * only way the parameter can be missing is that nothing was on — and a renderer
+ * that re-applied the shipped default here would ignore the rollback: the
+ * operator sets `none`, main stamps nothing, and the renderer would helpfully
+ * turn the stages back on. Two defaults is one too many, and the one that counts
+ * is the one the host process read the environment for.
  */
 export function transcriptReadModelStagesFromSearch(search: string): TranscriptReadModelStages {
-  return transcriptReadModelStages(searchParamValue(search, TRANSCRIPT_READ_MODEL_QUERY_PARAM));
+  const value = searchParamValue(search, TRANSCRIPT_READ_MODEL_QUERY_PARAM);
+  if (value === undefined || value.trim().length === 0) return TRANSCRIPT_READ_MODEL_NONE;
+  return transcriptReadModelStages(value);
 }
 
 /**
