@@ -317,6 +317,15 @@ export const transcriptAppendKey = {
     `routine:${input.automationId}:${input.firedAtIso}`,
   /** One delivered agent-to-agent message. */
   a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
+  /**
+   * One repaired tool call of one run (§3.2-7, C-10).
+   *
+   * Keyed by the CALL, not by the repair: crash repair is idempotent by
+   * construction — a second resume re-classifies the same open calls — so the
+   * key has to make the second write a no-op rather than a second notice.
+   */
+  crashRepair: (input: { readonly runId: string; readonly toolCallId: string }): string =>
+    `repair:${input.runId}:${input.toolCallId}`,
   /** One member's share of one room fan-out batch (C-23). */
   groupFanOut: (input: {
     readonly groupId: string;

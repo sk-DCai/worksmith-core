@@ -29,6 +29,7 @@ export * from './skill-settings.js';
 export * from './spend-status.js';
 export * from './task.js';
 export * from './task-turn.js';
+export * from './transcript-crash-repair.js';
 export * from './transcript-message.js';
 export * from './workspace-settings.js';
 export * from './workspace-suspensions.js';
