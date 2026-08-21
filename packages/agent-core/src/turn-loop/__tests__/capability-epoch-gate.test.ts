@@ -345,7 +345,10 @@ describe('§3.2-6b — a non-shrinking compaction does not loop', () => {
     const result = await runAgentTurn(
       baseInput(),
       buildPorts({
-        history: { loadHistory: async () => heavyHistory(), loadInboundAttachments: async () => [] },
+        history: {
+          loadHistory: async () => heavyHistory(),
+          loadInboundAttachments: async () => [],
+        },
         modelStepRunner: overflowingRunner(dispatches),
         transcriptSummaries: summaries,
         historySummarizer: summarizer,
@@ -379,7 +382,10 @@ describe('§3.2-6b — a non-shrinking compaction does not loop', () => {
     const result = await runAgentTurn(
       baseInput(),
       buildPorts({
-        history: { loadHistory: async () => heavyHistory(), loadInboundAttachments: async () => [] },
+        history: {
+          loadHistory: async () => heavyHistory(),
+          loadInboundAttachments: async () => [],
+        },
         modelStepRunner: overflowingRunner(dispatches),
         transcriptSummaries: summaries,
         historySummarizer: summarizer,
