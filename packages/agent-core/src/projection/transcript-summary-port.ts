@@ -98,7 +98,5 @@ export interface TranscriptSummaryPort {
    * compacts the same span again replaces its own row rather than minting a
    * second vintage of the same range.
    */
-  write(
-    input: WriteTranscriptSummaryInput
-  ): Promise<Result<void, TranscriptProjectionError>>;
+  write(input: WriteTranscriptSummaryInput): Promise<Result<void, TranscriptProjectionError>>;
 }

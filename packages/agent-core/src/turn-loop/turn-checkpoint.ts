@@ -3,8 +3,8 @@ import { asSchema, type FlexibleSchema, type ModelMessage, type ToolSet } from '
 
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import { err, ok, type Result } from '../shared/result.js';
-import type { CapabilityEpoch } from './capability-epoch.js';
 import { canonicalHash } from './canonical-hash.js';
+import type { CapabilityEpoch } from './capability-epoch.js';
 import { assembleStepContext } from './context-compaction.js';
 import {
   loadedToolNamesFromSteps,

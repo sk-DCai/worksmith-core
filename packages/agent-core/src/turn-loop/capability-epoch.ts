@@ -107,10 +107,7 @@ export interface CapabilityEpochTracker {
    *   NOT the runtime's per-task `conversationId`, which would make every chat
    *   its own epoch lineage and never report a rebuild at all.
    */
-  resolve(
-    conversationKey: string,
-    input: CapabilityEpochInput
-  ): Promise<ResolvedCapabilityEpoch>;
+  resolve(conversationKey: string, input: CapabilityEpochInput): Promise<ResolvedCapabilityEpoch>;
 }
 
 /**

@@ -35,8 +35,8 @@ export {
   CAPABILITY_EPOCH_ALGORITHM_VERSION,
   type CapabilityEpoch,
   type CapabilityEpochInput,
-  capabilityEpochMatches,
   type CapabilityEpochTracker,
+  capabilityEpochMatches,
   computeCapabilityEpoch,
   createCapabilityEpochTracker,
   type ResolvedCapabilityEpoch,
@@ -91,25 +91,6 @@ export {
   sanitizeModelStepResult,
   sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
-export { estimateMessageTokens } from './token-estimate.js';
-export {
-  codePointLength,
-  pruneToolResults,
-  resolveToolResultPruneConfig,
-  TOOL_RESULT_PRUNE_DEFAULTS,
-  TOOL_RESULT_PRUNE_MARKER,
-  type ToolResultPruneConfig,
-  type ToolResultPruneResult,
-} from './tool-result-pruner.js';
-export {
-  type CompactionSurface,
-  createTurnCompactionHooks,
-  DEFAULT_RETAIN_TOKENS,
-  selectCompactionCut,
-  type TurnCompaction,
-  type TurnCompactionInput,
-  type TurnCompactionOptions,
-} from './turn-compaction.js';
 export {
   loadedToolNamesFromSteps,
   prepareStepMessages,
@@ -149,6 +130,7 @@ export {
   type SpawnSubagentToolInput,
   SpawnSubagentToolInputSchema,
 } from './subagent-runner.js';
+export { estimateMessageTokens } from './token-estimate.js';
 export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
 export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';
 export {
@@ -157,6 +139,24 @@ export {
   toolEffectExecutionContextKey,
 } from './tool-execution-context.js';
 export { toolOperationId } from './tool-operation-identity.js';
+export {
+  codePointLength,
+  pruneToolResults,
+  resolveToolResultPruneConfig,
+  TOOL_RESULT_PRUNE_DEFAULTS,
+  TOOL_RESULT_PRUNE_MARKER,
+  type ToolResultPruneConfig,
+  type ToolResultPruneResult,
+} from './tool-result-pruner.js';
+export {
+  type CompactionSurface,
+  createTurnCompactionHooks,
+  DEFAULT_RETAIN_TOKENS,
+  selectCompactionCut,
+  type TurnCompaction,
+  type TurnCompactionInput,
+  type TurnCompactionOptions,
+} from './turn-compaction.js';
 export { createTurnGuards, type TurnGuards, type TurnGuardTrip } from './turn-guards.js';
 export {
   type AgentProvider,

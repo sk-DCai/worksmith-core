@@ -170,7 +170,10 @@ function toolResultTextSlots(part: Record<string, unknown>): {
   const output = part.output;
   if (output === null || typeof output !== 'object') return null;
   const record = output as Record<string, unknown>;
-  if ((record.type === 'text' || record.type === 'error-text') && typeof record.value === 'string') {
+  if (
+    (record.type === 'text' || record.type === 'error-text') &&
+    typeof record.value === 'string'
+  ) {
     let value = record.value;
     return {
       slots: [
