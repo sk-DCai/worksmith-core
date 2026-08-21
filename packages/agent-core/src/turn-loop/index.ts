@@ -48,6 +48,21 @@ export {
   createDefaultCompactionHooks,
 } from './context-compaction.js';
 export {
+  applyCrashRepairToCheckpoint,
+  type CrashRepairCode,
+  type CrashRepairResult,
+  crashRepairCertainty,
+  type InterruptedToolCall,
+  isCrashRepairRetryable,
+  outcomeUnknownRepairs,
+  repairInterruptedToolCalls,
+  TOOL_NOT_STARTED,
+  TOOL_NOT_STARTED_GUIDANCE,
+  TOOL_OUTCOME_UNKNOWN,
+  TOOL_OUTCOME_UNKNOWN_GUIDANCE,
+  type ToolCallRepair,
+} from './crash-repair.js';
+export {
   type CreateDefaultPromptBuilderOptions,
   createDefaultPromptBuilder,
 } from './default-prompt-builder.js';

@@ -10,6 +10,8 @@ Do not edit by hand — change the inventory and regenerate.
 deepseek-harness — DeepSeek
 
   Portions of the following files are derived from it:
+    packages/agent-core/src/turn-loop/crash-repair.ts
+      from packages/core/session/src/repair.ts (134 ln) — codes at :13/:16, the started/not-started discriminator at :92, guidance strings at :103-105 at 47f943859b (adapt)
     packages/agent-core/src/turn-loop/history-summarizer.ts
       from packages/compaction/compaction-basic/src/region.ts:488-514 (550 ln) and src/summarizer.ts:31-67 :146-152 (224 ln) at 47f943859b (adapt)
     packages/agent-core/src/turn-loop/tool-result-pruner.ts
