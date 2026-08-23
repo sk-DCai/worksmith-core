@@ -4,14 +4,20 @@ import {
   channelMap,
   inferenceSourceSchema,
   MODEL_CAPABILITIES,
+  modelSourceViewSchema,
   QUOTA_SCHEMA_VERSION,
   RUN_ORIGINS,
   SOURCE_ELIGIBILITIES,
   SOURCE_KINDS,
   setAgentModelPinRequestSchema,
+  setSourceFallbackRequestSchema,
   setWorkspaceModelDefaultRequestSchema,
+  sourceAdoptionOptionSchema,
+  sourceModelChoiceSchema,
   sourceQuotaSchema,
+  WORKSPACE_TOOL_SLOTS,
   workspaceDefaultPinsSchema,
+  workspaceToolDefaultsSchema,
 } from '../src/index.js';
 
 /**
@@ -37,10 +43,49 @@ describe('the source vocabulary', () => {
     expect([...MODEL_CAPABILITIES]).toEqual(['reasoning', 'fast']);
   });
 
+  it('keeps A1 web and every ratified media/voice job on concrete workspace slots', () => {
+    expect([...WORKSPACE_TOOL_SLOTS]).toEqual([
+      'web',
+      'image',
+      'video',
+      'music',
+      'audio',
+      'tts',
+      'stt',
+    ]);
+    expect(
+      workspaceToolDefaultsSchema.safeParse({
+        media: { sourceId: 'x', modelId: 'y', effort: null },
+      }).success
+    ).toBe(false);
+  });
+
   it('carries a run-origin vocabulary WIDER than howStarted', () => {
     // `howStarted` is user | schedule | event and cannot see A2A or a review
     // fork (plan §10.2-2). The dispatch seam decides over this instead.
     expect([...RUN_ORIGINS]).toEqual(['user', 'schedule', 'event', 'a2a', 'review_fork']);
+  });
+});
+
+describe('sourceModelChoiceSchema', () => {
+  const choice = (length: number) => ({
+    modelId: `m${'x'.repeat(length - 1)}`,
+    displayName: 'L'.repeat(length),
+    allowedEfforts: [],
+    image: false,
+    audio: false,
+  });
+
+  it.each([
+    129, 256,
+  ])('preserves a valid %i-character discovered model ID and display name', (length) => {
+    const parsed = sourceModelChoiceSchema.parse(choice(length));
+    expect(parsed.modelId).toBe(choice(length).modelId);
+    expect(parsed.displayName).toHaveLength(length);
+  });
+
+  it('refuses model IDs and display names beyond the runtime discovery bound', () => {
+    expect(sourceModelChoiceSchema.safeParse(choice(257)).success).toBe(false);
   });
 });
 
@@ -236,6 +281,21 @@ describe('the pin tuple', () => {
       }).success
     ).toBe(true);
   });
+
+  it('requires every public fallback rung to name its exact target model', () => {
+    expect(
+      setSourceFallbackRequestSchema.safeParse({
+        sourceId: 'src-1',
+        fallback: { reasoning: { to: [{ sourceId: 'src-2' }] } },
+      }).success
+    ).toBe(false);
+    expect(
+      setSourceFallbackRequestSchema.safeParse({
+        sourceId: 'src-1',
+        fallback: { reasoning: { to: [{ sourceId: 'src-2', modelId: 'installed-model' }] } },
+      }).success
+    ).toBe(true);
+  });
 });
 
 describe('workspaceDefaultPinsSchema (narrowed by W4)', () => {
@@ -257,7 +317,13 @@ describe('the models channel additions', () => {
   it('answers listSources with sources, pins and workspace defaults in ONE read', () => {
     const response = channelMap.models.listSources.response.parse({
       ok: true,
-      value: { sources: [], pins: [], workspaceDefaults: null },
+      value: {
+        sources: [],
+        pins: [],
+        workspaceDefaults: null,
+        toolDefaults: {},
+        addOptions: [],
+      },
     });
     expect(response.ok).toBe(true);
   });
@@ -269,6 +335,43 @@ describe('the models channel additions', () => {
         capability: 'reasoning',
         pin: { sourceId: 'src-1', modelId: 'm', effort: null },
         key: 'sk-live',
+      }).success
+    ).toBe(false);
+  });
+
+  it('requires unavailable and disabled rows to carry an honest reason', () => {
+    const source = {
+      id: 'src-1',
+      providerId: 'openrouter',
+      accountLabel: 'OpenRouter key',
+      status: 'connected',
+      keyReference: 'keychain:provider:11111111-1111-4111-8111-111111111111',
+      baseUrl: null,
+      createdAt: observedAt,
+      updatedAt: observedAt,
+      kind: 'api_key',
+      eligibility: 'unrestricted',
+      quota: null,
+      cooldownUntil: null,
+      frozen: false,
+      fallback: null,
+      models: [],
+      selectable: false,
+      unavailableReason: null,
+      fallbackCapabilities: [],
+      quotaRefreshSupported: true,
+      usedBy: [],
+    };
+    expect(modelSourceViewSchema.safeParse(source).success).toBe(false);
+    expect(
+      sourceAdoptionOptionSchema.safeParse({
+        id: 'kimi-code',
+        providerId: 'moonshot',
+        label: 'Kimi Code',
+        kind: 'oauth_subscription',
+        models: [],
+        adoptable: false,
+        disabledReason: null,
       }).success
     ).toBe(false);
   });

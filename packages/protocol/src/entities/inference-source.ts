@@ -121,6 +121,9 @@ export const INFERENCE_SOURCE_LIMITS = {
  */
 export const QUOTA_SCHEMA_VERSION = 1;
 
+/** Renderer suppression horizon for a previously validated usage observation. */
+export const SOURCE_QUOTA_STALE_AFTER_MS = 15 * 60 * 1_000;
+
 /**
  * Which slot of the DEFAULT quota card a window fills (plan §3.2-4: "the
  * Session/Weekly pair with banked resets remains the *rendering default* the

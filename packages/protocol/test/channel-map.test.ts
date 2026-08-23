@@ -43,7 +43,7 @@ const validCatalogEntry = {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
 describe('channelMap.models', () => {
-  it('declares the seven model-management channels plus the three W4 source channels', () => {
+  it('declares the seven model-management channels plus the five W4 source channels', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
@@ -57,7 +57,9 @@ describe('channelMap.models', () => {
         // lands — TODO(W4:sources-relay).
         'listSources',
         'setAgentPin',
+        'setSourceFallback',
         'setWorkspaceDefault',
+        'refreshSourceQuota',
       ].sort()
     );
   });

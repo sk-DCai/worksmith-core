@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import {
-  agentModelPinSchema,
   connectionStatusSchema,
-  inferenceSourceSchema,
+  modelSourcesReadModelSchema,
   providerConnectionSchema,
+  quotaProbeReceiptSchema,
+  refreshSourceQuotaRequestSchema,
   setAgentModelPinRequestSchema,
+  setSourceFallbackRequestSchema,
   setWorkspaceModelDefaultRequestSchema,
-  workspaceDefaultPinsSchema,
 } from '../entities/index.js';
 import {
   localModelDiscoverySchema,
@@ -128,15 +129,7 @@ export const modelsChannels = {
    */
   listSources: defineChannel({
     request: z.undefined(),
-    response: publicResponseSchema(
-      z
-        .object({
-          sources: z.array(inferenceSourceSchema).max(1_000),
-          pins: z.array(agentModelPinSchema).max(10_000),
-          workspaceDefaults: workspaceDefaultPinsSchema.nullable(),
-        })
-        .strict()
-    ),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
   }),
   /**
    * Set or clear ONE agent's pin for ONE capability. The response is the whole
@@ -147,14 +140,7 @@ export const modelsChannels = {
    */
   setAgentPin: defineChannel({
     request: requestCap(setAgentModelPinRequestSchema, 'Set-agent-model-pin request'),
-    response: publicResponseSchema(
-      z
-        .object({
-          pins: z.array(agentModelPinSchema).max(10_000),
-          workspaceDefaults: workspaceDefaultPinsSchema.nullable(),
-        })
-        .strict()
-    ),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
   }),
   /** Set or clear ONE workspace default. Per-capability, never a whole-map write. */
   setWorkspaceDefault: defineChannel({
@@ -162,13 +148,20 @@ export const modelsChannels = {
       setWorkspaceModelDefaultRequestSchema,
       'Set-workspace-model-default request'
     ),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
+  }),
+  setSourceFallback: defineChannel({
+    request: requestCap(setSourceFallbackRequestSchema, 'Set-source-fallback request'),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
+  }),
+  /**
+   * Renderer callers may ASK main to refresh. They cannot submit quota facts:
+   * only main's trusted usage probe can use the utility-private persistence arm.
+   */
+  refreshSourceQuota: defineChannel({
+    request: requestCap(refreshSourceQuotaRequestSchema, 'Refresh-source-quota request'),
     response: publicResponseSchema(
-      z
-        .object({
-          pins: z.array(agentModelPinSchema).max(10_000),
-          workspaceDefaults: workspaceDefaultPinsSchema.nullable(),
-        })
-        .strict()
+      z.object({ readModel: modelSourcesReadModelSchema, probe: quotaProbeReceiptSchema }).strict()
     ),
   }),
 } as const;

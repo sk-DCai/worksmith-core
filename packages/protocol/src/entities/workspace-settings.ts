@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { modelPinSchema } from './agent-model-pin.js';
+import { modelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 import { modelCapabilitySchema } from './inference-source.js';
 
@@ -83,6 +83,34 @@ export const workspaceDefaultPinsSchema = z
     message: 'Too many workspace default pins',
   });
 export type WorkspaceDefaultPins = z.infer<typeof workspaceDefaultPinsSchema>;
+
+/**
+ * Versioned value stored in the existing `default_pins_json` column. Legacy
+ * rows contain the bare core-pin map; the DB reader accepts both shapes.
+ */
+export const WORKSPACE_MODEL_CONFIGURATION_VERSION = 1 as const;
+export const workspaceModelConfigurationSchema = z
+  .object({
+    schemaVersion: z.literal(WORKSPACE_MODEL_CONFIGURATION_VERSION),
+    defaults: workspaceDefaultPinsSchema.nullable(),
+    tools: workspaceToolDefaultsSchema,
+  })
+  .strict();
+export type WorkspaceModelConfiguration = z.infer<typeof workspaceModelConfigurationSchema>;
+
+/** Migrationless reader for legacy bare defaults and the current envelope. */
+export const storedWorkspaceModelConfigurationSchema = z
+  .union([workspaceModelConfigurationSchema, workspaceDefaultPinsSchema])
+  .transform(
+    (value): WorkspaceModelConfiguration =>
+      'schemaVersion' in value
+        ? value
+        : {
+            schemaVersion: WORKSPACE_MODEL_CONFIGURATION_VERSION,
+            defaults: Object.keys(value).length === 0 ? null : value,
+            tools: {},
+          }
+  );
 
 /** The mutable fields of the singleton, without its row identity. */
 export const workspaceSettingsValuesSchema = z
