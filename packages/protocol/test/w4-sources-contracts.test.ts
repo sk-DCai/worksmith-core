@@ -13,6 +13,7 @@ import {
   setSourceFallbackRequestSchema,
   setWorkspaceModelDefaultRequestSchema,
   sourceAdoptionOptionSchema,
+  sourceModelChoiceSchema,
   sourceQuotaSchema,
   WORKSPACE_TOOL_SLOTS,
   workspaceDefaultPinsSchema,
@@ -63,6 +64,28 @@ describe('the source vocabulary', () => {
     // `howStarted` is user | schedule | event and cannot see A2A or a review
     // fork (plan §10.2-2). The dispatch seam decides over this instead.
     expect([...RUN_ORIGINS]).toEqual(['user', 'schedule', 'event', 'a2a', 'review_fork']);
+  });
+});
+
+describe('sourceModelChoiceSchema', () => {
+  const choice = (length: number) => ({
+    modelId: `m${'x'.repeat(length - 1)}`,
+    displayName: 'L'.repeat(length),
+    allowedEfforts: [],
+    image: false,
+    audio: false,
+  });
+
+  it.each([
+    129, 256,
+  ])('preserves a valid %i-character discovered model ID and display name', (length) => {
+    const parsed = sourceModelChoiceSchema.parse(choice(length));
+    expect(parsed.modelId).toBe(choice(length).modelId);
+    expect(parsed.displayName).toHaveLength(length);
+  });
+
+  it('refuses model IDs and display names beyond the runtime discovery bound', () => {
+    expect(sourceModelChoiceSchema.safeParse(choice(257)).success).toBe(false);
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { effortIdSchema } from '../runtime/effort-capability.js';
-import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+import { RUNTIME_LIMITS } from '../runtime/limits.js';
+import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { agentModelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { idSchema } from './common.js';
 import {
@@ -15,8 +16,8 @@ import { workspaceDefaultPinsSchema } from './workspace-settings.js';
 /** A validated model choice attached to one adopted source. */
 export const sourceModelChoiceSchema = z
   .object({
-    modelId: idSchema,
-    displayName: z.string().min(1).max(128),
+    modelId: runtimeModelIdSchema,
+    displayName: z.string().min(1).max(RUNTIME_LIMITS.modelIdCharacters),
     allowedEfforts: z.array(effortIdSchema).max(16),
     image: z.boolean(),
     audio: z.boolean(),
