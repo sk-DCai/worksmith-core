@@ -36,6 +36,7 @@ export const RunAgentTurnInputSchema = z
     inputMessageId: z.string().min(1),
     prompt: z.string(),
     hasAttachments: z.boolean(),
+    attachmentIds: z.array(z.string().min(1)).max(4).optional(),
     modelId: z.string().min(1).optional(),
     taskId: z.string().min(1).optional(),
     projectId: z.string().min(1).optional(),
@@ -150,6 +151,7 @@ export interface HistoryProvider {
   }): Promise<readonly ModelMessage[]>;
   loadInboundAttachments(input: {
     readonly messageId: string;
+    readonly attachmentIds?: readonly string[];
   }): Promise<readonly InboundAttachment[]>;
 }
 

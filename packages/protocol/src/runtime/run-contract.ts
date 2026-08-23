@@ -112,6 +112,8 @@ export const startRunRequestSchema = withSerializedByteCap(
        */
       agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
       threadRootId: runtimeIdSchema.optional(),
+      /** Opaque, main-issued selections. Host paths never enter this contract. */
+      attachmentHandles: z.array(z.string().min(32).max(128)).min(1).max(4).optional(),
       /**
        * M13b (D-06): the user has been shown the credential warning for THIS
        * message and chose to send it anyway.

@@ -259,6 +259,49 @@ describe('prepareAgentTurn inbound attachments', () => {
   };
   const fileCapableTurn = turn({ hasAttachments: true });
 
+  it('carries trusted owned image bytes and bounded text content without a host URL', async () => {
+    const ownedPorts = filePorts({
+      history: {
+        loadHistory: async () => [],
+        loadInboundAttachments: async () => [
+          {
+            fileId: 'image-owned',
+            filename: 'diagram.png',
+            mimeType: 'image/png',
+            hash: 'image-hash',
+            signedUrl: '',
+            data: Uint8Array.from([1, 2, 3]),
+          },
+          {
+            fileId: 'text-owned',
+            filename: 'notes.txt',
+            mimeType: 'text/plain',
+            hash: 'text-hash',
+            signedUrl: '',
+            text: 'owned attachment words',
+          },
+        ],
+      },
+    });
+    const result = await prepare({
+      turn: fileCapableTurn,
+      ports: {
+        ...ownedPorts,
+        modelRouting: {
+          ...ownedPorts.modelRouting,
+          capabilitiesByModelId: { [MODEL_ID]: { image: true, file: true, audio: false } },
+        },
+      },
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.userContent).toEqual([
+      { type: 'text', text: 'hello' },
+      expect.objectContaining({ type: 'image', image: Uint8Array.from([1, 2, 3]) }),
+      { type: 'text', text: 'Attached file notes.txt:\nowned attachment words' },
+    ]);
+  });
+
   function filePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
     const base = ports(overrides);
     return {

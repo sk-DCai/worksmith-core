@@ -247,6 +247,7 @@ async function loadAttachments(turn: RunAgentTurnInput, ports: RunAgentTurnPorts
       ok: true as const,
       value: await ports.history.loadInboundAttachments({
         messageId: turn.inputMessageId,
+        ...(turn.attachmentIds === undefined ? {} : { attachmentIds: turn.attachmentIds }),
       }),
     };
   } catch {

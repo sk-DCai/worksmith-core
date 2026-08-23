@@ -12,6 +12,10 @@ export interface InboundAttachment {
   readonly mimeType: string;
   readonly hash: string;
   readonly signedUrl: string;
+  /** Trusted app-owned bytes loaded by the desktop utility. */
+  readonly data?: Uint8Array;
+  /** Bounded UTF-8 text projection for textual attachments. */
+  readonly text?: string;
   readonly inboxPath?: string;
 }
 
@@ -40,6 +44,21 @@ export type AssembledPart = TextPart | ImagePart | FilePart;
  * visible to the user in the answer.
  */
 function nativePart(attachment: InboundAttachment): ImagePart | FilePart | null {
+  if (attachment.data !== undefined) {
+    if (classifyMime(attachment.mimeType) === 'image') {
+      return {
+        type: 'image',
+        image: attachment.data,
+        mediaType: attachment.mimeType,
+      };
+    }
+    return {
+      type: 'file',
+      data: attachment.data,
+      mediaType: attachment.mimeType,
+      filename: attachment.filename,
+    };
+  }
   let url: URL;
   try {
     url = new URL(attachment.signedUrl);
@@ -67,6 +86,12 @@ export async function assembleUserContent(
   return [
     ...(input.text ? [{ type: 'text' as const, text: input.text }] : []),
     ...input.attachments.map((attachment): AssembledPart => {
+      if (attachment.text !== undefined) {
+        return {
+          type: 'text',
+          text: `Attached file ${attachment.filename}:\n${attachment.text}`,
+        };
+      }
       const native = attachmentSupportedNatively(attachment.mimeType, input.capabilities)
         ? nativePart(attachment)
         : null;
