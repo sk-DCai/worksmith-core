@@ -183,7 +183,9 @@ export const transcriptChannels = {
       z.object({ agentId: runtimeIdSchema, clientRequestId: runtimeIdSchema }).strict(),
       'Agent-context-compaction request'
     ),
-    response: publicResponseSchema(z.object({ message: transcriptMessageViewSchema }).strict()),
+    response: publicResponseSchema(
+      z.object({ message: transcriptMessageViewSchema.nullable() }).strict()
+    ),
   }),
   listThreads: defineChannel({
     request: requestCap(
