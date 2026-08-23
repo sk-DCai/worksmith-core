@@ -76,3 +76,24 @@ export const setWorkspaceModelDefaultRequestSchema = z
   })
   .strict();
 export type SetWorkspaceModelDefaultRequest = z.infer<typeof setWorkspaceModelDefaultRequestSchema>;
+
+/** A1's concrete workspace-owned web/media/voice slots, in prototype order. */
+export const WORKSPACE_TOOL_SLOTS = [
+  'web',
+  'image',
+  'video',
+  'music',
+  'audio',
+  'tts',
+  'stt',
+] as const;
+export const workspaceToolSlotSchema = z.enum(WORKSPACE_TOOL_SLOTS);
+export type WorkspaceToolSlot = z.infer<typeof workspaceToolSlotSchema>;
+
+/**
+ * Future source-backed tool defaults use the same durable identity as core pins.
+ * Today every slot is unsupported by the inference dispatch seam, so the public
+ * UI renders this map read-only and empty rather than inventing a selectable row.
+ */
+export const workspaceToolDefaultsSchema = z.record(workspaceToolSlotSchema, modelPinSchema);
+export type WorkspaceToolDefaults = z.infer<typeof workspaceToolDefaultsSchema>;
