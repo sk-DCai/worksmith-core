@@ -1,5 +1,5 @@
-import type { Result } from '../shared/result.js';
 import type { TranscriptInteractivePart } from '@worksmith/protocol';
+import type { Result } from '../shared/result.js';
 
 /**
  * Seam 3 of the W1a dual write (transcript RFC C-33): the runtime's OWN record

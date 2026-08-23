@@ -1,5 +1,5 @@
-import type { UIMessage } from 'ai';
 import { transcriptInteractivePartsFromUiParts } from '@worksmith/protocol';
+import type { UIMessage } from 'ai';
 
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionDecision } from '../artifact-promotion/artifact-promotion-policy.js';

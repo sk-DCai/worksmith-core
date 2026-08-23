@@ -149,11 +149,10 @@ export const transcriptPartSchema = z
 export type TranscriptPart = z.infer<typeof transcriptPartSchema>;
 
 const transcriptCardTextSchema = z.string().trim().min(1).max(1_024);
-const transcriptChoiceOptionSchema = z
-  .union([
-    transcriptCardTextSchema,
-    z.object({ label: transcriptCardTextSchema }).strict(),
-  ]);
+const transcriptChoiceOptionSchema = z.union([
+  transcriptCardTextSchema,
+  z.object({ label: transcriptCardTextSchema }).strict(),
+]);
 
 export const transcriptChoicePartSchema = z
   .object({
