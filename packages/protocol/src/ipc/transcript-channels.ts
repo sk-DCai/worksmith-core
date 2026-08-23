@@ -21,10 +21,9 @@ import { defineChannel } from './channel.js';
  * The `transcript` namespace — the two READS of the durable transcript
  * (implementation plan §7 W1 Contracts; transcript RFC C-34).
  *
- * READ-ONLY, deliberately. Writes stay runtime-internal: the transcript is
- * appended by the composer seam, the settlement transaction and the turn loop,
- * each inside the transaction that already writes its own record, and a renderer
- * that could append would be a fifth writer with no natural key of its own.
+ * Message bodies keep their closed runtime writer seams. W3 adds bounded
+ * interaction mutations (reactions, read state, thread replies and attachment
+ * imports) with purpose-built identities; no arbitrary renderer append exists.
  *
  * Declared here in W1a so the channel exists once, with one name, before W1b
  * moves two renderers and the room preview onto it — the same reason
