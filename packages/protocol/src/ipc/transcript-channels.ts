@@ -203,8 +203,8 @@ export const transcriptChannels = {
         .object({
           runId: runtimeIdSchema,
           messageId: runtimeIdSchema.optional(),
-          sourcePaths: z
-            .array(z.string().min(1).max(4_096))
+          fileHandles: z
+            .array(z.string().min(32).max(128))
             .min(1)
             .max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
         })
