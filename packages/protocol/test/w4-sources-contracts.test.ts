@@ -10,11 +10,12 @@ import {
   SOURCE_ELIGIBILITIES,
   SOURCE_KINDS,
   setAgentModelPinRequestSchema,
+  setSourceFallbackRequestSchema,
   setWorkspaceModelDefaultRequestSchema,
-  sourceQuotaSchema,
   sourceAdoptionOptionSchema,
-  workspaceDefaultPinsSchema,
+  sourceQuotaSchema,
   WORKSPACE_TOOL_SLOTS,
+  workspaceDefaultPinsSchema,
   workspaceToolDefaultsSchema,
 } from '../src/index.js';
 
@@ -254,6 +255,21 @@ describe('the pin tuple', () => {
       setWorkspaceModelDefaultRequestSchema.safeParse({
         capability: 'reasoning',
         pin: { sourceId: 'src-1', modelId: 'm', effort: null },
+      }).success
+    ).toBe(true);
+  });
+
+  it('requires every public fallback rung to name its exact target model', () => {
+    expect(
+      setSourceFallbackRequestSchema.safeParse({
+        sourceId: 'src-1',
+        fallback: { reasoning: { to: [{ sourceId: 'src-2' }] } },
+      }).success
+    ).toBe(false);
+    expect(
+      setSourceFallbackRequestSchema.safeParse({
+        sourceId: 'src-1',
+        fallback: { reasoning: { to: [{ sourceId: 'src-2', modelId: 'installed-model' }] } },
       }).success
     ).toBe(true);
   });

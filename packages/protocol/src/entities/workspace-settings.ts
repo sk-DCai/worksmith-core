@@ -101,14 +101,15 @@ export type WorkspaceModelConfiguration = z.infer<typeof workspaceModelConfigura
 /** Migrationless reader for legacy bare defaults and the current envelope. */
 export const storedWorkspaceModelConfigurationSchema = z
   .union([workspaceModelConfigurationSchema, workspaceDefaultPinsSchema])
-  .transform((value): WorkspaceModelConfiguration =>
-    'schemaVersion' in value
-      ? value
-      : {
-          schemaVersion: WORKSPACE_MODEL_CONFIGURATION_VERSION,
-          defaults: Object.keys(value).length === 0 ? null : value,
-          tools: {},
-        }
+  .transform(
+    (value): WorkspaceModelConfiguration =>
+      'schemaVersion' in value
+        ? value
+        : {
+            schemaVersion: WORKSPACE_MODEL_CONFIGURATION_VERSION,
+            defaults: Object.keys(value).length === 0 ? null : value,
+            tools: {},
+          }
   );
 
 /** The mutable fields of the singleton, without its row identity. */

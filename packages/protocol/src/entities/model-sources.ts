@@ -4,8 +4,8 @@ import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { agentModelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { idSchema } from './common.js';
 import {
-  inferenceSourceSchema,
   type InferenceSource,
+  inferenceSourceSchema,
   modelCapabilitySchema,
   sourceFallbackPolicySchema,
   sourceKindSchema,
@@ -125,7 +125,20 @@ export const modelSourcesReadModelSchema = z
 
 export const setSourceFallbackRequestSchema = z
   .object({ sourceId: idSchema, fallback: sourceFallbackPolicySchema.nullable() })
-  .strict();
+  .strict()
+  .superRefine((request, context) => {
+    if (request.fallback === null) return;
+    for (const [capability, chain] of Object.entries(request.fallback)) {
+      chain.to.forEach((target, index) => {
+        if (target.modelId !== undefined) return;
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['fallback', capability, 'to', index, 'modelId'],
+          message: 'A public fallback declaration must name the exact target model.',
+        });
+      });
+    }
+  });
 export type SetSourceFallbackRequest = z.infer<typeof setSourceFallbackRequestSchema>;
 
 export const refreshSourceQuotaRequestSchema = z.object({ sourceId: idSchema }).strict();
