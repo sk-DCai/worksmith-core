@@ -15,25 +15,18 @@ import {
 /**
  * The reader cutover flag (transcript RFC C-34, C-35).
  *
- * What is being pinned is not the parser, it is the two ORDERS: C-34's cutover
- * order with `loadHistory` last, and C-35's rollback as that order reversed,
- * `loadHistory` first — both expressible by changing one environment value and
- * restarting, with no code change anywhere.
+ * What is being pinned is not the parser, it is the two remaining renderer
+ * ORDERS after W1c retired the model-history rollback: C-34's visible cutover
+ * order and C-35's rollback as that order reversed.
  */
 
 describe('the transcript reader cutover flag', () => {
-  it("names C-34's four stages, in cutover order, loadHistory last", () => {
-    expect(TRANSCRIPT_READ_MODEL_STAGES).toEqual([
-      'renderers',
-      'room-preview',
-      'consumers',
-      'load-history',
-    ]);
+  it("names C-34's remaining visible stages in cutover order", () => {
+    expect(TRANSCRIPT_READ_MODEL_STAGES).toEqual(['renderers', 'room-preview', 'consumers']);
   });
 
   it("derives C-35's rollback order by reversing the cutover order", () => {
     expect(TRANSCRIPT_READ_MODEL_ROLLBACK_ORDER).toEqual([
-      'load-history',
       'consumers',
       'room-preview',
       'renderers',
@@ -43,14 +36,11 @@ describe('the transcript reader cutover flag', () => {
     ]);
   });
 
-  it('ships with C-34 stages 1 and 2 ON, and the last two OFF', () => {
-    // W1b's flip: the two visible readers are cut over, the two whose regressions
-    // are invisible until the model answers wrong wait for C-35's bake gate.
+  it('ships with visible stages 1 and 2 ON, and stage 3 OFF', () => {
     expect(TRANSCRIPT_READ_MODEL_DEFAULTS).toEqual({
       renderers: true,
       'room-preview': true,
       consumers: false,
-      'load-history': false,
     });
     expect(transcriptReadModelStages(undefined)).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
     expect(transcriptReadModelStagesFromEnvironment({})).toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
@@ -65,7 +55,6 @@ describe('the transcript reader cutover flag', () => {
       renderers: false,
       'room-preview': false,
       consumers: false,
-      'load-history': false,
     });
     expect(TRANSCRIPT_READ_MODEL_NONE).not.toEqual(TRANSCRIPT_READ_MODEL_DEFAULTS);
   });
@@ -75,7 +64,6 @@ describe('the transcript reader cutover flag', () => {
       renderers: true,
       'room-preview': false,
       consumers: false,
-      'load-history': false,
     });
     expect(transcriptReadModelStages('renderers, consumers')).toMatchObject({
       renderers: true,
@@ -93,36 +81,30 @@ describe('the transcript reader cutover flag', () => {
       renderers: true,
       'room-preview': true,
       consumers: true,
-      'load-history': false,
     });
-    expect(transcriptReadModelStages('through:load-history')).toEqual(
-      transcriptReadModelStages('all')
-    );
+    expect(transcriptReadModelStages('through:load-history')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
   });
 
-  it('rolls back in reverse order without touching a line of code', () => {
-    // The bake gate is live: everything is cut over.
+  it('rolls the remaining visible stages back in reverse order', () => {
     const cutOver = transcriptReadModelStagesFromEnvironment({
-      [TRANSCRIPT_READ_MODEL_ENV]: 'through:load-history',
-    });
-    expect(cutOver['load-history']).toBe(true);
-
-    // Something is wrong with the model's context. C-35's first rollback step is
-    // `loadHistory`, and it is one edit to one variable.
-    const [first, second] = TRANSCRIPT_READ_MODEL_ROLLBACK_ORDER;
-    const afterFirstStep = transcriptReadModelStagesFromEnvironment({
       [TRANSCRIPT_READ_MODEL_ENV]: 'through:consumers',
     });
-    expect(first).toBe('load-history');
-    expect(afterFirstStep['load-history']).toBe(false);
-    expect(afterFirstStep.consumers).toBe(true);
+    expect(cutOver.consumers).toBe(true);
 
-    const afterSecondStep = transcriptReadModelStagesFromEnvironment({
+    const [first, second] = TRANSCRIPT_READ_MODEL_ROLLBACK_ORDER;
+    const afterFirstStep = transcriptReadModelStagesFromEnvironment({
       [TRANSCRIPT_READ_MODEL_ENV]: 'through:room-preview',
     });
-    expect(second).toBe('consumers');
-    expect(afterSecondStep.consumers).toBe(false);
-    expect(afterSecondStep['room-preview']).toBe(true);
+    expect(first).toBe('consumers');
+    expect(afterFirstStep.consumers).toBe(false);
+    expect(afterFirstStep['room-preview']).toBe(true);
+
+    const afterSecondStep = transcriptReadModelStagesFromEnvironment({
+      [TRANSCRIPT_READ_MODEL_ENV]: 'through:renderers',
+    });
+    expect(second).toBe('room-preview');
+    expect(afterSecondStep['room-preview']).toBe(false);
+    expect(afterSecondStep.renderers).toBe(true);
 
     expect(
       transcriptReadModelStagesFromEnvironment({ [TRANSCRIPT_READ_MODEL_ENV]: 'none' })

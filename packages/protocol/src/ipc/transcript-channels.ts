@@ -169,6 +169,22 @@ export const transcriptChannels = {
     ),
     response: publicResponseSchema(agentTranscriptStateSchema),
   }),
+  /**
+   * Append a durable model-context boundary to one active agent transcript.
+   *
+   * This is deliberately narrower than an arbitrary message append: the
+   * utility supplies the system-event body and identity, and the renderer may
+   * choose only the agent plus an idempotency key. Human transcript rendering
+   * and export retain the marker and all earlier messages; loadHistory alone
+   * treats the newest marker as its lower bound.
+   */
+  compactAgentContext: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema, clientRequestId: runtimeIdSchema }).strict(),
+      'Agent-context-compaction request'
+    ),
+    response: publicResponseSchema(z.object({ message: transcriptMessageViewSchema }).strict()),
+  }),
   listThreads: defineChannel({
     request: requestCap(
       z

@@ -384,6 +384,8 @@ export const transcriptAppendKey = {
     `run:${input.runId}:msg:${input.uiMessageId}`,
   /** A composer send, keyed by the client request that carried it. */
   composer: (clientRequestId: string): string => `client:${clientRequestId}`,
+  /** One user-requested model-context reset; replaying the request is a no-op. */
+  compaction: (clientRequestId: string): string => `compaction:${clientRequestId}`,
   /** One firing of one automation. */
   routine: (input: { readonly automationId: string; readonly firedAtIso: string }): string =>
     `routine:${input.automationId}:${input.firedAtIso}`,
