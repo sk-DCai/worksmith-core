@@ -133,7 +133,10 @@ describe('desk namespaces', () => {
     expect(Object.keys(channelMap.agents).sort()).toEqual([
       'archive',
       'create',
+      'deleteTranscript',
+      'exportTranscript',
       'get',
+      'getTranscriptRetention',
       'list',
       'listActivity',
       'update',

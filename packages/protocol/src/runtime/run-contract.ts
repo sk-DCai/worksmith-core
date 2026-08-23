@@ -1,8 +1,6 @@
 import { z } from 'zod';
-import { approvalPostureSchema, DEFAULT_AGENT_ID } from '../entities/agent.js';
 import { isoTimestampSchema } from '../entities/common.js';
 import {
-  boundedTextSchema,
   generationSchema,
   RUNTIME_LIMITS,
   runtimeIdSchema,
@@ -10,7 +8,6 @@ import {
   uiSequenceSchema,
   withSerializedByteCap,
 } from './limits.js';
-import { providerSelectionSchema } from './provider-descriptor.js';
 import { publicErrorSchema, publicResponseSchema } from './public-error.js';
 import { type UIMessageChunk, uiMessageChunkSchema } from './ui-message-chunk.js';
 import {
@@ -64,97 +61,6 @@ export const runtimeRunSchema = z
   })
   .strict();
 export type RuntimeRun = z.infer<typeof runtimeRunSchema>;
-
-/**
- * How many folders one chat may narrow itself to. A chat scope is a SUBSET of
- * the agent's own grants, and an agent with more granted folders than this has a
- * settings problem the composer cannot fix; the cap keeps a hostile renderer
- * from handing admission an unbounded path list to canonicalize.
- */
-const MAXIMUM_RUN_SCOPE_PATHS = 64;
-
-/**
- * The per-chat folder scope one run is asked to work under (agent-desk plan §1
- * invariant 4: "agent-level defaults plus per-chat on/off overrides in the
- * composer folder chip; 'work with no folder' is legal").
- *
- * The renderer PROPOSES; admission DISPOSES. `subset` names paths the composer
- * showed the user from that agent's own grants, and admission accepts them only
- * when each one is still an exact granted path — a scope can therefore narrow
- * the run's grants and never widen them. An ABSENT field means `inherit`, which
- * is exactly today's behaviour, so every pre-existing caller is unchanged.
- */
-export const runFolderScopeSchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('inherit') }).strict(),
-  z.object({ mode: z.literal('none') }).strict(),
-  z
-    .object({
-      mode: z.literal('subset'),
-      paths: z.array(z.string().min(1).max(4_096)).min(1).max(MAXIMUM_RUN_SCOPE_PATHS),
-    })
-    .strict(),
-]);
-export type RunFolderScope = z.infer<typeof runFolderScopeSchema>;
-
-export const startRunRequestSchema = withSerializedByteCap(
-  z
-    .object({
-      clientRequestId: runtimeIdSchema,
-      taskId: runtimeIdSchema,
-      /** Renderer-selected project identity only; roots/paths remain trusted-side data. */
-      projectId: runtimeIdSchema.nullable().default(null),
-      inputMessageId: runtimeIdSchema,
-      content: boundedTextSchema(),
-      provider: providerSelectionSchema,
-      /**
-       * W5 A1: the roster identity this run adopts. Omission defaults to the built-in
-       * assistant; the renderer selects identity while trusted-side data stays private.
-       */
-      agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
-      threadRootId: runtimeIdSchema.optional(),
-      /** Opaque, main-issued selections. Host paths never enter this contract. */
-      attachmentHandles: z.array(z.string().min(32).max(128)).min(1).max(4).optional(),
-      /**
-       * M13b (D-06): the user has been shown the credential warning for THIS
-       * message and chose to send it anyway.
-       *
-       * A credential typed into a chat lands verbatim in nine durable columns
-       * and none of them can be masked at rest — the crash-recovery contract
-       * fences every model attempt on a canonical hash of `messages`, so masking
-       * either kills a resume or makes the resumed run answer a different
-       * question. Admission is therefore the last point where those writes can
-       * be PREVENTED rather than corrupted, and this flag is the only way past
-       * it. Defaults to false, so a caller that has not shown the warning
-       * cannot accidentally suppress it; an omitting (pre-M13b) caller behaves
-       * exactly as a first attempt.
-       *
-       * Setting it does not make the message safe. It records that the user was
-       * told and proceeded: a speed bump with a receipt, not a wall.
-       */
-      acknowledgeSensitiveContent: z.boolean().default(false),
-      /**
-       * B3 (additive; absent = today): the folder scope THIS run works under.
-       * Omitted means `inherit` — the agent's own grants, unchanged — so no
-       * existing caller changes behaviour by not sending it. See
-       * {@link runFolderScopeSchema} for why a subset can only narrow.
-       */
-      folderScope: runFolderScopeSchema.optional(),
-      /**
-       * B3 (additive; absent = today): the approval posture THIS run is gated
-       * under (agent-desk plan §1 invariant 5 — approval posture is per chat).
-       *
-       * It is a RUN-SCOPED override, never a write: the agent's stored posture
-       * is untouched, a concurrent run of the same agent keeps that posture, and
-       * the next run without the field is gated by it again. Per-tool policy and
-       * the hardline blocklist still win — a posture cannot unlock either.
-       */
-      approvalPosture: approvalPostureSchema.optional(),
-    })
-    .strict(),
-  RUNTIME_LIMITS.requestBytes,
-  'Start-run request'
-);
-export type StartRunRequest = z.infer<typeof startRunRequestSchema>;
 
 export const startRunResponseSchema = publicResponseSchema(
   z.object({ run: runtimeRunSchema }).strict()

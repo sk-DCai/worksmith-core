@@ -344,7 +344,10 @@ describe('channelMap.agents', () => {
     expect(Object.keys(agents).sort()).toEqual([
       'archive',
       'create',
+      'deleteTranscript',
+      'exportTranscript',
       'get',
+      'getTranscriptRetention',
       'list',
       'listActivity',
       'update',
