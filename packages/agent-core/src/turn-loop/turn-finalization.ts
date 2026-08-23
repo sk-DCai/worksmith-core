@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai';
+import { transcriptInteractivePartsFromUiParts } from '@worksmith/protocol';
 
 import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionDecision } from '../artifact-promotion/artifact-promotion-policy.js';
@@ -220,6 +221,7 @@ async function projectAssistantMessages(input: FinalizationInput): Promise<strin
       messageId,
       seq: sequence,
       text: uiMessageText(message),
+      parts: transcriptInteractivePartsFromUiParts(message.parts),
       // C-38: the capability surface this turn ran under. Taken from the
       // CHECKPOINT rather than recomputed so seam 2 (settlement) stamps the
       // identical value — both writers target one append key and the first to
@@ -293,6 +295,7 @@ async function projectTranscriptMessage(
     readonly messageId: string;
     readonly seq: number;
     readonly text: string;
+    readonly parts: ReturnType<typeof transcriptInteractivePartsFromUiParts>;
     readonly provenance?: { readonly epoch: string; readonly epochAlgo: number };
   }
 ): Promise<void> {
@@ -306,6 +309,7 @@ async function projectTranscriptMessage(
       messageId: message.messageId,
       seq: message.seq,
       text: message.text,
+      parts: message.parts,
       ...(message.provenance ? { provenance: message.provenance } : {}),
     });
     if (!result.ok) {

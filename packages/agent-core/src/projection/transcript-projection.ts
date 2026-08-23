@@ -1,4 +1,5 @@
 import type { Result } from '../shared/result.js';
+import type { TranscriptInteractivePart } from '@worksmith/protocol';
 
 /**
  * Seam 3 of the W1a dual write (transcript RFC C-33): the runtime's OWN record
@@ -41,6 +42,8 @@ export interface TranscriptAssistantMessage {
   readonly seq: number;
   /** The visible words. The adapter composes the C-11 envelope around them. */
   readonly text: string;
+  /** Validated, non-sensitive W3 cards carried beside the visible words. */
+  readonly parts?: readonly TranscriptInteractivePart[];
   /**
    * The capability epoch this turn ran under (RFC C-38), stamped by the adapter
    * as `body_json.provenance = {epoch, epochAlgo}`.

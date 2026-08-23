@@ -36,6 +36,8 @@ export const agentSchema = z.object({
   defaultEffort: modelEffortSchema,
   approvalPosture: approvalPostureSchema,
   paused: z.boolean().default(false),
+  /** Null for an active roster member; archive preserves the row and transcript. */
+  archivedAt: isoTimestampSchema.nullable().optional(),
   createdAt: isoTimestampSchema,
   updatedAt: isoTimestampSchema,
 });

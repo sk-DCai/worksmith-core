@@ -148,6 +148,79 @@ export const transcriptPartSchema = z
   .passthrough();
 export type TranscriptPart = z.infer<typeof transcriptPartSchema>;
 
+const transcriptCardTextSchema = z.string().trim().min(1).max(1_024);
+const transcriptChoiceOptionSchema = z
+  .union([
+    transcriptCardTextSchema,
+    z.object({ label: transcriptCardTextSchema }).strict(),
+  ]);
+
+export const transcriptChoicePartSchema = z
+  .object({
+    type: z.enum(['choice', 'question']),
+    prompt: transcriptCardTextSchema,
+    options: z.array(transcriptChoiceOptionSchema).min(1).max(12),
+    allowFreeText: z.boolean().default(true),
+  })
+  .strict();
+export type TranscriptChoicePart = z.infer<typeof transcriptChoicePartSchema>;
+
+export const transcriptConnectorCardPartSchema = z
+  .object({
+    type: z.literal('connector-card'),
+    toolkitSlug: z.string().trim().min(1).max(128),
+    name: transcriptCardTextSchema,
+    description: transcriptCardTextSchema.optional(),
+    status: z.enum(['connect', 'authorize', 'connected', 'review-access']).default('connect'),
+  })
+  .strict();
+export type TranscriptConnectorCardPart = z.infer<typeof transcriptConnectorCardPartSchema>;
+
+export const transcriptInteractivePartSchema = z.union([
+  transcriptChoicePartSchema,
+  transcriptConnectorCardPartSchema,
+]);
+export type TranscriptInteractivePart = z.infer<typeof transcriptInteractivePartSchema>;
+
+/**
+ * The only AI-SDK UI data parts the transcript projection may promote to cards.
+ * The input wrapper is deliberately strict and the durable schemas strip no
+ * fields: unknown tool/provider values are omitted rather than persisted.
+ */
+export function transcriptInteractivePartFromUiPart(
+  input: unknown
+): TranscriptInteractivePart | null {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  const record = input as { readonly type?: unknown; readonly data?: unknown };
+  if (record.data === null || typeof record.data !== 'object' || Array.isArray(record.data)) {
+    return null;
+  }
+  if (record.type === 'data-choice' || record.type === 'data-question') {
+    const parsed = transcriptChoicePartSchema.safeParse({
+      ...(record.data as object),
+      type: record.type === 'data-choice' ? 'choice' : 'question',
+    });
+    return parsed.success ? parsed.data : null;
+  }
+  if (record.type === 'data-connector-card') {
+    const parsed = transcriptConnectorCardPartSchema.safeParse({
+      ...(record.data as object),
+      type: 'connector-card',
+    });
+    return parsed.success ? parsed.data : null;
+  }
+  return null;
+}
+
+export function transcriptInteractivePartsFromUiParts(
+  parts: readonly unknown[]
+): readonly TranscriptInteractivePart[] {
+  return parts.flatMap((part) => {
+    const normalized = transcriptInteractivePartFromUiPart(part);
+    return normalized === null ? [] : [normalized];
+  });
+}
+
 /**
  * The versioned body envelope (C-11). `passthrough` for the same reason parts
  * are preserved: a reader that silently drops a key it does not know is how a
@@ -315,6 +388,11 @@ export const transcriptAppendKey = {
   /** One firing of one automation. */
   routine: (input: { readonly automationId: string; readonly firedAtIso: string }): string =>
     `routine:${input.automationId}:${input.firedAtIso}`,
+  /** One durable attention event emitted when an autonomous run stops for intervention. */
+  routineAttention: (input: {
+    readonly runId: string;
+    readonly attention: 'failure' | 'needs-you';
+  }): string => `routine-attention:${input.runId}:${input.attention}`,
   /** One delivered agent-to-agent message. */
   a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
   /**
@@ -357,6 +435,17 @@ export const transcriptAttachmentSchema = z
   })
   .strict();
 export type TranscriptAttachment = z.infer<typeof transcriptAttachmentSchema>;
+
+/** A durable reaction as readers receive it. Public W3 writes are human-only. */
+export const transcriptReactionSchema = z
+  .object({
+    actorKind: z.enum(['user', 'agent']),
+    actorId: runtimeIdSchema,
+    emoji: z.string().min(1).max(32),
+    createdAt: isoTimestampSchema,
+  })
+  .strict();
+export type TranscriptReaction = z.infer<typeof transcriptReactionSchema>;
 
 /**
  * Everything a message is EXCEPT its body, so the durable record and the read
@@ -442,7 +531,51 @@ export const transcriptBodyReadSchema = z.discriminatedUnion('status', [
  * back into best-effort parsing, which is the thing C-11 forbids.
  */
 export const transcriptMessageViewSchema = z
-  .object({ ...transcriptMessageIdentity, body: transcriptBodyReadSchema })
+  .object({
+    ...transcriptMessageIdentity,
+    body: transcriptBodyReadSchema,
+    reactions: z.array(transcriptReactionSchema).max(1_000).optional(),
+  })
   .strict()
   .superRefine(refineMessageScope);
 export type TranscriptMessageView = z.infer<typeof transcriptMessageViewSchema>;
+
+/** Bounded FTS result. Snippets are plain text; the renderer supplies highlighting. */
+export const transcriptSearchHitSchema = z
+  .object({
+    messageId: runtimeIdSchema,
+    conversationKind: transcriptConversationKindSchema,
+    conversationId: runtimeIdSchema,
+    ordinal: nonnegativeSafeIntegerSchema,
+    authorKind: transcriptAuthorKindSchema,
+    authorId: runtimeIdSchema,
+    text: boundedTextSchema(512),
+    taskId: runtimeIdSchema.nullable(),
+    createdAt: isoTimestampSchema,
+  })
+  .strict();
+export type TranscriptSearchHit = z.infer<typeof transcriptSearchHitSchema>;
+
+export const agentTranscriptStateSchema = z
+  .object({
+    agentId: runtimeIdSchema,
+    lastReadMessageId: runtimeIdSchema.nullable(),
+    lastReadOrdinal: nonnegativeSafeIntegerSchema.nullable(),
+    newestOrdinal: nonnegativeSafeIntegerSchema.nullable(),
+    unreadCount: nonnegativeSafeIntegerSchema,
+    pinned: z.boolean(),
+    hidden: z.boolean(),
+    updatedAt: isoTimestampSchema.nullable(),
+  })
+  .strict();
+export type AgentTranscriptState = z.infer<typeof agentTranscriptStateSchema>;
+
+export const transcriptThreadSummarySchema = z
+  .object({
+    root: transcriptMessageViewSchema,
+    replyCount: nonnegativeSafeIntegerSchema,
+    lastReplyAt: isoTimestampSchema,
+    lastReplyOrdinal: nonnegativeSafeIntegerSchema,
+  })
+  .strict();
+export type TranscriptThreadSummary = z.infer<typeof transcriptThreadSummarySchema>;

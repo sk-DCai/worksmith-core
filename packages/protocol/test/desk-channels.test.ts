@@ -131,6 +131,7 @@ describe('desk namespaces', () => {
 
   it('adds listActivity to the existing agents namespace', () => {
     expect(Object.keys(channelMap.agents).sort()).toEqual([
+      'archive',
       'create',
       'get',
       'list',

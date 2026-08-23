@@ -73,6 +73,7 @@ import {
   subscribeRunResponseSchema,
   withSerializedByteCap,
 } from '../runtime/index.js';
+import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
 import { artifactContentSchema, artifactTargetSchema } from './artifact-content.js';
 import { automationChannels } from './automation-channels.js';
 import {
@@ -85,7 +86,8 @@ import { defineChannel, defineStreamChannel } from './channel.js';
 import { effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
-import { transcriptChannels } from './transcript-channels.js';
+import { notificationChannels } from './notification-channels.js';
+import { withTranscriptChannels } from './transcript-channels.js';
 import { workspaceChannels } from './workspace-channels.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -121,14 +123,15 @@ const capabilityRowSchema = z
  * generated from this map, namespaced by process: `shell.*`, `agent.*`,
  * `store.*`.
  *
- * W1 declares the run setup/control commands atomically here. The schemas do
- * not claim that desktop handlers are installed yet. `subscribeRun` validates
+ * W1 declares run setup/control here. The schemas do not claim that desktop
+ * handlers are installed yet. `subscribeRun` validates
  * setup; its transferred MessagePort carries independently validated
  * RunStreamEnvelope values.
  */
-export const channelMap = {
+const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
+    ...notificationChannels,
     getAppVersion: defineChannel({
       request: z.undefined(),
       response: responseCap(
@@ -335,6 +338,7 @@ export const channelMap = {
    * pause/resume travels (a `paused` patch). Handlers land in a later slice.
    */
   agents: {
+    ...agentLifecycleChannels,
     list: defineChannel({
       request: z.undefined(),
       response: responseCap(z.array(agentSchema).max(1_000), 'Agent-list response'),
@@ -660,12 +664,6 @@ export const channelMap = {
    */
   workspace: workspaceChannels,
 
-  /**
-   * The durable transcript's two READS — writes stay runtime-internal (plan §7
-   * W1 Contracts, transcript RFC C-34). Declared in `transcript-channels.ts`.
-   */
-  transcript: transcriptChannels,
-
   permissions: {
     /** The ONE effective-access read model (plan §4.4) — see its own module. */
     effectiveAccess: effectiveAccessChannel,
@@ -871,6 +869,8 @@ export const channelMap = {
     }),
   },
 } as const;
+
+export const channelMap = withTranscriptChannels(channelMapBase);
 
 export type ChannelMap = typeof channelMap;
 

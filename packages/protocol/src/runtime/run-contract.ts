@@ -107,12 +107,11 @@ export const startRunRequestSchema = withSerializedByteCap(
       content: boundedTextSchema(),
       provider: providerSelectionSchema,
       /**
-       * W5 A1 (additive; W1 semantics locked): the roster identity this run adopts.
-       * A request that omits it defaults to the built-in assistant, so a pre-W5
-       * caller behaves exactly as before. The renderer selects only the identity;
-       * the agent's persona, keys, and posture stay trusted-side.
+       * W5 A1: the roster identity this run adopts. Omission defaults to the built-in
+       * assistant; the renderer selects identity while trusted-side data stays private.
        */
       agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
+      threadRootId: runtimeIdSchema.optional(),
       /**
        * M13b (D-06): the user has been shown the credential warning for THIS
        * message and chose to send it anyway.

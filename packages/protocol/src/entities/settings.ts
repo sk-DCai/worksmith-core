@@ -78,6 +78,24 @@ export const notificationsSettingsSchema = z.object({
 });
 export type NotificationsSettings = z.infer<typeof notificationsSettingsSchema>;
 
+/** Main-process delivery capability; a failed native show is surfaced truthfully. */
+export const notificationDeliveryStatusSchema = z.enum([
+  'supported',
+  'unsupported',
+  'permission-denied',
+]);
+export type NotificationDeliveryStatus = z.infer<typeof notificationDeliveryStatusSchema>;
+
+/** Non-sensitive destination retained when a native notification is clicked. */
+export const notificationClickTargetSchema = z
+  .object({
+    runId: z.string().min(1).max(256),
+    agentId: z.string().min(1).max(256),
+    taskId: z.string().min(1).max(256),
+  })
+  .strict();
+export type NotificationClickTarget = z.infer<typeof notificationClickTargetSchema>;
+
 /** UI theme, separate from the captured General page but needed by the shell. */
 export const themeSchema = z.enum(['light', 'dark']);
 export type Theme = z.infer<typeof themeSchema>;

@@ -11,7 +11,10 @@ import {
   transcriptAppendKeySchema,
   transcriptBodyDraftSchema,
   transcriptConversationId,
+  transcriptInteractivePartFromUiPart,
+  transcriptInteractivePartsFromUiParts,
   transcriptMessageSchema,
+  transcriptReactionSchema,
   transcriptSearchText,
 } from '../src/entities/transcript-message.js';
 import { utf8ByteLength } from '../src/runtime/limits.js';
@@ -243,6 +246,83 @@ describe('authorship (C-8, C-10)', () => {
   });
 });
 
+describe('reaction identity (W3)', () => {
+  it.each(['user', 'agent'] as const)('accepts the closed %s actor kind', (actorKind) => {
+    expect(
+      transcriptReactionSchema.parse({
+        actorKind,
+        actorId: actorKind === 'user' ? 'local-user' : 'agent-atlas',
+        emoji: '👍',
+        createdAt: '2026-08-21T09:00:00.000Z',
+      }).actorKind
+    ).toBe(actorKind);
+  });
+
+  it.each(['human', 'assistant', 'routine'])('refuses the unbound %s actor kind', (actorKind) => {
+    expect(
+      transcriptReactionSchema.safeParse({
+        actorKind,
+        actorId: 'someone',
+        emoji: '👍',
+        createdAt: '2026-08-21T09:00:00.000Z',
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe('structured transcript cards (W3)', () => {
+  it('normalizes the closed question and connector data-part vocabulary', () => {
+    expect(
+      transcriptInteractivePartsFromUiParts([
+        {
+          type: 'data-question',
+          data: { prompt: 'Which region?', options: ['Europe', { label: 'Asia' }] },
+        },
+        {
+          type: 'data-connector-card',
+          data: {
+            toolkitSlug: 'gmail',
+            name: 'Gmail',
+            description: 'Connect an inbox.',
+            status: 'authorize',
+          },
+        },
+      ])
+    ).toEqual([
+      {
+        type: 'question',
+        prompt: 'Which region?',
+        options: ['Europe', { label: 'Asia' }],
+        allowFreeText: true,
+      },
+      {
+        type: 'connector-card',
+        toolkitSlug: 'gmail',
+        name: 'Gmail',
+        description: 'Connect an inbox.',
+        status: 'authorize',
+      },
+    ]);
+  });
+
+  it('refuses unknown fields so URLs, tokens, and tool payloads cannot enter a card', () => {
+    expect(
+      transcriptInteractivePartFromUiPart({
+        type: 'data-connector-card',
+        data: {
+          toolkitSlug: 'gmail',
+          name: 'Gmail',
+          status: 'connect',
+          authorizationUrl: 'https://auth.example.test/?token=secret',
+        },
+      })
+    ).toBeNull();
+    expect(
+      transcriptInteractivePartFromUiPart({ type: 'tool-gmail', data: { token: 'secret' } })
+    ).toBeNull();
+  });
+});
+
 describe('append-key vocabulary (C-15)', () => {
   it.each([
     [
@@ -258,6 +338,11 @@ describe('append-key vocabulary (C-15)', () => {
         firedAtIso: '2026-08-21T09:00:00.000Z',
       }),
       'routine:sch-1:2026-08-21T09:00:00.000Z',
+    ],
+    [
+      'routine attention',
+      transcriptAppendKey.routineAttention({ runId: 'run-1', attention: 'needs-you' }),
+      'routine-attention:run-1:needs-you',
     ],
     ['a2a', transcriptAppendKey.a2a('a2a-msg-1'), 'a2a:a2a-msg-1'],
     [

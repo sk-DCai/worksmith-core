@@ -1,8 +1,13 @@
 import { z } from 'zod';
 import {
+  agentTranscriptStateSchema,
   nonnegativeSafeIntegerSchema,
   TRANSCRIPT_LIMITS,
+  transcriptAttachmentSchema,
   transcriptMessageViewSchema,
+  transcriptReactionSchema,
+  transcriptSearchHitSchema,
+  transcriptThreadSummarySchema,
 } from '../entities/index.js';
 import {
   publicResponseSchema,
@@ -103,4 +108,136 @@ export const transcriptChannels = {
       )
     ),
   }),
+  search: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          query: z.string().trim().min(1).max(256),
+          conversationId: runtimeIdSchema.nullable().default(null),
+          limit: z.number().int().min(1).max(50).default(20),
+        })
+        .strict(),
+      'Transcript-search request'
+    ),
+    response: publicResponseSchema(
+      responseCap(
+        z.object({ hits: z.array(transcriptSearchHitSchema).max(50) }).strict(),
+        'Transcript-search response'
+      )
+    ),
+  }),
+  toggleReaction: defineChannel({
+    request: requestCap(
+      z.object({ messageId: runtimeIdSchema, emoji: z.string().min(1).max(32) }).strict(),
+      'Transcript-reaction request'
+    ),
+    response: publicResponseSchema(
+      z
+        .object({
+          selected: z.boolean(),
+          reactions: z.array(transcriptReactionSchema).max(1_000),
+        })
+        .strict()
+    ),
+  }),
+  getAgentState: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema }).strict(),
+      'Agent-transcript-state request'
+    ),
+    response: publicResponseSchema(agentTranscriptStateSchema),
+  }),
+  setLastRead: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema, messageId: runtimeIdSchema }).strict(),
+      'Transcript-last-read request'
+    ),
+    response: publicResponseSchema(agentTranscriptStateSchema),
+  }),
+  patchAgentState: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          agentId: runtimeIdSchema,
+          pinned: z.boolean().optional(),
+          hidden: z.boolean().optional(),
+        })
+        .strict()
+        .refine((value) => value.pinned !== undefined || value.hidden !== undefined, {
+          message: 'At least one state field is required',
+        }),
+      'Agent-transcript-state patch'
+    ),
+    response: publicResponseSchema(agentTranscriptStateSchema),
+  }),
+  listThreads: defineChannel({
+    request: requestCap(
+      z
+        .object({ agentId: runtimeIdSchema, limit: z.number().int().min(1).max(100).default(50) })
+        .strict(),
+      'Message-thread-list request'
+    ),
+    response: publicResponseSchema(
+      responseCap(
+        z.object({ threads: z.array(transcriptThreadSummarySchema).max(100) }).strict(),
+        'Message-thread-list response'
+      )
+    ),
+  }),
+  appendThreadReply: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          rootMessageId: runtimeIdSchema,
+          replyToId: runtimeIdSchema.nullable().default(null),
+          clientRequestId: runtimeIdSchema,
+          text: z.string().trim().min(1).max(TRANSCRIPT_LIMITS.bodyBytes),
+        })
+        .strict(),
+      'Message-thread-reply request'
+    ),
+    response: publicResponseSchema(z.object({ message: transcriptMessageViewSchema }).strict()),
+  }),
+  importAttachments: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          runId: runtimeIdSchema,
+          messageId: runtimeIdSchema.optional(),
+          sourcePaths: z
+            .array(z.string().min(1).max(4_096))
+            .min(1)
+            .max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
+        })
+        .strict(),
+      'Transcript-attachment import request'
+    ),
+    response: publicResponseSchema(
+      responseCap(
+        z
+          .object({
+            message: transcriptMessageViewSchema,
+            attachments: z
+              .array(transcriptAttachmentSchema)
+              .max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
+          })
+          .strict(),
+        'Transcript-attachment import response'
+      )
+    ),
+  }),
+  resolveAttachment: defineChannel({
+    request: requestCap(
+      z.object({ artifactId: runtimeIdSchema }).strict(),
+      'Transcript-attachment resolve request'
+    ),
+    response: publicResponseSchema(z.object({ available: z.boolean() }).strict()),
+  }),
 } as const;
+
+/** Keep the large root map's declaration named instead of re-emitting this surface inline. */
+export function withTranscriptChannels<Base extends object>(
+  base: Base
+): Base & { readonly transcript: typeof transcriptChannels } {
+  return { ...base, transcript: transcriptChannels };
+}

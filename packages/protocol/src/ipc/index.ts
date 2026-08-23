@@ -1,3 +1,4 @@
+export * from './agent-lifecycle-channels.js';
 export * from './artifact-content.js';
 export * from './automation-channels.js';
 export * from './browser-navigation.js';
@@ -6,6 +7,7 @@ export * from './channel-map.js';
 export * from './desk-layout-flag.js';
 export * from './effective-access-channel.js';
 export * from './memory-channel-schemas.js';
+export * from './notification-channels.js';
 export * from './transcript-channels.js';
 export * from './transcript-read-model-stages.js';
 export * from './workspace-channels.js';

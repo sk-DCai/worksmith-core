@@ -339,7 +339,14 @@ describe('channelMap.agents', () => {
   it('declares the roster channels plus the Log-chip read, all plain invoke', () => {
     // `listActivity` joined the namespace with the Agent-desk adaptation: an
     // agent's activity log hangs off the agent, so it lives beside its roster.
-    expect(Object.keys(agents).sort()).toEqual(['create', 'get', 'list', 'listActivity', 'update']);
+    expect(Object.keys(agents).sort()).toEqual([
+      'archive',
+      'create',
+      'get',
+      'list',
+      'listActivity',
+      'update',
+    ]);
     for (const channel of Object.values(agents)) {
       expect(channel.kind).toBe('invoke');
     }
