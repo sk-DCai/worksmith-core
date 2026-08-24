@@ -272,22 +272,30 @@ describe('fs.write_sheet — the authoring call', () => {
     ]);
   });
 
-  it('refuses a call that gives both `rows` and `sheets`, or neither', () => {
+  it('refuses a call that gives both `rows` and `sheets`, or neither', async () => {
     // The two forms are alternatives, not layers: a call carrying both would
     // leave the tool choosing which one the caller meant.
+    //
+    // Enforced in `execute` rather than in the schema. A `.refine()` here turns
+    // the input into a `ZodEffects` and breaks tool-set construction outright —
+    // see `tool-schema-shape.test.ts` — and an authored refusal is what the
+    // model can act on anyway, where a validation failure is opaque to it.
     const author = makeAuthor();
-    const { tools } = sheetTool(author.port);
-    const schema = tools['fs.write_sheet']?.inputSchema as {
-      safeParse(value: unknown): { success: boolean };
+    const { tool } = sheetTool(author.port);
+    const both = (await tool?.execute({
+      path: '/Users/casey/Work/book.xlsx',
+      rows: [['a']],
+      sheets: [{ rows: [['a']] }],
+    })) as { ok: boolean; error?: { code: string } };
+    expect(both.ok).toBe(false);
+    expect(both.error?.code).toBe('invalid_input');
+
+    const neither = (await tool?.execute({ path: '/Users/casey/Work/book.xlsx' })) as {
+      ok: boolean;
     };
-    expect(
-      schema.safeParse({
-        path: '/Users/casey/Work/book.xlsx',
-        rows: [['a']],
-        sheets: [{ rows: [['a']] }],
-      }).success
-    ).toBe(false);
-    expect(schema.safeParse({ path: '/Users/casey/Work/book.xlsx' }).success).toBe(false);
+    expect(neither.ok).toBe(false);
+    // Neither call reached the author, so nothing was written on either path.
+    expect(author.calls).toHaveLength(0);
   });
 
   it('surfaces an author failure honestly rather than faking success', async () => {

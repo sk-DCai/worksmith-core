@@ -324,6 +324,15 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   // `timeout` and their neighbours, and naming them to the model would let a
   // crafted document use the tool's own answer as an oracle for how the parser
   // is bounded. The user gets the specific reason in the panel, where it belongs.
+  // W6: `fs.write_sheet` takes EITHER `rows` (one sheet) or `sheets` (several).
+  // The exclusivity is enforced in `execute` and NOT in the input schema, and
+  // that is deliberate rather than lazy — see the note on `writeSheetInputSchema`
+  // — so it needs an authored refusal the model can act on.
+  spreadsheet_sheets_ambiguous: {
+    code: 'invalid_input',
+    message:
+      'Give either `rows` for a single sheet or `sheets` for several — not both, and not neither.',
+  },
   document_unreadable: {
     code: 'invalid_input',
     message:

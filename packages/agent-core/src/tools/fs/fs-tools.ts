@@ -180,6 +180,16 @@ const sheetRowSchema = z
  * exists so a ROUND TRIP is expressible at all — read a workbook, change one
  * cell, write it back — which the single-sheet shape made impossible without
  * dropping every other tab.
+ *
+ * THE EXCLUSIVITY IS ENFORCED IN `execute`, NOT HERE, and that is a hard
+ * constraint rather than a preference. A `.refine()` turns a `ZodObject` into a
+ * `ZodEffects`, and a tool input schema that is not a plain object breaks this
+ * runtime's tool-set construction — observed as the live W3 permission-gate
+ * vertical timing out after its first approval, with no error naming the cause.
+ * Every gated tool's `inputSchema` must therefore stay a `ZodObject`, which
+ * `__tests__/tool-schema-shape.test.ts` now pins. Enforcing it in `execute` is
+ * also the better answer for the model: it gets an authored sentence saying what
+ * to do instead of an opaque validation failure.
  */
 const writeSheetInputSchema = z
   .object({
@@ -206,11 +216,7 @@ const writeSheetInputSchema = z
       .max(MAX_SHEET_TABS)
       .optional(),
   })
-  .strict()
-  .refine(
-    (input) => (input.rows === undefined) !== (input.sheets === undefined),
-    'Give either `rows` for one sheet or `sheets` for several — not both, and not neither.'
-  );
+  .strict();
 
 type ReadInput = z.infer<typeof readInputSchema>;
 type WriteInput = z.infer<typeof writeInputSchema>;
@@ -577,6 +583,12 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
               return {
                 ok: false as const,
                 error: createSafeToolError('spreadsheet_path_not_xlsx'),
+              };
+            }
+            if ((input.rows === undefined) === (input.sheets === undefined)) {
+              return {
+                ok: false as const,
+                error: createSafeToolError('spreadsheet_sheets_ambiguous'),
               };
             }
             const allRows = input.sheets
