@@ -190,3 +190,47 @@ export function matchesPattern(pattern: string, value: string): boolean {
   if (compiled === REJECTED) return false;
   return matchTokens(compiled, value);
 }
+
+/**
+ * The SHAPE of a pattern under the grammar above: how much of it is literal and
+ * how much is wildcard. It is the raw material the specificity scorer (W5)
+ * ranks rules with, and it is computed from {@link tokenize} — the SAME parse
+ * the matcher runs — rather than from a second scan of the string.
+ *
+ * That sharing is the point. A scorer with its own idea of where a `**` begins
+ * would rank rules by a grammar the matcher does not implement, and the two
+ * would disagree exactly where the pattern is unusual (`***`, `*` beside `**`,
+ * a trailing star) — which is where a permission bug hides. Collapsing is
+ * therefore already applied here: `***` is one `doubleStar`, and a `*` adjacent
+ * to a `**` has been subsumed, so two patterns that MATCH identically also
+ * SCORE identically.
+ *
+ * A pattern past {@link MAX_PATTERN_LENGTH} is refused by the matcher and can
+ * never be a candidate, so its shape is reported as all-wildcard-no-literal —
+ * the least specific thing a pattern can be, which is the safe direction for a
+ * value that will never win anything.
+ */
+export interface PatternShape {
+  /** Characters in `literal` tokens — the part of the pattern that is exact. */
+  readonly literalLength: number;
+  /** Count of `*` tokens (a run of non-`/` characters). */
+  readonly starCount: number;
+  /** Count of `**` tokens (a run crossing `/`). */
+  readonly doubleStarCount: number;
+}
+
+const REFUSED_SHAPE: PatternShape = { literalLength: 0, starCount: 0, doubleStarCount: 1 };
+
+export function patternShape(pattern: string): PatternShape {
+  const compiled = compilePattern(pattern);
+  if (compiled === REJECTED) return REFUSED_SHAPE;
+  let literalLength = 0;
+  let starCount = 0;
+  let doubleStarCount = 0;
+  for (const token of compiled) {
+    if (token.kind === 'literal') literalLength += token.value.length;
+    else if (token.kind === 'star') starCount += 1;
+    else doubleStarCount += 1;
+  }
+  return { literalLength, starCount, doubleStarCount };
+}

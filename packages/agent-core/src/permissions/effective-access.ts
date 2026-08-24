@@ -61,6 +61,7 @@ import {
 } from '../tools/fs/permission-keys.js';
 import { SHELL_RUN_PERMISSION_KEY } from '../tools/shell/permission-keys.js';
 import { evaluatePermission } from './evaluate-permission.js';
+import { evaluateDual } from './shadow-eval.js';
 
 /**
  * The filesystem families. Imported constants where one exists; `fs.read` /
@@ -150,6 +151,16 @@ export interface ProjectEffectiveAccessInput {
   /** The SAME compiled ruleset the run gate enforces. */
   readonly ruleset: CompiledRuleset;
   /**
+   * Also answer each row with the SPECIFICITY evaluator, and record the second
+   * verdict where it differs (plan §7 W5). Off by default, so a caller that
+   * knows nothing about shadow mode projects exactly what it projected before.
+   *
+   * The extra verdict is reported and NEVER substituted: `effect` stays the
+   * enforced one on every row, because this projection's contract is that it
+   * says what the gate would do, and in shadow mode the gate does last match.
+   */
+  readonly shadow?: boolean;
+  /**
    * The scoped probes, in the order the caller wants them answered. Order is
    * load-bearing: {@link EFFECTIVE_ACCESS_MAX_ENTRIES} truncates the tail, so a
    * caller with more scopes than fit must offer the strictest first — dropping
@@ -187,7 +198,7 @@ export function projectEffectiveAccess(
       continue;
     }
     for (const family of probe.families) {
-      entries.push(entryFor(family, probe.scope, input.ruleset));
+      entries.push(entryFor(family, probe.scope, input.ruleset, input.shadow === true));
     }
   }
 
@@ -211,7 +222,8 @@ const REFUSED_OUTSIDE_GRANTS: ReadonlySet<string> = new Set(FS_GRANT_GATED_PERMI
 function entryFor(
   family: string,
   scope: EffectiveAccessScope,
-  ruleset: CompiledRuleset
+  ruleset: CompiledRuleset,
+  shadow: boolean
 ): EffectiveAccessEntry {
   // THE GATE FOR A FILE CALL IS TWO THINGS, and the ruleset is only one of them.
   //
@@ -239,7 +251,13 @@ function entryFor(
       source: { kind: 'rule', layer: 'defaults', ruleId: FS_GRANT_PREFLIGHT_RULE_ID },
     };
   }
-  const decision = evaluatePermission({ permission: family, target: scope.target }, ruleset);
+  const input = { permission: family, target: scope.target };
+  // One evaluation when shadow mode is off, and the SAME production verdict
+  // either way: `evaluateDual` returns `decideByLastMatch`'s answer verbatim as
+  // its `production` field, so turning the second opinion on cannot move a row's
+  // reported effect.
+  const dual = shadow ? evaluateDual(input, ruleset) : null;
+  const decision = dual === null ? evaluatePermission(input, ruleset) : dual.production;
   return {
     family,
     scope,
@@ -249,6 +267,15 @@ function entryFor(
       layer: decision.matchedLayer,
       ruleId: decision.matchedRuleId,
     },
+    ...(dual !== null && dual.disagreement !== null
+      ? {
+          shadow: {
+            effect: dual.shadow.effect,
+            layer: dual.shadow.matchedLayer,
+            ruleId: dual.shadow.matchedRuleId,
+          },
+        }
+      : {}),
   };
 }
 

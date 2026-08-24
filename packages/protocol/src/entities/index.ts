@@ -18,6 +18,7 @@ export * from './groups.js';
 export * from './inference-source.js';
 export * from './memory-provenance.js';
 export * from './model-sources.js';
+export * from './permission-shadow.js';
 export * from './plugin-install.js';
 export * from './project.js';
 export * from './provider-connection.js';

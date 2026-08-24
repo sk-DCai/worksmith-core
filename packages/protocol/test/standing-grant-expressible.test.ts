@@ -33,12 +33,19 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible(null)).toBe(true);
   });
 
-  it('says no for a capability, whose grant would ignore the arguments', () => {
-    // The gate already refused to mint for this key when the facade shipped; the
-    // list did not say so, which is the disagreement this module exists to
-    // prevent. A grant is a pattern over the TARGET, and the arguments are the
-    // whole difference between reading one issue and closing every issue.
-    expect(standingGrantExpressible('capability.execute')).toBe(false);
+  it('says YES for a capability since W5, because the target now carries the argument', () => {
+    // It said no until W5, and the reason was sound: a grant is a pattern over
+    // the TARGET, and the arguments are the whole difference between reading one
+    // issue and closing every issue. A2's answer was to put the one argument
+    // that matters INTO the target (`argument-scope.ts`), so a remembered answer
+    // is scoped to the recipient it was given about — and the three-button card
+    // comes back on the surface where standing consent matters most, which is
+    // the user's own 2026-08-19 call.
+    //
+    // The old behaviour survives exactly where the old argument still applies: a
+    // call this product cannot scope (several recipients, an argument nobody
+    // scopes on) carries no scope, matches no scoped rule, and asks again.
+    expect(standingGrantExpressible('capability.execute')).toBe(true);
   });
 
   it('says yes for a capability SEARCH, which is never gated at all', () => {
@@ -67,11 +74,6 @@ describe('standingGrantExpressible', () => {
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
-    expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual([
-      'shell.run',
-      'capability.execute',
-      'web.fetch',
-      'a2a.message',
-    ]);
+    expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual(['shell.run', 'web.fetch', 'a2a.message']);
   });
 });

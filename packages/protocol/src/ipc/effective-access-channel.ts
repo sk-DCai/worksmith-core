@@ -100,6 +100,27 @@ export const effectiveAccessEntrySchema = z
         ruleId: z.string().min(1),
       })
       .strict(),
+    /**
+     * What the SPECIFICITY evaluator would answer for this same row, present
+     * only while dual-eval shadow mode is on and only where the two differ
+     * (plan §7 W5).
+     *
+     * It is on the ONE projection rather than in a second read model on purpose.
+     * §4.4's whole rule is that the card, the Apps rail and Settings read one
+     * derivation of "what can this agent do"; a shadow verdict rendered from a
+     * parallel source would be the same duplication this channel exists to
+     * prevent, one wave later and on the same surface. Absent means the two
+     * evaluators agree — which is the answer for almost every row — so a surface
+     * that ignores this field shows exactly what it showed before.
+     */
+    shadow: z
+      .object({
+        effect: permissionActionSchema,
+        layer: permissionMatchedLayerSchema,
+        ruleId: z.string().min(1),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type EffectiveAccessEntry = z.infer<typeof effectiveAccessEntrySchema>;

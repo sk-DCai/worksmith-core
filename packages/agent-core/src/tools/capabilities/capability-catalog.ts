@@ -33,6 +33,7 @@
 import { matchesPattern } from '../../permissions/wildcard-matcher.js';
 import { redactSecrets } from '../../shared/redact-secrets.js';
 import { escapeDelimiterTags } from '../../shared/untrusted-text.js';
+import { CAPABILITY_SCOPE_SEPARATOR } from './argument-scope.js';
 import { capabilityTarget } from './permission-keys.js';
 
 /** The delimiter tag a rendered catalog block would use, neutralized at admission. */
@@ -101,7 +102,16 @@ export type CapabilityExclusionReason =
   | 'unnamed'
   | 'duplicate'
   | 'unreadable_arguments'
-  | 'blocked';
+  | 'blocked'
+  /**
+   * The app named a capability with the character that separates a target from
+   * its ARGUMENT SCOPE (W5, A2). Refused rather than escaped: a capability
+   * called `SEND#to=alice@acme.com` would produce a target that a scoped allow
+   * rule written for a DIFFERENT capability matches exactly — a connected app
+   * choosing its own permission by choosing its own name. The id is the app's,
+   * so the only safe answer is not to admit it.
+   */
+  | 'unsafe_name';
 
 export interface CapabilityExclusion {
   readonly capability: string;
@@ -248,6 +258,13 @@ export function buildCapabilityCatalog(input: BuildCapabilityCatalogInput): Capa
       }
       if (seen.has(capability)) {
         excluded.push({ capability, reason: 'duplicate' });
+        continue;
+      }
+      // See `unsafe_name`. `seen` is marked so a second copy reports the same
+      // reason rather than becoming a duplicate of a capability nothing admitted.
+      if (capabilityId.includes(CAPABILITY_SCOPE_SEPARATOR)) {
+        seen.add(capability);
+        excluded.push({ capability, reason: 'unsafe_name' });
         continue;
       }
       if (blocked.some((pattern) => matchesPattern(pattern, capability))) {

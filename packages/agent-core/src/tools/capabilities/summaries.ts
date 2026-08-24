@@ -28,6 +28,12 @@
 
 import { echoToolArgument } from '../fs/summaries.js';
 import type { ToolSummary } from '../tool-metadata.js';
+import {
+  type CapabilityArgumentScope,
+  capabilityArgumentScope,
+  scopedCapabilityTarget,
+  scopeGrantExpression,
+} from './argument-scope.js';
 import { type CapabilityCatalog, findCapability } from './capability-catalog.js';
 import { CAPABILITY_EXECUTE_PERMISSION_KEY } from './permission-keys.js';
 
@@ -49,6 +55,14 @@ export const CAPABILITY_SEARCH_TARGET = 'capability:*';
 /** The `execute_capability` input the card needs, read defensively. */
 export interface CapabilityExecutionSummaryInput {
   readonly capability?: unknown;
+  /**
+   * Read for ONE purpose (A2): to find the argument the call is scoped by, so
+   * the target a rule matches carries the recipient and "Always allow" can mint
+   * a grant as narrow as the answer the user gave. Nothing else is read from
+   * here, and the value that IS read is filtered by `argument-scope.ts` to a
+   * safe character set before it is allowed anywhere near a pattern.
+   */
+  readonly arguments?: unknown;
 }
 
 /**
@@ -87,24 +101,48 @@ export function summarizeCapabilityExecution(
   const title =
     echoToolArgument(descriptor.title, MAX_ECHOED_NAME_CHARS) ?? descriptor.capabilityId;
   const app = echoToolArgument(descriptor.sourceName, MAX_ECHOED_NAME_CHARS) ?? UNKNOWN_APP;
+  const scope = capabilityArgumentScope(source.arguments);
   return {
-    question: `Let the agent use “${title}” in ${app}? What that app does with it cannot be checked from here.`,
-    // The IDENTITY, not the arguments. A capability's arguments are whatever
-    // the app declared — free text, a whole document, someone's address — and
-    // the card is a consent surface, not a payload viewer.
-    redactedArgs: { capability: descriptor.capability, app },
+    // The SCOPE is named on the card, and that is not decoration (A2). A
+    // standing answer here is remembered as a pattern over this argument, so a
+    // card that did not say which recipient it was about would be asking for
+    // consent to something the user cannot see — the F-11 shape ("Save a NEW
+    // file X" over a replaced one) pointed at an address book instead of a
+    // disk. Where the call cannot be scoped the sentence is exactly the one W3
+    // shipped, so nothing changed for the calls this does not apply to.
+    question:
+      scope === null
+        ? `Let the agent use “${title}” in ${app}? What that app does with it cannot be checked from here.`
+        : `Let the agent use “${title}” in ${app}, with ${scope.argument} set to ${scope.value}? Always allow would remember ${rememberedAs(scope)}, and what that app does with it cannot be checked from here.`,
+    // The IDENTITY, not the arguments — with the ONE argument the answer is
+    // remembered against as the stated exception. A capability's other
+    // arguments are whatever the app declared (free text, a whole document,
+    // someone's address) and the card is a consent surface, not a payload
+    // viewer.
+    redactedArgs:
+      scope === null
+        ? { capability: descriptor.capability, app }
+        : { capability: descriptor.capability, app, scope: `${scope.argument}=${scope.value}` },
     riskProfile: 'high',
     // The declared key is already `capability.execute`; stating it again here
     // would imply this call reclassified, which only a disk-truth probe ever
     // justifies (fs.overwrite) and nothing here can do.
-    target: descriptor.target,
+    target: scopedCapabilityTarget(descriptor.target, scope),
   };
+}
+
+/** The scope in the words the grant will actually be written in. */
+function rememberedAs(scope: CapabilityArgumentScope): string {
+  const expression = scopeGrantExpression(scope);
+  const value = expression.slice(scope.argument.length + 1);
+  return value.startsWith('*@') ? `anyone at ${value.slice(2)}` : value;
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
 export function coerceCapabilityInput(input: unknown): CapabilityExecutionSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
-  return { capability: (input as Record<string, unknown>).capability };
+  const record = input as Record<string, unknown>;
+  return { capability: record.capability, arguments: record.arguments };
 }
 
 /**

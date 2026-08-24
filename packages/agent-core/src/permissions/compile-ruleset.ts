@@ -4,11 +4,14 @@
 // {@link CompiledRuleset} the pure evaluator consumes. It reads NO SQLite — the
 // caller (apps/desktop/src/agent/permissions/load-run-permissions.ts) hands it
 // plain rows. That property is what let this file move here (plan §4.2 M2): it
-// imports @worksmith/protocol and nothing else, so the two halves of one
-// algorithm — compiler and evaluator — now sit side by side in agent-core and
-// the specificity rewrite (D4) can be one reviewable diff. Keep it that way:
-// agent-core may depend on protocol alone, and a SQLite/electron/app import here
-// fails the package DAG rule, not just review.
+// imports @worksmith/protocol and the capability tools' own target vocabulary
+// and nothing else, so the two halves of one algorithm — compiler and evaluator
+// — sit side by side in agent-core and the specificity work (W5) is one
+// reviewable diff. Keep it that way: agent-core may depend on protocol alone,
+// and a SQLite/electron/app import here fails the package DAG rule, not just
+// review. The one intra-package import is deliberate and is the same discipline
+// `effective-access.ts` follows — the string a capability rule is matched on is
+// spelled by the tool that stamps it on the call, never a second time here.
 //
 // DURABLE RULE IDS (plan §7 W0b item 7, §5 specificity row). Every rule this
 // file emits carries {@link PermissionRule.id}. Where a product row decided the
@@ -47,6 +50,11 @@ import type {
   PermissionRule,
   RulesetLayer,
 } from '@worksmith/protocol';
+
+import {
+  CAPABILITY_ANY_SCOPE_SUFFIX,
+  CAPABILITY_SCOPE_SEPARATOR,
+} from '../tools/capabilities/argument-scope.js';
 
 /** A durable rules row (from the `rules` table), already narrowed to non-hardline. */
 export interface RulesetRuleRow {
@@ -101,6 +109,20 @@ export interface CapabilityToolDecisionRow {
   /** The vendor's tool slug, e.g. `GMAIL_SEND_EMAIL`. */
   readonly toolSlug: string;
   readonly mode: 'allow' | 'ask' | 'deny';
+  /**
+   * The `{tool, argPredicate}` half of A2, or null/absent for a decision about
+   * the whole tool.
+   *
+   * A scope expression is `<argument>=<value-pattern>` — `to=*@acme.com` — and
+   * it is the string a standing "Always allow" on an outbound card writes, and
+   * the string the Apps rail shows beside the tool. It is spelled by
+   * `argument-scope.ts` at BOTH ends (the tool stamps the same vocabulary onto
+   * the call's target) because a divergence would not fail any type: the rule
+   * would simply match nothing, and a capability matched by no rule falls
+   * through to the evaluator's `ask` — a `deny` the user set becoming a card
+   * they can click through.
+   */
+  readonly argScope?: string | null;
 }
 
 /** A non-expired standing approval grant (from `approval_grants`). */
@@ -293,8 +315,16 @@ function builtinRuleId(origin: 'defaults' | 'tier' | 'posture', qualifier: strin
  * across the cap in {@link admittedCapabilityDecisions} reshuffling which rules
  * make the cut.
  */
-function capabilityRuleId(toolSlug: string): string {
-  return `tool:composio:${toolSlug}`;
+function capabilityRuleId(toolSlug: string, argScope: string | null): string {
+  return argScope === null
+    ? `tool:composio:${toolSlug}`
+    : `tool:composio:${toolSlug}${CAPABILITY_SCOPE_SEPARATOR}${argScope}`;
+}
+
+/** The scope on a decision row, normalized: an empty string is "no scope". */
+function argScopeOf(decision: CapabilityToolDecisionRow): string | null {
+  const scope = decision.argScope ?? null;
+  return scope === null || scope.length === 0 ? null : scope;
 }
 
 /**
@@ -545,12 +575,33 @@ function compileCardLayer(
     );
   }
   for (const decision of admittedCapabilityDecisions(capabilityToolDecisions)) {
-    rules.push({
-      id: capabilityRuleId(decision.toolSlug),
-      permission: 'capability.execute',
-      pattern: composioCapabilityTarget(decision.toolSlug),
-      action: decision.mode,
-    });
+    const base = composioCapabilityTarget(decision.toolSlug);
+    const scope = argScopeOf(decision);
+    if (scope !== null) {
+      rules.push({
+        id: capabilityRuleId(decision.toolSlug, scope),
+        permission: 'capability.execute',
+        pattern: `${base}${CAPABILITY_SCOPE_SEPARATOR}${scope}`,
+        action: decision.mode,
+      });
+      continue;
+    }
+    // A whole-tool decision compiles to TWO rules, and the second is not
+    // belt-and-braces. Since A2 a call carrying a scopeable argument is judged
+    // at `capability:composio/<SLUG>#to=alice@acme.com`, which the bare pattern
+    // does not match — so a tool decision that emitted only the bare rule would
+    // silently stop governing exactly the outbound calls it was set for, and a
+    // `deny` the user chose would fall through to `ask`. The companion covers
+    // the tool AT ANY SCOPE; a narrower scoped rule beside it outranks it under
+    // specificity, which is the whole point of the pair.
+    for (const pattern of [base, `${base}${CAPABILITY_ANY_SCOPE_SUFFIX}`]) {
+      rules.push({
+        id: capabilityRuleId(decision.toolSlug, null),
+        permission: 'capability.execute',
+        pattern,
+        action: decision.mode,
+      });
+    }
   }
   return rules;
 }
@@ -584,8 +635,14 @@ function admittedCapabilityDecisions(
     .sort((left, right) => {
       const byMode = strictness[left.mode] - strictness[right.mode];
       if (byMode !== 0) return byMode;
-      if (left.toolSlug === right.toolSlug) return 0;
-      return left.toolSlug < right.toolSlug ? -1 : 1;
+      if (left.toolSlug !== right.toolSlug) return left.toolSlug < right.toolSlug ? -1 : 1;
+      // Scoped rows sort beside their tool, deterministically: two decisions for
+      // one slug differ only in the scope, and leaving that unordered would let
+      // two compiles of the same rows admit different rules at the cap.
+      const leftScope = argScopeOf(left) ?? '';
+      const rightScope = argScopeOf(right) ?? '';
+      if (leftScope === rightScope) return 0;
+      return leftScope < rightScope ? -1 : 1;
     })
     .slice(0, CAPABILITY_RULE_LIMIT);
 }

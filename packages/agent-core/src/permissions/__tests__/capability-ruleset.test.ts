@@ -150,9 +150,16 @@ describe('capability tool decisions in the compiled ruleset', () => {
     }));
     const ruleset = compileRulesetForAgent(baseInput({ capabilityToolDecisions: decisions }));
     const card = ruleset.layers.find((layer) => layer.layer === 'card');
-    expect(card?.rules.filter((rule) => rule.permission === 'capability.execute')).toHaveLength(
-      2_000
-    );
+    const rules = card?.rules.filter((rule) => rule.permission === 'capability.execute') ?? [];
+    // The cap is on DECISIONS (2 000, matching `APP_LIMITS.tools`), and since
+    // A2 a whole-tool decision compiles to a PAIR: the bare target, and the
+    // same tool at any argument scope. Both are needed — an outbound call
+    // carrying a recipient is judged at the scoped target, so a decision that
+    // emitted only the bare rule would stop governing exactly the calls the
+    // user set it for. The bound that matters is preserved: the rule count is a
+    // fixed multiple of the decision cap, never a function of the catalog.
+    expect(rules).toHaveLength(4_000);
+    expect(new Set(rules.map((rule) => rule.id)).size).toBe(2_000);
   });
 
   /*

@@ -58,12 +58,20 @@ export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
  * This list is the single place that fact lives, so the gate and the renderer
  * cannot disagree and no surface has to hardcode a tool name.
  *
- * `capability.execute` — the grant this system can mint is a pattern over the
- * TARGET, and a capability target carries no arguments. "Always allow Linear:
- * create issue" would therefore also mean "with any arguments", and the
- * arguments are the whole difference between reading one issue and closing
- * every issue in a project. The card the user answered was about one specific
- * set of them.
+ * `capability.execute` — REMOVED IN W5, and the entry is worth reading in its
+ * historical form because the objection was correct and was answered rather
+ * than overruled. It used to read: "the grant this system can mint is a pattern
+ * over the TARGET, and a capability target carries no arguments. 'Always allow
+ * Linear: create issue' would therefore also mean 'with any arguments', and the
+ * arguments are the whole difference between reading one issue and closing every
+ * issue in a project." A2's answer is to make the target CARRY the one argument
+ * that matters (`argument-scope.ts`), which turns a pattern over targets into a
+ * pattern over recipients — so a remembered answer is now as narrow as the one
+ * the user gave, and it persists as a scoped `agent_tool_policies` row beside
+ * the Apps rail's own state rather than as a grant claiming a category that
+ * describes files. A call this product cannot scope carries no scope suffix,
+ * matches no scoped rule, and asks again — the old behaviour, kept for exactly
+ * the case the old argument was about.
  *
  * `web.fetch` — the closest of the three to being expressible, since an origin
  * IS a clean unit of consent and "always allow docs.example.com" is a sentence
@@ -93,7 +101,6 @@ export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
  */
 export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   'shell.run',
-  'capability.execute',
   'web.fetch',
   'a2a.message',
 ];
