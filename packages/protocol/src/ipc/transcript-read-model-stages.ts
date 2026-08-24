@@ -1,42 +1,34 @@
 /**
- * The reader cutover flag — C-34's four stages and C-35's rollback (transcript
- * RFC §11; plan §7 W1 "Rollback: W1a/W1b are additive (flag
+ * The remaining renderer cutover flag — C-34's visible stages and C-35's
+ * rollback (transcript RFC §11; plan §7 W1 "Rollback: W1a/W1b are additive (flag
  * `transcript_read_model`)").
  *
- * C-34 flips readers ONE AT A TIME, in a fixed order, because the four have
- * opposite failure modes: a regression in the renderers, the room preview or a
- * new `transcript:*` consumer is visible the moment somebody looks, while a
- * regression in `loadHistory` is invisible until the model answers the wrong
- * question. C-35's rollback is therefore the same list backwards —
- * `loadHistory` first. Both are stated HERE, once, as data: an order that lives
- * only in prose is an order the next operator has to rediscover at 2am.
+ * W1c made `loadHistory` authoritative and removed its dual reader, comparator,
+ * and rollback token. What remains is the ordered switch for the three visible
+ * surfaces, stated HERE once as data so their forward and rollback orders cannot
+ * drift.
  *
  * WHY THIS MODULE IS IN `@worksmith/protocol` RATHER THAN BESIDE
  * `transcript-writers-flag.ts`. The writers' flag has ONE reader — three seams
  * inside the utility process, all of which can read `process.env`. This one does
- * not: stages 1–3 are consumed in the RENDERER, which has no environment and no
- * SQLite, and stage 4 in the utility, which has both. The stage vocabulary is
- * therefore something two processes must spell identically, which is exactly
- * what this package is for (the same argument `transcript-message.ts` makes for
- * the append-key vocabulary). A second definition of "which stages are on" —
- * one per host — is a second definition of "off", and the whole point of a
- * rollback switch is that there is only one.
+ * not: all remaining stages are consumed in the RENDERER, which has no
+ * environment. The stage vocabulary is therefore something main and renderer
+ * must spell identically, which is exactly what this package is for (the same
+ * argument `transcript-message.ts` makes for the append-key vocabulary).
  *
  * NOTHING HOST-SPECIFIC LIVES HERE. This module never touches `process` or
  * `window`: each host hands in its own source — `process.env` in main and the
  * utility, `window.location.search` in the renderer — so the module stays a
  * pure-Zod-leaf citizen and is safe in a browser bundle.
  *
- * DEFAULT TODAY: stages 1 and 2 ON, stages 3 and 4 OFF (W1b, 2026-08-21).
+ * DEFAULT TODAY: visible stages 1 and 2 ON, stage 3 OFF (W1c, 2026-08-24).
  *
  * Stages `renderers` and `room-preview` were flipped once their gate passed —
  * component tests for both transcript renderers at both flag positions, the W4
  * memory gate through the transcript, and the UI smoke driving the real renderer
- * against `transcript:listWindow`. The two that stay off are the two C-34 puts
- * last on purpose: a regression in a new `transcript:*` consumer or in
- * `loadHistory` is invisible until the model answers the wrong question, and
- * C-35's bake gate — seven green days of dual-running readers on a real
- * workspace — is what is supposed to buy that confidence, not a green suite.
+ * against `transcript:listWindow`. The new-consumer stage remains explicit; the
+ * model-history stage is no longer optional and therefore cannot be rolled back
+ * through this renderer flag.
  *
  * `WORKSMITH_TRANSCRIPT_READ_MODEL=none` remains the rollback and still means
  * every stage off; it is NOT the same answer as an unset flag any more, which is
@@ -46,7 +38,7 @@
 import { searchParamValue } from './search-param.js';
 
 /**
- * The four stages, in C-34's cutover order. The array order is load-bearing:
+ * The remaining visible stages, in C-34's cutover order. The array order is load-bearing:
  * {@link TRANSCRIPT_READ_MODEL_ROLLBACK_ORDER} is derived from it rather than
  * respelled, so the two can never disagree.
  *
@@ -56,15 +48,8 @@ import { searchParamValue } from './search-param.js';
  * - `room-preview`  — (2) the group room's preview line.
  * - `consumers`     — (3) new `transcript:listWindow` / `transcript:resolveMessage`
  *                     consumers.
- * - `load-history`  — (4) `loadHistory`, the model's own context window. LAST in,
- *                     FIRST out.
  */
-export const TRANSCRIPT_READ_MODEL_STAGES = [
-  'renderers',
-  'room-preview',
-  'consumers',
-  'load-history',
-] as const;
+export const TRANSCRIPT_READ_MODEL_STAGES = ['renderers', 'room-preview', 'consumers'] as const;
 
 export type TranscriptReadModelStage = (typeof TRANSCRIPT_READ_MODEL_STAGES)[number];
 
@@ -72,7 +57,7 @@ export type TranscriptReadModelStage = (typeof TRANSCRIPT_READ_MODEL_STAGES)[num
 export type TranscriptReadModelStages = Readonly<Record<TranscriptReadModelStage, boolean>>;
 
 /**
- * C-35's rollback order: the cutover order reversed, `loadHistory` first.
+ * C-35's remaining visible rollback order: the cutover order reversed.
  * DERIVED, never typed out a second time.
  */
 export const TRANSCRIPT_READ_MODEL_ROLLBACK_ORDER: readonly TranscriptReadModelStage[] =
@@ -211,9 +196,9 @@ export function transcriptReadModelStagesFromSearch(search: string): TranscriptR
 
 /**
  * What main stamps onto the renderer document — the enabled stage names, in
- * cutover order. Empty when every stage is off, so the shipped default adds no
- * query parameter at all and the renderer's parse of an absent value is the
- * same code path as an explicit `none`.
+ * cutover order. Empty when every stage is off, so an explicit rollback adds no
+ * query parameter and the renderer's parse of an absent value is the same code
+ * path as `none`.
  */
 export function transcriptReadModelSearchValue(stages: TranscriptReadModelStages): string {
   return TRANSCRIPT_READ_MODEL_STAGES.filter((stage) => stages[stage]).join(',');

@@ -368,6 +368,44 @@ export function transcriptSearchText(body: TranscriptBody): string {
   return body.redacted === undefined ? (body.text ?? '') : '';
 }
 
+/**
+ * The user-requested model-context boundary (C-10, D-40b), spelled ONCE.
+ *
+ * Three consumers have to agree on this row byte for byte: the utility that
+ * writes it, the store that reads it as `loadHistory`'s lower bound, and the
+ * renderer that draws the boundary in the transcript. Each carrying its own
+ * copy of "author `system:compaction`, exactly one `{context-reset, user}`
+ * part" is three chances to disagree about where a conversation restarted —
+ * and a reader that recognised a marker the writer did not emit (or missed one
+ * it did) would put a different history in front of the model than the one on
+ * screen.
+ */
+export const TRANSCRIPT_COMPACTION_AUTHOR_ID = 'system:compaction';
+export const TRANSCRIPT_CONTEXT_RESET_PART_TYPE = 'context-reset';
+
+/** The body a context reset is written with. The utility owns it; nobody else composes one. */
+export function transcriptContextResetParts(): readonly TranscriptPart[] {
+  return [{ type: TRANSCRIPT_CONTEXT_RESET_PART_TYPE, requestedBy: 'user' }];
+}
+
+/**
+ * Whether a body's parts are EXACTLY one user-requested context reset.
+ *
+ * Strict on purpose: an extra key, an extra part or another `requestedBy` is a
+ * row this vocabulary did not write, and treating it as a boundary would let a
+ * future part type silently truncate a model's history.
+ */
+export function isTranscriptContextResetParts(parts: readonly TranscriptPart[]): boolean {
+  if (parts.length !== 1) return false;
+  const [part] = parts;
+  return (
+    part !== undefined &&
+    Object.keys(part).length === 2 &&
+    part.type === TRANSCRIPT_CONTEXT_RESET_PART_TYPE &&
+    (part as { readonly requestedBy?: unknown }).requestedBy === 'user'
+  );
+}
+
 export const transcriptAppendKeySchema = z
   .string()
   .min(1)
@@ -384,6 +422,8 @@ export const transcriptAppendKey = {
     `run:${input.runId}:msg:${input.uiMessageId}`,
   /** A composer send, keyed by the client request that carried it. */
   composer: (clientRequestId: string): string => `client:${clientRequestId}`,
+  /** One user-requested model-context reset; replaying the request is a no-op. */
+  compaction: (clientRequestId: string): string => `compaction:${clientRequestId}`,
   /** One firing of one automation. */
   routine: (input: { readonly automationId: string; readonly firedAtIso: string }): string =>
     `routine:${input.automationId}:${input.firedAtIso}`,
