@@ -29,7 +29,24 @@
 
 import { z } from 'zod';
 import { idSchema, isoTimestampSchema } from './common.js';
+import {
+  permissionShadowReadiness as computeReadiness,
+  PERMISSION_SHADOW_BLOCKERS,
+  PERMISSION_SHADOW_CLASSES,
+  PERMISSION_SHADOW_DIRECTIONS,
+  PERMISSION_SHADOW_DISPOSITIONS,
+  type PermissionShadowReadiness,
+  type PermissionShadowReport,
+} from './permission-shadow-soak.js';
 import { permissionActionSchema, permissionMatchedLayerSchema } from './ruleset.js';
+
+// The POLICY — thresholds, the corpus contract, the fold, the readiness read and
+// its formatting — lives in `permission-shadow-soak.ts`, which imports nothing so
+// `scripts/shadow-report.mjs` can execute it under plain Node. Re-exported here
+// so every consumer keeps one import site, and so the schemas below are built
+// FROM the same literal tuples the policy is written against rather than beside
+// them.
+export * from './permission-shadow-soak.js';
 
 /**
  * Which evaluator the gate enforces.
@@ -50,8 +67,7 @@ export type PermissionEvaluatorMode = z.infer<typeof permissionEvaluatorModeSche
 export const DEFAULT_PERMISSION_EVALUATOR_MODE: PermissionEvaluatorMode = 'shadow';
 
 /** Which way a disagreement points. See the header. */
-export const permissionShadowDirectionSchema = z.enum(['tightened', 'widened']);
-export type PermissionShadowDirection = z.infer<typeof permissionShadowDirectionSchema>;
+export const permissionShadowDirectionSchema = z.enum(PERMISSION_SHADOW_DIRECTIONS);
 
 /**
  * WHY the two evaluators differed, computed from the two verdicts and the two
@@ -76,14 +92,7 @@ export type PermissionShadowDirection = z.infer<typeof permissionShadowDirection
  *       specific rule. Also impossible by construction, and also never
  *       explained away.
  */
-export const permissionShadowClassSchema = z.enum([
-  'specificity_narrowed',
-  'tie_break_safer',
-  'specificity_widened',
-  'layer_shift',
-  'unclassified',
-]);
-export type PermissionShadowClass = z.infer<typeof permissionShadowClassSchema>;
+export const permissionShadowClassSchema = z.enum(PERMISSION_SHADOW_CLASSES);
 
 /**
  * What a review decided about one recorded disagreement. `pending` is the state
@@ -91,13 +100,7 @@ export type PermissionShadowClass = z.infer<typeof permissionShadowClassSchema>;
  * at it, and they exist separately because "we understand this and it is fine"
  * and "we understand this and it is a bug" must not collapse into one word.
  */
-export const permissionShadowDispositionSchema = z.enum([
-  'pending',
-  'expected',
-  'defect',
-  'accepted',
-]);
-export type PermissionShadowDisposition = z.infer<typeof permissionShadowDispositionSchema>;
+export const permissionShadowDispositionSchema = z.enum(PERMISSION_SHADOW_DISPOSITIONS);
 
 /** Bounds on the durable observation log. */
 export const PERMISSION_SHADOW_LIMITS = {
@@ -108,19 +111,6 @@ export const PERMISSION_SHADOW_LIMITS = {
   /** Targets are paths and capability strings; long, but not unbounded. */
   targetCharacters: 1_024,
   ruleIdCharacters: 128,
-} as const;
-
-/**
- * The quantified exit for the soak (plan §7 W5 acceptance 2, second review
- * §6.6). Both floors AND the corpus condition are stated so nothing here is a
- * matter of opinion: the flip is legal when the observation window is at least
- * this old, at least this many decisions were seen, and no allow-regression is
- * left unexplained — "whichever is later" resolved by
- * {@link permissionShadowReadiness}.
- */
-export const PERMISSION_SHADOW_SOAK = {
-  minimumDays: 14,
-  minimumDecisions: 500,
 } as const;
 
 /** One recorded disagreement between the two evaluators. */
@@ -152,20 +142,6 @@ export const permissionShadowDecisionSchema = z
   .strict();
 export type PermissionShadowDecision = z.infer<typeof permissionShadowDecisionSchema>;
 
-/**
- * Whether a recorded row counts as EXPLAINED for the exit bar.
- *
- * Two classes are explained by construction: both can only tighten, so neither
- * can turn into an allow-regression however many of them accumulate. Everything
- * else needs a person, and `pending` is not a person.
- */
-export function permissionShadowExplained(
-  row: Pick<PermissionShadowDecision, 'class' | 'disposition'>
-): boolean {
-  if (row.class === 'specificity_narrowed' || row.class === 'tie_break_safer') return true;
-  return row.disposition !== 'pending';
-}
-
 /** The soak's counters, in the two directions the plan asks them to be read in. */
 export const permissionShadowReportSchema = z
   .object({
@@ -184,16 +160,9 @@ export const permissionShadowReportSchema = z
     corpusClassesExercised: z.array(z.string()).max(PERMISSION_SHADOW_LIMITS.rows),
   })
   .strict();
-export type PermissionShadowReport = z.infer<typeof permissionShadowReportSchema>;
 
 /** Why the flip is not legal yet, in a closed vocabulary. */
-export const permissionShadowBlockerSchema = z.enum([
-  'window_too_short',
-  'too_few_decisions',
-  'corpus_incomplete',
-  'unexplained_allow_regressions',
-]);
-export type PermissionShadowBlocker = z.infer<typeof permissionShadowBlockerSchema>;
+export const permissionShadowBlockerSchema = z.enum(PERMISSION_SHADOW_BLOCKERS);
 
 export const permissionShadowReadinessSchema = z
   .object({
@@ -202,43 +171,26 @@ export const permissionShadowReadinessSchema = z
     blockers: z.array(permissionShadowBlockerSchema),
   })
   .strict();
-export type PermissionShadowReadiness = z.infer<typeof permissionShadowReadinessSchema>;
 
 /**
- * Read the soak's exit bar off the report. Pure, so the answer is the same in a
- * test, in a script and on a screen — and so "are we ready?" can never be
- * answered by someone eyeballing the counters.
+ * The readiness read, RE-EXPORTED from the policy module.
  *
- * "Whichever is later" (plan §7 W5) is implemented as a conjunction: the window
- * floors AND full corpus coverage must all hold, so satisfying one early does
- * not shorten the other.
+ * The implementation is deliberately NOT duplicated here. The policy has to run
+ * in two places — inside the app, and inside `scripts/shadow-report.mjs` under
+ * plain Node — and a second copy in this file is exactly the drift D-41c argues
+ * against: "explained" and the thresholds would then have two definitions, and
+ * the one a person consults before the flip would not be the one the app used.
+ *
+ * The schemas above and the plain shapes the policy is written against are
+ * pinned at RUNTIME rather than by type gymnastics: `permission-shadow.test.ts`
+ * parses the fold's output through `permissionShadowReportSchema` and this
+ * function's output through `permissionShadowReadinessSchema`. That is a
+ * stronger check than an assignability assertion — it validates real values —
+ * and it does not require contorting a readonly array into a mutable one to
+ * satisfy zod's inference.
  */
-export function permissionShadowReadiness(input: {
+export const permissionShadowReadiness: (input: {
   readonly report: PermissionShadowReport;
   readonly now: string;
-  /** Every rule class the checked-in golden corpus defines. */
   readonly corpusClasses: readonly string[];
-}): PermissionShadowReadiness {
-  const started =
-    input.report.observationStartedAt === null
-      ? null
-      : Date.parse(input.report.observationStartedAt);
-  const now = Date.parse(input.now);
-  const observedDays =
-    started === null || Number.isNaN(started) || Number.isNaN(now) || now <= started
-      ? 0
-      : (now - started) / 86_400_000;
-
-  const exercised = new Set(input.report.corpusClassesExercised);
-  const blockers: PermissionShadowBlocker[] = [];
-  if (observedDays < PERMISSION_SHADOW_SOAK.minimumDays) blockers.push('window_too_short');
-  if (input.report.decisionsObserved < PERMISSION_SHADOW_SOAK.minimumDecisions) {
-    blockers.push('too_few_decisions');
-  }
-  if (!input.corpusClasses.every((entry) => exercised.has(entry)))
-    blockers.push('corpus_incomplete');
-  if (input.report.unexplainedAllowRegressions > 0) {
-    blockers.push('unexplained_allow_regressions');
-  }
-  return { ready: blockers.length === 0, observedDays, blockers };
-}
+}) => PermissionShadowReadiness = computeReadiness;

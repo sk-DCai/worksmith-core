@@ -26,29 +26,17 @@
 import type { CompiledRuleset, PermissionAction, PermissionRule } from '@worksmith/protocol';
 
 /**
- * The rule classes the corpus covers. Exported as a value because it is a
- * CONTRACT, not documentation: the soak's readiness read takes this list as its
- * coverage requirement.
+ * The rule classes the corpus covers.
+ *
+ * RE-EXPORTED, not declared. The list is the soak's coverage CONTRACT — the
+ * readiness read refuses the flip until every entry has been exercised — so it
+ * lives in `@worksmith/protocol` where the report script can read it too, and
+ * this fixture asserts its cases cover the list rather than owning it. The
+ * fixture still owns the CASES; the protocol owns what a complete set is.
  */
-export const GOLDEN_RULE_CLASSES = [
-  'builtin-default',
-  'settings-tier-broadening',
-  'posture-blanket-ask',
-  'posture-granted-folder-write',
-  'posture-full-access',
-  'folder-grant-read',
-  'folder-grant-prefix-boundary',
-  'nested-folder-grant',
-  'agent-key-connection',
-  'capability-tool-decision',
-  'capability-scoped-policy',
-  'capability-scope-outside-grant',
-  'session-standing-grant',
-  'hardline-blocklist',
-  'unmatched-fallthrough',
-  'equal-specificity-tie',
-] as const;
-export type GoldenRuleClass = (typeof GOLDEN_RULE_CLASSES)[number];
+import { GOLDEN_RULE_CLASSES, type GoldenRuleClass } from '@worksmith/protocol';
+
+export { GOLDEN_RULE_CLASSES, type GoldenRuleClass };
 
 export interface GoldenCase {
   readonly id: string;
