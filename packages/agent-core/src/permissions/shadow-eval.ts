@@ -93,13 +93,14 @@ export function classifyDisagreement(
   shadow: EvaluatedDecision
 ): ShadowDisagreement | null {
   if (production.decision.effect === shadow.decision.effect) return null;
+  const direction = directionOf(production.decision.effect, shadow.decision.effect);
   return {
     permission: input.permission,
     target: input.target,
     production: production.decision,
     shadow: shadow.decision,
-    direction: directionOf(production.decision.effect, shadow.decision.effect),
-    class: classOf(production, shadow),
+    direction,
+    class: classOf(production, shadow, direction),
   };
 }
 
@@ -115,8 +116,19 @@ function directionOf(
   return compareStrictness(shadow, production) < 0 ? 'widened' : 'tightened';
 }
 
-/** See `permissionShadowClassSchema` for what each class means and why. */
-function classOf(production: EvaluatedDecision, shadow: EvaluatedDecision): PermissionShadowClass {
+/**
+ * See `permissionShadowClassSchema` for what each class means and why.
+ *
+ * `direction` is passed in rather than recomputed. A matched rule's effect IS
+ * its action, so the two would always agree — and a second derivation of "which
+ * way did this move?" beside the first is how a report comes to say `widened` in
+ * one column and `narrowed` in the next.
+ */
+function classOf(
+  production: EvaluatedDecision,
+  shadow: EvaluatedDecision,
+  direction: PermissionShadowDirection
+): PermissionShadowClass {
   if (production.decision.matchedLayer !== shadow.decision.matchedLayer) return 'layer_shift';
   const productionRule: PermissionRule | null = production.rule;
   const shadowRule: PermissionRule | null = shadow.rule;
@@ -127,10 +139,7 @@ function classOf(production: EvaluatedDecision, shadow: EvaluatedDecision): Perm
 
   const bySpecificity = compareRuleSpecificity(shadowRule, productionRule);
   if (bySpecificity > 0) {
-    return shadowRule.action === 'allow' ||
-      compareStrictness(shadowRule.action, productionRule.action) < 0
-      ? 'specificity_widened'
-      : 'specificity_narrowed';
+    return direction === 'widened' ? 'specificity_widened' : 'specificity_narrowed';
   }
   if (bySpecificity === 0) {
     // Equal shape: the only legal reason to differ is the safer-answer tie
