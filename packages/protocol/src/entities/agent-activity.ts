@@ -36,7 +36,21 @@ export const AGENT_ACTIVITY_LIMITS = {
  * the same durable call-start record the crash-repair classifier reads, so the
  * Log can never claim an uncertainty the ledger does not hold.
  */
-export const agentActivityKindSchema = z.enum(['footprint', 'approval', 'message', 'run', 'tool']);
+export const agentActivityKindSchema = z.enum([
+  'footprint',
+  'approval',
+  'message',
+  'run',
+  'tool',
+  // W5's dual-eval shadow mode: a call where the two permission evaluators
+  // disagreed. It belongs on the Log rather than on a screen of its own for the
+  // reason every other kind here does — "what did this agent do, and what did
+  // the permission system say about it" is one story, and a disagreement about
+  // a call the user can see in the same list is reviewable in a way a separate
+  // counter never is. The row reports what was ENFORCED first; the second
+  // verdict was never acted on.
+  'permission',
+]);
 export type AgentActivityKind = z.infer<typeof agentActivityKindSchema>;
 
 /**

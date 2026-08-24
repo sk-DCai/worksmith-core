@@ -131,6 +131,34 @@ export const appToolMatrixRowSchema = z
     /** What the tool's bucket says on this agent × connection. */
     bucketMode: appToolPolicyModeSchema,
     effectiveMode: appToolPolicyModeSchema,
+    /**
+     * The ARGUMENT-SCOPED exceptions standing beside this tool's own decision
+     * (A2, W5): "never email outside the company" is `effectiveMode`, and
+     * "except my team" is a row here.
+     *
+     * On the matrix and not in a second read model because A2's requirement is
+     * that the card and the rail stay ONE state: a standing "Always allow"
+     * answered on an outbound card writes exactly one of these, so the rail
+     * that renders them is showing the same rows the gate compiles. Defaulted
+     * to empty, so a caller written before scoping keeps working unchanged.
+     */
+    scopedPolicies: z
+      .array(
+        z
+          .object({
+            /** `<argument>=<pattern>`, e.g. `to=*@acme.com`. */
+            argScope: z.string().min(3).max(160),
+            mode: appToolPolicyModeSchema,
+          })
+          .strict()
+      )
+      .max(APP_LIMITS.tools)
+      // OPTIONAL rather than defaulted, on the repo's additive convention: a
+      // defaulted field is required on the parsed type, so every existing
+      // constructor of a matrix row would have to be edited to say "and no
+      // exceptions" — churn that teaches nothing. Absent and empty mean the same
+      // thing, and a reader that does not know about scoping is unaffected.
+      .optional(),
   })
   .strict();
 export type AppToolMatrixRow = z.infer<typeof appToolMatrixRowSchema>;
