@@ -96,7 +96,10 @@ describe('the readArtifact response', () => {
           sheets: [
             {
               name: 'Budget',
-              rows: [['Category', 'Planned'], ['Rent', 1800]],
+              rows: [
+                ['Category', 'Planned'],
+                ['Rent', 1800],
+              ],
               formulas: [['B5', 'SUM(B2:B4)']],
               totalRows: 5,
               totalColumns: 2,
