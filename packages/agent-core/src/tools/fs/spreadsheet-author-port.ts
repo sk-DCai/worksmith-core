@@ -45,9 +45,19 @@ export interface SpreadsheetSheet {
   readonly rows: readonly (readonly SpreadsheetCell[])[];
 }
 
-/** A workbook the port serializes to `.xlsx`. One sheet in v1. */
+/**
+ * A workbook the port serializes to `.xlsx`.
+ *
+ * SHEETS, PLURAL, since W6. The single-sheet shape this replaced made one bug
+ * unavoidable for any caller that round-tripped: read a workbook, change a cell,
+ * write it back, and every tab but the first is gone — the documented
+ * destroys-sheets pathology (openwork@e306794
+ * apps/app/src/react-app/domains/session/artifacts/artifact-spreadsheet-model.ts:101-122,
+ * which reads `SheetNames[0]` and writes a fresh book named `Sheet1`). A model
+ * that can only express one sheet cannot express the fix, so the model changed.
+ */
 export interface SpreadsheetWorkbook {
-  readonly sheet: SpreadsheetSheet;
+  readonly sheets: readonly SpreadsheetSheet[];
 }
 
 /**

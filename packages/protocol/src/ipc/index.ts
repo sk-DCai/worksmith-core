@@ -1,5 +1,6 @@
 export * from './agent-lifecycle-channels.js';
 export * from './artifact-content.js';
+export * from './artifact-document.js';
 export * from './automation-channels.js';
 export * from './browser-navigation.js';
 export * from './channel.js';

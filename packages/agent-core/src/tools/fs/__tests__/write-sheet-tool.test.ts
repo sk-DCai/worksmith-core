@@ -229,16 +229,65 @@ describe('fs.write_sheet — the authoring call', () => {
     // The JSON types are preserved cell-for-cell — a number stays a number, a
     // formula stays a formula, null stays an empty cell.
     expect(author.calls[0]?.workbook).toEqual({
-      sheet: {
-        name: 'Q3',
-        rows: [
-          ['Item', 'Cost'],
-          ['Widgets', 1200.5],
-          ['Total', { formula: 'SUM(B2:B2)' }],
-          [null, true],
-        ],
-      },
+      sheets: [
+        {
+          name: 'Q3',
+          rows: [
+            ['Item', 'Cost'],
+            ['Widgets', 1200.5],
+            ['Total', { formula: 'SUM(B2:B2)' }],
+            [null, true],
+          ],
+        },
+      ],
     });
+  });
+
+  it('carries EVERY sheet of a multi-sheet call through to the author', async () => {
+    // W6. The single-sheet shape made a round trip impossible: read a workbook,
+    // change one cell, write it back, and every tab but the first was gone —
+    // the documented destroys-sheets pathology. This is the fix's contract.
+    const author = makeAuthor();
+    const { tool } = sheetTool(author.port);
+    await tool?.execute({
+      path: '/Users/casey/Work/book.xlsx',
+      sheets: [
+        { name: 'Summary', rows: [['Total', { formula: 'SUM(Data!B:B)' }]] },
+        {
+          name: 'Data',
+          rows: [
+            ['Item', 'Cost'],
+            ['Widgets', 12],
+          ],
+        },
+      ],
+    });
+    expect(author.calls[0]?.workbook.sheets.map((sheet) => sheet.name)).toEqual([
+      'Summary',
+      'Data',
+    ]);
+    expect(author.calls[0]?.workbook.sheets[1]?.rows).toEqual([
+      ['Item', 'Cost'],
+      ['Widgets', 12],
+    ]);
+  });
+
+  it('refuses a call that gives both `rows` and `sheets`, or neither', () => {
+    // The two forms are alternatives, not layers: a call carrying both would
+    // leave the tool choosing which one the caller meant.
+    const author = makeAuthor();
+    const { tools } = sheetTool(author.port);
+    const schema = tools['fs.write_sheet']?.inputSchema as {
+      safeParse(value: unknown): { success: boolean };
+    };
+    expect(
+      schema.safeParse({
+        path: '/Users/casey/Work/book.xlsx',
+        rows: [['a']],
+        sheets: [{ rows: [['a']] }],
+      }).success
+    ).toBe(false);
+    expect(schema.safeParse({ path: '/Users/casey/Work/book.xlsx' }).success).toBe(false);
   });
 
   it('surfaces an author failure honestly rather than faking success', async () => {

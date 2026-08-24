@@ -55,6 +55,8 @@ export const MAX_SHEET_ROWS = 100_000;
 export const MAX_SHEET_COLUMNS = 1_000;
 /** Total cells one sheet may hold; bounds serialization work regardless of shape. */
 export const MAX_SHEET_CELLS = 200_000;
+/** Most tabs one authored workbook may carry. */
+export const MAX_SHEET_TABS = 64;
 /** Excel's own hard limit on the characters in one cell. */
 export const MAX_CELL_TEXT = 32_767;
 /** A formula expression, without its leading `=`. */
@@ -167,6 +169,18 @@ const sheetCellSchema = z.union([
 const sheetRowSchema = z
   .array(sheetCellSchema)
   .max(MAX_SHEET_COLUMNS, 'A row has too many columns.');
+/**
+ * ONE call may carry either the single-sheet form (`rows` + optional
+ * `sheetName`) or the multi-sheet form (`sheets`), and W6 added the second.
+ *
+ * Both were kept rather than replacing the first, for a reason that is about
+ * the model rather than about us: the overwhelmingly common request is "make me
+ * a spreadsheet", and a schema that requires a `sheets` array for that makes
+ * every simple case carry ceremony it does not need. The multi-sheet form
+ * exists so a ROUND TRIP is expressible at all — read a workbook, change one
+ * cell, write it back — which the single-sheet shape made impossible without
+ * dropping every other tab.
+ */
 const writeSheetInputSchema = z
   .object({
     path: pathSchema,
@@ -174,9 +188,29 @@ const writeSheetInputSchema = z
     rows: z
       .array(sheetRowSchema)
       .min(1, 'Give at least one row of cells.')
-      .max(MAX_SHEET_ROWS, 'The spreadsheet has too many rows.'),
+      .max(MAX_SHEET_ROWS, 'The spreadsheet has too many rows.')
+      .optional(),
+    sheets: z
+      .array(
+        z
+          .object({
+            name: z.string().min(1).max(MAX_SHEET_NAME).optional(),
+            rows: z
+              .array(sheetRowSchema)
+              .min(1, 'Give at least one row of cells.')
+              .max(MAX_SHEET_ROWS, 'The spreadsheet has too many rows.'),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(MAX_SHEET_TABS)
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) => (input.rows === undefined) !== (input.sheets === undefined),
+    'Give either `rows` for one sheet or `sheets` for several — not both, and not neither.'
+  );
 
 type ReadInput = z.infer<typeof readInputSchema>;
 type WriteInput = z.infer<typeof writeInputSchema>;
@@ -532,7 +566,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       ? undefined
       : tool({
           description:
-            'Create a spreadsheet file (.xlsx) inside a granted folder from a grid of cells. Provide an absolute path ending in .xlsx and `rows`: an array of rows, each an array of cell values — text, numbers, true/false, or null for an empty cell. For a live calculation, give a cell as {"formula":"SUM(B2:B6)"} with no leading "=". Overwrites the file if it already exists. This is the only way to produce a real .xlsx; fs.write only writes text.',
+            'Create a spreadsheet file (.xlsx) inside a granted folder. Provide an absolute path ending in .xlsx and EITHER `rows` for a single sheet — an array of rows, each an array of cell values (text, numbers, true/false, or null for an empty cell) — OR `sheets` for several, each {name?, rows}. For a live calculation, give a cell as {"formula":"SUM(B2:B6)"} with no leading "=". Overwrites the whole file, so when editing an existing workbook read it with sheet.read first and send back EVERY sheet, or the ones you omit are lost. This is the only way to produce a real .xlsx; fs.write only writes text.',
           inputSchema: writeSheetInputSchema,
           async execute(input: WriteSheetInput) {
             // Both checks read no disk and disclose nothing, so they run before the
@@ -545,17 +579,32 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
                 error: createSafeToolError('spreadsheet_path_not_xlsx'),
               };
             }
-            const totalCells = input.rows.reduce((sum, row) => sum + row.length, 0);
+            const allRows = input.sheets
+              ? input.sheets.flatMap((sheet) => sheet.rows)
+              : (input.rows ?? []);
+            const totalCells = allRows.reduce((sum, row) => sum + row.length, 0);
             if (totalCells > MAX_SHEET_CELLS) {
               return { ok: false as const, error: createSafeToolError('spreadsheet_too_large') };
             }
             const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
             if (resolved === null) return OUT_OF_GRANT;
+            // W6: `sheets` is the multi-tab form and `rows` the single-tab one.
+            // Both build the SAME multi-sheet workbook, so there is one write
+            // path — which is what keeps a round trip (read a workbook, change a
+            // cell, write it back) from dropping every tab but the first.
             const workbook: SpreadsheetWorkbook = {
-              sheet: {
-                rows: input.rows,
-                ...(input.sheetName === undefined ? {} : { name: input.sheetName }),
-              },
+              sheets:
+                input.sheets === undefined
+                  ? [
+                      {
+                        rows: input.rows ?? [],
+                        ...(input.sheetName === undefined ? {} : { name: input.sheetName }),
+                      },
+                    ]
+                  : input.sheets.map((sheet) => ({
+                      rows: sheet.rows,
+                      ...(sheet.name === undefined ? {} : { name: sheet.name }),
+                    })),
             };
             const result = await spreadsheetAuthor.writeXlsx(
               resolved,

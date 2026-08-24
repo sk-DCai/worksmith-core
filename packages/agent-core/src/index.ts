@@ -45,6 +45,7 @@ export * from './spill/index.js';
 export * from './task-promotion/index.js';
 export * from './tools/a2a/index.js';
 export * from './tools/capabilities/index.js';
+export * from './tools/documents/index.js';
 export * from './tools/fetch/index.js';
 export * from './tools/fs/index.js';
 export * from './tools/shell/index.js';

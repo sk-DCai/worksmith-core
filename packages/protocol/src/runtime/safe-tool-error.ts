@@ -304,6 +304,31 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     code: 'io_error',
     message: 'The spreadsheet could not be created.',
   },
+  // W6's document operations. Each one names a DIFFERENT next move, which is the
+  // whole reason they are separate reasons rather than one `document_failed`:
+  // rename the file, open it in the app that owns it, or stop.
+  document_path_extension_mismatch: {
+    code: 'invalid_input',
+    message: 'The file name does not end in the extension this tool writes.',
+  },
+  document_too_large: {
+    code: 'too_large',
+    message: 'That document has more content than this tool will write. Send fewer blocks.',
+  },
+  document_author_failed: {
+    code: 'io_error',
+    message: 'The document could not be created.',
+  },
+  // A READ refusal from the bounded parsers. Deliberately does not say WHICH
+  // ceiling was hit: the reasons are `encrypted`, `decompression_bomb`,
+  // `timeout` and their neighbours, and naming them to the model would let a
+  // crafted document use the tool's own answer as an oracle for how the parser
+  // is bounded. The user gets the specific reason in the panel, where it belongs.
+  document_unreadable: {
+    code: 'invalid_input',
+    message:
+      'That file could not be read as the document its name claims. It may be password-protected, incomplete, or in a form this reader does not handle.',
+  },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */
