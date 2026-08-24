@@ -74,7 +74,8 @@ import {
   withSerializedByteCap,
 } from '../runtime/index.js';
 import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
-import { artifactContentSchema, artifactTargetSchema } from './artifact-content.js';
+import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
+import { withArtifactChannels } from './artifact-document.js';
 import { automationChannels } from './automation-channels.js';
 import {
   BROWSER_URL_MAX_LENGTH,
@@ -826,10 +827,7 @@ const channelMapBase = {
    */
   footprints: {
     readArtifact: defineChannel({
-      request: requestCap(
-        z.object({ taskId: runtimeIdSchema, target: artifactTargetSchema }).strict(),
-        'Artifact-read request'
-      ),
+      request: requestCap(artifactReadRequestSchema, 'Artifact-read request'),
       response: publicResponseSchema(artifactContentSchema),
     }),
     listForTask: defineChannel({
@@ -870,7 +868,7 @@ const channelMapBase = {
   },
 } as const;
 
-export const channelMap = withTranscriptChannels(channelMapBase);
+export const channelMap = withArtifactChannels(withTranscriptChannels(channelMapBase));
 
 export type ChannelMap = typeof channelMap;
 

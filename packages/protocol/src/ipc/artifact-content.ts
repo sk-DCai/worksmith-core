@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { nonnegativeSafeIntegerSchema } from '../entities/common.js';
+import {
+  ARTIFACT_DOCUMENT_MAX_BYTES,
+  artifactDocumentRefusalSchema,
+  artifactDocumentSchema,
+} from './artifact-document.js';
 
 /**
  * The wire shape for `footprints.readArtifact` — the ONE channel in the map that
@@ -40,11 +45,26 @@ export const ARTIFACT_TARGET_MAX_CHARS = 4_096;
 export const artifactTargetSchema = z.string().min(1).max(ARTIFACT_TARGET_MAX_CHARS);
 
 /**
+ * `footprints.readArtifact`'s request, declared beside the response it is
+ * answered with. Two halves of one contract in one place, so a change to what
+ * may be asked for cannot be made without seeing what comes back.
+ */
+export const artifactReadRequestSchema = z
+  .object({ taskId: z.string().min(1).max(128), target: artifactTargetSchema })
+  .strict();
+
+/**
  * How `content` is encoded. `utf8` is the text itself; `base64` is the raw
  * bytes, used only for the image kinds the panel renders as a `data:` URL
  * (index.html's CSP allows `img-src data:`). Nothing is ever executed.
+ *
+ * `document` is the third family and it carries NO bytes at all — the file is
+ * parsed in main and only the bounded projection in `artifact-document.ts`
+ * crosses. It appears here so one policy table can answer "how is this path
+ * read" for every extension the panel understands; the `ready` arm below is not
+ * where a document lands.
  */
-export const artifactPreviewEncodingSchema = z.enum(['utf8', 'base64']);
+export const artifactPreviewEncodingSchema = z.enum(['utf8', 'base64', 'document']);
 export type ArtifactPreviewEncoding = z.infer<typeof artifactPreviewEncodingSchema>;
 
 /**
@@ -94,6 +114,26 @@ export const artifactContentSchema = z.discriminatedUnion('status', [
       /** Size of the FILE in bytes (not of `content`). */
       byteLength: nonnegativeSafeIntegerSchema.max(ARTIFACT_PREVIEW_MAX_BYTES),
       content: z.string().max(ARTIFACT_PREVIEW_MAX_CONTENT_CHARS),
+      /**
+       * The identity of these exact bytes, as the write precondition compares
+       * it — the base a subsequent edit sends back (W6). `null` whenever the
+       * file is not editable, so a viewer cannot construct a save request for a
+       * file it was never told it could save.
+       */
+      contentHash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .nullable(),
+      /**
+       * Whether the panel may offer to SAVE this file.
+       *
+       * True only for text whose bytes are plain UTF-8 — no BOM, no UTF-16.
+       * A file whose bytes had to be transcoded to be displayed cannot be
+       * written back from the displayed string without changing its encoding,
+       * and silently re-encoding somebody's Shift-JIS or UTF-16 file is the
+       * same class of harm as overwriting it.
+       */
+      editable: z.boolean(),
     })
     .strict(),
   z
@@ -106,6 +146,39 @@ export const artifactContentSchema = z.discriminatedUnion('status', [
       limitBytes: nonnegativeSafeIntegerSchema,
     })
     .strict(),
+  /**
+   * A PARSED document. Added in W6 for `.xlsx`, `.docx` and `.pdf`, whose bytes
+   * deliberately never reach the renderer (see `artifact-document.ts`).
+   *
+   * It is a third arm rather than a variant of `ready` because the two carry
+   * genuinely different things — `ready` is the file, this is a derivative of
+   * it — and a viewer that had to check `encoding` before knowing whether
+   * `content` meant anything is a viewer that will one day forget to.
+   */
+  z
+    .object({
+      status: z.literal('document'),
+      target: artifactTargetSchema,
+      /** Size of the FILE in bytes. The projection's size is not stated. */
+      byteLength: nonnegativeSafeIntegerSchema.max(ARTIFACT_DOCUMENT_MAX_BYTES),
+      document: artifactDocumentSchema,
+    })
+    .strict(),
+  /**
+   * The file is a document we have a reader for, and the reader REFUSED it — a
+   * password-protected workbook, a decompression bomb, a truncated PDF. Kept
+   * apart from `refused` above because those reasons are about the CHANNEL's
+   * limits and these are about the FILE, and the panel says different things
+   * about each. Both offer the escape hatch.
+   */
+  z
+    .object({
+      status: z.literal('document_refused'),
+      target: artifactTargetSchema,
+      reason: artifactDocumentRefusalSchema,
+      byteLength: nonnegativeSafeIntegerSchema.nullable(),
+    })
+    .strict(),
 ]);
 export type ArtifactContent = z.infer<typeof artifactContentSchema>;
 
@@ -116,13 +189,17 @@ export type ArtifactContent = z.infer<typeof artifactContentSchema>;
  * it to decide whether to read at all and how to encode; the renderer receives
  * the resulting `encoding`/`mediaType` and never re-guesses.
  *
- * What is absent matters as much as what is present. The agent's only file
- * tools (`fs.write`/`fs.edit`) take a TEXT `contents` string, so every
- * spreadsheet a run authors is delimited text — csv/tsv — not xlsx. There is no
- * xlsx, pdf, or docx parser anywhere in this repo, so those extensions are
- * deliberately unlisted and refuse as `unsupported_kind` rather than pretending.
- * SVG is excluded from the image arm on purpose: it is a document, not a
- * bitmap, and it is the one image extension that can carry markup.
+ * What is absent matters as much as what is present. SVG is excluded from the
+ * image arm on purpose: it is a document, not a bitmap, and it is the one image
+ * extension that can carry markup.
+ *
+ * `.xlsx`, `.docx` and `.pdf` were absent here until W6 for a stated reason —
+ * "there is no xlsx, pdf, or docx parser anywhere in this repo". There is now
+ * (`@worksmith/documents`), so they join the table under the `document`
+ * encoding, which means main parses them and sends a projection rather than
+ * bytes. `.pptx` is still absent, deliberately: we have no presentation reader,
+ * and the honest answer for one is the open-with/reveal escape hatch that now
+ * accompanies every refusal (plan §7 W6 acceptance 3).
  */
 const TEXT_MEDIA_TYPES: Readonly<Record<string, string>> = {
   csv: 'text/csv',
@@ -149,6 +226,16 @@ const TEXT_MEDIA_TYPES: Readonly<Record<string, string>> = {
   tsx: 'text/plain',
   js: 'text/plain',
   jsx: 'text/plain',
+};
+
+/**
+ * The formats read by a PARSER rather than by a decoder. Their bytes stop in
+ * main; the renderer receives the bounded projection.
+ */
+const DOCUMENT_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pdf: 'application/pdf',
 };
 
 const IMAGE_MEDIA_TYPES: Readonly<Record<string, string>> = {
@@ -189,5 +276,21 @@ export function artifactPreviewMediaFor(path: string): ArtifactPreviewMedia | nu
   if (text !== undefined) return { encoding: 'utf8', mediaType: text };
   const image = IMAGE_MEDIA_TYPES[extension];
   if (image !== undefined) return { encoding: 'base64', mediaType: image };
+  const document = DOCUMENT_MEDIA_TYPES[extension];
+  if (document !== undefined) return { encoding: 'document', mediaType: document };
   return null;
+}
+
+/**
+ * The byte ceiling that applies to THIS path — the document ceiling for a
+ * parsed format, the transport ceiling for everything else.
+ *
+ * Exported so the relay and its tests read the same number the schema does. A
+ * second copy of "how big may this be" is how a channel ends up refusing a file
+ * its own schema would have accepted.
+ */
+export function artifactReadLimitFor(path: string): number {
+  return artifactPreviewMediaFor(path)?.encoding === 'document'
+    ? ARTIFACT_DOCUMENT_MAX_BYTES
+    : ARTIFACT_PREVIEW_MAX_BYTES;
 }

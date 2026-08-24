@@ -63,6 +63,14 @@ const INITIAL_LOCAL_TOOL_NAMES = new Set([
   'fs.list',
   'fs.search',
   'fs.write_sheet',
+  // W6's document operations. They carry the same `fs.read` / `fs.write`
+  // permission keys the tools above do — reading a `.docx` is reading a file —
+  // so they add reach, never a new door.
+  'sheet.read',
+  'doc.read',
+  'doc.create',
+  'pdf.read_text',
+  'pdf.create',
   'shell.run',
   'web.fetch',
   'search_capabilities',
