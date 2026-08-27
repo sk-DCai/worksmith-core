@@ -164,17 +164,3 @@ export function transitionCompactRunStreamState(
     }),
   };
 }
-
-export function reduceCompactRunStream(
-  envelopes: readonly RunStreamEnvelope[]
-): CompactRunStreamState {
-  let state = initialCompactRunStreamState();
-  for (const envelope of envelopes) {
-    const transition = transitionCompactRunStreamState(state, envelope);
-    if (!transition.success || transition.disposition !== 'applied') {
-      throw new TypeError(transition.success ? 'Duplicate migration envelope' : transition.reason);
-    }
-    state = transition.state;
-  }
-  return state;
-}

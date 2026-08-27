@@ -131,20 +131,8 @@ export type ChannelControl<C> = C extends {
   ? z.infer<Control>
   : never;
 
-export type ChannelExchange<C> = C extends {
-  readonly exchange: infer Exchange extends z.ZodTypeAny;
-}
-  ? z.infer<Exchange>
-  : never;
-
 export type ChannelCheckpoint<C> = C extends {
   readonly checkpoint: infer Checkpoint extends z.ZodTypeAny;
 }
   ? z.infer<Checkpoint>
-  : never;
-
-export type ChannelStateValidator<C> = C extends {
-  readonly createStateValidator: (...args: never[]) => infer Validator;
-}
-  ? Validator
   : never;
