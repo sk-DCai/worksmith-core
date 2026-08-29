@@ -15,6 +15,7 @@ import type {
   WriteTranscriptSummaryInput,
 } from '../../projection/transcript-summary-port.js';
 import { ok } from '../../shared/result.js';
+import { SUMMARY_TRUNCATION_MARKER, summaryCeilingTokens } from '../compaction-bounds.js';
 import { assembleStepContext } from '../context-compaction.js';
 import {
   COMPACTION_INSTRUCTION,
@@ -73,7 +74,7 @@ function memorySummaries(): TranscriptSummaryPort & {
         createdAt: '2026-08-21T00:00:00.000Z',
         messagesAfterCoverage: 0,
       });
-      return ok(undefined);
+      return ok({ stored: true });
     },
   };
 }
@@ -123,6 +124,7 @@ function hooksFor(
     instructions: 'SYSTEM PROMPT',
     tools: {},
     modelId: overrides.model ?? 'model-a',
+    runId: 'run-1',
     summaryKey: {
       agentId: 'agent-1',
       source: overrides.source ?? 'source-a',
@@ -266,18 +268,46 @@ describe('the summary transaction (plan §3.2-6c)', () => {
   });
 
   it('refuses a summary that is not smaller than the region it replaces', async () => {
-    const messages = chatTranscript(400);
-    // A "summary" larger than everything it condenses: the shrink guard must
-    // reject it rather than commit a compaction that saved nothing.
-    const summarizer = scriptedSummarizer('S'.repeat(200_000));
-    const compaction = hooksFor({ summarizer, options: overThreshold });
+    // The shrink guard, after L5d gave summaries a ceiling of their own
+    // (`compaction-bounds.ts`). A 200K-character answer no longer REACHES the
+    // guard — it is truncated to the ceiling first, which is the next case — so
+    // the guard is provoked the only way that is still possible: a ceiling large
+    // enough to admit the answer whole (8 000 tokens on a 200K window) against a
+    // region small enough that the answer is still bigger than it.
+    const messages = chatTranscript(40);
+    const summarizer = scriptedSummarizer('S'.repeat(20_000));
+    const compaction = hooksFor({
+      summarizer,
+      options: { contextLimitTokens: 200_000, triggerTokens: 1, retainTokens: 40 },
+    });
 
     const assembled = await assembleStepContext({ hooks: compaction.hooks, messages });
 
     expect(summarizer.calls).toHaveLength(1);
     expect(assembled.historyOffloaded).toBe(false);
-    expect(assembled.messages).toHaveLength(400);
+    expect(assembled.messages).toHaveLength(40);
     expect(compaction.surface.replaceGeneration).toBe(0);
+  });
+
+  it('truncates an over-ceiling summary instead of refusing the compaction (J4)', async () => {
+    // The balloon guard, from the other side. Refusing here would leave a
+    // surface that has ALREADY been measured as too big with nothing done to
+    // it; truncating leaves a bounded checkpoint and a smaller surface.
+    const messages = chatTranscript(400);
+    const summaries = memorySummaries();
+    const summarizer = scriptedSummarizer('S'.repeat(200_000));
+    const compaction = hooksFor({ summaries, summarizer, options: overThreshold });
+
+    const assembled = await assembleStepContext({ hooks: compaction.hooks, messages });
+
+    expect(assembled.historyOffloaded).toBe(true);
+    expect(compaction.surface.replaceGeneration).toBe(1);
+    // Stored bounded, so the NEXT compaction folds a bounded row into its region.
+    const stored = summaries.writes.at(-1)?.text ?? '';
+    expect(estimateMessageTokens([{ role: 'user', content: stored }])).toBeLessThanOrEqual(
+      summaryCeilingTokens(1_000)
+    );
+    expect(stored).toContain(SUMMARY_TRUNCATION_MARKER.trim());
   });
 
   it('never cuts between a tool call and its result', () => {

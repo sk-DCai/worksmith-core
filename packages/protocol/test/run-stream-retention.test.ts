@@ -53,7 +53,13 @@ describe('run stream retention', () => {
       }
     }
     expect(append({ type: 'text-end', id: 'answer' }).success).toBe(true);
-  });
+    // `accept` materializes a defensive checkpoint per chunk, so 12,000 deltas
+    // cost a quadratic number of history copies. That is correct for the
+    // backward-compatible API (the live receiver uses `acceptIncremental`), but
+    // it makes the default 5s budget too tight when the whole gate runs its ten
+    // packages in parallel. The bound below is generous on purpose: this test
+    // asserts retention, never latency.
+  }, 30_000);
 
   it('still refuses to retain past the declared 4 MiB byte budget', () => {
     const { append } = open();
@@ -74,5 +80,5 @@ describe('run stream retention', () => {
     // It must be BYTES that stopped us, not the chunk count.
     expect(accepted).toBeLessThan(65_536);
     expect(accepted * fat.length).toBeGreaterThan(RUNTIME_LIMITS.unacknowledgedBytes / 2);
-  });
+  }, 30_000);
 });

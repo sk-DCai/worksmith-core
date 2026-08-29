@@ -1,4 +1,5 @@
 import type { CapabilityEpochTracker } from './capability-epoch.js';
+import type { CompactionTaskScheduler } from './compaction-task.js';
 import type { TurnCompactionOptions } from './turn-compaction.js';
 
 // The options contract for `runAgentTurn` and the defaults each option falls
@@ -51,10 +52,19 @@ export interface RunAgentTurnOptions {
   /** Named for the compaction summary's `(source, model)` key (RFC C-37). */
   readonly inferenceSourceId?: string;
   /**
-   * The compaction budgets. Defaulted here and threaded through so a caller
-   * that KNOWS the routed model's context window can supply it — which is what
-   * W4's catalog makes possible and what turns the token trigger from a good
-   * constant into a capacity-aware one.
+   * The compaction budgets.
+   *
+   * Now RESOLVED from the curated catalog per routed model
+   * (`compaction-budget.ts`) rather than left at a flat constant, so this option
+   * has become an override rather than the only source: a caller that knows
+   * better than the catalog — a base-URL endpoint whose real window it has
+   * measured — still wins outright.
    */
   readonly compaction?: TurnCompactionOptions;
+  /**
+   * Test seam. Production shares the module scheduler so a compaction is
+   * single-flighted across the steps of one turn and across turns of one
+   * thread; a suite supplies its own so keys cannot leak between cases.
+   */
+  readonly compactionScheduler?: CompactionTaskScheduler;
 }

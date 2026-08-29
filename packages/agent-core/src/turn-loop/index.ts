@@ -42,6 +42,50 @@ export {
   type ResolvedCapabilityEpoch,
 } from './capability-epoch.js';
 export {
+  boundSummaryText,
+  MAX_SUMMARY_CEILING_TOKENS,
+  MIN_SUMMARY_CEILING_TOKENS,
+  SUMMARY_CEILING_RATIO,
+  SUMMARY_TRUNCATION_MARKER,
+  summaryCeilingTokens,
+} from './compaction-bounds.js';
+export {
+  type ContextLimitSource,
+  compactionOptionsFor,
+  FALLBACK_COMPACTION_BUDGET,
+  MAX_RETAIN_TOKENS,
+  MIN_RETAIN_TOKENS,
+  RETAIN_RATIO,
+  type ResolvedCompactionBudget,
+  resolveCompactionBudget,
+  resolveContextLimitTokens,
+  UNKNOWN_MODEL_CONTEXT_LIMIT_TOKENS,
+} from './compaction-budget.js';
+export {
+  type ArtifactReference,
+  type ArtifactReferenceKind,
+  COMPACTION_SURVIVAL_POLICY,
+  type CompactionResidue,
+  EMPTY_RESIDUE,
+  extractCompactionResidue,
+  MAX_CARRIED_REFERENCES,
+  MAX_REFERENCE_CHARACTERS,
+  RESIDUE_HEADING,
+  renderResidueBlock,
+  type SurvivalRule,
+  type SurvivalTier,
+  withCarriedReferences,
+} from './compaction-survival.js';
+export {
+  type CompactionTaskHandle,
+  type CompactionTaskRecord,
+  CompactionTaskScheduler,
+  type CompactionTaskState,
+  type CompactionWork,
+  compactionTaskKey,
+  compactionTasks,
+} from './compaction-task.js';
+export {
   type AssembleStepContextResult,
   assembleStepContext,
   type CreateDefaultCompactionHooksOptions,

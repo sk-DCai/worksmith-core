@@ -19,6 +19,7 @@
 // So the ORDER here is a cache contract, not a style: system, tools, region
 // messages, instruction. Nothing may be inserted before the instruction.
 
+import type { ProviderDescriptor } from '@worksmith/protocol';
 import type { ModelMessage, ToolSet } from 'ai';
 
 /** Bumped when the directive or the framing below changes — see `SUMMARY_ALGORITHM_VERSION`. */
@@ -82,6 +83,25 @@ export interface HistorySummarizationRequest {
   readonly tools: ToolSet;
   readonly messages: readonly ModelMessage[];
   readonly modelId: string;
+  /**
+   * The conversation's own agent — the scope a production implementation
+   * reserves spend and resolves credentials under.
+   */
+  readonly agentId: string;
+  /**
+   * The run that triggered this compaction, so its dispatch is attributed
+   * rather than floating. A summarization is a BILLED provider call: left
+   * unattributed it would be the one dispatch in the runtime with no row
+   * pointing back at what caused it.
+   */
+  readonly runId: string;
+  /**
+   * The exact provider the conversation dispatches against, when the turn knows
+   * it. An implementation that resolved its own would be free to summarize
+   * through a DIFFERENT provider than the one it is warming the cache for, which
+   * defeats the prefix shape this whole module exists to preserve.
+   */
+  readonly provider?: ProviderDescriptor;
   readonly abortSignal?: AbortSignal;
 }
 
@@ -114,12 +134,18 @@ export function buildSummarizationRequest(input: {
   readonly tools: ToolSet;
   readonly regionMessages: readonly ModelMessage[];
   readonly modelId: string;
+  readonly agentId: string;
+  readonly runId: string;
+  readonly provider?: ProviderDescriptor;
   readonly abortSignal?: AbortSignal;
 }): HistorySummarizationRequest {
   return {
     instructions: input.instructions,
     tools: input.tools,
     modelId: input.modelId,
+    agentId: input.agentId,
+    runId: input.runId,
+    ...(input.provider ? { provider: input.provider } : {}),
     messages: [
       ...input.regionMessages,
       { role: 'user', content: COMPACTION_INSTRUCTION } satisfies ModelMessage,
