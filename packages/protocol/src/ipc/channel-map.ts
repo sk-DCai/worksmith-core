@@ -75,7 +75,7 @@ import {
 } from '../runtime/index.js';
 import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
 import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
-import { withArtifactChannels } from './artifact-document.js';
+import { artifactChannels, withArtifactChannels } from './artifact-document.js';
 import { automationChannels } from './automation-channels.js';
 import {
   BROWSER_URL_MAX_LENGTH,
@@ -88,7 +88,7 @@ import { effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
-import { withTranscriptChannels } from './transcript-channels.js';
+import { transcriptChannels, withTranscriptChannels } from './transcript-channels.js';
 import { workspaceChannels } from './workspace-channels.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -868,7 +868,17 @@ const channelMapBase = {
   },
 } as const;
 
-export const channelMap = withArtifactChannels(withTranscriptChannels(channelMapBase));
+// Annotated by REFERENCE, never inferred: after L3 + L5 both grew the base
+// map, the inferred type of the composed node exceeded the compiler's
+// declaration-serialization limit (TS7056). Naming each operand keeps the
+// emitted declaration a chain of references instead of one giant expansion.
+const channelMapWithTranscript: typeof channelMapBase & {
+  readonly transcript: typeof transcriptChannels;
+} = withTranscriptChannels(channelMapBase);
+
+export const channelMap: typeof channelMapWithTranscript & {
+  readonly artifacts: typeof artifactChannels;
+} = withArtifactChannels(channelMapWithTranscript);
 
 export type ChannelMap = typeof channelMap;
 

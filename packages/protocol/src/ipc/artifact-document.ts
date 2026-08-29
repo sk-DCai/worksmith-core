@@ -478,7 +478,7 @@ const requestCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) 
  * the next wave's addition the one that has to split it. Authorization is
  * unaffected: both run exactly the three gates the read runs.
  */
-const artifactChannels = {
+export const artifactChannels = {
   /**
    * The `/artifacts` ledger page. ONE read over the materialized projection
    * (Decision A4), replacing the renderer's per-task footprint fan-out — up to
