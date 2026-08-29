@@ -75,7 +75,7 @@ import {
 } from '../runtime/index.js';
 import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
 import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
-import { artifactChannels, withArtifactChannels } from './artifact-document.js';
+import { type artifactChannels, withArtifactChannels } from './artifact-document.js';
 import { automationChannels } from './automation-channels.js';
 import {
   BROWSER_URL_MAX_LENGTH,
@@ -88,7 +88,7 @@ import { effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
-import { transcriptChannels, withTranscriptChannels } from './transcript-channels.js';
+import { type transcriptChannels, withTranscriptChannels } from './transcript-channels.js';
 import { workspaceChannels } from './workspace-channels.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
