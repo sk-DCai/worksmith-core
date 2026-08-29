@@ -1,4 +1,5 @@
 export * from './admission-lane.js';
+export * from './attachment-model-parts.js';
 export * from './effort-capability.js';
 export * from './limits.js';
 export * from './modality.js';

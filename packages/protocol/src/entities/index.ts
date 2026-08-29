@@ -12,6 +12,7 @@ export * from './automation.js';
 export * from './channel.js';
 export * from './chat.js';
 export * from './common.js';
+export * from './composer-attachment.js';
 export * from './connection.js';
 export * from './footprint.js';
 export * from './groups.js';
