@@ -110,6 +110,27 @@ export const MAX_REFERENCE_CHARACTERS = 200;
 /** The heading the carried-forward block renders under, inside the summary text. */
 export const RESIDUE_HEADING = '## Preserved References (verbatim, not summarized)';
 
+/**
+ * The fence `assembleStepContext` wraps the assembled summary in. Owned here so
+ * the residue re-parser can recognize the ONE message it may read a block back
+ * from — the prior summary this module's own rendering went into.
+ */
+export const SUMMARY_OPEN = '<UNTRUSTED_HISTORY_SUMMARY>';
+export const SUMMARY_CLOSE = '</UNTRUSTED_HISTORY_SUMMARY>';
+
+/**
+ * Whether a region message is the prior summary as `assembleStepContext`
+ * authored it: the exact envelope, nothing before or after. Inbound user text
+ * is not delimiter-escaped, so shape alone cannot be perfect proof — but
+ * combined with the position-zero and role checks at the call site it reduces
+ * the spoof to "the thread's very first message is a byte-exact forged
+ * envelope", which pins nothing an attacker could not already put in prose
+ * the model reads.
+ */
+function isPriorSummaryEnvelope(content: string): boolean {
+  return content.startsWith(`${SUMMARY_OPEN}\n`) && content.endsWith(`\n${SUMMARY_CLOSE}`);
+}
+
 export type ArtifactReferenceKind = 'file' | 'artifact';
 
 export interface ArtifactReference {
@@ -215,17 +236,25 @@ function textOf(part: Readonly<Record<string, unknown>>): string | undefined {
 export function extractCompactionResidue(region: readonly ModelMessage[]): CompactionResidue {
   const found: ArtifactReference[] = [];
   let carriedDropped = 0;
-  for (const message of region) {
+  for (const [index, message] of region.entries()) {
     const content = (message as { readonly content?: unknown }).content;
     if (typeof content === 'string') {
       // A prior summary is an ordinary region message on the NEXT compaction,
       // and its Preserved References block is the one piece of prose this
       // module wrote itself — parsed back so a pin survives every compaction,
-      // not just the one that made it. Only string-content messages qualify:
-      // the block is only ever authored into the string-bodied summary
-      // message, so a model emitting the heading inside its own text parts
-      // cannot smuggle pins.
-      carriedDropped += collectResidueBlock(content, found);
+      // not just the one that made it. But ONLY from that message: the prior
+      // summary is what `assembleStepContext` prepends, so it can only ever
+      // head the region, inside the summary envelope, as a user message. Any
+      // other message carrying the heading is prose choosing its own pins —
+      // the exact thing the structural collectors below exist to refuse
+      // (deep-review S2).
+      if (
+        index === 0 &&
+        (message as { readonly role?: unknown }).role === 'user' &&
+        isPriorSummaryEnvelope(content)
+      ) {
+        carriedDropped += collectResidueBlock(content, found);
+      }
       collectArtifactTags(content, found);
       continue;
     }
@@ -274,7 +303,10 @@ const RESIDUE_DROPPED_LINE = /^- …and (\d+) more, not listed$/u;
  * Returns the count a prior block itself reported as dropped.
  */
 function collectResidueBlock(text: string, found: ArtifactReference[]): number {
-  const headingAt = text.indexOf(RESIDUE_HEADING);
+  // The LAST occurrence: `withCarriedReferences` appends the block at the end,
+  // so a heading the summarizer happened to quote earlier in its own prose
+  // cannot preempt the authored block.
+  const headingAt = text.lastIndexOf(RESIDUE_HEADING);
   if (headingAt === -1) return 0;
   let dropped = 0;
   const lines = text.slice(headingAt + RESIDUE_HEADING.length).split('\n');

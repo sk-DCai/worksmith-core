@@ -7,8 +7,8 @@ import { estimateMessageTokens } from './token-estimate.js';
 import { DEFAULT_CONTEXT_LIMIT_TOKENS, DEFAULT_TRIGGER_RATIO } from './turn-compaction.js';
 
 const DEFAULT_RECENT_MESSAGES = 10;
-const SUMMARY_OPEN = '<UNTRUSTED_HISTORY_SUMMARY>';
-const SUMMARY_CLOSE = '</UNTRUSTED_HISTORY_SUMMARY>';
+
+import { SUMMARY_CLOSE, SUMMARY_OPEN } from './compaction-survival.js';
 
 export interface CreateDefaultCompactionHooksOptions {
   readonly contextLimitTokens?: number;
