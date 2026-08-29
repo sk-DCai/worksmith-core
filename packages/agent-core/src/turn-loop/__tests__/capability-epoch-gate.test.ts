@@ -309,7 +309,7 @@ describe('C-38 — the stamp reaches the transcript, and moves exactly once', ()
 describe('§3.2-6b — a non-shrinking compaction does not loop', () => {
   const summaries: TranscriptSummaryPort = {
     read: async () => ok(null),
-    write: async () => ok(undefined),
+    write: async () => ok({ stored: true }),
   };
 
   /** A history heavy enough that the overflow pass has a region to condense. */

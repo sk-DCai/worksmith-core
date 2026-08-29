@@ -50,6 +50,15 @@ export const agentActivityKindSchema = z.enum([
   // counter never is. The row reports what was ENFORCED first; the second
   // verdict was never acted on.
   'permission',
+  // L5d: the thread's context was compacted. Projected from `transcript_summaries`
+  // — the one durable record a compaction leaves — so the Log cannot report a
+  // compaction that did not happen, or stay silent about one that did.
+  //
+  // It is ON the Log because a compaction is something that HAPPENED TO the
+  // conversation the user is reading. A thread whose earlier turns quietly stop
+  // being visible to the model, with nothing anywhere saying so, is the shape
+  // that makes a coherent agent look like a forgetful one.
+  'compaction',
 ]);
 export type AgentActivityKind = z.infer<typeof agentActivityKindSchema>;
 

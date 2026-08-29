@@ -36,6 +36,85 @@ export type TaskLifecycle = z.infer<typeof taskLifecycleSchema>;
 export const howStartedSchema = z.enum(['user', 'schedule', 'event']);
 export type HowStarted = z.infer<typeof howStartedSchema>;
 
+/**
+ * Why a run's work counts as a TASK (CONTRACTS §4 / INTENT Decided §3.23).
+ *
+ * The vocabulary lives here, not in `agent-core`, because three layers need the
+ * same words: the policy that decides (`agent-core/task-promotion`), the store
+ * that records the decision (`task_promotion_candidates.reasons_json`), and the
+ * surfaces that read it. One enum, so a reason cannot mean two things.
+ */
+export const taskPromotionReasonSchema = z.enum([
+  'external_trigger',
+  'user_explicit',
+  'subtask',
+  'approval_gate',
+  'artifact_produced',
+  'tool_finished',
+]);
+export type TaskPromotionReason = z.infer<typeof taskPromotionReasonSchema>;
+
+/**
+ * Whether a durable work unit is a TASK yet.
+ *
+ * `reserved` — a run happened and was logged, but nothing material came of it
+ * (the shape a plain chat reply settles in). `promoted` — the run wrote a file,
+ * reached an approval gate, touched a connected app, or produced an artifact.
+ * `discarded` — settled with nothing material, and nothing can add to it.
+ *
+ * Only `promoted` rows are TASKS. Every row, whatever its promotion, keeps its
+ * complete log: "not every run leaves a task; every run leaves a log."
+ */
+export const taskPromotionSchema = z.enum(['reserved', 'promoted', 'discarded']);
+export type TaskPromotion = z.infer<typeof taskPromotionSchema>;
+
+/**
+ * What BORE a run, for the provenance label a task row and a log entry wear.
+ *
+ * Distinct from {@link HowStarted}, which only knows `user | schedule | event`
+ * — three words for five origins, so an agent-to-agent delivery and a Composio
+ * webhook were both "started by event" on screen. Resolved from durable rows
+ * (`a2a_thread_tasks`, `channel_lane_tasks`, `schedule_claims`,
+ * `trigger_batches`), never from provenance prose.
+ */
+export const taskOriginSchema = z.enum(['chat', 'schedule', 'trigger', 'agent', 'channel']);
+export type TaskOrigin = z.infer<typeof taskOriginSchema>;
+
+const TASK_ORIGIN_LABELS: Readonly<Record<TaskOrigin, string>> = {
+  chat: 'Chat',
+  schedule: 'Scheduled',
+  trigger: 'Triggered',
+  agent: 'From another agent',
+  channel: 'From a channel',
+};
+
+/** The words a surface prints for an origin. Sentence case, never a token. */
+export function taskOriginLabel(origin: TaskOrigin): string {
+  return TASK_ORIGIN_LABELS[origin];
+}
+
+/**
+ * The same fact as a clause, for the Log's run line — which reads as a sentence
+ * ("4 steps · started by a schedule") rather than as a badge, so the label form
+ * would land there as a fragment.
+ */
+const TASK_ORIGIN_PHRASES: Readonly<Record<TaskOrigin, string>> = {
+  chat: 'started from a chat',
+  schedule: 'started by a schedule',
+  trigger: 'started by a trigger',
+  agent: 'started by another agent',
+  channel: 'started from a channel',
+};
+
+export function taskOriginPhrase(origin: TaskOrigin): string {
+  return TASK_ORIGIN_PHRASES[origin];
+}
+
+/** The origin a row falls back to when no durable arrangement claims it. */
+export function taskOriginForHowStarted(howStarted: HowStarted): TaskOrigin {
+  return howStarted === 'schedule' ? 'schedule' : howStarted === 'event' ? 'trigger' : 'chat';
+}
+
 const taskFields = {
   id: idSchema,
   projectId: idSchema.nullable(),
@@ -73,6 +152,21 @@ const taskFields = {
   workedMs: nonnegativeSafeIntegerSchema.nullable().default(null),
   /** Redacted error line shown on a failed task. */
   errorMessage: z.string().nullable().default(null),
+  /**
+   * Whether this work unit has earned the name TASK (CONTRACTS §4), joined on
+   * by `projectTasks` from `task_promotion_candidates` plus the live material
+   * evidence beside it. OPTIONAL, and absent means `promoted`: a fixture row
+   * and a row written before the promotion seam existed have no candidate to
+   * read, and hiding a user's own history over a missing join row would be the
+   * worse failure. Read it through {@link taskIsPromoted}, never bare.
+   */
+  promotion: taskPromotionSchema.optional(),
+  /**
+   * What bore the run, resolved from the durable arrangement that claims the
+   * task. Absent falls back to {@link taskOriginForHowStarted}; read it through
+   * {@link taskOrigin}.
+   */
+  origin: taskOriginSchema.optional(),
   /** Whether a cloud task was seeded from an earlier thread. */
   referencesPriorConversation: z.boolean().default(false),
   createdAt: isoTimestampSchema,
@@ -142,6 +236,20 @@ export const taskSchema = z
     }
   );
 export type Task = z.infer<typeof taskSchema>;
+
+/**
+ * Is this work unit a TASK? The one predicate every task surface filters on, so
+ * "not everything is a task" cannot mean two things on two screens. An absent
+ * promotion is a task — see the field's note.
+ */
+export function taskIsPromoted(task: Pick<Task, 'promotion'>): boolean {
+  return (task.promotion ?? 'promoted') === 'promoted';
+}
+
+/** The origin a task row and its log entries are labelled with. */
+export function taskOrigin(task: Pick<Task, 'origin' | 'howStarted'>): TaskOrigin {
+  return task.origin ?? taskOriginForHowStarted(task.howStarted);
+}
 
 /** Longest title an archive row snapshots; keeps a full page under the response cap. */
 const ARCHIVED_TITLE_CHARACTERS = 200;

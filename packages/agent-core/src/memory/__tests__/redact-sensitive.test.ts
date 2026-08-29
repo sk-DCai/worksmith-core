@@ -483,7 +483,13 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
     const MAX_CONTENT_BYTES = 64 * 1024;
     const sized = (unit: string): string =>
       unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
-    const medianCostMs = (text: string): number => {
+    // Fastest of N, not the median. Both estimate the same thing when the machine
+    // is idle, but the whole gate runs ten packages at once, and a median can be
+    // dragged an order of magnitude by CPU that another suite took for the length
+    // of the sampling window — which is how this test flaked at 18x while the true
+    // ratio is under 2x. The minimum reports the cost when the work actually ran,
+    // and a quadratic regression is slow in EVERY sample, so it cannot hide here.
+    const bestCostMs = (text: string): number => {
       for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
       const samples: number[] = [];
       for (let index = 0; index < 9; index += 1) {
@@ -492,7 +498,7 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
         samples.push(performance.now() - started);
       }
       samples.sort((left, right) => left - right);
-      return samples[4] ?? Number.POSITIVE_INFINITY;
+      return samples[0] ?? Number.POSITIVE_INFINITY;
     };
 
     const paths = sized('/Users/someone/Documents/Projects/some/deep/path/file ');
@@ -500,6 +506,6 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
 
     expect(containsSensitiveData(paths).hit).toBe(false);
 
-    expect(medianCostMs(paths)).toBeLessThan(Math.max(medianCostMs(benign), 0.05) * 8);
+    expect(bestCostMs(paths)).toBeLessThan(Math.max(bestCostMs(benign), 0.05) * 8);
   });
 });

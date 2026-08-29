@@ -1,3 +1,4 @@
+export * from './admission-lane.js';
 export * from './effort-capability.js';
 export * from './limits.js';
 export * from './modality.js';

@@ -34,6 +34,13 @@ import type {
   TranscriptSummaryPort,
 } from '../projection/transcript-summary-port.js';
 import { type CapabilityEpoch, capabilityEpochMatches } from './capability-epoch.js';
+import { boundSummaryText, summaryCeilingTokens } from './compaction-bounds.js';
+import {
+  type CompactionResidue,
+  extractCompactionResidue,
+  withCarriedReferences,
+} from './compaction-survival.js';
+import { type CompactionTaskScheduler, compactionTaskKey } from './compaction-task.js';
 import {
   buildSummarizationRequest,
   type HistorySummarizerPort,
@@ -42,7 +49,7 @@ import {
 import { safeLogContext } from './safe-errors.js';
 import { estimateMessageTokens } from './token-estimate.js';
 import { pruneToolResults, type ToolResultPruneConfig } from './tool-result-pruner.js';
-import type { Logger } from './types.js';
+import type { Logger, ProviderDescriptor } from './types.js';
 
 /** The model surface's context budget, in estimated tokens, when nothing says otherwise. */
 export const DEFAULT_CONTEXT_LIMIT_TOKENS = 100_000;
@@ -78,6 +85,16 @@ interface MutableCompactionSurface extends CompactionSurface {
 export interface TurnCompactionOptions {
   readonly contextLimitTokens?: number;
   readonly triggerRatio?: number;
+  /**
+   * The ABSOLUTE prompt size compaction engages at, overriding `triggerRatio`.
+   *
+   * A ratio cannot express "leave room for the model's own maximum generation",
+   * which is what the measured budget actually needs to say (see
+   * `compaction-budget.ts`): on a 200 000-token window with a 64 000-token
+   * output ceiling, the honest trigger is 136 000, and no ratio of the window
+   * names that number for every model at once.
+   */
+  readonly triggerTokens?: number;
   readonly retainTokens?: number;
   readonly pruner?: ToolResultPruneConfig;
 }
@@ -91,12 +108,39 @@ export interface TurnCompactionInput {
   readonly modelId: string;
   /** `(source, model)` and the agent/task the adapter derives the conversation from. */
   readonly summaryKey: TranscriptSummaryKey;
+  /** The run whose turn triggered this compaction — what its dispatch bills to. */
+  readonly runId: string;
   readonly summaries?: TranscriptSummaryPort;
   readonly summarizer?: HistorySummarizerPort;
   /** C-38: what this turn's capability surface is, and what a summary must match. */
   readonly epoch: CapabilityEpoch;
   readonly abortSignal?: AbortSignal;
   readonly options?: TurnCompactionOptions;
+  /**
+   * The provider this turn dispatches against, read at call time.
+   *
+   * A THUNK because the descriptor is resolved after these hooks are built —
+   * `runAgentTurn` needs the hooks to build the very checkpoint the descriptor
+   * lands on — and because a resumed turn's descriptor comes off the checkpoint
+   * rather than off a fresh lookup. Production's summarizer needs it: an
+   * auxiliary dispatch has to reach the same provider under the same
+   * credentials as the conversation it is summarizing.
+   */
+  readonly provider?: () => ProviderDescriptor | undefined;
+  /**
+   * When present, summarization runs as a BACKGROUND TASK rather than inline
+   * (see `compaction-task.ts`). Absent, compaction behaves as it always has:
+   * the turn waits for its own summary.
+   *
+   * Explicit rather than defaulted because the two modes make different
+   * promises about the SAME turn. With a scheduler, a turn that crosses the
+   * threshold proceeds immediately on the model-free prune and the summary
+   * lands for the turn after it; without one, this turn pays for the
+   * summarization dispatch before it may answer. Production wants the first and
+   * every summary-transaction test wants the second, so which one is in force
+   * is a stated input rather than an ambient default.
+   */
+  readonly scheduler?: CompactionTaskScheduler;
 }
 
 export interface TurnCompaction {
@@ -134,8 +178,10 @@ function buildHooks(
 ): AssembleContextHooks {
   const limit = input.options?.contextLimitTokens ?? DEFAULT_CONTEXT_LIMIT_TOKENS;
   const ratio = input.options?.triggerRatio ?? DEFAULT_TRIGGER_RATIO;
-  const trigger = Math.floor(limit * ratio);
+  const trigger = input.options?.triggerTokens ?? Math.floor(limit * ratio);
   const retainTokens = overflow ? 0 : (input.options?.retainTokens ?? DEFAULT_RETAIN_TOKENS);
+  const ceiling = summaryCeilingTokens(limit);
+  const taskKey = compactionTaskKey(input.summaryKey);
   return {
     // (a) The model-free pass, FIRST. `compactMessages` is deliberately not
     // supplied: `assembleStepContext` runs it BEFORE this one, and a structural
@@ -166,69 +212,150 @@ function buildHooks(
       const region = surfaceMessages.slice(0, keepFrom);
       const retained = surfaceMessages.slice(keepFrom);
 
-      const summary = await resolveSummary({ input, region, retained });
-      if (summary === null) return unchanged;
+      // THE CARRIED-FORWARD TIER (compaction-survival.ts). Harvested from the
+      // region BEFORE anything is asked of a model, because it must be true
+      // whether the summarizer answers, refuses, or is not composed at all.
+      const residue = extractCompactionResidue(region);
 
-      // (c) THE STRICT SHRINK GUARD (donor `region.ts:373-378`). A summary that
-      // is not smaller than what it replaces has bought nothing and cost a
-      // dispatch; committing it would also let the overflow arm read a moved
-      // generation and retry a request that did not actually shrink.
-      const summaryTokens = estimateMessageTokens([summaryMessage(summary.text)]);
-      const regionTokens = estimateMessageTokens(region);
-      if (summaryTokens >= regionTokens) {
-        input.logger.warn('compaction summary was not smaller than the region it replaces', {
-          ...safeLogContext('compaction_summary_not_smaller'),
+      const cached = await readCachedSummary(input, retained.length);
+      if (cached !== null) {
+        return commit({ text: cached, residue, region, retained, surface, input });
+      }
+
+      // BACKGROUND (L5b/L5d). The prune has already landed and is already
+      // durable, so this turn has a smaller surface to proceed on and no reason
+      // to wait for a dispatch. The summary lands for the turn after this one.
+      // Not on the overflow arm: there, the provider has already refused the
+      // request and "proceed on the prune" is not an option.
+      if (!overflow && input.scheduler !== undefined) {
+        input.scheduler.request({
+          key: taskKey,
+          work: async (signal) => {
+            const produced = await produceSummary({
+              input,
+              region,
+              retained,
+              ceiling,
+              residue,
+              signal,
+            });
+            return produced !== null && produced.stored;
+          },
+          ...(input.abortSignal ? { parentSignal: input.abortSignal } : {}),
         });
         return unchanged;
       }
 
-      if (summary.fresh) await persistSummary({ input, retained, text: summary.text });
-      surface.replaceGeneration += 1;
-      return {
-        summary: summary.text,
-        retainedMessages: retained,
-        offloadedPath: '',
-        offloadedMessageCount: region.length,
-        offloadedByteCount: region.reduce((total, message) => total + messageByteCount(message), 0),
-      };
+      // The overflow arm joins a background task already in flight rather than
+      // paying for a second dispatch of the same region against the same key.
+      if (overflow && input.scheduler?.stateOf(taskKey) === 'running') {
+        await input.scheduler.awaitSettled(taskKey);
+        const afterTask = await readCachedSummary(input, retained.length);
+        if (afterTask !== null) {
+          return commit({ text: afterTask, residue, region, retained, surface, input });
+        }
+      }
+
+      const produced = await produceSummary({
+        input,
+        region,
+        retained,
+        ceiling,
+        residue,
+        ...(input.abortSignal ? { signal: input.abortSignal } : {}),
+      });
+      if (produced === null) return unchanged;
+      return commit({ text: produced.text, residue, region, retained, surface, input });
     },
   };
 }
 
-/** The shape the shrink guard prices — what `assembleStepContext` will actually emit. */
-function summaryMessage(text: string): ModelMessage {
-  return { role: 'user', content: text };
+/**
+ * Commit one compaction to the model surface, or refuse it.
+ *
+ * (c) THE STRICT SHRINK GUARD (donor `region.ts:373-378`). A summary that is not
+ * smaller than what it replaces has bought nothing and cost a dispatch;
+ * committing it would also let the overflow arm read a moved generation and
+ * retry a request that did not actually shrink. It is priced on the FINAL text —
+ * carried-forward references included — because that is what the surface will
+ * actually carry.
+ */
+function commit(context: {
+  readonly text: string;
+  readonly residue: CompactionResidue;
+  readonly region: readonly ModelMessage[];
+  readonly retained: readonly ModelMessage[];
+  readonly surface: MutableCompactionSurface;
+  readonly input: TurnCompactionInput;
+}): {
+  readonly summary: string;
+  readonly retainedMessages: ReadonlyArray<unknown>;
+  readonly offloadedPath: string;
+  readonly offloadedMessageCount: number;
+  readonly offloadedByteCount: number;
+} {
+  const { region, retained } = context;
+  const text = withCarriedReferences(context.text, context.residue);
+  const unchanged = {
+    summary: '',
+    retainedMessages: retained as ReadonlyArray<unknown>,
+    offloadedPath: '',
+    offloadedMessageCount: 0,
+    offloadedByteCount: 0,
+  };
+  if (estimateMessageTokens([summaryMessage(text)]) >= estimateMessageTokens(region)) {
+    context.input.logger.warn('compaction summary was not smaller than the region it replaces', {
+      ...safeLogContext('compaction_summary_not_smaller'),
+    });
+    // The retained tail alone is NOT a legal answer here: `assembleStepContext`
+    // validates that the hook's retained list is a subsequence of its input and
+    // that the reported offload counts match, and a refusal that dropped the
+    // region without a summary would be a silent history loss, not a refusal.
+    return { ...unchanged, retainedMessages: [...region, ...retained] };
+  }
+  context.surface.replaceGeneration += 1;
+  return {
+    summary: text,
+    retainedMessages: retained,
+    offloadedPath: '',
+    offloadedMessageCount: region.length,
+    offloadedByteCount: region.reduce((total, message) => total + messageByteCount(message), 0),
+  };
 }
 
 /**
- * The cached summary, or a fresh one, or `null` when neither is available.
+ * Produce and durably record one summary. The unit of work a CompactTask runs.
  *
- * READ FIRST, and refuse hard (C-38). A stored summary is served only when its
- * epoch, its epoch algorithm and its summary algorithm all match this turn's,
- * and only while everything it does NOT cover is still verbatim in the retained
- * tail. Every other outcome resummarizes — a stale-capability summary is a
- * poisoned cache, not a cheap one.
+ * Returns the bounded text, or `null` when there is nothing to commit — no
+ * summarizer composed, an empty answer, or a dispatch that threw. Every one of
+ * those is a degraded turn, never a failed one: the model-free prune has already
+ * landed and the turn proceeds on it.
  */
-async function resolveSummary(context: {
+async function produceSummary(context: {
   readonly input: TurnCompactionInput;
   readonly region: readonly ModelMessage[];
   readonly retained: readonly ModelMessage[];
-}): Promise<{ readonly text: string; readonly fresh: boolean } | null> {
-  const { input, region, retained } = context;
-  const cached = await readCachedSummary(input, retained.length);
-  if (cached !== null) return { text: cached, fresh: false };
+  readonly ceiling: number;
+  readonly residue: CompactionResidue;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly text: string; readonly stored: boolean } | null> {
+  const { input, region, retained, residue } = context;
   if (input.summarizer === undefined) return null;
+  const provider = input.provider?.();
+  let text: string;
   try {
-    const text = await input.summarizer.summarize(
+    text = await input.summarizer.summarize(
       buildSummarizationRequest({
         instructions: input.instructions,
         tools: input.tools,
         regionMessages: region,
         modelId: input.modelId,
-        ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+        agentId: input.summaryKey.agentId,
+        runId: input.runId,
+        ...(provider === undefined ? {} : { provider }),
+        ...(context.signal ? { abortSignal: context.signal } : {}),
       })
     );
-    return text.trim().length === 0 ? null : { text, fresh: true };
   } catch {
     // A failed auxiliary dispatch never fails the turn: the model-free prune
     // has already landed and is durable, and the turn proceeds on it.
@@ -237,8 +364,46 @@ async function resolveSummary(context: {
     });
     return null;
   }
+  if (text.trim().length === 0) return null;
+  // BOUNDED BEFORE IT IS STORED (compaction-bounds.ts). The ceiling has to bite
+  // at the write, not at the read: a stored summary is what the NEXT compaction
+  // folds into its region, so an unbounded row is the balloon itself.
+  const bounded = boundSummaryText(text, context.ceiling);
+  if (bounded.truncated) {
+    input.logger.warn('compaction summary exceeded its ceiling and was truncated', {
+      ...safeLogContext('compaction_summary_truncated'),
+    });
+  }
+  // THE SHRINK GUARD RUNS BEFORE THE WRITE. A refused summary must leave no
+  // durable row: a persisted one is re-served from cache on every later turn,
+  // re-refused by `commit`, and the thread is stuck on prune-only compaction
+  // while the Log claims a compaction that never committed. Priced exactly as
+  // `commit` prices it — final text, carried references included.
+  const finalText = withCarriedReferences(bounded.text, residue);
+  if (estimateMessageTokens([summaryMessage(finalText)]) >= estimateMessageTokens(region)) {
+    input.logger.warn('compaction summary was not smaller than the region; not persisted', {
+      ...safeLogContext('compaction_summary_not_smaller'),
+    });
+    return null;
+  }
+  const stored = await persistSummary({ input, retained, text: bounded.text });
+  return { text: bounded.text, stored };
 }
 
+/** The shape the shrink guard prices — what `assembleStepContext` will actually emit. */
+function summaryMessage(text: string): ModelMessage {
+  return { role: 'user', content: text };
+}
+
+/**
+ * The stored summary for this turn's key, or `null`.
+ *
+ * READ FIRST, and refuse hard (C-38). A stored summary is served only when its
+ * epoch, its epoch algorithm and its summary algorithm all match this turn's,
+ * and only while everything it does NOT cover is still verbatim in the retained
+ * tail. Every other outcome resummarizes — a stale-capability summary is a
+ * poisoned cache, not a cheap one.
+ */
 async function readCachedSummary(
   input: TurnCompactionInput,
   retainedMessageCount: number
@@ -263,9 +428,9 @@ async function persistSummary(context: {
   readonly input: TurnCompactionInput;
   readonly retained: readonly ModelMessage[];
   readonly text: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const { input, retained } = context;
-  if (input.summaries === undefined) return;
+  if (input.summaries === undefined) return false;
   try {
     const written = await input.summaries.write({
       ...input.summaryKey,
@@ -279,11 +444,14 @@ async function persistSummary(context: {
       input.logger.warn('transcriptSummaries.write returned err', {
         ...safeLogContext('compaction_summary_write_failed'),
       });
+      return false;
     }
+    return written.value.stored;
   } catch {
     input.logger.warn('transcriptSummaries.write failed', {
       ...safeLogContext('compaction_summary_write_failed'),
     });
+    return false;
   }
 }
 

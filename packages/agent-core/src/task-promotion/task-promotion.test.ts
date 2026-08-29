@@ -14,23 +14,35 @@ describe('task promotion policy', () => {
     ).toBe('new_task');
   });
 
-  it('qualifies locked runtime signals and excludes local compute alone', () => {
-    for (const reason of [
-      'external_trigger',
-      'user_explicit',
-      'subtask',
-      'approval_gate',
-      'artifact_produced',
-    ] as const) {
+  it('qualifies material work only — a request and a trigger are not work', () => {
+    for (const reason of ['subtask', 'approval_gate', 'artifact_produced'] as const) {
       expect(promotionSignalQualifies({ reason })).toBe(true);
     }
-    for (const toolClass of ['workspace', 'external'] as const) {
-      for (const accessMode of ['read', 'write'] as const) {
-        expect(promotionSignalQualifies({ reason: 'tool_finished', toolClass, accessMode })).toBe(
-          true
-        );
-      }
+    // CONTRACTS §4: the two STARTING signals say a run began, not that anything
+    // came of it. Promoting on them is what made every chat reply a task.
+    for (const reason of ['user_explicit', 'external_trigger'] as const) {
+      expect(promotionSignalQualifies({ reason })).toBe(false);
     }
+    for (const accessMode of ['read', 'write'] as const) {
+      expect(
+        promotionSignalQualifies({ reason: 'tool_finished', toolClass: 'external', accessMode })
+      ).toBe(true);
+    }
+    expect(
+      promotionSignalQualifies({
+        reason: 'tool_finished',
+        toolClass: 'workspace',
+        accessMode: 'write',
+      })
+    ).toBe(true);
+    // Reading ten files to answer a question is research, and research is a reply.
+    expect(
+      promotionSignalQualifies({
+        reason: 'tool_finished',
+        toolClass: 'workspace',
+        accessMode: 'read',
+      })
+    ).toBe(false);
     expect(
       promotionSignalQualifies({
         reason: 'tool_finished',
@@ -52,10 +64,18 @@ describe('task promotion policy', () => {
         accessMode: 'read',
       }).kind
     ).toBe('ignored');
-    expect(lifecycle.observe({ reason: 'user_explicit' }).kind).toBe('promoted');
+    // The ask itself changes nothing; the first WRITE is what mints the task.
+    expect(lifecycle.observe({ reason: 'user_explicit' }).kind).toBe('ignored');
+    expect(
+      lifecycle.observe({
+        reason: 'tool_finished',
+        toolClass: 'workspace',
+        accessMode: 'write',
+      }).kind
+    ).toBe('promoted');
     expect(lifecycle.observe({ reason: 'artifact_produced' }).kind).toBe('reason_appended');
     expect(onPromote).toHaveBeenCalledTimes(1);
-    expect(lifecycle.current()?.reasons).toEqual(['user_explicit', 'artifact_produced']);
+    expect(lifecycle.current()?.reasons).toEqual(['tool_finished', 'artifact_produced']);
     lifecycle.close();
     lifecycle.start({ candidateId: 'candidate-2', taskId: 'task-2', title: 'Think' });
     lifecycle.observe({

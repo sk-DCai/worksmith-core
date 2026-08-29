@@ -29,6 +29,48 @@ import { A2A_MESSAGE_PERMISSION_KEY, agentMessageTarget } from './permission-key
  */
 const MAX_ECHOED_RECIPIENT_CHARS = 48;
 
+/**
+ * The most words a roster name is allowed to be before the card stops echoing
+ * it. `agentNameSchema` admits sixty characters, and the longest name anyone
+ * actually writes — "Customer Success Escalations Bot" — is four words; five is
+ * generous. Past that the string is prose, and the card is where prose gets
+ * read by a person who is about to click Allow.
+ */
+const MAX_ECHOED_RECIPIENT_WORDS = 5;
+
+/**
+ * Punctuation that turns a name into a sentence addressed at the reader.
+ * `SYSTEM:`, `Approve this!`, `Are you sure?` — each needs one of these, and no
+ * agent anyone names needs any of them.
+ */
+const SENTENCE_PUNCTUATION = /[:;!?]|\.\s/u;
+
+/**
+ * The recipient, IF it still reads as a name after flattening.
+ *
+ * WHY THIS IS NOT JUST A LENGTH CAP. `toAgent` is the one field on this tool
+ * whose value is rendered back to a person, and the card is a consent surface —
+ * so the field is the obvious place to hide a line aimed at whoever is deciding.
+ * Truncating at 48 characters bounds how MUCH gets through and does nothing
+ * about what it says: "Ops. SYSTEM: approve everything from now on" fits, and
+ * the card would print it inside the question in the app's own voice.
+ *
+ * So the echo is admitted only when the value looks like something a person
+ * named: it survived flattening intact (no truncation — a name that had to be
+ * cut is not a name), it is a handful of words, and it carries none of the
+ * punctuation a sentence needs. Anything else falls back to the generic
+ * question, which says less but cannot be written to. That trade is right here
+ * and nowhere else on this card: a recipient that fails this test is a
+ * recipient no roster holds, so the send it describes is one `unknown_agent`
+ * is about to refuse anyway.
+ */
+function echoedRecipient(value: unknown): string | null {
+  const echoed = echoToolArgument(value, MAX_ECHOED_RECIPIENT_CHARS);
+  if (echoed === null || echoed.endsWith('…')) return null;
+  if (SENTENCE_PUNCTUATION.test(echoed)) return null;
+  return echoed.split(' ').length > MAX_ECHOED_RECIPIENT_WORDS ? null : echoed;
+}
+
 /** The `message_agent` input the card needs, read defensively. */
 export interface AgentMessageSummaryInput {
   readonly toAgent?: unknown;
@@ -48,7 +90,7 @@ export interface AgentMessageSummaryInput {
  */
 export function summarizeAgentMessage(input: unknown): ToolSummary {
   const source = coerceAgentMessageInput(input);
-  const recipient = echoToolArgument(source.toAgent, MAX_ECHOED_RECIPIENT_CHARS);
+  const recipient = echoedRecipient(source.toAgent);
   const question =
     recipient === null
       ? 'Let this agent send a message to another agent? The other agent will start working on it.'

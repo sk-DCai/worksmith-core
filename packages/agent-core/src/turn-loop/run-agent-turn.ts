@@ -6,6 +6,8 @@ import {
   isAttemptSpendRefusedError,
 } from './attempt-spend-checkpoint.js';
 import { type CapabilityEpoch, createCapabilityEpochTracker } from './capability-epoch.js';
+import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
+import { compactionTasks } from './compaction-task.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -200,6 +202,39 @@ export async function runAgentTurn(
     });
   }
 
+  // THE TURN'S PROVIDER, resolved before the compaction hooks rather than
+  // inside the fresh-checkpoint branch below.
+  //
+  // Two things now need it earlier than the checkpoint does. The compaction
+  // budget is MEASURED from this model's real context window
+  // (`compaction-budget.ts`), and the summarization dispatch has to reach the
+  // same provider under the same credentials as the conversation it is
+  // summarizing — a summary written by a different provider is not the warm
+  // prefix `history-summarizer.ts` exists to preserve. A resumed turn keeps the
+  // descriptor frozen onto its checkpoint; only a fresh one asks.
+  let describedProvider: ProviderDescriptor;
+  if (checkpoint) {
+    describedProvider = checkpoint.provider;
+  } else {
+    const described = await describeProvider(ports, turn.agentId, prepared.value.modelId);
+    if (!described.ok) return described;
+    describedProvider = described.value;
+  }
+  const compactionBudget = resolveCompactionBudget({
+    providerId: describedProvider.providerId,
+    modelId: describedProvider.modelId,
+    ...(options.compaction ? { overrides: options.compaction } : {}),
+  });
+  ports.logger.info('compaction budget resolved', {
+    runId,
+    contextLimitTokens: compactionBudget.contextLimitTokens,
+    triggerTokens: compactionBudget.triggerTokens,
+    retainTokens: compactionBudget.retainTokens,
+    reservedOutputTokens: compactionBudget.reservedOutputTokens,
+    // A closed enum, never free text — this line has to be safe to ship.
+    limitSource: compactionBudget.limitSource,
+  });
+
   // Compaction, wired (plan §3.2-6). Built here because every input is
   // turn-scoped: the conversation's own system prompt and tools (the prefix the
   // summary call must reuse), the `(source, model)` summary key, and the epoch a
@@ -209,6 +244,7 @@ export async function runAgentTurn(
     instructions: prepared.value.instructions,
     tools,
     modelId: prepared.value.modelId,
+    runId,
     summaryKey: {
       agentId: turn.agentId,
       ...(turn.taskId ? { taskId: turn.taskId } : {}),
@@ -223,12 +259,18 @@ export async function runAgentTurn(
     ...(ports.historySummarizer ? { summarizer: ports.historySummarizer } : {}),
     epoch: capabilityEpoch,
     ...(ports.cancellation.abortSignal ? { abortSignal: ports.cancellation.abortSignal } : {}),
-    ...(options.compaction ? { options: options.compaction } : {}),
+    options: {
+      ...compactionOptionsFor(compactionBudget),
+      ...(options.compaction?.pruner ? { pruner: options.compaction.pruner } : {}),
+    },
+    provider: () => describedProvider,
+    // Summarization runs as a background CompactTask (see `compaction-task.ts`)
+    // so the interactive turn never waits on it. The overflow arm still blocks:
+    // there, the provider has already refused the request.
+    scheduler: options.compactionScheduler ?? compactionTasks,
   });
 
   if (!checkpoint) {
-    const provider = await describeProvider(ports, turn.agentId, prepared.value.modelId);
-    if (!provider.ok) return provider;
     const initialMessages: readonly ModelMessage[] = [
       ...prepared.value.history,
       { role: 'user', content: prepared.value.userContent },
@@ -240,13 +282,13 @@ export async function runAgentTurn(
       revision: 0,
       generation: 0,
       stepIndex: 0,
-      provider: provider.value,
+      provider: describedProvider,
       instructions: prepared.value.instructions,
       runtimeContext: prepared.value.identity,
       toolDefinitionHash,
       // Per-model, resolved once and frozen into the checkpoint so a resumed run
       // keeps the ceiling it started with even if the catalog later changes.
-      maxOutputTokens: options.maxOutputTokens ?? resolveMaxOutputTokens(provider.value),
+      maxOutputTokens: options.maxOutputTokens ?? resolveMaxOutputTokens(describedProvider),
       maxSteps: maxSteps.value,
       messages: initialMessages,
       steps: [],
