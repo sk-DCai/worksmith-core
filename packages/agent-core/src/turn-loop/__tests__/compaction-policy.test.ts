@@ -30,7 +30,11 @@ import {
   SUMMARY_OPEN,
   withCarriedReferences,
 } from '../compaction-survival.js';
-import { CompactionTaskScheduler, compactionTaskKey } from '../compaction-task.js';
+import {
+  CompactionDrainTimeoutError,
+  CompactionTaskScheduler,
+  compactionTaskKey,
+} from '../compaction-task.js';
 import { estimateMessageTokens } from '../token-estimate.js';
 import { DEFAULT_CONTEXT_LIMIT_TOKENS } from '../turn-compaction.js';
 
@@ -463,5 +467,104 @@ describe('the CompactTask lifecycle', () => {
     const second = scheduler.request({ key: KEY, work: async () => true });
     expect(second.started).toBe(true);
     await second.settled();
+  });
+
+  it('drains a cooperative task after aborting it', async () => {
+    const scheduler = new CompactionTaskScheduler();
+    const handle = scheduler.request({
+      key: KEY,
+      work: async (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve(false), { once: true });
+        }),
+    });
+
+    await scheduler.drain({ timeoutMs: 1_000 });
+
+    expect(await handle.settled()).toMatchObject({ state: 'cancelled' });
+  });
+
+  it('closes admission before drain snapshots its in-flight tasks', async () => {
+    const scheduler = new CompactionTaskScheduler();
+    const lateWork = vi.fn(async () => true);
+    let late: ReturnType<CompactionTaskScheduler['request']> | undefined;
+    const first = scheduler.request({
+      key: KEY,
+      work: async (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              // cancelAll dispatches this synchronously, before drain snapshots
+              // #inFlight. Admission must already be closed at this exact seam.
+              late = scheduler.request({ key: `${KEY}-late`, work: lateWork });
+              resolve(false);
+            },
+            { once: true }
+          );
+        }),
+    });
+    const drain = scheduler.drain({ timeoutMs: 1_000 });
+
+    if (late === undefined) throw new Error('abort listener did not request late compaction');
+    expect(late.started).toBe(false);
+    await expect(late.settled()).resolves.toMatchObject({ state: 'cancelled' });
+    expect(lateWork).not.toHaveBeenCalled();
+    await expect(drain).resolves.toBeUndefined();
+    await expect(first.settled()).resolves.toMatchObject({ state: 'cancelled' });
+  });
+
+  it('lets the test seam reopen admission only after drain settles', async () => {
+    const scheduler = new CompactionTaskScheduler();
+    const drain = scheduler.drain({ timeoutMs: 1_000 });
+
+    expect(() => scheduler.reset()).toThrow('while work or drain is pending');
+    await drain;
+    scheduler.reset();
+
+    const work = vi.fn(async () => true);
+    const handle = scheduler.request({ key: KEY, work });
+    expect(handle.started).toBe(true);
+    await expect(handle.settled()).resolves.toMatchObject({ state: 'succeeded' });
+    expect(work).toHaveBeenCalledOnce();
+  });
+
+  it('bounds shutdown when an aborted task never settles', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeoutMs = 1_000;
+      const scheduler = new CompactionTaskScheduler();
+      scheduler.request({
+        key: KEY,
+        work: async () => new Promise<boolean>(() => {}),
+      });
+      scheduler.request({
+        key: `${KEY}-cooperative`,
+        work: async (signal) =>
+          new Promise((resolve) => {
+            signal.addEventListener('abort', () => resolve(false), { once: true });
+          }),
+      });
+      const drain = scheduler.drain({ timeoutMs }).then(
+        () => null,
+        (cause: unknown) => cause
+      );
+
+      await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+      let settled = false;
+      void drain.then(() => {
+        settled = true;
+      });
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(drain).resolves.toMatchObject({
+        name: CompactionDrainTimeoutError.name,
+        timeoutMs,
+        unsettledTaskCount: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

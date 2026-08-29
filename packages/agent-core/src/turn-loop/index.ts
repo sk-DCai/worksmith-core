@@ -77,6 +77,7 @@ export {
   withCarriedReferences,
 } from './compaction-survival.js';
 export {
+  CompactionDrainTimeoutError,
   type CompactionTaskHandle,
   type CompactionTaskRecord,
   CompactionTaskScheduler,

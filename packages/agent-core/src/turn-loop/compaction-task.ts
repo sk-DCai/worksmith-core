@@ -54,7 +54,7 @@ export type CompactionWork = (signal: AbortSignal) => Promise<boolean>;
 
 export interface CompactionTaskHandle {
   readonly key: string;
-  /** True when this call started the task; false when it joined one in flight. */
+  /** True when this call started work; false when it joined or shutdown refused admission. */
   readonly started: boolean;
   settled(): Promise<CompactionTaskRecord>;
 }
@@ -94,6 +94,18 @@ export function compactionTaskKey(input: {
  */
 const COMPACTION_RETRY_BACKOFF_MS = 5 * 60 * 1_000;
 
+export class CompactionDrainTimeoutError extends Error {
+  public constructor(
+    public readonly timeoutMs: number,
+    public readonly unsettledTaskCount: number
+  ) {
+    super(
+      `Compaction shutdown exceeded ${String(timeoutMs)}ms with ${String(unsettledTaskCount)} task(s) unsettled`
+    );
+    this.name = 'CompactionDrainTimeoutError';
+  }
+}
+
 export class CompactionTaskScheduler {
   readonly #inFlight = new Map<
     string,
@@ -103,11 +115,15 @@ export class CompactionTaskScheduler {
     }
   >();
   #last = new Map<string, CompactionTaskRecord>();
+  #acceptingRequests = true;
+  #drainPending = false;
 
   public constructor(private readonly now: () => number = () => Date.now()) {}
 
   /**
-   * Start a compaction for `key`, or join the one already running.
+   * Start a compaction for `key`, or join the one already running. Once drain
+   * begins, later requests return an immediately cancelled handle and never
+   * invoke their work.
    *
    * Returns immediately in both cases. The returned promise is always resolved,
    * never rejected: a background task that rejected into nobody's `await` would
@@ -120,6 +136,17 @@ export class CompactionTaskScheduler {
     /** The run's cancellation. When it aborts, so does this task (abort-on-drop). */
     readonly parentSignal?: AbortSignal;
   }): CompactionTaskHandle {
+    if (!this.#acceptingRequests) {
+      const settledAtMs = this.now();
+      const cancelled: CompactionTaskRecord = {
+        key: input.key,
+        state: 'cancelled',
+        startedAtMs: settledAtMs,
+        settledAtMs,
+      };
+      this.#last.set(input.key, cancelled);
+      return { key: input.key, started: false, settled: () => Promise.resolve(cancelled) };
+    }
     const existing = this.#inFlight.get(input.key);
     if (existing !== undefined) {
       return { key: input.key, started: false, settled: () => existing.settled };
@@ -198,20 +225,53 @@ export class CompactionTaskScheduler {
   }
 
   /**
-   * Shutdown path: abort everything and WAIT for each task's settlement, so a
-   * background compaction's spend reservation is released by its own failure
-   * settlement instead of being repaired later as `unknown` and counted
-   * against the workspace ceiling forever.
+   * Shutdown path: abort everything and wait up to the caller-owned deadline.
+   * A cooperative task settles its spend reservation before this resolves. A
+   * timeout rejects explicitly: the utility owner must treat shutdown as
+   * unclean, close its stores, and let a later post-expiry session's repair
+   * conservatively classify any orphaned dispatch as `unknown`.
    */
-  public async drain(): Promise<void> {
-    this.cancelAll();
-    await Promise.all([...this.#inFlight.values()].map((task) => task.settled));
+  public async drain(options: { readonly timeoutMs: number }): Promise<void> {
+    if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0) {
+      throw new RangeError('Compaction drain timeout must be a positive safe integer');
+    }
+    if (this.#drainPending) throw new Error('Compaction scheduler drain is already pending');
+    // Close admission before aborting or snapshotting. Aborting active runtime
+    // runs can synchronously reach another context assembly; without this gate,
+    // that path could start work after the snapshot and escape clean shutdown.
+    this.#drainPending = true;
+    this.#acceptingRequests = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      this.cancelAll();
+      const tasks = [...this.#inFlight.values()];
+      const unsettled = new Set(tasks);
+      const settlement = Promise.all(
+        tasks.map((task) =>
+          task.settled.finally(() => {
+            unsettled.delete(task);
+          })
+        )
+      );
+      const timeout = new Promise<never>((_resolve, reject) => {
+        deadline = setTimeout(() => {
+          reject(new CompactionDrainTimeoutError(options.timeoutMs, unsettled.size));
+        }, options.timeoutMs);
+      });
+      await Promise.race([settlement, timeout]);
+    } finally {
+      if (deadline !== undefined) clearTimeout(deadline);
+      this.#drainPending = false;
+    }
   }
 
-  /** Test seam: forget settled records so a suite's keys do not leak across cases. */
+  /** Test seam: forget settled records and reopen admission between isolated cases. */
   public reset(): void {
-    this.cancelAll();
+    if (this.#drainPending || this.#inFlight.size > 0) {
+      throw new Error('Compaction scheduler cannot reset while work or drain is pending');
+    }
     this.#last = new Map();
+    this.#acceptingRequests = true;
   }
 }
 
