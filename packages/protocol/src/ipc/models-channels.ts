@@ -5,8 +5,10 @@ import {
   providerConnectionSchema,
   quotaProbeReceiptSchema,
   refreshSourceQuotaRequestSchema,
+  setAgentModalityRequestSchema,
   setAgentModelPinRequestSchema,
   setSourceFallbackRequestSchema,
+  setWorkspaceModalityRequestSchema,
   setWorkspaceModelDefaultRequestSchema,
 } from '../entities/index.js';
 import {
@@ -150,6 +152,23 @@ export const modelsChannels = {
     ),
     response: publicResponseSchema(modelSourcesReadModelSchema),
   }),
+  /**
+   * L3 — set or clear ONE agent's pin for ONE MEDIA modality (L0 contract §1;
+   * D-55). Separate from `setAgentPin` because the two axes are different:
+   * `capability` (reasoning/fast) selects how hard the CHAT model thinks, while
+   * `modality` selects which model answers a non-chat ask at all. Folding them
+   * into one channel would need a request that can spell a capability OR a
+   * modality, and every reader would then have to prove which one it got.
+   */
+  setAgentModality: defineChannel({
+    request: requestCap(setAgentModalityRequestSchema, 'Set-agent-modality request'),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
+  }),
+  /** Set or clear ONE workspace media default. Per-modality, never a whole-map write. */
+  setWorkspaceModality: defineChannel({
+    request: requestCap(setWorkspaceModalityRequestSchema, 'Set-workspace-modality request'),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
+  }),
   setSourceFallback: defineChannel({
     request: requestCap(setSourceFallbackRequestSchema, 'Set-source-fallback request'),
     response: publicResponseSchema(modelSourcesReadModelSchema),
@@ -158,6 +177,65 @@ export const modelsChannels = {
    * Renderer callers may ASK main to refresh. They cannot submit quota facts:
    * only main's trusted usage probe can use the utility-private persistence arm.
    */
+  /**
+   * THE CHATGPT-SUBSCRIPTION SIGN-IN (D-52, L3b), as two channels rather than
+   * one.
+   *
+   * A device handshake has two moments the user is part of: being shown a code,
+   * and finishing in their browser. One request/response cannot express that —
+   * it would have to block for however long the person takes — so `begin`
+   * returns the code immediately and `poll` is asked once per interval until it
+   * answers. The renderer owns the cadence because the renderer owns the
+   * spinner.
+   *
+   * NO CREDENTIAL CROSSES EITHER CHANNEL. `begin` returns a user code (a public
+   * value, meaningless without the account) and `poll` returns a handle. The
+   * access and refresh tokens exist only in main, exactly as a pasted key does.
+   */
+  beginChatGptSignIn: defineChannel({
+    request: z.undefined(),
+    response: publicResponseSchema(
+      z
+        .object({
+          flowId: runtimeIdSchema,
+          userCode: z.string().min(1).max(64),
+          verificationUrl: z.string().min(1).max(2_048),
+          pollIntervalMs: z.number().int().positive().max(60_000),
+          expiresAtMs: z.number().int().nonnegative(),
+        })
+        .strict()
+    ),
+  }),
+  /** One poll of a live sign-in. `pending` is the ordinary answer. */
+  pollChatGptSignIn: defineChannel({
+    request: requestCap(
+      z.object({ flowId: runtimeIdSchema }).strict(),
+      'Poll-ChatGPT-sign-in request'
+    ),
+    response: publicResponseSchema(
+      z.discriminatedUnion('state', [
+        z.object({ state: z.literal('pending') }).strict(),
+        z.object({ state: z.literal('connected'), connection: providerConnectionSchema }).strict(),
+        z.object({ state: z.literal('failed'), message: z.string().min(1).max(512) }).strict(),
+      ])
+    ),
+  }),
+  /**
+   * Retire a live sign-in the user backed out of.
+   *
+   * A device flow is a code someone could still type. Abandoning it in the
+   * renderer only stops the polling: the flow stays live in main until its
+   * expiry (up to ten minutes), so backing out has to say so rather than simply
+   * looking away. Answers `ok` whether or not the flow was still there — an
+   * already-completed or already-expired flow is the same outcome to the caller.
+   */
+  cancelChatGptSignIn: defineChannel({
+    request: requestCap(
+      z.object({ flowId: runtimeIdSchema }).strict(),
+      'Cancel-ChatGPT-sign-in request'
+    ),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
   refreshSourceQuota: defineChannel({
     request: requestCap(refreshSourceQuotaRequestSchema, 'Refresh-source-quota request'),
     response: publicResponseSchema(

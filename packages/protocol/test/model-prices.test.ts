@@ -52,9 +52,22 @@ describe('model price table', () => {
       'anthropic/claude-haiku-4-5',
       'anthropic/claude-opus-4-1',
       'anthropic/claude-sonnet-4-5',
+      // A subscription seat is a flat fee, so its "rate" is a DECLARED zero
+      // (D-52) — an absence would mean "we cannot price this", which the ledger
+      // reads as a refusal rather than as free.
+      'openai-chatgpt/gpt-5.1-codex',
+      'openai-chatgpt/gpt-5.1-codex-mini',
       'openrouter/anthropic/claude-sonnet-4.5',
       'openrouter/openai/gpt-5',
     ]);
+  });
+
+  it('prices the ChatGPT-subscription models at a declared zero, not at an absence', () => {
+    for (const modelId of ['gpt-5.1-codex', 'gpt-5.1-codex-mini']) {
+      const price = modelPrice('openai-chatgpt', modelId);
+      expect(price?.inputMicrocentsPerMillionTokens).toBe(0);
+      expect(price?.outputMicrocentsPerMillionTokens).toBe(0);
+    }
   });
 
   it.each([

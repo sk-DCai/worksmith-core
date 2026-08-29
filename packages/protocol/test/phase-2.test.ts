@@ -710,7 +710,8 @@ describe('shared safe-integer accounting boundaries', () => {
 });
 
 describe('provider registry', () => {
-  it('matches the canonical 31-provider Manifest revision', () => {
+  // 31 from the Manifest revision, plus the ChatGPT-subscription seat (D-52).
+  it('matches the canonical 32-provider registry', () => {
     expect(providerRegistrySchema.parse(PROVIDER_REGISTRY)).toStrictEqual(PROVIDER_REGISTRY);
     expect(PROVIDER_REGISTRY).toStrictEqual(providerRegistryFixture);
   });

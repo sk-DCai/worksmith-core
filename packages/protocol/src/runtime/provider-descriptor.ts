@@ -29,6 +29,16 @@ export const RUNTIME_PROVIDER_IDS = [
   'ollama',
   'ollama-cloud',
   'openai',
+  /**
+   * The ChatGPT SUBSCRIPTION seat (D-52), distinct from `openai` on purpose.
+   * They are the same vendor and not the same source: one is a pasted API key
+   * billed per token against `api.openai.com/v1`, the other is an OAuth seat
+   * with a quota, `interactive_only` terms and the Responses API at
+   * `chatgpt.com/backend-api/codex`. Collapsing them onto one id would put two
+   * provider rows behind one lookup, and every `rows.find(byProviderId)` in the
+   * source model would then answer with whichever was declared first.
+   */
+  'openai-chatgpt',
   'pioneer',
   'opencode-go',
   'opencode-zen',
@@ -107,7 +117,11 @@ export type ProviderOptions = z.infer<typeof providerOptionsSchema>;
 
 const providerOptionProfile = (providerId: RuntimeProviderId) => {
   if (providerId === 'anthropic') return anthropicProviderOptionsSchema;
-  if (providerId === 'openai') return openAIProviderOptionsSchema;
+  // Both OpenAI seats take the same option profile: the Responses API reads the
+  // same `reasoningEffort`/`parallelToolCalls` controls the metered endpoint does.
+  if (providerId === 'openai' || providerId === 'openai-chatgpt') {
+    return openAIProviderOptionsSchema;
+  }
   if (providerId === 'gemini') return googleProviderOptionsSchema;
   if (providerId === 'llamacpp' || providerId === 'lmstudio' || providerId === 'ollama') {
     return localProviderOptionsSchema;

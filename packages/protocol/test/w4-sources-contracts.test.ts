@@ -323,6 +323,8 @@ describe('the models channel additions', () => {
         workspaceDefaults: null,
         toolDefaults: {},
         addOptions: [],
+        agentModalities: {},
+        modalityDefaults: {},
       },
     });
     expect(response.ok).toBe(true);

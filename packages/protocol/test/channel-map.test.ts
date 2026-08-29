@@ -43,7 +43,7 @@ const validCatalogEntry = {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
 describe('channelMap.models', () => {
-  it('declares the seven model-management channels plus the five W4 source channels', () => {
+  it('declares the seven model-management channels, the five W4 source channels, and the ChatGPT sign-in pair', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
@@ -60,6 +60,16 @@ describe('channelMap.models', () => {
         'setSourceFallback',
         'setWorkspaceDefault',
         'refreshSourceQuota',
+        // L3 (D-55): the per-agent media-modality matrix and its workspace
+        // defaults — a second axis from the reasoning/fast capability pins.
+        'setAgentModality',
+        'setWorkspaceModality',
+        // D-52: the ChatGPT-subscription device handshake. Three channels
+        // because the user is part of it twice — shown a code, then finishing in
+        // a browser — and may back out of it; none carries a credential.
+        'beginChatGptSignIn',
+        'pollChatGptSignIn',
+        'cancelChatGptSignIn',
       ].sort()
     );
   });

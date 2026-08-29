@@ -302,6 +302,20 @@ export const providerRegistryFixture = [
     keyPlaceholder: 'sk-...',
   },
   {
+    // The ChatGPT-subscription seat (D-52) — the same vendor as `openai` and a
+    // different SOURCE: an OAuth seat with a quota, not a key with a bill.
+    id: 'openai-chatgpt',
+    displayName: 'ChatGPT',
+    aliases: ['chatgpt', 'chatgpt-subscription', 'openai-subscription'],
+    openRouterPrefixes: [],
+    requiresApiKey: true,
+    localOnly: false,
+    color: '#10a37f',
+    keyPrefix: '',
+    minKeyLength: 0,
+    keyPlaceholder: '',
+  },
+  {
     id: 'pioneer',
     displayName: 'Pioneer',
     aliases: ['pioneer-ai', 'pioneer ai'],

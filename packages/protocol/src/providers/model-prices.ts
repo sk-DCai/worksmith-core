@@ -55,6 +55,8 @@ export const MODEL_PRICE_MAX_AGE_DAYS = 180;
 
 const ANTHROPIC_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
 const OPENROUTER_SOURCE = 'https://openrouter.ai/api/v1/models';
+/** The plan page, because the "rate" being sourced is "a flat fee, not per token". */
+const CHATGPT_SUBSCRIPTION_SOURCE = 'https://openai.com/chatgpt/pricing/';
 
 /**
  * Only the models whose per-token rate could actually be sourced.
@@ -100,6 +102,36 @@ const modelPriceData = [
     inputMicrocentsPerMillionTokens: 1 * USD,
     outputMicrocentsPerMillionTokens: 5 * USD,
     source: ANTHROPIC_SOURCE,
+  },
+  {
+    /**
+     * A CHATGPT-SUBSCRIPTION SEAT IS NOT BILLED PER TOKEN, so its rate is an
+     * explicit ZERO rather than an absence (D-52).
+     *
+     * The file header's rule — absent means "we do not know", never "it was
+     * free" — is what makes this an entry instead of an omission: we DO know.
+     * The seat is a flat monthly fee; a call under it moves no money whatever
+     * its token count, exactly as a local model's does. Its real constraint is
+     * the plan's usage windows, which are carried as quota (see
+     * `chatGptQuotaFromHeaders` in `@worksmith/inference`) and never as spend.
+     *
+     * Omitting these rows would not have meant "unpriced and honest": the spend
+     * ledger's missing-price rule REFUSES a metered dispatch it cannot price, so
+     * an absent row would have made every subscription run fail at the ledger
+     * rather than report an unknown cost.
+     */
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.1-codex',
+    inputMicrocentsPerMillionTokens: 0,
+    outputMicrocentsPerMillionTokens: 0,
+    source: CHATGPT_SUBSCRIPTION_SOURCE,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.1-codex-mini',
+    inputMicrocentsPerMillionTokens: 0,
+    outputMicrocentsPerMillionTokens: 0,
+    source: CHATGPT_SUBSCRIPTION_SOURCE,
   },
   {
     // OpenRouter publishes one rate per model and routes across upstream

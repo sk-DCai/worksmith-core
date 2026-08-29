@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { workspaceModalityDefaultsSchema } from '../runtime/modality.js';
 import { modelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 import { modelCapabilitySchema } from './inference-source.js';
@@ -87,6 +88,19 @@ export type WorkspaceDefaultPins = z.infer<typeof workspaceDefaultPinsSchema>;
 /**
  * Versioned value stored in the existing `default_pins_json` column. Legacy
  * rows contain the bare core-pin map; the DB reader accepts both shapes.
+ *
+ * L3 adds `modalities` — the workspace-level media defaults an agent inherits
+ * (L0 seam `runtime/modality.ts`; D-55) — INSIDE the existing envelope rather
+ * than as a tenth column. The envelope already exists precisely so a new piece
+ * of model configuration is a field rather than a migration, and its version
+ * does not move: a row written before L3 simply lacks the key, which
+ * `.default({})` reads as "no workspace media default", the honest answer.
+ *
+ * `tools` (the W4 `WORKSPACE_TOOL_SLOTS` map) stays untouched and unwired. It
+ * is superseded IN PRACTICE by `modalities` for image/video/tts/stt, but it is
+ * keyed by credential `sourceId` where the modality seam is keyed by
+ * `providerId`, so translating one into the other is a later, deliberate
+ * retirement rather than something this field may do silently.
  */
 export const WORKSPACE_MODEL_CONFIGURATION_VERSION = 1 as const;
 export const workspaceModelConfigurationSchema = z
@@ -94,6 +108,7 @@ export const workspaceModelConfigurationSchema = z
     schemaVersion: z.literal(WORKSPACE_MODEL_CONFIGURATION_VERSION),
     defaults: workspaceDefaultPinsSchema.nullable(),
     tools: workspaceToolDefaultsSchema,
+    modalities: workspaceModalityDefaultsSchema.default({}),
   })
   .strict();
 export type WorkspaceModelConfiguration = z.infer<typeof workspaceModelConfigurationSchema>;
@@ -109,6 +124,7 @@ export const storedWorkspaceModelConfigurationSchema = z
             schemaVersion: WORKSPACE_MODEL_CONFIGURATION_VERSION,
             defaults: Object.keys(value).length === 0 ? null : value,
             tools: {},
+            modalities: {},
           }
   );
 

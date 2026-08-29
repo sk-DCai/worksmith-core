@@ -193,6 +193,44 @@ const modelCatalogData = [
     audio: false,
   },
   {
+    /**
+     * THE CHATGPT-SUBSCRIPTION SEAT (D-52). Suffixed per the catalog convention
+     * for the same reason the Bedrock entries are: the agent Configure "Main"
+     * select is a flat list of `displayName`, and an unsuffixed "GPT-5.1 Codex"
+     * would be indistinguishable from a metered OpenAI entry of the same name —
+     * which is exactly the distinction that decides whether a run spends money
+     * or plan quota.
+     *
+     * These are the model ids the Codex backend accepts for a subscription
+     * seat, not the `api.openai.com` catalogue; the two lists differ and are
+     * versioned separately by the vendor. The pair here is what the hermetic
+     * conformance case pins — TODO(L3b:model-list) re-read against a live
+     * signed-in seat when one exists.
+     */
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.1-codex',
+    displayName: 'GPT-5.1 Codex (ChatGPT)',
+    contextLimit: 400_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: ALL_EFFORTS,
+    image: true,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.1-codex-mini',
+    displayName: 'GPT-5.1 Codex mini (ChatGPT)',
+    contextLimit: 400_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: ALL_EFFORTS,
+    image: true,
+    file: false,
+    audio: false,
+  },
+  {
     // OpenRouter fronts many upstreams, but the LOCKED providerSelectionSchema
     // maps 'openrouter' to commonProviderOptionsSchema, which carries NO
     // reasoning field (only anthropic/openai/gemini/local schemas do). An

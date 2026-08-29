@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { effortIdSchema } from '../runtime/effort-capability.js';
 import { RUNTIME_LIMITS } from '../runtime/limits.js';
+import {
+  type AgentModalityMatrix,
+  agentModalityMatrixSchema,
+  mediaModalitySchema,
+  modalitySelectionSchema,
+  type WorkspaceModalityDefaults,
+  workspaceModalityDefaultsSchema,
+} from '../runtime/modality.js';
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { agentModelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { idSchema } from './common.js';
@@ -106,6 +114,17 @@ export const sourceAdoptionOptionSchema = z
     }
   }) as unknown as z.ZodType<SourceAdoptionOption>;
 
+/**
+ * Per-agent media matrices, keyed by agent id (L0 seam; D-55). An agent that
+ * pins nothing is ABSENT rather than mapped to `{}` — the read model answers
+ * "what did this agent override?", so an empty entry would be noise.
+ *
+ * Media pins ride the SOURCE read model rather than the agent entity for the
+ * same reason `pins` does: per-agent model configuration is the picker's
+ * business, not that of every surface which renders an agent's identity.
+ */
+const agentModalityMatricesSchema = z.record(idSchema, agentModalityMatrixSchema);
+
 /** ONE renderer read model for sources, pins, defaults, workspace tools and Add-source truth. */
 export interface ModelSourcesReadModel {
   readonly sources: readonly ModelSourceView[];
@@ -113,6 +132,10 @@ export interface ModelSourcesReadModel {
   readonly workspaceDefaults: z.infer<typeof workspaceDefaultPinsSchema> | null;
   readonly toolDefaults: z.infer<typeof workspaceToolDefaultsSchema>;
   readonly addOptions: readonly SourceAdoptionOption[];
+  /** Per-agent MEDIA pins; agents that pin nothing are absent. */
+  readonly agentModalities: Readonly<Record<string, AgentModalityMatrix>>;
+  /** The workspace media defaults every unpinned agent inherits. */
+  readonly modalityDefaults: WorkspaceModalityDefaults;
 }
 export const modelSourcesReadModelSchema = z
   .object({
@@ -121,8 +144,32 @@ export const modelSourcesReadModelSchema = z
     workspaceDefaults: workspaceDefaultPinsSchema.nullable(),
     toolDefaults: workspaceToolDefaultsSchema,
     addOptions: z.array(sourceAdoptionOptionSchema).max(1_000),
+    agentModalities: agentModalityMatricesSchema,
+    modalityDefaults: workspaceModalityDefaultsSchema,
   })
   .strict() as unknown as z.ZodType<ModelSourcesReadModel>;
+
+/**
+ * Set or CLEAR one agent's pin for ONE media modality. Per-modality, never a
+ * whole-matrix write — a whole-map write is how changing the image model
+ * silently reverts somebody's speech model. `null` is the picker's
+ * `Inherit — <workspace default>` choice and deletes the entry, keeping
+ * inheritance a single representable state.
+ */
+export const setAgentModalityRequestSchema = z
+  .object({
+    agentId: idSchema,
+    modality: mediaModalitySchema,
+    selection: modalitySelectionSchema.nullable(),
+  })
+  .strict();
+export type SetAgentModalityRequest = z.infer<typeof setAgentModalityRequestSchema>;
+
+/** Set or clear ONE workspace media default. Per-modality, for the same reason. */
+export const setWorkspaceModalityRequestSchema = z
+  .object({ modality: mediaModalitySchema, selection: modalitySelectionSchema.nullable() })
+  .strict();
+export type SetWorkspaceModalityRequest = z.infer<typeof setWorkspaceModalityRequestSchema>;
 
 export const setSourceFallbackRequestSchema = z
   .object({ sourceId: idSchema, fallback: sourceFallbackPolicySchema.nullable() })

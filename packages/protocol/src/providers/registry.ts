@@ -307,6 +307,29 @@ const providerRegistryData = [
     keyPlaceholder: 'sk-...',
   },
   {
+    /**
+     * The ChatGPT-subscription seat (D-52).
+     *
+     * `requiresApiKey: true` reads oddly next to a tile with no key field, and
+     * it is correct: the flag means "dispatch needs a credential", which is what
+     * the adapter table's `requiresKey` means and what the drift assertion pairs
+     * it against. What differs is only how the credential is OBTAINED — an OAuth
+     * device handshake instead of a paste — and `models:connectProvider` refuses
+     * this provider outright so the pasted path is not merely unused but shut.
+     * The empty `keyPrefix`/`keyPlaceholder` say there is nothing to type.
+     */
+    id: 'openai-chatgpt',
+    displayName: 'ChatGPT',
+    aliases: ['chatgpt', 'chatgpt-subscription', 'openai-subscription'],
+    openRouterPrefixes: [],
+    requiresApiKey: true,
+    localOnly: false,
+    color: '#10a37f',
+    keyPrefix: '',
+    minKeyLength: 0,
+    keyPlaceholder: '',
+  },
+  {
     id: 'pioneer',
     displayName: 'Pioneer',
     aliases: ['pioneer-ai', 'pioneer ai'],
