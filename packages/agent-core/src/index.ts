@@ -48,6 +48,7 @@ export * from './tools/capabilities/index.js';
 export * from './tools/documents/index.js';
 export * from './tools/fetch/index.js';
 export * from './tools/fs/index.js';
+export * from './tools/media/index.js';
 export * from './tools/shell/index.js';
 export * from './tools/tool-metadata.js';
 export * from './turn-loop/index.js';

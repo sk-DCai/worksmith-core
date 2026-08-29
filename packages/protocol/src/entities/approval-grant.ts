@@ -103,6 +103,10 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   'shell.run',
   'web.fetch',
   'a2a.message',
+  // No durable grant category describes a generation (they name files and
+  // commands), so an "Always allow" here would mint a row claiming consent
+  // about a folder. Same F-59 pair as the three above.
+  'media.generate',
 ];
 
 /**

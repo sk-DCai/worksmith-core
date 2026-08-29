@@ -270,11 +270,15 @@ const NETWORK_KEYS = ['web.fetch'] as const;
  * absolute PATH patterns, so it covers only the keys whose target is a path;
  * see {@link compileHardlineBlocklist}.
  */
+/** Generation spends quota the way an app call does; full-access broadens it the same way. */
+const MEDIA_GENERATION_KEYS = ['media.generate'] as const;
+
 const BROADENABLE_KEYS = [
   ...DESTRUCTIVE_KEYS,
   ...EXECUTION_KEYS,
   ...CAPABILITY_EXECUTION_KEYS,
   ...NETWORK_KEYS,
+  ...MEDIA_GENERATION_KEYS,
 ] as const;
 
 /** Category → permission key for a standing approval grant. */

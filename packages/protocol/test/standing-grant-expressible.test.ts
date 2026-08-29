@@ -74,6 +74,11 @@ describe('standingGrantExpressible', () => {
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
-    expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual(['shell.run', 'web.fetch', 'a2a.message']);
+    expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual([
+      'shell.run',
+      'web.fetch',
+      'a2a.message',
+      'media.generate',
+    ]);
   });
 });
