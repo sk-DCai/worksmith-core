@@ -439,6 +439,15 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
+    // Stated for the same reason: generation spends quota against the user's
+    // own media providers, so it asks — and says so here rather than riding
+    // the evaluator's fallthrough (deep-review S3).
+    {
+      id: builtinRuleId('defaults', 'media.generate'),
+      permission: 'media.generate',
+      pattern: '**',
+      action: 'ask',
+    },
     // Messaging another agent in THIS workspace allows — the one non-filesystem
     // key that does, and the exception is argued rather than assumed (D-A5).
     // The three keys above all leave the machine: a program can do anything the

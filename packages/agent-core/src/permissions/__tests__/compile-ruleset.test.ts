@@ -643,6 +643,32 @@ describe('compileRulesetForAgent', () => {
     expect(layerOf(ruleset, 'session')?.rules).toEqual([]);
   });
 
+  describe('generating media is its own permission (media.generate)', () => {
+    const generation = { permission: 'media.generate', target: 'media:image-gen' };
+
+    it('defaults to ask, and says so rather than relying on the fallthrough', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:media.generate',
+            permission: 'media.generate',
+            pattern: '**',
+            action: 'ask',
+          },
+        ])
+      );
+      expect(evaluatePermission(generation, ruleset)).toMatchObject({ effect: 'ask' });
+    });
+
+    it('broadens to allow only under the full-access tier', () => {
+      const full = compileRulesetForAgent(
+        baseInput({ posture: 'full-access', permissionTier: 'full-access' })
+      );
+      expect(evaluatePermission(generation, full)).toMatchObject({ effect: 'allow' });
+    });
+  });
+
   /*
    * Durable rule ids (plan §7 W0b item 7, §5 specificity row). The compiler is
    * the only place a product row's primary key can enter the permission system —
