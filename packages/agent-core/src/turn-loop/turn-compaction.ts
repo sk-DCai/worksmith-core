@@ -239,7 +239,7 @@ function buildHooks(
               residue,
               signal,
             });
-            return produced?.stored;
+            return produced?.stored ?? false;
           },
           ...(input.abortSignal ? { parentSignal: input.abortSignal } : {}),
         });
