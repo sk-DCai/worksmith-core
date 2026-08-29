@@ -41,6 +41,13 @@ function open(): {
   return { validator, append };
 }
 
+/**
+ * Both cases below drive tens of thousands of envelope validations, so they cost
+ * 1-2s alone and several times that when the whole workspace runs its suites in
+ * parallel. Their assertions are about RETENTION BOUNDS, never about wall time,
+ * so a generous timeout costs the gate nothing and removes the only reason these
+ * ever went red.
+ */
 describe('run stream retention', () => {
   it('retains a long answer that the old 4,096-chunk cap would have failed', () => {
     const { append } = open();
@@ -53,7 +60,7 @@ describe('run stream retention', () => {
       }
     }
     expect(append({ type: 'text-end', id: 'answer' }).success).toBe(true);
-  });
+  }, 60_000);
 
   it('still refuses to retain past the declared 4 MiB byte budget', () => {
     const { append } = open();
@@ -74,5 +81,5 @@ describe('run stream retention', () => {
     // It must be BYTES that stopped us, not the chunk count.
     expect(accepted).toBeLessThan(65_536);
     expect(accepted * fat.length).toBeGreaterThan(RUNTIME_LIMITS.unacknowledgedBytes / 2);
-  });
+  }, 60_000);
 });

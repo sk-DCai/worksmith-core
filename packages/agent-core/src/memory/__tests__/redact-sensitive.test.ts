@@ -373,17 +373,23 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     return unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
   }
 
-  /** Median of nine, after warm-up: robust to a single GC pause. */
-  function medianCostMs(text: string): number {
+  /**
+   * FASTEST of nine, after warm-up. A GC pause or a descheduled core can only
+   * ADD time to a CPU-bound measurement, never remove it, so the minimum is the
+   * only estimator here that does not move when the rest of the workspace is
+   * running its suites on the same cores. It costs nothing in discriminating
+   * power: the quadratic case this guards measures ~80x, and its minimum is
+   * ~80x too — a median merely made the gate flaky under load.
+   */
+  function fastestCostMs(text: string): number {
     for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
-    const samples: number[] = [];
+    let fastest = Number.POSITIVE_INFINITY;
     for (let index = 0; index < 9; index += 1) {
       const started = performance.now();
       containsSensitiveData(text);
-      samples.push(performance.now() - started);
+      fastest = Math.min(fastest, performance.now() - started);
     }
-    samples.sort((left, right) => left - right);
-    return samples[4] ?? Number.POSITIVE_INFINITY;
+    return fastest;
   }
 
   it('costs no more on a BEGIN-saturated block than on prose of the same size', () => {
@@ -394,8 +400,8 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     expect(containsSensitiveData(hostile).matched).not.toContain('pem_private_key');
     expect(containsSensitiveData(benign).hit).toBe(false);
 
-    const benignMs = medianCostMs(benign);
-    const hostileMs = medianCostMs(hostile);
+    const benignMs = fastestCostMs(benign);
+    const hostileMs = fastestCostMs(hostile);
     // Quadratic measures ~80x. Linear measures well under 1x (the guard skips
     // the pattern outright). 8x is the widest band that still separates them.
     expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 8);
@@ -483,16 +489,18 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
     const MAX_CONTENT_BYTES = 64 * 1024;
     const sized = (unit: string): string =>
       unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
-    const medianCostMs = (text: string): number => {
+    // Fastest of nine, for the reason given on the M13b helper above: under a
+    // loaded machine only the MINIMUM of a CPU-bound sample is stable, and a
+    // superlinear pattern is just as visible in the minimum as in the median.
+    const fastestCostMs = (text: string): number => {
       for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
-      const samples: number[] = [];
+      let fastest = Number.POSITIVE_INFINITY;
       for (let index = 0; index < 9; index += 1) {
         const started = performance.now();
         containsSensitiveData(text);
-        samples.push(performance.now() - started);
+        fastest = Math.min(fastest, performance.now() - started);
       }
-      samples.sort((left, right) => left - right);
-      return samples[4] ?? Number.POSITIVE_INFINITY;
+      return fastest;
     };
 
     const paths = sized('/Users/someone/Documents/Projects/some/deep/path/file ');
@@ -500,6 +508,6 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
 
     expect(containsSensitiveData(paths).hit).toBe(false);
 
-    expect(medianCostMs(paths)).toBeLessThan(Math.max(medianCostMs(benign), 0.05) * 8);
+    expect(fastestCostMs(paths)).toBeLessThan(Math.max(fastestCostMs(benign), 0.05) * 8);
   });
 });

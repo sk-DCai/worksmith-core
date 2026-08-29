@@ -250,12 +250,15 @@ describe('prepareAgentTurn design system', () => {
 });
 
 describe('prepareAgentTurn inbound attachments', () => {
+  // Owned bytes, because that is the only way an attachment reaches a model in a
+  // local desktop app: there is no file host, and the encoder no longer carries
+  // the revsmith-era signed-URL branch that nothing here ever populated.
   const attachment = {
     fileId: 'file-1',
     filename: 'brief.pdf',
     mimeType: 'application/pdf',
     hash: 'sha256:abc',
-    signedUrl: 'https://files.example/brief.pdf',
+    data: Uint8Array.from([0x25, 0x50, 0x44, 0x46]),
   };
   const fileCapableTurn = turn({ hasAttachments: true });
 
@@ -344,28 +347,22 @@ describe('prepareAgentTurn inbound attachments', () => {
   });
 
   /**
-   * `InboundAttachment.signedUrl` is a REVSMITH-ERA SHAPE: it presumes a cloud
-   * file host that hands out absolute signed URLs. Worksmith is a local desktop
-   * app with no such host, so the first real producer will most plausibly hand
-   * over an absolute path or a bare filename — and `new URL(...)` throws a
-   * TypeError on both. Nothing between here and `runAgentTurn`'s caller catches
-   * it, so ONE malformed attachment took down the whole run rather than costing
-   * the attachment.
+   * An attachment can arrive with NO content: the manifest row survives, but the
+   * bytes behind it did not load. One malformed attachment must cost the
+   * attachment, never the turn.
    *
    * The already-shipped degradation for an attachment the model cannot ingest
    * is the right answer here too: the model is TOLD a file was attached and
    * that it does not have the bytes, which is both true and visible, rather
    * than the turn dying or the file vanishing unmentioned.
    */
-  it('discloses an attachment whose URL is unusable instead of failing the run', async () => {
+  it('discloses an attachment with no loaded bytes instead of failing the run', async () => {
     const result = await prepare({
       turn: fileCapableTurn,
       ports: filePorts({
         history: {
           loadHistory: async () => [],
-          loadInboundAttachments: async () => [
-            { ...attachment, signedUrl: '/Users/someone/Documents/brief.pdf' },
-          ],
+          loadInboundAttachments: async () => [{ ...attachment, data: undefined }],
         },
       }),
     });
