@@ -107,6 +107,10 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // commands), so an "Always allow" here would mint a row claiming consent
   // about a folder. Same F-59 pair as the three above.
   'media.generate',
+  // A trigger is already the standing right: repeating, unattended app work.
+  // None of the durable categories can name that right, so remembering one
+  // approval as folder access would both mislabel it and fail to govern it.
+  'capability.trigger',
 ];
 
 /**

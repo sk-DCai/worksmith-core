@@ -71,6 +71,10 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible('a2a.message')).toBe(false);
   });
 
+  it('says no for a trigger, whose unattended standing right is not a folder grant', () => {
+    expect(standingGrantExpressible('capability.trigger')).toBe(false);
+  });
+
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
@@ -79,6 +83,7 @@ describe('standingGrantExpressible', () => {
       'web.fetch',
       'a2a.message',
       'media.generate',
+      'capability.trigger',
     ]);
   });
 });
