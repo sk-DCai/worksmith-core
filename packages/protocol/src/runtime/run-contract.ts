@@ -639,7 +639,7 @@ export class RunStreamEnvelopeLifecycleValidator {
         status:
           current.status === 'queued' ||
           (current.status === 'waiting_for_approval' &&
-            envelope.chunk.type === 'tool-approval-response')
+            ['tool-approval-response', 'abort', 'error'].includes(envelope.chunk.type))
             ? 'running'
             : current.status,
         runTerminal: false,

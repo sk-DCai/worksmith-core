@@ -127,7 +127,7 @@ export function transitionCompactRunStreamState(
         status:
           state.status === 'queued' ||
           (state.status === 'waiting_for_approval' &&
-            envelope.chunk.type === 'tool-approval-response')
+            ['tool-approval-response', 'abort', 'error'].includes(envelope.chunk.type))
             ? 'running'
             : state.status,
         ui: ui.state,

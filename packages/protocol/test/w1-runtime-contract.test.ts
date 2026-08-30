@@ -1040,6 +1040,51 @@ describe('W1 sequenced stream envelopes', () => {
     }
   });
 
+  it('lets cancellation terminate an outstanding approval in both stream validators', () => {
+    const envelopes = [
+      { op: 'append', chunk: { type: 'start' } },
+      { op: 'append', chunk: { type: 'start-step' } },
+      {
+        op: 'append',
+        chunk: {
+          type: 'tool-input-available',
+          toolCallId: 'tool-1',
+          toolName: 'write_file',
+          input: {},
+        },
+      },
+      {
+        op: 'append',
+        chunk: {
+          type: 'tool-approval-request',
+          approvalId: 'approval-1',
+          toolCallId: 'tool-1',
+        },
+      },
+      { op: 'status', status: 'waiting_for_approval' },
+      { op: 'append', chunk: createSafeAbortChunk(new Error('run cancelled')) },
+      { op: 'terminal', status: 'cancelled' },
+    ] as const;
+    const full = createRunStreamEnvelopeLifecycleValidator();
+    let compact = initialCompactRunStreamState();
+
+    for (const [sequence, fields] of envelopes.entries()) {
+      const envelope = runStreamEnvelopeSchema.parse({
+        runId: 'run-cancelled-approval',
+        sequence,
+        generation: 0,
+        ...fields,
+      });
+      const fullResult = full.accept(envelope);
+      const compactResult = transitionCompactRunStreamState(compact, envelope);
+      expect(fullResult.success).toBe(true);
+      expect(compactResult.success).toBe(true);
+      if (compactResult.success) compact = compactResult.state;
+    }
+
+    expect(compact).toMatchObject({ status: 'cancelled', runTerminal: true });
+  });
+
   it('keeps the compact durable automaton equivalent to the full replay validator', () => {
     const valid = [
       { op: 'append', chunk: { type: 'start' } },
