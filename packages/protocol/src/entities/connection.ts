@@ -12,11 +12,33 @@ export const secretRefSchema = z
   );
 export type SecretRef = z.infer<typeof secretRefSchema>;
 
+/** The ceiling a vendor account id may not exceed, shared by both projections. */
+export const VENDOR_ACCOUNT_ID_CHARACTERS = 128;
+
+/**
+ * The VENDOR's own id for the account behind a connection (a Composio `ca_…`),
+ * or `''` when the row does not know it — every connection minted before account
+ * identity existed, and the offline fixture path, which has no vendor at all.
+ *
+ * Opaque on purpose: it is the vendor's namespace, so the only rules stated here
+ * are the ones a durable, loggable, splice-into-a-request string has to obey.
+ * Empty is a legitimate VALUE rather than a missing field, because "this row is
+ * unpinned" is a fact the reader must be able to see and act on; a nullable
+ * field would say the same thing while letting a caller forget to ask.
+ */
+export const vendorAccountIdSchema = z
+  .string()
+  .max(VENDOR_ACCOUNT_ID_CHARACTERS)
+  // Refused, never stripped. This string decides WHICH account a call reaches,
+  // and a sanitizer would quietly re-point the connection at a different one.
+  .regex(/^\P{Cc}*$/u, 'A vendor account id contains no control characters');
+
 export const connectionSchema = z
   .object({
     id: idSchema,
     providerId: idSchema,
     accountLabel: z.string().min(1),
+    vendorAccountId: vendorAccountIdSchema,
     status: connectionStatusSchema,
     secretRef: secretRefSchema,
     createdAt: isoTimestampSchema,

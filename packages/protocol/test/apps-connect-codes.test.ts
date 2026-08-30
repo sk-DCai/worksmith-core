@@ -12,6 +12,7 @@ const connection = {
   connectionId: 'composio-gmail',
   toolkitSlug: 'gmail',
   accountLabel: 'Gmail',
+  vendorAccountId: 'ca_01hq8f3k2n',
   status: 'connected',
   createdAt: '2026-08-13T09:00:00.000Z',
   updatedAt: '2026-08-13T09:00:00.000Z',

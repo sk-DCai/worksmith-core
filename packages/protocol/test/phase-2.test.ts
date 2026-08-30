@@ -266,6 +266,7 @@ describe('Phase 2 agent, keyring, and permission schemas', () => {
       id: 'connection-1',
       providerId: 'google',
       accountLabel: 'Work Google',
+      vendorAccountId: 'ca_01hq8f3k2n',
       status: 'connected',
       secretRef: 'keychain:connection:018f47a8-7b6e-7c35-9a2d-6f8e4c1b0d93',
       createdAt: timestamp,
@@ -287,6 +288,38 @@ describe('Phase 2 agent, keyring, and permission schemas', () => {
     ).toBe(false);
   });
 
+  /**
+   * F8: the vendor's account id is what says WHICH mailbox a connection reaches
+   * once a toolkit can hold two. `''` is the pre-F8 row that never recorded one
+   * and must keep crossing the wire; everything past the cap or carrying a
+   * control character is refused rather than trimmed, because a trimmed id names
+   * a different account.
+   */
+  it('carries the vendor account id, empty included, and refuses an unusable one', () => {
+    const base = {
+      id: 'connection-1',
+      providerId: 'gmail',
+      accountLabel: 'Work Gmail',
+      status: 'connected',
+      secretRef: 'keychain:connection:018f47a8-7b6e-7c35-9a2d-6f8e4c1b0d93',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+
+    expect(connectionSchema.parse({ ...base, vendorAccountId: '' }).vendorAccountId).toBe('');
+    expect(connectionSchema.safeParse({ ...base, vendorAccountId: 'a'.repeat(128) }).success).toBe(
+      true
+    );
+    expect(connectionSchema.safeParse({ ...base, vendorAccountId: 'a'.repeat(129) }).success).toBe(
+      false
+    );
+    // A second id smuggled in behind a newline: the shape that would let one
+    // stored string read as a different account wherever it is spliced or logged.
+    expect(connectionSchema.safeParse({ ...base, vendorAccountId: 'ca_1\nca_2' }).success).toBe(
+      false
+    );
+  });
+
   it.each(
     PROVIDER_REGISTRY.map(
       ({ id, keyPrefix, minKeyLength }) =>
@@ -301,6 +334,7 @@ describe('Phase 2 agent, keyring, and permission schemas', () => {
         id: 'connection-credential',
         providerId: 'provider',
         accountLabel: 'Credential boundary test',
+        vendorAccountId: 'ca_01hq8f3k2n',
         status: 'connected',
         secretRef,
         createdAt: timestamp,
@@ -320,6 +354,7 @@ describe('Phase 2 agent, keyring, and permission schemas', () => {
         id: 'connection-high-entropy',
         providerId: 'provider',
         accountLabel: 'Credential boundary test',
+        vendorAccountId: 'ca_01hq8f3k2n',
         status: 'connected',
         secretRef,
         createdAt: timestamp,

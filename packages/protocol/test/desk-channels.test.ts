@@ -59,6 +59,7 @@ const connection = {
   connectionId: 'connection-gmail',
   toolkitSlug: 'gmail',
   accountLabel: 'alex@northwind.co',
+  vendorAccountId: 'ca_01hq8f3k2n',
   status: 'connected' as const,
   createdAt: AT,
   updatedAt: AT,

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { capabilityGrantsSchema } from './agent-key.js';
 import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
-import { connectionStatusSchema } from './connection.js';
+import { connectionStatusSchema, vendorAccountIdSchema } from './connection.js';
 
 /**
  * The Apps chip contracts (D-A4/D-A9/D-A10): Composio toolkits granted per
@@ -104,12 +104,24 @@ export type AppCatalog = z.infer<typeof appCatalogSchema>;
  * One workspace-level app connection. This is a projection of the EXISTING
  * `connections` row (the Composio port reuses it rather than adding a grants
  * table), plus the toolkit it belongs to.
+ *
+ * One row is one VENDOR ACCOUNT, not one toolkit (F8). A workspace may hold a
+ * work Gmail and a personal one, so `toolkitSlug` no longer identifies a
+ * connection and `vendorAccountId` is what does.
  */
 export const appConnectionSchema = z
   .object({
     connectionId: idSchema,
     toolkitSlug: appSlugSchema,
     accountLabel: z.string().min(1).max(APP_LIMITS.nameCharacters),
+    /**
+     * Which account at the vendor this row is, or `''` when the row predates
+     * account identity. Carried on the projection rather than kept main-side so
+     * a reader can tell a PINNED connection from an unpinned one — the two
+     * behave differently on execute, and a surface that cannot see the
+     * difference would have to guess.
+     */
+    vendorAccountId: vendorAccountIdSchema,
     status: connectionStatusSchema,
     createdAt: isoTimestampSchema,
     updatedAt: isoTimestampSchema,
