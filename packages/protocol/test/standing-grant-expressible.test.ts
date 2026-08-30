@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { NON_GRANTABLE_PERMISSION_KEYS, standingGrantExpressible } from '../src/index.js';
+import {
+  CHAT_SCOPED_GRANT_PERMISSION_KEYS,
+  chatScopedGrantExpressible,
+  NON_GRANTABLE_PERMISSION_KEYS,
+  standingGrantExpressible,
+} from '../src/index.js';
 
 /**
  * `shell.run` shipped (85ce619) and the gate deliberately refuses to mint a
@@ -85,5 +90,33 @@ describe('standingGrantExpressible', () => {
       'media.generate',
       'capability.trigger',
     ]);
+  });
+});
+
+describe('chatScopedGrantExpressible', () => {
+  it('allows exactly the existing filesystem grant vocabulary', () => {
+    expect([...CHAT_SCOPED_GRANT_PERMISSION_KEYS]).toEqual([
+      'fs.read',
+      'fs.write',
+      'fs.edit',
+      'fs.overwrite',
+    ]);
+    for (const key of CHAT_SCOPED_GRANT_PERMISSION_KEYS) {
+      expect(chatScopedGrantExpressible(key), key).toBe(true);
+    }
+  });
+
+  it.each([
+    undefined,
+    null,
+    'capability.execute',
+    'capability.search',
+    'shell.run',
+    'web.fetch',
+    'media.generate',
+    'a2a.message',
+    'capability.trigger',
+  ])('fails closed for unsupported key %s', (key) => {
+    expect(chatScopedGrantExpressible(key)).toBe(false);
   });
 });

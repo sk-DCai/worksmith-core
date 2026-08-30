@@ -3,9 +3,16 @@ import { jsonObjectSchema, RUNTIME_LIMITS, withSerializedByteCap } from '../runt
 import { idSchema, isoTimestampSchema } from './common.js';
 import { approvalGrantCategorySchema } from './ruleset.js';
 
+/** The durable audience of one remembered approval. */
+export const approvalGrantScopeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('agent') }).strict(),
+  z.object({ kind: z.literal('chat'), chatScopeId: idSchema }).strict(),
+]);
+export type ApprovalGrantScope = z.infer<typeof approvalGrantScopeSchema>;
+
 /**
- * A standing "always allow" grant (W3 §D6). Created only from a resolved
- * approval whose `grantMode` was `always`, idempotent by `sourceApprovalId`.
+ * A standing remembered grant (W3 §D6 / L6 E7). Created only from a resolved
+ * approval whose mode was `always` or `chat`, idempotent by `sourceApprovalId`.
  * On compile a non-expired grant becomes a session-layer allow rule
  * (`approvalGrantCategorySchema`→permission), so in-run "Always allow" and
  * settings toggles share one store.
@@ -32,12 +39,33 @@ export const approvalGrantSchema = z
     )
       .nullable()
       .default(null),
+    /** Missing on pre-E7 wire values; those grants retain agent-wide semantics. */
+    scope: approvalGrantScopeSchema.default({ kind: 'agent' }),
     createdAt: isoTimestampSchema,
     /** Non-null once the grant has expired or was soft-revoked. */
     expiresAt: isoTimestampSchema.nullable().default(null),
   })
   .strict();
 export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
+
+/**
+ * The first E7 engine deliberately supports chat persistence only for the
+ * filesystem vocabulary `approval_grants` can already express. Capability
+ * persistence remains the agent-wide `agent_tool_policies` path; shell, web,
+ * media, peer messaging and triggers remain non-grantable. Keeping this fact
+ * beside the grant entity gives main, utility and future renderers one answer.
+ */
+export const CHAT_SCOPED_GRANT_PERMISSION_KEYS = [
+  'fs.read',
+  'fs.write',
+  'fs.edit',
+  'fs.overwrite',
+] as const;
+
+export function chatScopedGrantExpressible(permissionKey: string | null | undefined): boolean {
+  if (permissionKey === null || permissionKey === undefined) return false;
+  return (CHAT_SCOPED_GRANT_PERMISSION_KEYS as readonly string[]).includes(permissionKey);
+}
 
 /**
  * Permission keys the grant vocabulary CANNOT express a standing allowance for.

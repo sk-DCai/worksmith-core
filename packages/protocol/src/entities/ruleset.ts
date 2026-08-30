@@ -149,11 +149,11 @@ export const permissionDecisionSchema = z
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
 
 /**
- * How the user resolved an approval card (W3 §D6). `once` allows this call and
- * writes no standing grant; `always` writes an {@link approvalGrantSchema} row
- * and appends a session-layer allow rule for the rest of the run.
+ * How the user resolved an approval card (W3 §D6 / L6 E7). `once` allows this
+ * call and writes no standing grant; `chat` writes a grant scoped to the
+ * admission-frozen opaque chat identity; `always` keeps the agent-wide grant.
  */
-export const grantModeSchema = z.enum(['once', 'always']);
+export const grantModeSchema = z.enum(['once', 'chat', 'always']);
 export type GrantMode = z.infer<typeof grantModeSchema>;
 
 /**

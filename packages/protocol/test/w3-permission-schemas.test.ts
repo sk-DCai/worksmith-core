@@ -113,8 +113,9 @@ describe('permissionDecisionSchema', () => {
 });
 
 describe('grantModeSchema', () => {
-  it('accepts once and always', () => {
+  it('accepts once, chat and always', () => {
     expect(grantModeSchema.parse('once')).toBe('once');
+    expect(grantModeSchema.parse('chat')).toBe('chat');
     expect(grantModeSchema.parse('always')).toBe('always');
   });
 
@@ -150,7 +151,24 @@ describe('approvalGrantSchema', () => {
     const parsed = approvalGrantSchema.parse(valid);
     expect(parsed.commandFamily).toBeNull();
     expect(parsed.constraints).toBeNull();
+    expect(parsed.scope).toEqual({ kind: 'agent' });
     expect(parsed.expiresAt).toBeNull();
+  });
+
+  it('accepts a chat scope only with an opaque chat id', () => {
+    expect(
+      approvalGrantSchema.parse({
+        ...valid,
+        scope: { kind: 'chat', chatScopeId: 'chat-scope-1' },
+      }).scope
+    ).toEqual({ kind: 'chat', chatScopeId: 'chat-scope-1' });
+    expect(() => approvalGrantSchema.parse({ ...valid, scope: { kind: 'chat' } })).toThrow();
+    expect(() =>
+      approvalGrantSchema.parse({
+        ...valid,
+        scope: { kind: 'agent', chatScopeId: 'chat-scope-1' },
+      })
+    ).toThrow();
   });
 
   it('parses a soft-revoked grant (expiresAt set)', () => {
