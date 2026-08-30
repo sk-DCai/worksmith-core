@@ -9,5 +9,6 @@ export * from './effective-access-channel.js';
 export * from './memory-channel-schemas.js';
 export * from './notification-channels.js';
 export * from './transcript-channels.js';
+export * from './transcript-external-link.js';
 export * from './transcript-read-model-stages.js';
 export * from './workspace-channels.js';
