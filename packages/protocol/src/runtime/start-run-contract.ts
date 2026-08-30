@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { approvalPostureSchema, DEFAULT_AGENT_ID } from '../entities/agent.js';
+import { TRANSCRIPT_LIMITS } from '../entities/transcript-message.js';
 import {
   boundedTextSchema,
   RUNTIME_LIMITS,
@@ -13,7 +14,20 @@ import { providerSelectionSchema } from './provider-descriptor.js';
  * it received from main, but no host path or utility staging path can enter the
  * public run contract. Main consumes each bounded handle at the IPC boundary.
  */
-export const startRunAttachmentHandlesSchema = z.array(z.string().min(32).max(128)).min(1).max(4);
+/** Main-issued, URL-safe opaque capability; host paths cannot satisfy this shape. */
+export const fileCapabilityHandleSchema = z
+  .string()
+  .min(32)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+
+export const startRunAttachmentHandlesSchema = z
+  .array(fileCapabilityHandleSchema)
+  .min(1)
+  .max(TRANSCRIPT_LIMITS.attachmentsPerMessage)
+  .refine((handles) => new Set(handles).size === handles.length, {
+    message: 'Attachment handles must be unique',
+  });
 
 /**
  * How many folders one chat may narrow itself to. A chat scope is a SUBSET of

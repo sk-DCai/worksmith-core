@@ -85,7 +85,7 @@ export const TRANSCRIPT_LIMITS = {
   /** One "Show earlier" page (C-26). */
   windowPageMessages: 60,
   /** Q3, corrected by C-31: attachments are denormalized beside the message. */
-  attachmentsPerMessage: 4,
+  attachmentsPerMessage: 5,
   attachmentBytes: 25 * 1_024 * 1_024,
   attachmentBytesPerMessage: 50 * 1_024 * 1_024,
 } as const;

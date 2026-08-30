@@ -1,6 +1,6 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
 
-import type { ProviderDescriptor } from '@worksmith/protocol';
+import { type ProviderDescriptor, TRANSCRIPT_LIMITS } from '@worksmith/protocol';
 import type { FinishReason, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
 import type { RuntimeIdentityContext } from '../agents/identity-context.js';
@@ -36,7 +36,10 @@ export const RunAgentTurnInputSchema = z
     inputMessageId: z.string().min(1),
     prompt: z.string(),
     hasAttachments: z.boolean(),
-    attachmentIds: z.array(z.string().min(1)).max(4).optional(),
+    attachmentIds: z
+      .array(z.string().min(1))
+      .max(TRANSCRIPT_LIMITS.attachmentsPerMessage)
+      .optional(),
     modelId: z.string().min(1).optional(),
     taskId: z.string().min(1).optional(),
     projectId: z.string().min(1).optional(),

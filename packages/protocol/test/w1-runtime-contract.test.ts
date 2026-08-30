@@ -41,6 +41,7 @@ import {
   subscribeRunRequestSchema,
   subscribeRunResponseSchema,
   substrateCursorSchema,
+  TRANSCRIPT_LIMITS,
   transitionCompactRunStreamState,
   uiMessageChunkApprovalSuspensionSchema,
   uiMessageChunkSchema,
@@ -204,6 +205,34 @@ describe('W1 bounded runtime primitives', () => {
 });
 
 describe('W1 provider authority and run command schemas', () => {
+  it('accepts five attachment handles on start and refuses a sixth', () => {
+    const handles = Array.from(
+      { length: TRANSCRIPT_LIMITS.attachmentsPerMessage },
+      (_unused, index) => `${String(index)}${'h'.repeat(31)}`
+    );
+    expect(
+      startRunRequestSchema.parse({ ...startRequest, attachmentHandles: handles }).attachmentHandles
+    ).toEqual(handles);
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        attachmentHandles: [...handles, `x${'h'.repeat(31)}`],
+      }).success
+    ).toBe(false);
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        attachmentHandles: ['/private/selected/super-secret-notes.txt'],
+      }).success
+    ).toBe(false);
+    expect(
+      startRunRequestSchema.safeParse({
+        ...startRequest,
+        attachmentHandles: [handles[0], handles[0]],
+      }).success
+    ).toBe(false);
+  });
+
   it('never accepts key references or other trusted fields from start-run callers', () => {
     // W1's startRequest omits agentId; the schema fills the built-in assistant so
     // a pre-W5 caller round-trips to the same run with the default identity added.

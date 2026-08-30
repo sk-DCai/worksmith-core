@@ -13,6 +13,7 @@ import {
   publicResponseSchema,
   RUNTIME_LIMITS,
   runtimeIdSchema,
+  startRunAttachmentHandlesSchema,
   withSerializedByteCap,
 } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
@@ -221,10 +222,7 @@ export const transcriptChannels = {
         .object({
           runId: runtimeIdSchema,
           messageId: runtimeIdSchema.optional(),
-          fileHandles: z
-            .array(z.string().min(32).max(128))
-            .min(1)
-            .max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
+          fileHandles: startRunAttachmentHandlesSchema,
         })
         .strict(),
       'Transcript-attachment import request'
