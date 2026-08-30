@@ -66,6 +66,7 @@ describe('approvalRequestSchema W1 back-compat', () => {
     expect(parsed.permissionKey).toBeUndefined();
     expect(parsed.status).toBeUndefined();
     expect(parsed.resolvedAt).toBeUndefined();
+    expect(parsed.rememberScope).toBeNull();
   });
 
   it('parses a W3-enriched request', () => {
@@ -84,6 +85,18 @@ describe('approvalRequestSchema W1 back-compat', () => {
 
   it('rejects an out-of-range status', () => {
     expect(() => approvalRequestSchema.parse({ ...w1Request, status: 'pending' })).toThrow();
+  });
+
+  it('accepts only the display-safe chat/thread witness', () => {
+    expect(approvalRequestSchema.parse({ ...w1Request, rememberScope: 'chat' }).rememberScope).toBe(
+      'chat'
+    );
+    expect(
+      approvalRequestSchema.parse({ ...w1Request, rememberScope: 'thread' }).rememberScope
+    ).toBe('thread');
+    expect(() =>
+      approvalRequestSchema.parse({ ...w1Request, rememberScope: 'chat-scope-secret' })
+    ).toThrow();
   });
 
   it('rejects unknown keys (strict)', () => {
@@ -106,7 +119,7 @@ describe('approvalInboxItemSchema', () => {
   };
 
   it('parses a display-safe inbox item', () => {
-    expect(() => approvalInboxItemSchema.parse(valid)).not.toThrow();
+    expect(approvalInboxItemSchema.parse(valid).rememberScope).toBeNull();
   });
 
   it('requires question and taskId (no W1 optionality on the inbox surface)', () => {

@@ -7,6 +7,14 @@ export const approvalStatusSchema = z.enum(['waiting', 'approved', 'denied', 'ex
 export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
 
 /**
+ * Display-safe witness that a remembered approval can be scoped to the
+ * admission-frozen conversation. The opaque scope identifier never crosses
+ * this boundary; the renderer receives only the human scope kind.
+ */
+export const approvalRememberScopeSchema = z.enum(['chat', 'thread']);
+export type ApprovalRememberScope = z.infer<typeof approvalRememberScopeSchema>;
+
+/**
  * A typed, pre-redacted approval request crossing the protocol (ARCHITECTURE.md §10).
  * Consent is later minted into an HMAC token by the main process.
  *
@@ -48,10 +56,19 @@ export const approvalRequestSchema = z
     status: approvalStatusSchema.optional(),
     /** W3 (optional in S1): when the request was resolved, else null. */
     resolvedAt: isoTimestampSchema.nullable().optional(),
+    /**
+     * Utility-authored authority witness for L6 E7. Legacy/unscoped requests
+     * default to null; renderers must never infer this from ids or keys.
+     */
+    rememberScope: approvalRememberScopeSchema.nullable().default(null),
   })
   .strict();
 
-export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;
+type ParsedApprovalRequest = z.infer<typeof approvalRequestSchema>;
+/** Input-compatible public type; parsing always materializes legacy omission as null. */
+export type ApprovalRequest = Omit<ParsedApprovalRequest, 'rememberScope'> & {
+  readonly rememberScope?: ApprovalRememberScope | null;
+};
 
 /**
  * A row of the Home "Needs your decision" inbox (W3 §D2). This is the
@@ -76,6 +93,12 @@ export const approvalInboxItemSchema = z
       'Redacted inbox arguments'
     ).default({}),
     requestedAt: isoTimestampSchema,
+    /** Utility-authored, display-safe scope witness; never an opaque scope id. */
+    rememberScope: approvalRememberScopeSchema.nullable().default(null),
   })
   .strict();
-export type ApprovalInboxItem = z.infer<typeof approvalInboxItemSchema>;
+type ParsedApprovalInboxItem = z.infer<typeof approvalInboxItemSchema>;
+/** Input-compatible public type; parsing always materializes legacy omission as null. */
+export type ApprovalInboxItem = Omit<ParsedApprovalInboxItem, 'rememberScope'> & {
+  readonly rememberScope?: ApprovalRememberScope | null;
+};
