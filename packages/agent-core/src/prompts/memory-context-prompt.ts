@@ -35,11 +35,7 @@
 
 import { DEFAULT_MEMORY_PROVENANCE_KIND, provenanceRequiresFencing } from '@worksmith/protocol';
 import { isMemoryContentEligible } from '../memory/content-quality.js';
-import {
-  MEMORY_BLOCKED_PREFIX,
-  memoryBlockedReplacement,
-  scanMemoryThreats,
-} from '../memory/threat-scan.js';
+import { memoryBlockedReplacement, scanMemoryThreats } from '../memory/threat-scan.js';
 import { redactSecrets } from '../shared/redact-secrets.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 import type {
@@ -129,7 +125,7 @@ function renderItemText(
   provenance: MemoryRecallSnippet['provenanceKind'],
   threatScan: boolean
 ): { readonly text: string; readonly fenced: boolean; readonly blocked: boolean } {
-  if (threatScan && !text.startsWith(MEMORY_BLOCKED_PREFIX)) {
+  if (threatScan) {
     const findings = scanMemoryThreats(text);
     if (findings.length > 0) {
       return { text: memoryBlockedReplacement(findings), fenced: false, blocked: true };

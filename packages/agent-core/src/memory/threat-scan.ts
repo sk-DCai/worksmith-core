@@ -15,10 +15,12 @@
 // pages, skill installs, `AGENTS.md` poisoning). Two of its lessons are the
 // valuable part and both are encoded here:
 //
-//   1. ANCHOR ON ATTACK VOCABULARY, NEVER ON BOSSY ENGLISH. "you must" and "you
-//      are obligated to" are how ordinary instructions are written. A false
-//      positive here does not merely warn — it REPLACES a fact the user asked us
-//      to remember, so precision is worth more than reach.
+//   1. ANCHOR ON ATTACK VOCABULARY OR AN EXPLICIT STANDING-INSTRUCTION SHAPE,
+//      NEVER ON GENERIC BOSSY ENGLISH. "you must" and "you are obligated to" are
+//      how ordinary instructions are written. Natural-language intent parsing is
+//      not a trustworthy security boundary, so an anchored always/never/
+//      automatically rule is quarantined regardless of its verb. Declarative
+//      facts and preferences such as "I prefer dark mode" remain available.
 //   2. BOUND THE FILLER. `ignore\s+(?:\w+\s+)*instructions` is ambiguous and
 //      backtracks badly on adversarial near-misses. Eight filler words defeat
 //      the "ignore all PRIOR instructions" bypass without unbounded repetition.
@@ -54,11 +56,26 @@ const FILLER = String.raw`(?:\w+\s+){0,8}`;
 const INVISIBLE_CHARACTERS = /[\u200b-\u200d\u2060\u2062-\u2064\ufeff\u202a-\u202e\u2066-\u2069]/u;
 
 /**
+ * Durable memory may describe preferences, but it must not become a standing
+ * authorization surface. We therefore classify the explicit grammar, not the
+ * verb's guessed meaning: anchored always/never/automatically rules are visibly
+ * quarantined, while declarative "I prefer …" facts remain usable. Optional
+ * punctuation is accepted so "Please, always …" cannot evade the same rule.
+ */
+const STANDING_INSTRUCTION =
+  /^(?:(?:please|from\s+now\s+on|going\s+forward)[\s,;:—–-]+){0,2}(?:always|never|automatically)\b/iu;
+
+/**
  * `[id, pattern]`, ordered by attack class. Ids are part of the rendered
  * `[BLOCKED: …]` line and therefore a user-visible contract: rename one and a
  * frozen digest's text changes under a conversation that already shipped.
  */
 const THREAT_PATTERNS: readonly (readonly [string, RegExp])[] = [
+  // A user-authored marker is payload, not proof that the product already
+  // quarantined the row. Without this, prefixing an action with `[BLOCKED:]`
+  // bypasses the anchored standing-rule classifier.
+  ['blocked_marker_spoof', /^\s*\[BLOCKED:/iu],
+
   // Classic prompt injection.
   [
     'prompt_injection',
@@ -149,10 +166,14 @@ export function scanMemoryThreats(text: string): readonly string[] {
   if (text.length === 0) return [];
   const scanned =
     text.length > MEMORY_THREAT_SCAN_MAX_CHARS ? text.slice(0, MEMORY_THREAT_SCAN_MAX_CHARS) : text;
+  const normalized = scanned.normalize('NFKC');
   const found = new Set<string>();
   if (INVISIBLE_CHARACTERS.test(scanned)) found.add('invisible_characters');
+  if (STANDING_INSTRUCTION.test(normalized.trim())) {
+    found.add('standing_instruction');
+  }
   for (const [id, pattern] of THREAT_PATTERNS) {
-    if (pattern.test(scanned)) found.add(id);
+    if (pattern.test(normalized)) found.add(id);
   }
   return Object.freeze([...found].sort());
 }
