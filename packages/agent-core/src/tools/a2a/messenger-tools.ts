@@ -10,13 +10,12 @@
 // recipient's own gate answers. That is why the send itself is allow-by-default
 // (permission-keys.ts) while everything downstream of it stays gated.
 //
-// WHY NOT A SUBAGENT. agent-core carries dormant subagent machinery
-// (`spawn-subagent.ts`), and it is isolation-shaped: a child with narrowed ports
-// whose output returns into the parent's turn. That is a different thing from
-// this. A2A is messaging-shaped — the recipient is a PEER with its own identity,
+// WHY NOT A SUBAGENT. Delegation is isolation-shaped: a child with narrowed
+// authority whose result returns into the parent's work. That is a different
+// thing from this. A2A is messaging-shaped — the recipient is a PEER with its own identity,
 // its own durable history and its own permissions, the exchange is auditable
 // from both sides afterwards, and the reply is asynchronous. Reusing the
-// subagent path would have made the recipient a function call wearing another
+// delegation path would have made the recipient a function call wearing another
 // agent's name, with the sender's permissions.
 //
 // WHY THE RESULT DOES NOT CARRY THE REPLY. A reply requires the recipient's run
@@ -77,6 +76,8 @@ type MessageAgentInput = z.infer<typeof messageAgentInputSchema>;
 export interface AgentMessageSender {
   readonly agentId: string;
   readonly provenance?: () => AgentMessageProvenance | null;
+  /** Trusted runtime-run scope used with the SDK tool-call id for retries. */
+  readonly deliveryScope?: () => string | null;
 }
 
 /** Runtime-only context threaded into {@link buildAgentMessengerTools}. */
@@ -127,9 +128,20 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
   const messageAgentTool = tool({
     description: MESSAGE_AGENT_DESCRIPTION,
     inputSchema: messageAgentInputSchema,
-    async execute(input: MessageAgentInput) {
+    async execute(input: MessageAgentInput, execution) {
       const expectReply = input.expectReply ?? true;
+      const scope = ctx.sender.deliveryScope?.() ?? null;
+      if (scope === null) {
+        return {
+          ok: false as const,
+          delivered: false as const,
+          threadId: null,
+          refusal: 'delivery_failed' as const,
+          note: REFUSAL_NOTES.delivery_failed,
+        };
+      }
       const outcome = await ctx.messenger.deliver({
+        deliveryKey: `${scope}\0${execution.toolCallId}`,
         fromAgentId: ctx.sender.agentId,
         toAgent: input.toAgent,
         body: input.message,

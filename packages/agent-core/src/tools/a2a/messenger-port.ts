@@ -28,6 +28,11 @@ export interface AgentMessageProvenance {
 
 /** A fully-validated send. Nothing here is re-validated downstream. */
 export interface AgentMessageDeliveryRequest {
+  /**
+   * Trusted per-tool-call identity. Production derives it from the runtime run
+   * and AI SDK tool-call id.
+   */
+  readonly deliveryKey: string;
   /** The run's trusted identity — never anything the model wrote. */
   readonly fromAgentId: string;
   /** The recipient AS THE SENDER NAMED IT: a roster name or an agent id. */

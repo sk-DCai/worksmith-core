@@ -13,7 +13,7 @@ import type {
   AgentMessageDeliveryRequest,
   AgentMessengerPort,
 } from '../messenger-port.js';
-import { buildAgentMessengerTools } from '../messenger-tools.js';
+import { type AgentMessageSender, buildAgentMessengerTools } from '../messenger-tools.js';
 import { A2A_MESSAGE_PERMISSION_KEY, MESSAGE_AGENT_TOOL_NAME } from '../permission-keys.js';
 
 interface Harness {
@@ -28,7 +28,7 @@ function harness(
     recipientName: 'Ops',
     replyExpected: true,
   },
-  sender = { agentId: 'agent-atlas' }
+  sender: AgentMessageSender = { agentId: 'agent-atlas' }
 ): Harness {
   const seen: AgentMessageDeliveryRequest[] = [];
   const messenger: AgentMessengerPort = {
@@ -37,7 +37,13 @@ function harness(
       return answer;
     },
   };
-  return { tools: buildAgentMessengerTools({ messenger, sender }), seen };
+  return {
+    tools: buildAgentMessengerTools({
+      messenger,
+      sender: { deliveryScope: () => 'runtime-sender-1', ...sender },
+    }),
+    seen,
+  };
 }
 
 const call = async (
@@ -47,7 +53,7 @@ const call = async (
   const tool = tools[MESSAGE_AGENT_TOOL_NAME] as {
     execute: (value: unknown, context: unknown) => Promise<Record<string, unknown>>;
   };
-  return tool.execute(input, {});
+  return tool.execute(input, { toolCallId: 'tool-call-1' });
 };
 
 describe('message_agent carries gate metadata, which is the whole reason it is reachable', () => {
@@ -92,6 +98,33 @@ describe('the sender is the run’s identity, never the model’s', () => {
     // take. Either way the port sees the bound identity.
     await call(tools, { toAgent: 'Ops', message: 'hello', from: 'agent-finance' });
     expect(seen[0]?.fromAgentId).toBe('agent-atlas');
+  });
+
+  it('binds retry identity to the trusted runtime scope and SDK tool-call id', async () => {
+    const { tools, seen } = harness();
+    await call(tools, { toAgent: 'Ops', message: 'check it' });
+    expect(seen[0]?.deliveryKey).toBe('runtime-sender-1\0tool-call-1');
+  });
+
+  it('fails closed without a trusted runtime scope and never reaches the port', async () => {
+    const seen: AgentMessageDeliveryRequest[] = [];
+    const tools = buildAgentMessengerTools({
+      messenger: {
+        deliver: async (request) => {
+          seen.push(request);
+          return {
+            delivered: true,
+            threadId: 'thread-1',
+            recipientName: 'Ops',
+            replyExpected: true,
+          };
+        },
+      },
+      sender: { agentId: 'agent-atlas' },
+    });
+    const result = await call(tools, { toAgent: 'Ops', message: 'check it' });
+    expect(result).toMatchObject({ delivered: false, refusal: 'delivery_failed' });
+    expect(seen).toHaveLength(0);
   });
 
   it('stamps the provenance the context resolves, and null when it resolves none', async () => {
