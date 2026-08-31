@@ -175,10 +175,13 @@ async function promoteArtifacts(input: FinalizationInput): Promise<void> {
  */
 async function promoteRunOutputs(input: FinalizationInput): Promise<void> {
   try {
+    const assistant = assistantMessages(input.stream.uiMessages);
+    const closingMessage = assistant.at(-1);
     const result = await input.ports.artifactPromotion.promoteRunOutputs({
       agentId: input.turn.agentId,
       conversationId: input.turn.conversationId,
       agentRunId: input.runId,
+      userFacingText: closingMessage ? uiMessageText(closingMessage) : '',
       ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
     });
     if (!result.ok) {

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { createInMemoryConnectionLookup } from '../approvals/in-memory-connection-lookup.js';
 import { ArtifactDraftSchema } from '../artifact-promotion/artifact-draft.js';
-import { SubagentResultSchema } from '../capability-boundary/subagent-contract.js';
 import {
   attachToolResultSummarizer,
   getToolResultSummarizer,
@@ -134,15 +133,6 @@ describe('safe integer boundaries', () => {
         sizeBytes: unsafeInteger,
         sourceTool: 'write_file',
         provenance: { agentRunId: 'run-1', resultRefId: 'result-1' },
-      }).success
-    ).toBe(false);
-    expect(
-      SubagentResultSchema.safeParse({
-        subagentRunId: 'subagent-1',
-        summary: 'done',
-        resultRefIds: [],
-        durationMs: unsafeInteger,
-        terminated: false,
       }).success
     ).toBe(false);
   });

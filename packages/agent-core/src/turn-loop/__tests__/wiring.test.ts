@@ -16,13 +16,7 @@ import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { requiredMediaKindsFromAttachments, resolveTurnModelId } from '../resolve-turn-model.js';
 import { runAgentTurn } from '../run-agent-turn.js';
-import {
-  createSpawnSubagentTool,
-  createSubagentRunner,
-  SPAWN_SUBAGENT_TOOL_NAME,
-} from '../subagent-runner.js';
 import type {
-  ModelStepInput,
   ModelStepRunner,
   PromptBuilderInput,
   RunAgentTurnInput,
@@ -455,152 +449,47 @@ describe('context compaction', () => {
   });
 });
 
-describe('subagent wiring', () => {
-  it('runs a child in an isolated conversation and returns its actual output', async () => {
-    let childToolNames: readonly string[] = [];
-    let childConversationId = '';
-    const projectedConversations: string[] = [];
-    const parentPorts = buildPorts({
-      toolRegistry: fakeToolRegistry(['read', 'write', SPAWN_SUBAGENT_TOOL_NAME]),
-      timelineProjection: {
-        writeMessageTimeline: async (input) => {
-          projectedConversations.push(input.conversationId);
-          return { ok: true, value: undefined };
-        },
-      },
-      modelStepRunner: {
-        runModelStep: async (input) => {
-          childToolNames = Object.keys(input.tools);
-          const userMessage = input.messages.findLast((message) => message.role === 'user');
-          childConversationId = input.runtimeContext.conversationId ?? '';
-          expect(userMessage).toBeDefined();
-          return {
-            uiMessages: [
-              {
-                id: 'child-assistant-1',
-                role: 'assistant',
-                parts: [
-                  { type: 'text', text: 'The deal closes Friday.' },
-                  {
-                    type: 'data-result',
-                    id: 'child-data-1',
-                    data: { resultRefId: 'child-ref-1' },
-                  },
-                ],
-              } as UIMessage,
-            ],
-            responseMessages: [],
-            step: { toolCalls: [], toolResults: [] },
-            finishReason: 'stop',
-          };
-        },
-      },
-    });
-    const runner = createSubagentRunner({
-      parentPorts,
-      runTurn: runAgentTurn,
-      base: {
-        agentId: 'agent-1',
-        conversationId: 'conv-1',
-        modelId: 'anthropic/claude-haiku-4-5-20251001',
-      },
-      now: () => 1_000,
-    });
-    const result = await runner({
-      parentAgentRunId: 'run-1',
-      instructions: 'summarize the deal',
-      allowedToolNames: ['read'],
-      inheritedRefIds: ['ref-1'],
-      expectedOutput: 'a summary',
-    });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.summary).toBe('The deal closes Friday.');
-      expect(result.value.resultRefIds).toEqual(['ref-1', 'child-ref-1']);
-    }
-    expect(childConversationId).not.toBe('conv-1');
-    expect(projectedConversations).not.toContain('conv-1');
-    expect(childToolNames).toEqual(['read']);
-    expect(childToolNames).not.toContain(SPAWN_SUBAGENT_TOOL_NAME);
-    expect(childToolNames).not.toContain('write');
-  });
-
-  it('does not expose parentAgentRunId in the model-facing schema', () => {
-    const runner = createSubagentRunner({
-      parentPorts: buildPorts(),
-      base: { agentId: 'agent-1', conversationId: 'conv-1' },
-    });
-    const toolSet = createSpawnSubagentTool({
-      runner,
-      parentAgentRunId: 'run-1',
-    });
-    const spawnTool = toolSet[SPAWN_SUBAGENT_TOOL_NAME] as {
-      inputSchema: { safeParse: (value: unknown) => { success: boolean } };
-    };
-    expect(
-      spawnTool.inputSchema.safeParse({
-        instructions: 'go',
-        allowedToolNames: [],
-        parentAgentRunId: 'attacker',
-      }).success
-    ).toBe(false);
-  });
-
-  it('registers spawn_subagent only when enabled', async () => {
-    let captured: ModelStepInput | undefined;
-    const ports = buildPorts({
-      toolRegistry: fakeToolRegistry(['read']),
-      modelStepRunner: {
-        runModelStep: async (input) => {
-          captured = input;
-          return {
-            uiMessages: [],
-            responseMessages: [],
-            step: { toolCalls: [], toolResults: [] },
-            finishReason: 'stop',
-          };
-        },
-      },
-    });
-    await runAgentTurn(baseInput(), ports, { enableSubagents: true });
-    expect(Object.keys(captured?.tools ?? {})).toContain(SPAWN_SUBAGENT_TOOL_NAME);
-
-    let toolsWithoutSubagents: readonly string[] = [];
-    await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        toolRegistry: fakeToolRegistry(['read']),
-        modelStepRunner: {
-          runModelStep: async (input) => {
-            toolsWithoutSubagents = Object.keys(input.tools);
-            return {
-              uiMessages: [],
-              responseMessages: [],
-              step: { toolCalls: [], toolResults: [] },
-              finishReason: 'stop',
-            };
-          },
-        },
-      })
-    );
-    expect(toolsWithoutSubagents).not.toContain(SPAWN_SUBAGENT_TOOL_NAME);
-  });
-});
-
 // The `<artifact …>` blocks `promoteArtifacts` scans for are a shape no
 // Worksmith prompt ever asks a model to emit, so promotion had no reachable
 // trigger at all. Finalization therefore also asks the port to promote what the
 // run demonstrably DID produce — the files its own durable footprints record.
 describe('artifact promotion wiring', () => {
   it('asks the port to promote the run outputs exactly once per finalized turn', async () => {
-    const calls: Array<{ readonly agentRunId: string; readonly taskId?: string }> = [];
+    const calls: Array<{
+      readonly agentRunId: string;
+      readonly taskId?: string;
+      readonly userFacingText?: string;
+    }> = [];
     const ports = buildPorts({
+      modelStepRunner: {
+        runModelStep: async () => ({
+          uiMessages: [
+            {
+              id: 'asst-plan',
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'I am using scratch.csv while I work.' }],
+            } as UIMessage,
+            {
+              id: 'asst-final',
+              role: 'assistant',
+              parts: [
+                { type: 'text', text: 'I created ' },
+                { type: 'text', text: 'report.csv for you.' },
+              ],
+            } as UIMessage,
+          ],
+          responseMessages: [],
+          step: { toolCalls: [], toolResults: [] },
+          finishReason: 'stop',
+        }),
+      },
       artifactPromotion: {
         policy: { evaluate: () => ({ kind: 'skip', reason: 'noop' }) },
         promote: async () => ({ ok: true, value: undefined }),
         promoteRunOutputs: async (input) => {
           calls.push({
             agentRunId: input.agentRunId,
+            ...(input.userFacingText === undefined ? {} : { userFacingText: input.userFacingText }),
             ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
           });
           return { ok: true, value: { promoted: 1, unchanged: 0, skipped: 0 } };
@@ -611,7 +500,9 @@ describe('artifact promotion wiring', () => {
     const result = await runAgentTurn(baseInput({ taskId: 'task-1' }), ports);
 
     expect(result.ok).toBe(true);
-    expect(calls).toEqual([{ agentRunId: 'run-1', taskId: 'task-1' }]);
+    expect(calls).toEqual([
+      { agentRunId: 'run-1', taskId: 'task-1', userFacingText: 'I created report.csv for you.' },
+    ]);
   });
 
   it('keeps a failed promotion out of the run outcome', async () => {

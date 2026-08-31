@@ -83,6 +83,12 @@ describe('compileRulesetForAgent', () => {
           pattern: '**',
           action: 'ask',
         },
+        {
+          id: 'builtin:defaults:runtime.delegate',
+          permission: 'runtime.delegate',
+          pattern: '**',
+          action: 'ask',
+        },
       ])
     );
   });

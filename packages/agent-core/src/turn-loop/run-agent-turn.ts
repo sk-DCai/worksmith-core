@@ -1,4 +1,4 @@
-import type { ModelMessage, ToolSet } from 'ai';
+import type { ModelMessage } from 'ai';
 
 import { err, ok, type Result } from '../shared/result.js';
 import {
@@ -37,7 +37,6 @@ import {
   consultSourceFailover,
   sourceFailoverLogReason,
 } from './source-failover.js';
-import { createSpawnSubagentTool, createSubagentRunner } from './subagent-runner.js';
 import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
 import {
   buildCheckpoint,
@@ -141,34 +140,12 @@ export async function runAgentTurn(
   if (earlyCancellation) return ok(earlyCancellation);
 
   const preparationTurn = checkpoint ? { ...turn, modelId: checkpoint.provider.modelId } : turn;
-  const extendTools = options.enableSubagents
-    ? (tools: ToolSet, modelId: string): ToolSet => ({
-        ...tools,
-        ...createSpawnSubagentTool({
-          runner: createSubagentRunner({
-            parentPorts: ports,
-            runTurn: (childInput, childPorts) =>
-              runAgentTurn(childInput, childPorts, { now, enableSubagents: false }),
-            base: {
-              agentId: turn.agentId,
-              conversationId: turn.conversationId,
-              ...(turn.userId ? { userId: turn.userId } : {}),
-              ...(turn.projectId ? { projectId: turn.projectId } : {}),
-              modelId,
-            },
-            now,
-          }),
-          parentAgentRunId: runId,
-        }),
-      })
-    : undefined;
   const prepared = await prepareAgentTurn({
     turn: preparationTurn,
     ports,
     digestLimit: options.digestLimit ?? DEFAULT_DIGEST_LIMIT,
     runId,
     now,
-    ...(extendTools ? { extendTools } : {}),
   });
   if (!prepared.ok) return err(prepared.error);
 

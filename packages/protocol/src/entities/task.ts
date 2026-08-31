@@ -77,7 +77,14 @@ export type TaskPromotion = z.infer<typeof taskPromotionSchema>;
  * (`a2a_thread_tasks`, `channel_lane_tasks`, `schedule_claims`,
  * `trigger_batches`), never from provenance prose.
  */
-export const taskOriginSchema = z.enum(['chat', 'schedule', 'trigger', 'agent', 'channel']);
+export const taskOriginSchema = z.enum([
+  'chat',
+  'schedule',
+  'trigger',
+  'agent',
+  'channel',
+  'delegated',
+]);
 export type TaskOrigin = z.infer<typeof taskOriginSchema>;
 
 const TASK_ORIGIN_LABELS: Readonly<Record<TaskOrigin, string>> = {
@@ -86,6 +93,7 @@ const TASK_ORIGIN_LABELS: Readonly<Record<TaskOrigin, string>> = {
   trigger: 'Triggered',
   agent: 'From another agent',
   channel: 'From a channel',
+  delegated: 'Delegated task',
 };
 
 /** The words a surface prints for an origin. Sentence case, never a token. */
@@ -104,6 +112,7 @@ const TASK_ORIGIN_PHRASES: Readonly<Record<TaskOrigin, string>> = {
   trigger: 'started by a trigger',
   agent: 'started by another agent',
   channel: 'started from a channel',
+  delegated: 'started as delegated work',
 };
 
 export function taskOriginPhrase(origin: TaskOrigin): string {

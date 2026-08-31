@@ -80,6 +80,11 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible('capability.trigger')).toBe(false);
   });
 
+  it('says no for delegation, whose V1 authority is intentionally per-call', () => {
+    expect(standingGrantExpressible('runtime.delegate')).toBe(false);
+    expect(chatScopedGrantExpressible('runtime.delegate')).toBe(false);
+  });
+
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
@@ -89,6 +94,7 @@ describe('standingGrantExpressible', () => {
       'a2a.message',
       'media.generate',
       'capability.trigger',
+      'runtime.delegate',
     ]);
   });
 });

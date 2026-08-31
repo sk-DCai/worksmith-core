@@ -45,7 +45,6 @@ export interface RunAgentTurnOptions {
   readonly digestLimit?: number;
   readonly now?: () => number;
   readonly onToolStepFinish?: (toolNames: readonly string[]) => Promise<void>;
-  readonly enableSubagents?: boolean;
   readonly maxOverflowRetries?: number;
   /** Test seam. Production shares the module tracker so rebuilds are countable across turns. */
   readonly capabilityEpochTracker?: CapabilityEpochTracker;

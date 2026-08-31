@@ -1,0 +1,86 @@
+import { type ToolSet, tool } from 'ai';
+import { z } from 'zod';
+import { attachGatedToolMetadata } from '../tool-metadata.js';
+import type { DelegationParentIdentity, DurableDelegationPort } from './delegation-port.js';
+import {
+  DELEGATION_PERMISSION_KEY,
+  DELEGATION_PERMISSION_TARGET,
+  DURABLE_DELEGATION_TOOL_NAME,
+} from './permission-keys.js';
+
+const delegationInputSchema = z
+  .object({
+    instructions: z.string().trim().min(1).max(8_000),
+    expectedOutput: z.string().trim().min(1).max(2_000).optional(),
+  })
+  .strict();
+
+export interface DurableDelegationToolContext {
+  readonly port: DurableDelegationPort;
+  /** Trusted live identity; null refuses rather than accepting model-supplied IDs. */
+  readonly parent: () => DelegationParentIdentity | null;
+  readonly deliveryScope: () => string | null;
+}
+
+const noteForRefusal = {
+  unavailable:
+    'The child task could not be queued right now. No child result exists; continue this task without waiting for one.',
+  conflict:
+    'This tool call conflicts with child work already reserved by this run. Nothing new was queued.',
+  limit_reached: 'This run has already created its one allowed child task. Nothing new was queued.',
+} as const;
+
+export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): ToolSet {
+  const definition = tool({
+    description:
+      'Queue one bounded child task for this same agent. The child runs asynchronously through normal task, approval, transcript, evidence, and artifact handling. This returns only a queued task handle; it never waits for or returns the child result. A run may create at most one child, and a child cannot create another child.',
+    inputSchema: delegationInputSchema,
+    async execute(input, execution) {
+      const parent = ctx.parent();
+      const scope = ctx.deliveryScope();
+      if (parent === null || scope === null) {
+        return { ok: false as const, queued: false as const, refusal: 'unavailable' as const };
+      }
+      const outcome = await ctx.port.enqueue({
+        delegationKey: `${scope}\0${execution.toolCallId}`,
+        parent,
+        toolCallId: execution.toolCallId,
+        instructions: input.instructions,
+        expectedOutput: input.expectedOutput ?? null,
+      });
+      if (!outcome.queued) {
+        return {
+          ok: false as const,
+          queued: false as const,
+          refusal: outcome.refusal,
+          note: noteForRefusal[outcome.refusal],
+        };
+      }
+      return {
+        ok: true as const,
+        queued: true as const,
+        taskId: outcome.taskId,
+        runId: outcome.runId,
+        note: 'The child task is queued and visible as separate delegated work. Its result is not returned to this tool call; do not wait for it here.',
+      };
+    },
+  });
+
+  return {
+    [DURABLE_DELEGATION_TOOL_NAME]: attachGatedToolMetadata(definition, {
+      permissionKey: DELEGATION_PERMISSION_KEY,
+      riskProfile: 'medium',
+      targetKind: 'capability',
+      summarize: (input) => {
+        const parsed = delegationInputSchema.safeParse(input);
+        const preview = parsed.success ? parsed.data.instructions.slice(0, 160) : 'Delegated work';
+        return {
+          question: 'Allow the agent to queue one bounded child task?',
+          redactedArgs: { instructions: preview },
+          riskProfile: 'medium',
+          target: DELEGATION_PERMISSION_TARGET,
+        };
+      },
+    }),
+  };
+}

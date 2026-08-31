@@ -414,6 +414,15 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
+    // Starting another durable run consumes model quota and may later reach
+    // ordinary approval-gated effects. It therefore asks explicitly even
+    // though the child remains narrowed to this agent's existing authority.
+    {
+      id: builtinRuleId('defaults', 'runtime.delegate'),
+      permission: 'runtime.delegate',
+      pattern: '**',
+      action: 'ask',
+    },
     // Reaching a connected app asks; reading the locally-held catalog of what
     // the user already connected does not. The search reaches nothing, changes
     // nothing and discloses nothing they have not already set up, so gating it

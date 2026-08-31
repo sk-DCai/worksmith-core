@@ -192,14 +192,6 @@ export {
   sourceFailoverEligibility,
   sourceFailoverLogReason,
 } from './source-failover.js';
-export {
-  type CreateSubagentRunnerOptions,
-  createSpawnSubagentTool,
-  createSubagentRunner,
-  SPAWN_SUBAGENT_TOOL_NAME,
-  type SpawnSubagentToolInput,
-  SpawnSubagentToolInputSchema,
-} from './subagent-runner.js';
 export { estimateMessageTokens } from './token-estimate.js';
 export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
 export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';

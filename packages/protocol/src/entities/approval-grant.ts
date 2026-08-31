@@ -139,6 +139,10 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // None of the durable categories can name that right, so remembering one
   // approval as folder access would both mislabel it and fail to govern it.
   'capability.trigger',
+  // Delegation starts another quota-consuming run. V1 deliberately has only a
+  // per-call approval: no durable category or bounded target expresses a
+  // standing right to create future child work without asking again.
+  'runtime.delegate',
 ];
 
 /**
