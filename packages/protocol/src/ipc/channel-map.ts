@@ -84,7 +84,7 @@ import {
   browserViewportBoundsSchema,
 } from './browser-navigation.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
-import { effectiveAccessChannel } from './effective-access-channel.js';
+import { capabilityRowSchema, effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
@@ -103,20 +103,6 @@ const requestCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) 
   withSerializedByteCap(schema, RUNTIME_LIMITS.requestBytes, label);
 
 const connectionIdSchema = runtimeIdSchema;
-
-/**
- * One Regime-A "Apps" capability row (W3 §D `permissions.getEffectiveAccess`):
- * the effective grants for one connection the agent can reach, plus a
- * plain-language label the card renders instead of a connection id.
- */
-const capabilityRowSchema = z
-  .object({
-    connectionId: connectionIdSchema,
-    label: z.string().min(1).max(256),
-    capabilities: capabilityGrantsSchema,
-    readOnlyMode: z.boolean(),
-  })
-  .strict();
 
 /**
  * The typed IPC channel map — the spine of the process boundary
@@ -696,6 +682,14 @@ const channelMapBase = {
             connectionId: connectionIdSchema,
             capabilities: capabilityGrantsSchema,
             readOnlyMode: z.boolean(),
+            /**
+             * L6 F8 selection: make this the account the agent's runs use for
+             * the connection's toolkit. OMITTED LEAVES THE CHOICE ALONE — a
+             * bucket edit is not a selection, and a card that silently
+             * re-pointed which mailbox an agent reaches would be the worst kind
+             * of permissions surprise.
+             */
+            preferred: z.boolean().optional(),
           })
           .strict(),
         'Set-agent-key request'

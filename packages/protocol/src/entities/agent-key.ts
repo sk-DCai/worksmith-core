@@ -22,6 +22,13 @@ export const agentKeySchema = z
     connectionId: idSchema,
     capabilities: capabilityGrantsSchema,
     readOnlyMode: z.boolean().default(false),
+    /**
+     * L6 F8 selection: this agent's chosen account for the connection's toolkit,
+     * used only to break a tie between two connected accounts of one toolkit.
+     * Defaults false, mirroring the column — a key written before selection
+     * existed simply records no choice, which is what an upgrade should say.
+     */
+    preferred: z.boolean().default(false),
     grantedAt: isoTimestampSchema,
     updatedAt: isoTimestampSchema,
   })

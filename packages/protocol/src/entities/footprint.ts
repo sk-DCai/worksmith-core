@@ -53,6 +53,18 @@ const appFootprintSchema = z.object({
   ...footprintFields,
   scope: z.literal('app'),
   connectionId: idSchema,
+  /**
+   * What the user calls the account this act reached (F8). Additive and
+   * optional: a producer that omits it states only "some connection", which is
+   * all a pre-selection row could ever say.
+   *
+   * It exists because `connectionId` is an internal id and a workspace can hold
+   * two accounts of one app — a ledger line reading "Gmail" cannot say which
+   * mailbox was written to, and that is precisely what a receipt is for. The
+   * value is `connections.account_label`, derived from the toolkit and a count
+   * and never from vendor data.
+   */
+  accountLabel: z.string().min(1).optional(),
   classification: appFootprintClassificationSchema,
   diffstat: z.null().default(null),
 });

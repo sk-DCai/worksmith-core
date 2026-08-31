@@ -72,6 +72,47 @@ describe('permissions namespace', () => {
     ).not.toThrow();
   });
 
+  /**
+   * L6 F8 selection. Both halves are back-compatible on purpose: a workspace
+   * that has never held two accounts of one toolkit keeps sending and receiving
+   * exactly the shapes it sent before, and absent reads as "identity unknown,
+   * nobody has chosen" rather than as a validation failure.
+   */
+  it('carries the account identity and the choice, and both stay optional', () => {
+    const channel = channelMap.permissions.getEffectiveAccess;
+    const row = {
+      connectionId: 'conn-1',
+      label: 'Gmail account 2',
+      capabilities: validCapabilities,
+      readOnlyMode: false,
+    };
+    expect(() =>
+      channel.response.parse({
+        apps: [{ ...row, vendorAccountId: 'ca_gmail_personal', preferred: true }],
+        machine: { folders: [validFolderGrant], posture: 'ask-before-changes' },
+      })
+    ).not.toThrow();
+    expect(() =>
+      channel.response.parse({
+        apps: [{ ...row, vendorAccountId: '' }],
+        machine: { folders: [validFolderGrant], posture: 'ask-before-changes' },
+      })
+    ).not.toThrow();
+
+    const setAgentKey = channelMap.permissions.setAgentKey.request;
+    const write = {
+      agentId: 'assistant',
+      connectionId: 'conn-1',
+      capabilities: validCapabilities,
+      readOnlyMode: false,
+    };
+    // Omitted is a bucket edit that says nothing about the choice; present is a
+    // selection. Both are legal, and nothing else is.
+    expect(() => setAgentKey.parse(write)).not.toThrow();
+    expect(() => setAgentKey.parse({ ...write, preferred: true })).not.toThrow();
+    expect(() => setAgentKey.parse({ ...write, preferred: 'yes' })).toThrow();
+  });
+
   it('setFolderGrant returns a folder grant', () => {
     const channel = channelMap.permissions.setFolderGrant;
     expect(() =>

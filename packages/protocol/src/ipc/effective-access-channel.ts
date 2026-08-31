@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { capabilityGrantsSchema } from '../entities/agent-key.js';
 import { idSchema } from '../entities/common.js';
+import { VENDOR_ACCOUNT_ID_CHARACTERS } from '../entities/connection.js';
 import { permissionActionSchema, permissionMatchedLayerSchema } from '../entities/ruleset.js';
 import {
   publicResponseSchema,
@@ -161,3 +163,31 @@ export const effectiveAccessChannel = defineChannel({
   // a large catalog from reaching that cap in the first place.
   response: publicResponseSchema(effectiveAccessProjectionSchema),
 });
+
+/**
+ * One Regime-A "Apps" capability row (W3 §D `permissions.getEffectiveAccess`):
+ * the effective grants for one connection the agent can reach, plus a
+ * plain-language label the card renders instead of a connection id.
+ *
+ * It lives beside the W0b projection above rather than in the channel map,
+ * because the two are the same question asked by two surfaces — and the map has
+ * a size the grandfather list bought it and nothing more.
+ *
+ * L6 F8 added the two account fields, because a workspace may now hold TWO
+ * accounts of one toolkit and a row that named neither which account it is nor
+ * whether this agent picked it could not be told apart from its sibling. Both
+ * are OPTIONAL so every response shape written before selection still parses —
+ * absent reads exactly as F8's first half read it: identity unknown, nobody has
+ * chosen. The store always sends both.
+ */
+export const capabilityRowSchema = z
+  .object({
+    connectionId: runtimeIdSchema,
+    /** `connections.account_label` — toolkit-derived, never vendor data. */
+    label: z.string().min(1).max(256),
+    vendorAccountId: z.string().max(VENDOR_ACCOUNT_ID_CHARACTERS).optional(),
+    capabilities: capabilityGrantsSchema,
+    readOnlyMode: z.boolean(),
+    preferred: z.boolean().optional(),
+  })
+  .strict();
