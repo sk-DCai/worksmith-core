@@ -95,6 +95,21 @@ export const footprintSchema = z
 export type Footprint = z.infer<typeof footprintSchema>;
 
 /**
+ * A cold transcript asks only for run ids that are already visible in its
+ * bounded read model. One reference per id keeps the utility response bounded
+ * independently of the size of the task-global footprint ledger.
+ */
+export const TRANSCRIPT_ARTIFACT_REFERENCE_LIMIT = 64;
+
+export const transcriptArtifactReferenceSchema = z
+  .object({
+    runtimeRunId: idSchema,
+    footprint: footprintSchema,
+  })
+  .strict();
+export type TranscriptArtifactReference = z.infer<typeof transcriptArtifactReferenceSchema>;
+
+/**
  * One memory line on a run receipt (INTENT §"Memory extraction is a consequence,
  * so it appears on the task receipt", amendment 2: "Scope is visible on that
  * receipt line"). A read-model projection of a durable memory item — never a
