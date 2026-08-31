@@ -9,6 +9,7 @@ import {
   type TranscriptBodyDraft,
   transcriptAppendKey,
   transcriptAppendKeySchema,
+  transcriptAttachmentSchema,
   transcriptBodyDraftSchema,
   transcriptConversationId,
   transcriptInteractivePartFromUiPart,
@@ -46,6 +47,22 @@ const message = (overrides: Record<string, unknown> = {}) => ({
   createdAt: '2026-08-21T09:00:00.000Z',
   attachments: [],
   ...overrides,
+});
+
+describe('durable transcript attachment kinds', () => {
+  const attachment = {
+    artifactId: 'artifact-audio',
+    bytes: 4,
+    sha256: 'a'.repeat(64),
+    name: 'voice-note.ogg',
+    mimeType: 'audio/ogg',
+    createdAt: '2026-08-31T09:00:00.000Z',
+  };
+
+  it('represents channel voice and audio durably as one audio kind', () => {
+    expect(transcriptAttachmentSchema.parse({ ...attachment, kind: 'audio' }).kind).toBe('audio');
+    expect(() => transcriptAttachmentSchema.parse({ ...attachment, kind: 'voice' })).toThrow();
+  });
 });
 
 describe('transcript body envelope (C-11)', () => {

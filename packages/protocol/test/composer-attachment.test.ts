@@ -35,6 +35,7 @@ describe('the attachment format table', () => {
     expect(attachmentFormatForName('README')).toBeUndefined();
     expect(attachmentFormatForName('.env')).toBeUndefined();
     expect(attachmentFormatForName('payload.svg')).toBeUndefined();
+    expect(attachmentFormatForName('voice-note.mp3')).toBeUndefined();
     expect(attachmentFormatForName('installer.exe')).toBeUndefined();
   });
 

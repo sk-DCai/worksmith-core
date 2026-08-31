@@ -457,6 +457,10 @@ export const transcriptAppendKey = {
   }): string => `backfill:v1:${input.taskId}:${input.runId}:${input.slot}`,
 } as const;
 
+/** One durable kind vocabulary shared by the wire, trusted staging and SQLite. */
+export const transcriptAttachmentKindSchema = z.enum(['image', 'pdf', 'text', 'audio']);
+export type TranscriptAttachmentKind = z.infer<typeof transcriptAttachmentKindSchema>;
+
 /**
  * An attachment as the transcript renders it (C-31). `artifactId` carries NO
  * foreign key and `bytes`/`sha256`/`name` are denormalized, so a message renders
@@ -465,7 +469,7 @@ export const transcriptAppendKey = {
 export const transcriptAttachmentSchema = z
   .object({
     artifactId: runtimeIdSchema,
-    kind: z.enum(['image', 'pdf', 'text']),
+    kind: transcriptAttachmentKindSchema,
     bytes: nonnegativeSafeIntegerSchema.max(TRANSCRIPT_LIMITS.attachmentBytes),
     sha256: z.string().regex(/^[0-9a-f]{64}$/u),
     name: z.string().min(1).max(255),

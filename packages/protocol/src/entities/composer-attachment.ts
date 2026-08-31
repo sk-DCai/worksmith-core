@@ -7,8 +7,12 @@ import { TRANSCRIPT_LIMITS, type TranscriptAttachment } from './transcript-messa
  * format becomes (L1 B2).
  *
  * The durable manifest (`transcriptAttachmentSchema`) already spells what an
- * attachment IS once it is stored: three kinds, content-addressed, denormalized
- * beside the message. What did not exist is the vocabulary for the step before
+ * attachment IS once it is stored: content-addressed and denormalized beside
+ * the message. The composer intentionally admits only its existing image,
+ * document and text subset; channel-owned audio enters through a trusted rail,
+ * never this public intake.
+ *
+ * What did not exist is the vocabulary for the step before
  * that — the composer's own three kinds, one of which (`text-blob`) has no file
  * behind it at all, because it was pasted.
  *
