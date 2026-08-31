@@ -158,11 +158,50 @@ describe('summarizeCapabilityExecution', () => {
     }
   });
 
+  /**
+   * L6 F8 selection. A workspace can hold two accounts of one app, and a card
+   * that named only the app would be asking about one of two mailboxes without
+   * saying which — the F-11 shape (a card describing the wrong act) pointed at
+   * an account instead of a file.
+   */
+  it('names the account the run is bound to, when the run has one', () => {
+    const summary = summarizeCapabilityExecution(
+      { capability: 'linear/create_issue' },
+      catalog,
+      () => 'Linear account 2'
+    );
+
+    expect(summary.question).toContain('Linear (Linear account 2)');
+    // The IDENTITY still reaches the durable row as the app it is about, so an
+    // "Always allow" reconstructed from `redactedArgs` is unaffected.
+    expect(summary.redactedArgs).toMatchObject({ capability: 'linear/create_issue' });
+  });
+
+  it('leaves the copy exactly as it was for a run with no account frozen', () => {
+    const plain = summarizeCapabilityExecution({ capability: 'linear/create_issue' }, catalog);
+    // Both shapes of "no label": no lookup at all, and a lookup that answers
+    // nothing (the connection row has gone). Neither may invent a parenthesis.
+    for (const lookup of [undefined, () => undefined, () => '']) {
+      const summary = summarizeCapabilityExecution(
+        { capability: 'linear/create_issue' },
+        catalog,
+        lookup
+      );
+      expect(summary.question).toBe(plain.question);
+      expect(summary.question).not.toContain('(');
+    }
+  });
+
   it('keeps the card copy free of the banned vocabulary', () => {
     const questions = [
       summarizeCapabilityExecution({ capability: 'linear/create_issue' }, catalog).question,
       summarizeCapabilityExecution({ capability: 'linear/nope' }, catalog).question,
       summarizeCapabilityExecution(null, catalog).question,
+      summarizeCapabilityExecution(
+        { capability: 'linear/create_issue' },
+        catalog,
+        () => 'Linear account 2'
+      ).question,
     ];
 
     for (const question of questions) {

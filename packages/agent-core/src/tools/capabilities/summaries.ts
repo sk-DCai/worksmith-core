@@ -78,7 +78,16 @@ export interface CapabilityExecutionSummaryInput {
  */
 export function summarizeCapabilityExecution(
   input: unknown,
-  catalog: CapabilityCatalog
+  catalog: CapabilityCatalog,
+  /**
+   * The ACCOUNT this run's calls reach for this capability, when the run froze
+   * one (L6 F8). Named on the card because a workspace can hold a work mailbox
+   * and a personal one: "Let the agent use Send email in Connected apps?" is a
+   * question the person cannot answer without knowing which of the two it is
+   * about — the F-11 shape (a card describing the wrong act) pointed at an
+   * account instead of a file. Absent leaves the copy exactly as W3 shipped it.
+   */
+  accountLabelFor?: (capabilityId: string) => string | undefined
 ): ToolSummary {
   const source = coerceCapabilityInput(input);
   const descriptor = findCapability(catalog, source.capability);
@@ -100,7 +109,16 @@ export function summarizeCapabilityExecution(
 
   const title =
     echoToolArgument(descriptor.title, MAX_ECHOED_NAME_CHARS) ?? descriptor.capabilityId;
-  const app = echoToolArgument(descriptor.sourceName, MAX_ECHOED_NAME_CHARS) ?? UNKNOWN_APP;
+  const sourceName = echoToolArgument(descriptor.sourceName, MAX_ECHOED_NAME_CHARS) ?? UNKNOWN_APP;
+  // Bounded and flattened like every other echoed name, even though this one is
+  // ours: the card's copy rules do not care who wrote a string, and a label that
+  // grew a newline would break the sentence on the one screen that must read
+  // cleanly.
+  const account = echoToolArgument(
+    accountLabelFor?.(descriptor.capabilityId),
+    MAX_ECHOED_NAME_CHARS
+  );
+  const app = account === null ? sourceName : `${sourceName} (${account})`;
   const scope = capabilityArgumentScope(source.arguments);
   return {
     // The SCOPE is named on the card, and that is not decoration (A2). A

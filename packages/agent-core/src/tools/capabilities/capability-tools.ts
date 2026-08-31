@@ -110,6 +110,23 @@ const EXECUTE_DESCRIPTION = `Use one capability offered by a connected app. Pass
 export interface CapabilityToolContext {
   readonly catalog: CapabilityCatalog | (() => CapabilityCatalog);
   readonly executor: CapabilityExecutorPort;
+  /**
+   * What the user calls the ACCOUNT this run's calls reach, for one capability
+   * id (L6 F8 selection). Card copy only — it changes no decision, no catalog
+   * and no tool list.
+   *
+   * Optional because it is a per-RUN fact and most runs have none: a run with no
+   * frozen account gets exactly the sentence W3 shipped. It takes the capability
+   * id rather than a toolkit because agent-core knows nothing about toolkits —
+   * mapping one to the other is the composition's job, beside the vendor
+   * adapter that owns the vocabulary.
+   *
+   * The label itself comes from `connections.account_label`, which is derived
+   * from the toolkit and a count and never from vendor data. A card is a consent
+   * surface, and quoting an app-written string on it is what the whole
+   * summaries module exists to avoid.
+   */
+  readonly accountLabelFor?: (capabilityId: string) => string | undefined;
 }
 
 export function buildCapabilityTools(ctx: CapabilityToolContext): ToolSet {
@@ -234,7 +251,8 @@ export function buildCapabilityTools(ctx: CapabilityToolContext): ToolSet {
       // which forgets to declare fails that way (refused) rather than the other
       // way (ungated).
       targetKind: 'capability',
-      summarize: (toolInput) => summarizeCapabilityExecution(toolInput, catalogNow()),
+      summarize: (toolInput) =>
+        summarizeCapabilityExecution(toolInput, catalogNow(), ctx.accountLabelFor),
     }),
   };
 }

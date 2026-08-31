@@ -57,6 +57,18 @@ export interface CapabilityExecutionOutcome {
    * the caller — the reason is almost always in `text`.
    */
   readonly refused: boolean;
+  /**
+   * The durable connection row that SERVED this call, when the implementing
+   * adapter models accounts (L6 F8). EVIDENCE, never payload: no model-facing
+   * result carries it, and the caller stamps it on the footprint so an act is
+   * attributed to the account that performed it. One toolkit can hold two
+   * accounts, and resolving the row afterwards by toolkit alone names whichever
+   * matched first — a receipt that says the wrong mailbox.
+   *
+   * Absent (and `''`) mean no row served this: a vendor meta call, an adapter
+   * with no account model, or a call refused before any row was chosen.
+   */
+  readonly connectionId?: string;
 }
 
 /**
