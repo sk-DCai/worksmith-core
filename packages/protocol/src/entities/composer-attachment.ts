@@ -107,12 +107,30 @@ export function sanitizeAttachmentName(raw: string, fallback = 'attachment'): st
   );
 }
 
+/**
+ * The format a lowercased extension (dot included) resolves to, or `undefined`
+ * when Worksmith does not accept it. The union it returns keeps the literal
+ * `kind`/`mimeType` of the one table, so a caller that has already excluded
+ * text is left holding only mimes the shared signature table can prove.
+ *
+ * A caller holding a PATH must take its extension with `extname` first: the
+ * last dot of `/photos/v1.2/note` is not an extension.
+ *
+ * Own-property only. `attachmentFormatForName` could rely on its argument
+ * carrying a leading dot; this one takes whatever a caller has, and a plain
+ * index would hand back `Object.prototype.constructor` for the extension
+ * `constructor` — a function returned from a signature that promises a format.
+ */
+export function attachmentFormatForExtension(extension: string): AttachmentFormat | undefined {
+  if (!Object.hasOwn(ATTACHMENT_FORMATS, extension)) return undefined;
+  return (ATTACHMENT_FORMATS as Readonly<Record<string, AttachmentFormat>>)[extension];
+}
+
 /** The format a name resolves to, or `undefined` when Worksmith does not accept it. */
 export function attachmentFormatForName(name: string): AttachmentFormat | undefined {
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return undefined;
-  const extension = name.slice(dot).toLowerCase();
-  return (ATTACHMENT_FORMATS as Readonly<Record<string, AttachmentFormat>>)[extension];
+  return attachmentFormatForExtension(name.slice(dot).toLowerCase());
 }
 
 /**

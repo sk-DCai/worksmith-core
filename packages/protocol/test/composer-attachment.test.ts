@@ -3,6 +3,7 @@ import {
   ATTACHMENT_ACCEPT,
   ATTACHMENT_FORMATS,
   attachmentExtensionForMimeType,
+  attachmentFormatForExtension,
   attachmentFormatForName,
   attachmentSizeLabel,
   COMPOSER_ATTACHMENT_LIMITS,
@@ -35,6 +36,17 @@ describe('the attachment format table', () => {
     expect(attachmentFormatForName('.env')).toBeUndefined();
     expect(attachmentFormatForName('payload.svg')).toBeUndefined();
     expect(attachmentFormatForName('installer.exe')).toBeUndefined();
+  });
+
+  it('resolves a bare extension, and refuses the names every object inherits', () => {
+    expect(attachmentFormatForExtension('.png')).toEqual({ kind: 'image', mimeType: 'image/png' });
+    expect(attachmentFormatForExtension('.svg')).toBeUndefined();
+    // Unlike `attachmentFormatForName`, this one takes whatever a caller has —
+    // no leading dot is guaranteed — so a plain index would hand back
+    // `Object.prototype.constructor` from a signature that promises a format.
+    for (const inherited of ['constructor', '__proto__', 'toString', 'valueOf']) {
+      expect(attachmentFormatForExtension(inherited), inherited).toBeUndefined();
+    }
   });
 
   it('names both paste targets in a format the table already accepts', () => {
