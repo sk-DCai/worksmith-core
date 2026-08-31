@@ -186,6 +186,26 @@ describe('footprints namespace', () => {
     expect(() => channel.response.parse({ footprints: [fileFootprint] })).not.toThrow();
   });
 
+  it('bounds transcript artifact references and rejects duplicate runtime ids', () => {
+    const channel = channelMap.footprints.listTranscriptArtifacts;
+    expect(() =>
+      channel.request.parse({ runs: [{ runtimeRunId: 'runtime-run-1', taskId: 'task-1' }] })
+    ).not.toThrow();
+    expect(() =>
+      channel.request.parse({
+        runs: [
+          { runtimeRunId: 'runtime-run-1', taskId: 'task-1' },
+          { runtimeRunId: 'runtime-run-1', taskId: 'task-2' },
+        ],
+      })
+    ).toThrow();
+    expect(() =>
+      channel.response.parse({
+        references: [{ runtimeRunId: 'runtime-run-1', footprint: fileFootprint }],
+      })
+    ).not.toThrow();
+  });
+
   it('summaryForRun returns outputs, sources, and counts', () => {
     const channel = channelMap.footprints.summaryForRun;
     expect(() => channel.request.parse({ runId: 'runtime-run-1' })).not.toThrow();

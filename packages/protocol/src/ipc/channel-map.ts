@@ -88,6 +88,7 @@ import { capabilityRowSchema, effectiveAccessChannel } from './effective-access-
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
+import { transcriptArtifactReferenceChannel } from './transcript-artifact-reference-channel.js';
 import { type transcriptChannels, withTranscriptChannels } from './transcript-channels.js';
 import { workspaceChannels } from './workspace-channels.js';
 
@@ -831,6 +832,7 @@ const channelMapBase = {
         'Footprint-list response'
       ),
     }),
+    listTranscriptArtifacts: transcriptArtifactReferenceChannel,
     summaryForRun: defineChannel({
       request: requestCap(
         z.object({ runId: runtimeIdSchema }).strict(),
