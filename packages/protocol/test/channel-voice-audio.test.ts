@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CHANNEL_VOICE_MAX_DURATION_MS, channelVoiceDurationMs } from './channel-voice-audio.js';
+import {
+  CHANNEL_VOICE_MAX_DURATION_MS,
+  channelVoiceDurationMs,
+} from '../src/entities/channel-voice-audio.js';
 
 const asciiBytes = (text: string): Uint8Array =>
   Uint8Array.from(Array.from(text, (character) => character.charCodeAt(0)));
