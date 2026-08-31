@@ -373,6 +373,20 @@ describe('model resolution', () => {
     ).toEqual(['audio', 'image']);
   });
 
+  it('does not require native audio after a trusted voice attachment becomes text', () => {
+    expect(
+      requiredMediaKindsFromAttachments([
+        {
+          fileId: 'voice-1',
+          filename: 'voice.ogg',
+          mimeType: 'audio/ogg',
+          hash: 'h',
+          text: 'Voice note transcript:\nHello.',
+        },
+      ])
+    ).toEqual([]);
+  });
+
   it('selects only configured models as attachment fallbacks', () => {
     expect(
       resolveTurnModelId({

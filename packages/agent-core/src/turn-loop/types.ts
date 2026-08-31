@@ -155,6 +155,9 @@ export interface HistoryProvider {
   loadInboundAttachments(input: {
     readonly messageId: string;
     readonly attachmentIds?: readonly string[];
+    readonly runtimeRunId: string;
+    readonly taskId?: string;
+    readonly agentId: string;
   }): Promise<readonly InboundAttachment[]>;
 }
 

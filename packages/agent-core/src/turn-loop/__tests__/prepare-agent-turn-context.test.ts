@@ -305,6 +305,35 @@ describe('prepareAgentTurn inbound attachments', () => {
     ]);
   });
 
+  it('carries a voice transcript as text without requiring native audio support', async () => {
+    const result = await prepare({
+      turn: fileCapableTurn,
+      ports: filePorts({
+        history: {
+          loadHistory: async () => [],
+          loadInboundAttachments: async () => [
+            {
+              fileId: 'voice-owned',
+              filename: 'voice.ogg',
+              mimeType: 'audio/ogg',
+              hash: 'voice-hash',
+              text: 'Voice note transcript:\nPlease ship the report.',
+            },
+          ],
+        },
+      }),
+    });
+
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.userContent).toEqual([
+      { type: 'text', text: 'hello' },
+      {
+        type: 'text',
+        text: 'Attached file voice.ogg:\nVoice note transcript:\nPlease ship the report.',
+      },
+    ]);
+  });
+
   function filePorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
     const base = ports(overrides);
     return {

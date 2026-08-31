@@ -13,6 +13,7 @@ export function requiredMediaKindsFromAttachments(
   return [
     ...new Set(
       attachments.flatMap((attachment): MediaKind[] => {
+        if (attachment.text !== undefined) return [];
         const kind = classifyMime(attachment.mimeType);
         return kind === 'other' ? [] : [kind];
       })
