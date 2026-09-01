@@ -159,6 +159,11 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   'schedule.delete',
   'schedule.list',
   'schedule.set_enabled',
+  // A user notification is `a2a.message`'s shape turned inward: allowed
+  // outright by default, so a card exists only where a rule made one — and no
+  // durable category describes "may show me a banner". An "Always allow" here
+  // would mint a row claiming consent about a folder.
+  'notify.user',
 ];
 
 /**

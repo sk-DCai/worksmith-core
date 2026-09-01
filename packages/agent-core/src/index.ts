@@ -51,6 +51,7 @@ export * from './tools/documents/index.js';
 export * from './tools/fetch/index.js';
 export * from './tools/fs/index.js';
 export * from './tools/media/index.js';
+export * from './tools/notify/index.js';
 export * from './tools/schedules/index.js';
 export * from './tools/shell/index.js';
 export * from './tools/tool-metadata.js';

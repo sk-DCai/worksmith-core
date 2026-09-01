@@ -92,6 +92,13 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible('schedule.set_enabled')).toBe(false);
   });
 
+  it('says no for a user notification, which no durable category describes', () => {
+    // Normally allowed outright like `a2a.message`, so this card exists only
+    // where a rule made one — and an "Always allow" there would mint a
+    // `folder_access` row claiming consent about files nobody gave.
+    expect(standingGrantExpressible('notify.user')).toBe(false);
+  });
+
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
@@ -107,6 +114,7 @@ describe('standingGrantExpressible', () => {
       'schedule.delete',
       'schedule.list',
       'schedule.set_enabled',
+      'notify.user',
     ]);
   });
 });
@@ -134,6 +142,7 @@ describe('chatScopedGrantExpressible', () => {
     'media.generate',
     'a2a.message',
     'capability.trigger',
+    'notify.user',
   ])('fails closed for unsupported key %s', (key) => {
     expect(chatScopedGrantExpressible(key)).toBe(false);
   });

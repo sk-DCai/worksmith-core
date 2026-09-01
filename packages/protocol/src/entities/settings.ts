@@ -75,6 +75,15 @@ export const notificationsSettingsSchema = z.object({
   turnCompletion: turnCompletionNotificationSchema.default('only-when-unfocused'),
   enablePermissionNotifications: z.boolean().default(true),
   enableQuestionNotifications: z.boolean().default(true),
+  /**
+   * Deliberate `notify_user` pings, bannered under the agent's own name. ON by
+   * default — the tool exists so a watcher can speak up while the user is away
+   * — but a discoverable display switch all the same: turning every OTHER
+   * banner off while agent pings kept arriving would otherwise need a
+   * hand-written `deny notify.user **` rule, which is a permission decision,
+   * not a notification preference.
+   */
+  enableAgentPingNotifications: z.boolean().default(true),
 });
 export type NotificationsSettings = z.infer<typeof notificationsSettingsSchema>;
 

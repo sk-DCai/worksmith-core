@@ -526,6 +526,23 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'allow',
     },
+    // Notifying the USER allows — the `a2a.message` exception, one step
+    // stronger. A ping starts no run, spends no quota, and leaves the machine
+    // not at all: it is a local OS banner whose body is length-capped tool-side
+    // and whose title main stamps from the agent's own roster name. Its whole
+    // purpose is that a watcher which found something CAN say so while the user
+    // is elsewhere; a card in front of "tell me" would defeat exactly that. The
+    // anti-spam bound is the tool's per-run cap, not a card.
+    //
+    // Stated rather than left to the evaluator's fallthrough for the reason
+    // every rule above is: a rule the user can see is a rule the user can
+    // override — a `deny notify.user **` in a later layer wins.
+    {
+      id: builtinRuleId('defaults', 'notify.user'),
+      permission: 'notify.user',
+      pattern: '**',
+      action: 'allow',
+    },
   ];
   if (tier === 'full-access') {
     for (const key of BROADENABLE_KEYS) {

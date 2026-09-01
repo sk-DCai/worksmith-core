@@ -770,6 +770,35 @@ describe('compileRulesetForAgent', () => {
     });
   });
 
+  describe('notifying the user is its own permission (notify.user)', () => {
+    const ping = { permission: 'notify.user', target: 'notify:user' };
+
+    it('allows by default, stated as a visible rule rather than assumed', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:notify.user',
+            permission: 'notify.user',
+            pattern: '**',
+            action: 'allow',
+          },
+        ])
+      );
+      expect(evaluatePermission(ping, ruleset)).toMatchObject({ effect: 'allow' });
+    });
+
+    /**
+     * Structural, mirroring the capability and fetch cases: the target is not a
+     * path, so a folder grant can never leak onto it however the compiler is
+     * later changed.
+     */
+    it('a folder-grant pattern can never match the notify target', () => {
+      expect(matchesPattern(grantSubtreePattern('/Users/jo/Design'), ping.target)).toBe(false);
+      expect(matchesPattern('/**', ping.target)).toBe(false);
+    });
+  });
+
   /*
    * Durable rule ids (plan §7 W0b item 7, §5 specificity row). The compiler is
    * the only place a product row's primary key can enter the permission system —
