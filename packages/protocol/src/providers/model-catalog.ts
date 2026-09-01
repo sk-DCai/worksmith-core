@@ -266,6 +266,37 @@ const modelCatalogData = [
     file: false,
     audio: false,
   },
+  {
+    // Same OpenRouter stance as the rows above (control 'none', W2-CAT-18). The
+    // 128 000 ceiling is this upstream's own max_completion_tokens rather than
+    // the 64 000 the older rows carry; `file` stays false because it records
+    // what the app wires for OpenRouter, not what the upstream would accept.
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-5.6-sol',
+    displayName: 'GPT-5.6 Sol (OpenRouter)',
+    contextLimit: 1_050_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: false,
+    audio: false,
+  },
+  {
+    // Host-suffixed for the reason the Bedrock row above is: the same family is
+    // catalogued twice, and the flat Configure "Main" select renders
+    // `displayName` alone with no provider group header to tell them apart.
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-opus-5',
+    displayName: 'Claude Opus 5 (OpenRouter)',
+    contextLimit: 1_000_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: false,
+    audio: false,
+  },
 ] as const;
 
 /** Frozen curated catalog. Parsed once so a malformed entry fails at load. */
