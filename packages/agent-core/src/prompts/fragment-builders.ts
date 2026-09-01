@@ -1,4 +1,5 @@
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
+import { MESSAGING_VOICE_SECTION } from './messaging-voice.js';
 import { PROMPT_FRAGMENT_TEXT_MAX_CHARS, type PromptFragment } from './prompt-fragment.js';
 
 function trimAndLimit(value: string): string {
@@ -165,4 +166,18 @@ export function buildAgentPersonaFragment(text: string | null | undefined): Prom
     kind: 'agent_persona',
     text: trimAndLimit(`${AGENT_PERSONA_HEADING}\n\n${trimmed.slice(0, AGENT_PERSONA_MAX_CHARS)}`),
   };
+}
+
+/**
+ * How the agent talks (D-64) — see `messaging-voice.ts` for the six parts and
+ * why each one is there.
+ *
+ * Takes no arguments and never returns null, which is the point: the section is
+ * a build constant present on every chat-surface run of every model. The one
+ * reference implementation we studied gates its voice overlay on the provider
+ * and ships nothing at all elsewhere, so the same agent is a different person
+ * depending on which model the router picked. There is no gate here to drift.
+ */
+export function buildMessagingVoiceFragment(): PromptFragment {
+  return { kind: 'messaging_voice', text: trimAndLimit(MESSAGING_VOICE_SECTION) };
 }

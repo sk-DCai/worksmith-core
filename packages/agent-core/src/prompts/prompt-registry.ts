@@ -30,7 +30,21 @@ export const DEFAULT_AGENT_TEMPLATE = immutableSnapshot(
     // not recalled or model-authored content. Everything after that is context —
     // and `skill_context` is last, furthest from the rules it must never
     // override, because until F-60 it was FIRST, ahead of both (D-08).
-    slots: ['system_rules', 'agent_persona', 'design_system', 'memory_digest', 'skill_context'],
+    //
+    // `messaging_voice` (D-64) sits directly AFTER the persona and before every
+    // context block, and the position is the decision: read after the persona it
+    // flavours what that persona already established rather than replacing it,
+    // and read before the context blocks it is a rule about the reply rather
+    // than one more thing recalled about the world. It carries its own
+    // precedence clause for the same reason the persona heading does.
+    slots: [
+      'system_rules',
+      'agent_persona',
+      'messaging_voice',
+      'design_system',
+      'memory_digest',
+      'skill_context',
+    ],
   })
 );
 

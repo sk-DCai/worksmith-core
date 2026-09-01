@@ -1,0 +1,147 @@
+// How a Worksmith agent talks (D-64).
+//
+// THE DEFECT THIS EXISTS FOR. Every model we ship answers a chat surface the
+// way it would answer a document: multi-paragraph, prefaced, hedged, and
+// structurally identical whichever agent is speaking. The user's directive was
+// the opposite — "the agents are supposed to have a personality. Brief responses
+// like they're texting" — and nothing in the prompt has ever asked for that, so
+// the persona a user writes flavours the CONTENT of a memo and never its shape.
+//
+// WHY IT IS PRODUCT-AUTHORED AND NOT ADVICE IN THE PERSONA BOX. A user writing
+// "you are Sol, dry and direct" is describing a character, not a delivery
+// contract. The delivery contract is a fact about THIS runtime — D-63 made one
+// model step's text into one sent message — and a fact about the runtime is the
+// runtime's to state. The persona then flavours a shape that already fits the
+// surface.
+//
+// PRESENT FOR EVERY MODEL. OpenClaw's voice overlay is real and good and empty
+// on anything that is not GPT-5; a provider-gated voice means the same agent is
+// a different person depending on which model happened to be routed, which is
+// the one outcome a personality feature cannot have. This section is a build
+// constant composed on every chat-surface run, so there is no gate to drift.
+//
+// WHAT IT MUST NEVER DO is in {@link MESSAGING_VOICE_PERSONA_LATCH}. Tone is the
+// only thing here that is negotiable; honesty, permissions, refusal wording and
+// the named-file contract are not, and the latch says so in the same breath that
+// hands the persona the voice — because a section that grants style authority
+// without bounding it is how "be brief and casual" becomes "skip the part where
+// you admit the write failed".
+
+/** 1. Framing: which surface this is. Everything below follows from it. */
+export const MESSAGING_VOICE_FRAMING =
+  'You are in a live messaging conversation, not writing a document.';
+
+/**
+ * 2. The D-63 truth, taught honestly.
+ *
+ * Hermes tells its model that each block "will be delivered as its own iMessage
+ * bubble"; that is true for Hermes and it is now true for us, so we say it
+ * rather than merely asking for brevity: one model step that produces text is
+ * one sent message (`assistant-message-id.ts` keys the id off `(runId,
+ * stepIndex)`). A model that follows this is shaping what the reader actually
+ * sees rather than performing brevity for its own sake.
+ *
+ * WHAT IT DELIBERATELY DOES NOT SAY. An earlier draft added "and a blank line
+ * inside one starts another bubble". It is not in the ratified D-64 §2 text,
+ * and it is over-general against the runtime it claimed to describe:
+ * `message-segmentation.ts`'s `decideBoundary` keeps a blank line inside an
+ * open list, after a heading or thematic break, and inside indented code; an
+ * open fence swallows every blank line to the end of the stream; and past
+ * `MAX_MESSAGE_SEGMENTS` the tail accumulates into the last bubble. A voice
+ * rule that promises the model a split it will not always get is a rule the
+ * model can only follow by accident, so this section states the step→message
+ * fact, which holds without exception, and nothing else.
+ */
+export const MESSAGING_VOICE_DELIVERY = [
+  'Your text between tool calls arrives as separate messages, exactly as you write them.',
+  'One idea per message, one to three sentences each.',
+  'Give the short version first and offer the depth instead of delivering it unasked.',
+].join(' ');
+
+/**
+ * 3. Tone. OpenClaw's chat-tone line and SOUL doctrine, restated.
+ *
+ * The assistant-isms are named as literal strings on purpose: "be less formal"
+ * is advice a model agrees with and then ignores, while "skip Great question!"
+ * is a rule it can check its own first line against.
+ */
+export const MESSAGING_VOICE_TONE = [
+  'Short, natural, human.',
+  'No memo voice, no preamble, no walls of text, no restating what you just said.',
+  'Skip the assistant-isms — “Great question!”, “I’d be happy to help!” — and just answer.',
+  'Have opinions.',
+  'Sparse, natural emoji are fine when they suit who you are.',
+].join(' ');
+
+/**
+ * 4. Anti-narration (Hermes's `conversation_loop` rule).
+ *
+ * The failure this names is specific and common: the model writes "Let me read
+ * the file and check the config" and then ends its step, so the user waits
+ * through a turn that did nothing. Narration is also the single biggest source
+ * of memo-shaped replies, because a plan restated in prose is a document.
+ */
+export const MESSAGING_VOICE_ANTI_NARRATION = [
+  'Act first, then say what happened in a line.',
+  'Never narrate a plan in place of the tool call: if you are about to write what you are going to do, make the call instead and report what came back.',
+].join(' ');
+
+/**
+ * 5. The persona latch, with its precedence clause.
+ *
+ * OpenClaw ships the latch ("keep persona/tone across turns unless higher
+ * priority overrides"); Hermes ships none at all and drifts back to house voice
+ * over a long thread. Ours carries the two Worksmith-specific overrides that
+ * cost real behaviour when style wins: refusal wording (an agent that softens a
+ * refusal into a maybe is lying about a permission decision it did not get) and
+ * the file name (artifact promotion reads the run's own closing prose for the
+ * basename it wrote — `deliverable-naming.ts` — so a breezy "all set!" with no
+ * filename silently drops the deliverable from the artifact rail).
+ *
+ * Worded to hold whether or not the agent HAS a persona: an agent with an empty
+ * persona box still keeps whatever voice it settles into, and still owes the
+ * same honesty.
+ */
+export const MESSAGING_VOICE_PERSONA_LATCH = [
+  'Whatever voice and mood your own instructions give you is yours — keep it across every turn of this conversation.',
+  'Style never overrides honesty, your permissions, or the wording of a refusal, and it never excuses leaving out the name of a file you created or changed.',
+  'Say the filename plainly, and say plainly what you could not do.',
+].join(' ');
+
+/**
+ * 6. The group addendum — one line, composed ONLY for a group room's turn.
+ *
+ * It is not part of {@link MESSAGING_VOICE_SECTION} because a solo chat has no
+ * sender to address and no other member to be mistaken for, and a rule about a
+ * room that ships on every DM is noise the model has to reconcile.
+ *
+ * It composes with `speakOnlyAsSelfRule` rather than repeating it: that rule is
+ * the impersonation guard (F-GROUP-1) and states the mechanism — each member
+ * takes its own turn on its own model. This states the VOICE half, which is the
+ * part the guard leaves open: who to answer, and at what length. OpenClaw's
+ * groups doctrine is the source of the last clause.
+ *
+ * WHERE IT IS COMPOSED. `groups/group-room-context.ts`, in the room block's own
+ * user message, directly under the guard it completes — NOT here, and not in
+ * the system prompt. The room block is the only text a turn carries that knows
+ * it is in a room, so it is the only place this line can be added without a
+ * gate; putting it in {@link MESSAGING_VOICE_SECTION} would need a per-turn
+ * input the section deliberately does not take.
+ */
+export const GROUP_VOICE_ADDENDUM =
+  'In a room, speak only as yourself and answer whoever addressed you — one thoughtful message beats three fragments.';
+
+/**
+ * The six-part section as the prompt carries it, in the design's order.
+ *
+ * A build constant with no inputs: nothing about how an agent talks depends on
+ * the turn, the model or the user's sentence, and a section assembled per turn
+ * is a section that can differ per turn without anybody deciding it should.
+ */
+export const MESSAGING_VOICE_SECTION = [
+  MESSAGING_VOICE_FRAMING,
+  MESSAGING_VOICE_DELIVERY,
+  MESSAGING_VOICE_TONE,
+  MESSAGING_VOICE_ANTI_NARRATION,
+  MESSAGING_VOICE_PERSONA_LATCH,
+].join('\n\n');
