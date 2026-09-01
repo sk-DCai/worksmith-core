@@ -44,6 +44,7 @@ import {
   TRANSCRIPT_LIMITS,
   transitionCompactRunStreamState,
   uiMessageChunkApprovalSuspensionSchema,
+  uiMessageChunkLifecyclePrefixSchema,
   uiMessageChunkSchema,
   uiMessageChunkSequenceSchema,
   uiSequenceSchema,
@@ -596,6 +597,53 @@ describe('W1 strict AI SDK 7 UI chunk mirror', () => {
         { type: 'finish', finishReason: 'tool-calls' },
       ]).success
     ).toBe(false);
+  });
+
+  /**
+   * D-63 supersedes W1's one-message-per-run rule. A turn is a conversation —
+   * one message per model step that produced content — so a run stream carries
+   * several message lifecycles, each opened by its own `start` once the previous
+   * message's step has closed. Nothing about the RUN's terminality moved: the
+   * intermediate `finish(tool-calls)` above is still refused, so only a real
+   * terminal chunk ends the sequence.
+   */
+  it('carries one message lifecycle per step, sealed by the next message s start', () => {
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([
+        { type: 'start', messageId: 'assistant-message-1' },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'text-end', id: 'text-1' },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call-1',
+          toolName: 'read_file',
+          input: {},
+        },
+        { type: 'tool-output-available', toolCallId: 'call-1', output: { ok: true } },
+        { type: 'finish-step' },
+        { type: 'start', messageId: 'assistant-message-2' },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'text-2' },
+        { type: 'text-end', id: 'text-2' },
+        { type: 'finish-step' },
+        { type: 'finish', finishReason: 'stop' },
+      ]).success
+    ).toBe(true);
+    // A message may only open when the previous one is CLOSED: mid-step, mid-part
+    // and mid-tool starts are all still broken streams.
+    for (const unfinished of [
+      [{ type: 'start' }, { type: 'start-step' }, { type: 'start', messageId: 'm2' }],
+      [
+        { type: 'start' },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'text-1' },
+        { type: 'finish-step' },
+        { type: 'start', messageId: 'm2' },
+      ],
+    ]) {
+      expect(uiMessageChunkLifecyclePrefixSchema.safeParse(unfinished).success).toBe(false);
+    }
   });
 
   it('permits typed approval suspension but rejects unclosed approval/tool states at finish', () => {

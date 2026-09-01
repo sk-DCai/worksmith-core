@@ -1,3 +1,4 @@
+import { ASSISTANT_SNAPSHOT_TEXT_SEPARATOR } from '@worksmith/protocol';
 import type { UIMessage } from 'ai';
 import { safeLogContext } from './safe-errors.js';
 import type { Logger, RunAgentTurnPorts, RunAgentTurnResult } from './types.js';
@@ -86,4 +87,22 @@ export function uiMessageId(message: UIMessage): string {
 
 export function uiMessageText(message: UIMessage): string {
   return message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+}
+
+/**
+ * Everything a turn SAID, in order, as one body of text (D-63).
+ *
+ * A turn is several messages now — "message, then tool call, tool call, message"
+ * — and a consumer that reads "the reply" has to read all of them: the deliverable
+ * a run names in its first message is as much this turn's answer as its last
+ * sentence is. Empty messages (a step that only called tools) contribute
+ * nothing, and the separator is the shared one, so the join reads the same
+ * whether it is assembled from live messages here or from a durable snapshot.
+ */
+export function uiMessagesText(messages: readonly UIMessage[]): string {
+  return messages
+    .map(uiMessageText)
+    .map((text) => text.trim())
+    .filter((text) => text.length > 0)
+    .join(ASSISTANT_SNAPSHOT_TEXT_SEPARATOR);
 }

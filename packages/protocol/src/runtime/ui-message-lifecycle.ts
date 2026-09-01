@@ -207,7 +207,23 @@ export function transitionUIMessageLifecycle(
 
   switch (chunk.type) {
     case 'start':
-      return state.started ? failed('Duplicate message start') : next({ started: true });
+      // D-63 SUPERSEDES W1 HERE. W1 gave a run exactly one message: a second
+      // `start` was a duplicate, because the runtime normalized every later
+      // generation into the first message's lifecycle. A turn is now a
+      // CONVERSATION — one message per model step that produced content, each
+      // with its own step-scoped id — so a `start` that follows a CLOSED message
+      // opens the next one instead of failing the stream.
+      //
+      // Closed is the whole guard: a message may only open when the previous one
+      // has no open step, part, tool or approval, which is exactly the state a
+      // `finish-step` leaves behind. Nothing is weakened — a `start` in the
+      // middle of a message is still a broken stream, and only a terminal chunk
+      // (`finish` with a non-`tool-calls` reason, `abort`, `error`) ends the RUN,
+      // after which the guard above admits nothing at all.
+      if (!state.started) return next({ started: true });
+      return state.stepOpen || activeParts.length > 0 || activeTools.length > 0
+        ? failed('Message start inside an unfinished message')
+        : next({ started: true });
     case 'start-step':
       return state.stepOpen ? failed('Step already open') : next({ stepOpen: true });
     case 'finish-step':

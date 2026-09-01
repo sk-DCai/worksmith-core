@@ -81,6 +81,95 @@ export type TaskTurnSelection = z.infer<typeof taskTurnSelectionSchema>;
  */
 export const taskTurnAssistantSchema = boundedTextSchema(TASK_TURN_LIMITS.assistantBytes);
 
+/** One assistant message of a turn, as the snapshot carries it. */
+export interface AssistantSnapshotMessage {
+  /**
+   * Empty when the row carries no id of its own — the shape W0 wrote, and the
+   * shape F-61 left in production for as long as no `messageId` reached the
+   * `start` chunk. A reader that only wants the WORDS may ignore this; a reader
+   * that keys a durable row on it must skip the message instead of inventing one.
+   */
+  readonly id: string;
+  /** AI SDK `UIMessage` parts, still opaque at this boundary. */
+  readonly parts: readonly unknown[];
+}
+
+/**
+ * How a turn's several messages read as one body of text.
+ *
+ * A blank line, because these are separate messages rather than one paragraph:
+ * concatenating them (the rule when joining PARTS of a single message) would run
+ * the last sentence of one message into the first word of the next, for the
+ * reader and for the model that receives the turn as context.
+ */
+export const ASSISTANT_SNAPSHOT_TEXT_SEPARATOR = '\n\n';
+
+/**
+ * The assistant messages a `assistantJson` snapshot holds, in turn order.
+ *
+ * TWO SHAPES, ONE READER (D-63). A turn is now several messages, so the field
+ * carries an ARRAY of them. Every row written before D-63 carries a single
+ * `UIMessage` OBJECT, and those rows are durable data nobody re-writes — so a
+ * bare object reads back as the one-message turn it always was. Spelled once,
+ * here, because five readers across three packages (the settlement writer, the
+ * model-history loader, the renderer's read-back, the room preview and the
+ * legacy backfill) have to agree about it or the same row means different things
+ * on different surfaces.
+ *
+ * Defensive by contract: the snapshot is opaque JSON, so anything unreadable
+ * yields no messages rather than throwing at a caller whose real job is
+ * elsewhere.
+ */
+export function assistantSnapshotMessages(
+  assistantJson: string
+): readonly AssistantSnapshotMessage[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(assistantJson);
+  } catch {
+    return [];
+  }
+  const candidates = Array.isArray(parsed) ? parsed : [parsed];
+  return candidates.flatMap((candidate) => {
+    if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
+    const record = candidate as { readonly id?: unknown; readonly parts?: unknown };
+    if (!Array.isArray(record.parts)) return [];
+    return [
+      {
+        id: typeof record.id === 'string' ? record.id : '',
+        parts: record.parts as readonly unknown[],
+      },
+    ];
+  });
+}
+
+/** The visible words of one snapshot message, in part order. */
+export function assistantSnapshotMessageText(message: AssistantSnapshotMessage): string {
+  return message.parts
+    .flatMap((part) => {
+      if (part === null || typeof part !== 'object') return [];
+      const record = part as { readonly type?: unknown; readonly text?: unknown };
+      return record.type === 'text' && typeof record.text === 'string' ? [record.text] : [];
+    })
+    .join('')
+    .trim();
+}
+
+/**
+ * The whole turn's visible words: every message that said something, in order,
+ * separated by {@link ASSISTANT_SNAPSHOT_TEXT_SEPARATOR}.
+ *
+ * Only `text` parts are carried, as every reader of this field already did:
+ * reasoning and tool parts belong to the run ledger, and a tool part without its
+ * durable call/result pairing is a malformed message rather than a richer one.
+ */
+export function assistantSnapshotText(assistantJson: string): string {
+  return assistantSnapshotMessages(assistantJson)
+    .map(assistantSnapshotMessageText)
+    .filter((text) => text.length > 0)
+    .join(ASSISTANT_SNAPSHOT_TEXT_SEPARATOR);
+}
+
 export const taskTurnSchema = z
   .object({
     runId: runtimeIdSchema,

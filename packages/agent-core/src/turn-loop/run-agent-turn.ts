@@ -1,6 +1,7 @@
 import type { ModelMessage } from 'ai';
 
 import { err, ok, type Result } from '../shared/result.js';
+import { postResumeAssistantMessageId } from './assistant-message-id.js';
 import {
   ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
   isAttemptSpendRefusedError,
@@ -24,6 +25,7 @@ import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
+import { resumedAssistantMessages } from './resumed-assistant-messages.js';
 import {
   DEFAULT_DIGEST_LIMIT,
   DEFAULT_MAX_MODEL_ATTEMPTS,
@@ -621,11 +623,22 @@ export async function runAgentTurn(
 
     const steps = [...currentCheckpoint.steps, stepResult.step];
     // A resumed approval CONTINUED the suspended assistant message (see
-    // ModelStepInput.resumeUiMessage): its completed snapshot REPLACES the
-    // suspended one instead of appending a second copy of the same message.
+    // ModelStepInput.resumeUiMessage), so its completed snapshot supersedes that
+    // message instead of appending a second copy of it — and, since D-63,
+    // whatever the model wrote AFTER the gate is split off as the next message
+    // of the turn rather than merged into the one that asked for permission.
+    const resumedMessage = stepResult.uiMessages[0];
     const uiMessages =
-      resumeUiMessage && stepResult.uiMessages.length > 0
-        ? [...currentCheckpoint.uiMessages.slice(0, -1), ...stepResult.uiMessages]
+      resumeUiMessage !== undefined && resumedMessage !== undefined
+        ? resumedAssistantMessages({
+            priorMessages: currentCheckpoint.uiMessages,
+            seed: resumeUiMessage,
+            resumed: resumedMessage,
+            postResumeMessageId: await postResumeAssistantMessageId({
+              runId,
+              stepIndex: currentCheckpoint.stepIndex,
+            }),
+          })
         : [...currentCheckpoint.uiMessages, ...stepResult.uiMessages];
     const messages = [...currentCheckpoint.messages, ...stepResult.responseMessages];
     const execution: TurnExecutionResult = {

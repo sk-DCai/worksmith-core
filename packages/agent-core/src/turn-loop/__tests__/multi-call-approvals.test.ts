@@ -365,10 +365,20 @@ describe('two gated tool calls in one model step (F-62)', () => {
 
     // The settle-time transcript copies the checkpoint's uiMessages, and the
     // durable stream is what a reconnecting renderer replays: both must show
-    // both calls resolved, and the assistant message must still be ONE message.
-    expect(finalCheckpoint?.uiMessages).toHaveLength(1);
-    const replayed = await replayDurableStream(run);
-    for (const message of [finalCheckpoint?.uiMessages.at(-1), replayed]) {
+    // both calls resolved.
+    //
+    // D-63 CHANGED THE SHAPE THIS ASSERTS, not its substance. The turn used to
+    // be ONE assistant message: the resumed dispatch continued the suspended
+    // message and its closing sentence was appended to it. A turn is now the
+    // conversation it reads as — the message that asked for permission, with
+    // both calls resolved on it, and the message the model wrote once it had
+    // permission. Nothing about the two calls is weaker: both are still
+    // `output-available` on the message that made them, and the replay of the
+    // durable stream still carries both.
+    expect(finalCheckpoint?.uiMessages).toHaveLength(2);
+    const asking = finalCheckpoint?.uiMessages.at(-2);
+    const answering = finalCheckpoint?.uiMessages.at(-1);
+    for (const message of [asking, await replayDurableStream(run)]) {
       expect(message).toMatchObject({
         role: 'assistant',
         parts: expect.arrayContaining([
@@ -377,6 +387,29 @@ describe('two gated tool calls in one model step (F-62)', () => {
         ]),
       });
     }
+    // Only what the resumed dispatch produced: its own step marker and its own
+    // words. None of the suspended message's parts are copied into it.
+    expect(answering).toMatchObject({
+      role: 'assistant',
+      parts: [
+        expect.objectContaining({ type: 'step-start' }),
+        expect.objectContaining({ type: 'text', text: FINAL_TEXT }),
+      ],
+    });
+    // Two messages means two identities — a post-resume message under the
+    // suspended one's id would merge back into it at the transcript's append key.
+    expect(asking?.id).not.toBe(answering?.id);
+    // And the LIVE stream cut in the same place the checkpoint did: the durable
+    // chunk ledger opens both messages, under the same two ids, so a viewer
+    // watching the resume and a viewer opening the task cold see one
+    // conversation rather than two different ones.
+    expect(
+      run.durability.chunks.flatMap((record) =>
+        record.chunk.type === 'start' && typeof record.chunk.messageId === 'string'
+          ? [record.chunk.messageId]
+          : []
+      )
+    ).toEqual([asking?.id, answering?.id]);
   });
 
   it('surfaces a refused sibling instead of swallowing it', async () => {

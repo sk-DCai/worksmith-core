@@ -11,7 +11,7 @@ import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import { safeLogContext } from './safe-errors.js';
-import { uiMessageId, uiMessageText } from './turn-helpers.js';
+import { uiMessageId, uiMessagesText, uiMessageText } from './turn-helpers.js';
 import type {
   ModelAttemptBilling,
   RunAgentTurnError,
@@ -175,13 +175,17 @@ async function promoteArtifacts(input: FinalizationInput): Promise<void> {
  */
 async function promoteRunOutputs(input: FinalizationInput): Promise<void> {
   try {
-    const assistant = assistantMessages(input.stream.uiMessages);
-    const closingMessage = assistant.at(-1);
     const result = await input.ports.artifactPromotion.promoteRunOutputs({
       agentId: input.turn.agentId,
       conversationId: input.turn.conversationId,
       agentRunId: input.runId,
-      userFacingText: closingMessage ? uiMessageText(closingMessage) : '',
+      // THE WHOLE TURN, not its closing message (D-63). The prose-named policy
+      // decides what to promote by reading what the run said about the files it
+      // wrote — and since a turn is several messages, a deliverable named in the
+      // first one ("I've written the report to grants/summary.md") is followed
+      // by two tool steps and a closing "done". Reading only the last message
+      // silently stopped promoting exactly the runs that explain themselves.
+      userFacingText: uiMessagesText(assistantMessages(input.stream.uiMessages)),
       ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
     });
     if (!result.ok) {

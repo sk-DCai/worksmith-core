@@ -20,7 +20,7 @@ import {
   mergeTrailingToolMessages,
   nextUnansweredApproval,
 } from './approval-resume-chunks.js';
-import { assistantMessageIdFor } from './assistant-message-id.js';
+import { assistantMessageIdFor, postResumeAssistantMessageId } from './assistant-message-id.js';
 import {
   type AttemptSpendCheckpointPort,
   openAttemptReservation,
@@ -39,6 +39,12 @@ import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
 } from './rate-limit-observation.js';
+import {
+  initialRunLifecycleState,
+  normalizeRunLifecycleChunk,
+  postResumeMessageOpening,
+  type RunLifecycleState,
+} from './run-lifecycle-normalizer.js';
 import type {
   ModelStepInput,
   ModelStepResult,
@@ -163,28 +169,6 @@ export const SAFE_UI_CHUNK_ERROR_TEXT = {
   abort: 'The run was stopped.',
 } as const;
 
-interface RunLifecycleState {
-  started: boolean;
-  terminal: boolean;
-  /**
-   * The approval ids this generation has requested and not yet answered. A SET
-   * rather than a flag because one model step can raise SEVERAL approvals
-   * (F-62): with a boolean, a sibling call the ruleset denied inside the same
-   * step answered its own automatic request and cleared the flag, so the
-   * `finish-step` closed the durable step while a real card was still pending.
-   */
-  readonly pendingApprovalIds: Set<string>;
-  /** Tool calls already closed by a `tool-output-denied`, so it is emitted once. */
-  readonly deniedClosed: Set<string>;
-  /**
-   * The durable stream already holds an unclosed `start-step` from the
-   * suspended generation (approval resume). The resumed generation CONTINUES
-   * that step: its own `start-step` is dropped once, while its `finish-step`
-   * must go through to close the durable step before the terminal chunk.
-   */
-  stepAlreadyOpen: boolean;
-}
-
 function totalTokenCount(value: unknown): number | undefined {
   if (typeof value === 'number') return value;
   if (value === null || typeof value !== 'object') return undefined;
@@ -220,6 +204,18 @@ function attachIdentityContext(tools: ToolSet, abortSignal: AbortSignal): Identi
   ) as IdentityAwareToolSet;
 }
 
+/** What a RESET generation replays before the SDK's resumed output, and what it owes after it. */
+interface ApprovalResumeReplay {
+  /** The suspended message's tool/approval state, rebuilt for a stream that was reset. */
+  readonly resetPrefix: readonly UIMessageChunk[];
+  /**
+   * D-63's post-resume message opening, armed once the prefix has landed, or
+   * `null` outside an approval resume — an EMPTY opening would read as "armed"
+   * to the normalizer and silently swallow the next step's message start.
+   */
+  readonly postResumeOpening: readonly UIMessageChunk[] | null;
+}
+
 function persistBeforeCollection(
   stream: ReadableStream<UIMessageChunk>,
   input: ModelStepInput,
@@ -227,10 +223,11 @@ function persistBeforeCollection(
   lifecycle: RunLifecycleState,
   abortController: AbortController,
   onDurableFailure: (cause: unknown) => void,
-  resetApprovalPrefix: readonly UIMessageChunk[],
+  approvalResume: ApprovalResumeReplay,
   onChunkActivity?: (rawChunk: UIMessageChunk) => void
 ): ReadableStream<UIMessageChunk> {
   let resetApprovalPrefixPersisted = false;
+  const resetApprovalPrefix = approvalResume.resetPrefix;
   const openPublicToolInputs = new Set<string>();
   // A refusal the ruleset decided INSIDE this step gets its approval request and
   // its `approved:false` response from the SDK — and no output chunk at all, so
@@ -241,19 +238,25 @@ function persistBeforeCollection(
   // the same fact the model message already records as `execution-denied`.
   const approvalToolCallIds = new Map<string, string>();
   const deniedAwaitingOutput = new Set<string>();
+  // D-63: one raw chunk can normalize into SEVERAL — the post-resume message's
+  // opening flushes immediately before the chunk that triggered it — so the
+  // whole group is written in order and the LAST one is what the caller reasons
+  // about (the chunk it handed in, when it survived normalization at all).
   const persistPrepared = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
-    const normalized = normalizeRunLifecycleChunk(chunk, lifecycle);
-    if (!normalized) return null;
-    try {
-      await input.persistChunk?.(normalized);
-    } catch (cause) {
-      const failure = new DurableChunkPersistenceError(cause);
-      onDurableFailure(failure);
-      abortController.abort(failure);
-      throw failure;
+    let last: UIMessageChunk | null = null;
+    for (const normalized of normalizeRunLifecycleChunk(chunk, lifecycle)) {
+      try {
+        await input.persistChunk?.(normalized);
+      } catch (cause) {
+        const failure = new DurableChunkPersistenceError(cause);
+        onDurableFailure(failure);
+        abortController.abort(failure);
+        throw failure;
+      }
+      publishDetached(normalized, input, options);
+      last = normalized;
     }
-    publishDetached(normalized, input, options);
-    return normalized;
+    return last;
   };
   const persist = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
     // Raw provider deltas are private collector input. Replaying empty deltas
@@ -334,6 +337,10 @@ function persistBeforeCollection(
           // tool output. The synthetic prefix already opened the durable step,
           // so suppress that one later duplicate without suppressing finish-step.
           lifecycle.stepAlreadyOpen = true;
+          // D-63, armed HERE rather than at generation setup: the prefix above
+          // rebuilds the SUSPENDED message's own tool part, and arming earlier
+          // would have made that replay open the post-resume message.
+          lifecycle.pendingMessageOpening = approvalResume.postResumeOpening;
         }
         // The collector needs the SDK's complete per-step lifecycle. It only
         // sees a chunk after its durable run-level representation succeeds.
@@ -349,48 +356,6 @@ function persistBeforeCollection(
     // read is pending; cancelling the pipe releases that reader deterministically.
     { signal: abortController.signal }
   );
-}
-
-/**
- * AI SDK emits a complete message lifecycle for every provider generation.
- * W1 persists one lifecycle for the whole run: later generation starts and
- * non-terminal tool-call finishes are removed, while step boundaries remain.
- * A durability reset changes `generation` and therefore starts a fresh state.
- */
-function normalizeRunLifecycleChunk(
-  chunk: UIMessageChunk,
-  state: RunLifecycleState
-): UIMessageChunk | null {
-  if (chunk.type === 'start') {
-    if (state.started) return null;
-    state.started = true;
-    return chunk;
-  }
-  if (chunk.type === 'start-step') {
-    if (state.pendingApprovalIds.size > 0) return null;
-    if (state.stepAlreadyOpen) {
-      // The resumed generation continues the durable open step exactly once.
-      state.stepAlreadyOpen = false;
-      return null;
-    }
-    return chunk;
-  }
-  if (chunk.type === 'tool-approval-request') state.pendingApprovalIds.add(chunk.approvalId);
-  if (chunk.type === 'tool-approval-response') state.pendingApprovalIds.delete(chunk.approvalId);
-  if (chunk.type === 'tool-output-denied') {
-    // The SDK emits its own denied output when a RESUMED step carries the
-    // refusal; the synthesized one below covers a refusal decided inside the
-    // step. Whichever arrives first closes the part, and the other is dropped.
-    if (state.deniedClosed.has(chunk.toolCallId)) return null;
-    state.deniedClosed.add(chunk.toolCallId);
-    return chunk;
-  }
-  if (chunk.type === 'finish-step' && state.pendingApprovalIds.size > 0) return null;
-  if (chunk.type === 'finish' && chunk.finishReason === 'tool-calls') return null;
-  if (chunk.type === 'finish' || chunk.type === 'error' || chunk.type === 'abort') {
-    state.terminal = true;
-  }
-  return chunk;
 }
 
 class DurableChunkPersistenceError extends Error {
@@ -581,6 +546,15 @@ async function dispatchModelStep(
     stepIndex: input.stepIndex,
     ...(input.resumeUiMessage ? { resumeUiMessage: input.resumeUiMessage } : {}),
   });
+  // D-63: the resumed dispatch continues the suspended message under the id
+  // above, and anything it writes of its own belongs to the NEXT message. Both
+  // seams derive that id from `(runId, stepIndex)`, so the chunk stream and the
+  // turn loop's split (`resumedAssistantMessages`) agree without passing it.
+  const postResumeOpening = input.resumeUiMessage
+    ? postResumeMessageOpening(
+        await postResumeAssistantMessageId({ runId: input.runId, stepIndex: input.stepIndex })
+      )
+    : null;
   let trustedLifecycleFailure: Error | null = null;
   const toolApproval = buildToolApprovalOption(options.toolApproval, input);
   const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
@@ -664,13 +638,7 @@ async function dispatchModelStep(
     },
   });
   const lifecycleKey = `${input.runId}:${input.generation}`;
-  const lifecycle = lifecycleByGeneration.get(lifecycleKey) ?? {
-    started: false,
-    terminal: false,
-    pendingApprovalIds: new Set<string>(),
-    deniedClosed: new Set<string>(),
-    stepAlreadyOpen: false,
-  };
+  const lifecycle = lifecycleByGeneration.get(lifecycleKey) ?? initialRunLifecycleState();
   if (input.resumeUiMessage && input.resumeStreamMode !== 'reset') {
     // An approval resume dispatches against a durable stream that already
     // holds the run's `start`, an unclosed `start-step`, and the resolved
@@ -682,6 +650,11 @@ async function dispatchModelStep(
     lifecycle.started = true;
     lifecycle.pendingApprovalIds.clear();
     lifecycle.stepAlreadyOpen = true;
+    // D-63: what the model writes AFTER the gate is its own message. The
+    // opening waits here until the resumed generation adds a part of its own —
+    // a RESET generation arms it later, once its replayed prefix has finished
+    // rebuilding the suspended message.
+    lifecycle.pendingMessageOpening = postResumeOpening;
   }
   lifecycleByGeneration.set(lifecycleKey, lifecycle);
   // Stall watchdog: armed across provider-facing stream consumption
@@ -703,7 +676,7 @@ async function dispatchModelStep(
     (cause) => {
       durableFailure = cause;
     },
-    resetApprovalPrefix,
+    { resetPrefix: resetApprovalPrefix, postResumeOpening },
     (rawChunk) => {
       if (stallFailure !== null) return;
       // Only MODEL OUTPUT ends the pre-first-chunk phase. Stream scaffolding

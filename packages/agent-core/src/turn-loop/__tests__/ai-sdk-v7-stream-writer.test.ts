@@ -1,3 +1,4 @@
+import { uiMessageChunkSequenceSchema } from '@worksmith/protocol';
 import { simulateReadableStream, type ToolSet, tool, type UIMessageChunk } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
@@ -551,7 +552,16 @@ describe('createAiSdkModelStepRunner', () => {
     expect(durableBytes).toContain('acme');
   });
 
-  it('normalizes tool and final provider generations into one run-level lifecycle', async () => {
+  // D-63 REPLACES THE W1 ASSERTION THIS TEST USED TO MAKE. It pinned "one
+  // `start` for the whole run", which was W1's one-message-per-run rule: every
+  // later generation was folded into the first message's lifecycle, so a turn
+  // that wrote prose between tool calls arrived as one growing bubble. A turn is
+  // now one message per step. What has NOT changed is everything else the test
+  // guards, and those assertions are kept verbatim: step boundaries still pair
+  // up, the intermediate `finish(tool-calls)` is still normalized away, the run
+  // still ends on exactly one terminal `finish`, and each message still carries
+  // its own step-scoped id.
+  it('gives each provider generation its own message lifecycle within one run', async () => {
     const models = [
       new MockLanguageModelV4({ doStream: toolCallStream() }),
       new MockLanguageModelV4({ doStream: textStream('done', 'text-final') }),
@@ -563,7 +573,8 @@ describe('createAiSdkModelStepRunner', () => {
         if (!model) throw new Error('unexpected model dispatch');
         return model;
       },
-      generateMessageId: () => 'assistant-run-level',
+      // No `generateMessageId` override: the ids the run really mints are what
+      // makes two messages two messages.
     });
     const tools = {
       lookup: tool({
@@ -593,7 +604,7 @@ describe('createAiSdkModelStepRunner', () => {
       })
     );
 
-    expect(chunks.filter((chunk) => chunk.type === 'start')).toHaveLength(1);
+    expect(chunks.filter((chunk) => chunk.type === 'start')).toHaveLength(2);
     expect(chunks.filter((chunk) => chunk.type === 'start-step')).toHaveLength(2);
     expect(chunks.filter((chunk) => chunk.type === 'finish-step')).toHaveLength(2);
     expect(chunks.filter((chunk) => chunk.type === 'finish')).toEqual([
@@ -601,6 +612,28 @@ describe('createAiSdkModelStepRunner', () => {
     ]);
     expect(chunks[0]?.type).toBe('start');
     expect(chunks.at(-1)?.type).toBe('finish');
+    // Each message opens only after the previous one's step has closed — the
+    // whole sequence is still a valid run stream, which is what the renderer and
+    // the durable checkpoint both validate it as.
+    const shape = chunks
+      .map((chunk) => chunk.type)
+      .filter((type) => type.startsWith('start') || type.startsWith('finish'));
+    expect(shape).toEqual([
+      'start',
+      'start-step',
+      'finish-step',
+      'start',
+      'start-step',
+      'finish-step',
+      'finish',
+    ]);
+    expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(true);
+    // Two messages, two ids: the tool step's and the answering step's.
+    const messageIds = chunks.flatMap((chunk) =>
+      chunk.type === 'start' && typeof chunk.messageId === 'string' ? [chunk.messageId] : []
+    );
+    expect(messageIds).toHaveLength(2);
+    expect(new Set(messageIds).size).toBe(2);
   });
 
   it('persists only the canonical safe model stream error', async () => {

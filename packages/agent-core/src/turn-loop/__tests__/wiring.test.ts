@@ -500,8 +500,17 @@ describe('artifact promotion wiring', () => {
     const result = await runAgentTurn(baseInput({ taskId: 'task-1' }), ports);
 
     expect(result.ok).toBe(true);
+    // THE WHOLE TURN's words, not the closing message's (D-63 §4.3). The fixture
+    // is the case the old rule got wrong in miniature: the run names its
+    // scratch file in one message and its deliverable in another, and a policy
+    // that reads prose has to see both — a deliverable named in message 1 of 3
+    // must still promote.
     expect(calls).toEqual([
-      { agentRunId: 'run-1', taskId: 'task-1', userFacingText: 'I created report.csv for you.' },
+      {
+        agentRunId: 'run-1',
+        taskId: 'task-1',
+        userFacingText: 'I am using scratch.csv while I work.\n\nI created report.csv for you.',
+      },
     ]);
   });
 
