@@ -12,6 +12,7 @@ import type { DelegationPermissionKey } from './delegation/permission-keys.js';
 import type { FetchPermissionKey } from './fetch/permission-keys.js';
 import type { FsPermissionKey, FsTargetFacts } from './fs/permission-keys.js';
 import type { MediaPermissionKey } from './media/permission-keys.js';
+import type { SchedulePermissionKey } from './schedules/permission-keys.js';
 import type { ShellPermissionKey } from './shell/permission-keys.js';
 
 /**
@@ -28,7 +29,8 @@ export type ToolPermissionKey =
   | FetchPermissionKey
   | A2APermissionKey
   | AskUserPermissionKey
-  | MediaPermissionKey;
+  | MediaPermissionKey
+  | SchedulePermissionKey;
 
 /**
  * What KIND of thing a gated tool's target names, and therefore which of the

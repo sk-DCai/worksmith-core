@@ -714,6 +714,62 @@ describe('compileRulesetForAgent', () => {
     });
   });
 
+  describe("an agent's own routines are their own permissions (schedule.*)", () => {
+    it('defaults the three mutations to ask and the read to allow, all stated', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:schedule.create',
+            permission: 'schedule.create',
+            pattern: '**',
+            action: 'ask',
+          },
+          {
+            id: 'builtin:defaults:schedule.delete',
+            permission: 'schedule.delete',
+            pattern: '**',
+            action: 'ask',
+          },
+          {
+            id: 'builtin:defaults:schedule.list',
+            permission: 'schedule.list',
+            pattern: '**',
+            action: 'allow',
+          },
+          {
+            id: 'builtin:defaults:schedule.set_enabled',
+            permission: 'schedule.set_enabled',
+            pattern: '**',
+            action: 'ask',
+          },
+        ])
+      );
+      expect(
+        evaluatePermission({ permission: 'schedule.create', target: 'schedule:new' }, ruleset)
+      ).toMatchObject({ effect: 'ask' });
+      expect(
+        evaluatePermission({ permission: 'schedule.list', target: 'schedule:*' }, ruleset)
+      ).toMatchObject({ effect: 'allow' });
+    });
+
+    it('is NOT broadened by full-access: enrolling future unattended work still asks', () => {
+      // The tier's sentence is about the agent doing its CURRENT work without
+      // asking — the same reading that keeps `runtime.delegate` out of
+      // BROADENABLE_KEYS. A regression that adds schedule.* there would flip
+      // this to allow.
+      const full = compileRulesetForAgent(
+        baseInput({ posture: 'full-access', permissionTier: 'full-access' })
+      );
+      expect(
+        evaluatePermission({ permission: 'schedule.create', target: 'schedule:new' }, full)
+      ).toMatchObject({ effect: 'ask' });
+      expect(
+        evaluatePermission({ permission: 'schedule.delete', target: 'schedule:x' }, full)
+      ).toMatchObject({ effect: 'ask' });
+    });
+  });
+
   /*
    * Durable rule ids (plan §7 W0b item 7, §5 specificity row). The compiler is
    * the only place a product row's primary key can enter the permission system —

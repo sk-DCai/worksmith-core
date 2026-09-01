@@ -1,0 +1,360 @@
+// The four-tool routine family: an agent setting up, reading, pausing and
+// removing its OWN standing schedules from inside a chat.
+//
+// WHAT A CREATE ACTUALLY COMMITS. The durable scheduler is already shipped: a
+// row in the schedules table is picked up by the automation pump within a
+// second of being written, and from then on a fresh run of this agent starts at
+// every cron occurrence with nobody watching. So the create tool is the seam
+// where "set up a routine to check X every morning" becomes standing,
+// unattended model work — which is why `schedule.create` asks by default
+// (compile-ruleset.ts) while the read allows.
+//
+// SELF ONLY, STRUCTURALLY. No tool here takes an agent id: the owner comes from
+// the gate's trusted per-run state (`ctx.owner()`), every read filters to it,
+// and every write refuses an id the caller does not own — refusing an unknown
+// id and someone else's id with the SAME sentence, so the tool cannot be used
+// to probe which routines other agents keep.
+//
+// THE CEILING. Twenty-five routines per agent, checked at create. A model in a
+// loop that keeps "helpfully" scheduling follow-ups would otherwise mint
+// unbounded future work for itself; the cap turns that runaway into one honest
+// refusal the model can act on. Twenty-five is far above any real workload
+// (a person curating routines by hand keeps a handful) and far below runaway.
+
+import {
+  type CreateScheduleRequest,
+  createScheduleRequestSchema,
+  type ScheduleDef,
+} from '@worksmith/protocol';
+import { type ToolSet, tool } from 'ai';
+import { z } from 'zod';
+import { attachGatedToolMetadata } from '../tool-metadata.js';
+import {
+  SCHEDULE_CREATE_PERMISSION_KEY,
+  SCHEDULE_CREATE_TOOL_NAME,
+  SCHEDULE_DELETE_PERMISSION_KEY,
+  SCHEDULE_DELETE_TOOL_NAME,
+  SCHEDULE_LIST_PERMISSION_KEY,
+  SCHEDULE_LIST_TOOL_NAME,
+  SCHEDULE_SET_ENABLED_PERMISSION_KEY,
+  SCHEDULE_SET_ENABLED_TOOL_NAME,
+} from './permission-keys.js';
+import type { AgentScheduleOwner, AgentSchedulesToolContext } from './schedules-port.js';
+import {
+  summarizeScheduleCreate,
+  summarizeScheduleDelete,
+  summarizeScheduleList,
+  summarizeScheduleSetEnabled,
+} from './summaries.js';
+
+/** The most routines one agent may keep; see the head-of-file note. */
+export const MAX_SCHEDULES_PER_AGENT = 25;
+
+/**
+ * The model-facing descriptions TEACH the contract, because every wrong
+ * assumption here costs a whole turn — or worse, mints a routine whose future
+ * runs fail the same way forever. The create description carries the four facts
+ * a model reliably gets wrong: the cron dialect and its one-minute floor, the
+ * time zone, that the prompt must be self-contained (the future run starts with
+ * fresh context), and that edits are delete-then-recreate.
+ */
+const CREATE_DESCRIPTION = `Set up a repeating routine for yourself. At the times the cron expression names, a fresh run of this agent starts on its own and follows the routine's prompt. cron is FIVE fields — minute hour day-of-month month day-of-week — e.g. "0 9 * * 1-5" is weekdays at 09:00 and "*/5 * * * *" is every 5 minutes; the finest cadence is one minute. Times are read in the given IANA timeZone (e.g. "America/New_York"); omit it to use the user's own local zone, which is the right default whenever the user names a clock time. The prompt must be complete, self-contained instructions for that future run: it starts with fresh context and cannot see this conversation, so spell out what to do, where to look, and how to report. executionMode "continuing" keeps one ongoing task across runs — right for watchers, since the stable task carries thread continuity and chat-scoped remembered approvals; "standalone" starts an independent task each time — right for self-contained digests. Routines cannot be edited: to change one, delete it with ${SCHEDULE_DELETE_TOOL_NAME} and create a replacement.`;
+
+const LIST_DESCRIPTION = `List the routines this agent has set up for itself. Each entry carries the id that ${SCHEDULE_SET_ENABLED_TOOL_NAME} and ${SCHEDULE_DELETE_TOOL_NAME} take, plus the cadence, time zone, whether it is currently paused, and the prompt its runs follow.`;
+
+const SET_ENABLED_DESCRIPTION = `Pause (enabled: false) or resume (enabled: true) one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. A paused routine keeps its definition but starts nothing until resumed.`;
+
+const DELETE_DESCRIPTION = `Permanently remove one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. Work the routine already finished is kept. To change a routine rather than end it, delete it and create a replacement with ${SCHEDULE_CREATE_TOOL_NAME}.`;
+
+/**
+ * The sentences the model reads for each refusal. Compile-time constants, in
+ * the a2a family's shape: a refused create is a normal outcome of a tool that
+ * SUCCEEDED at deciding — nothing broke, and `{ok:false}` plus a note says so
+ * without a stack trace ever reaching the transcript.
+ */
+const NOTES = {
+  unavailable:
+    'This run has no usable identity right now, so nothing was created or changed. Tell the user to try again from a normal chat.',
+  limit_reached: `This agent already keeps ${MAX_SCHEDULES_PER_AGENT} routines, which is the most one agent may have, so nothing was created. Delete a routine that is no longer needed first, or tell the user the limit was reached.`,
+  invalid: 'Nothing was created. Fix the problems listed and try again.',
+  unreachable_cadence:
+    'That cron expression is five-field-valid but names a moment that never comes (like a day-of-month the month does not have), so it would never fire. Nothing was created — fix the cadence and try again.',
+  save_failed:
+    'The routine could not be saved, so nothing was created. Tell the user it did not work rather than trying the same call again.',
+  unknown_schedule: `This agent has no routine with that id, so nothing was changed. Check the id with ${SCHEDULE_LIST_TOOL_NAME} — routines belonging to other agents cannot be managed from here.`,
+  created:
+    'The routine is saved and active — it will now start on its own at the scheduled times, with no further step needed. Tell the user it is set up.',
+  paused: 'The routine is paused. It keeps its definition but starts nothing until resumed.',
+  resumed: 'The routine is active again and will start at its scheduled times.',
+  deleted: 'The routine is permanently removed and will never start again.',
+  no_schedules: 'This agent has no routines yet.',
+} as const;
+
+const MAX_ID_CHARS = 200;
+
+const createInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    cron: z.string().trim().min(1).max(200),
+    prompt: z.string().trim().min(1).max(65_536),
+    timeZone: z.string().trim().min(1).max(100).optional(),
+    executionMode: z.enum(['standalone', 'continuing']).optional(),
+  })
+  .strict();
+
+const listInputSchema = z.object({}).strict();
+
+const setEnabledInputSchema = z
+  .object({
+    scheduleId: z.string().trim().min(1).max(MAX_ID_CHARS),
+    enabled: z.boolean(),
+  })
+  .strict();
+
+const deleteInputSchema = z
+  .object({ scheduleId: z.string().trim().min(1).max(MAX_ID_CHARS) })
+  .strict();
+
+/**
+ * One protocol-schema issue, rewritten for a model that has to fix the call.
+ * The two fields models actually get wrong (cron dialect, zone spelling) get a
+ * corrective sentence; everything else keeps the schema's own message with the
+ * field named, which is enough to act on and can never go stale.
+ */
+function friendlyProblem(issue: z.ZodIssue): string {
+  if (issue.path[0] === 'cron') {
+    return 'cron must be a five-field expression — minute hour day-of-month month day-of-week, like "0 9 * * 1-5" — and the finest cadence is one minute.';
+  }
+  if (issue.path[0] === 'timeZone') {
+    return 'timeZone must be an IANA zone name like "America/New_York", "Europe/Berlin" or "UTC".';
+  }
+  const field = issue.path.join('.');
+  return field.length === 0 ? issue.message : `${field}: ${issue.message}`;
+}
+
+/** The fields of a routine the model needs back; never the internal trigger row. */
+function scheduleView(schedule: ScheduleDef) {
+  return {
+    id: schedule.id,
+    title: schedule.title,
+    cron: schedule.cron,
+    timeZone: schedule.timeZone,
+    executionMode: schedule.executionMode,
+    enabled: schedule.enabled,
+    nextRunAt: schedule.nextRunAt,
+    lastRunAt: schedule.lastRunAt,
+    prompt: schedule.prompt,
+  };
+}
+
+/**
+ * The routine an id names, IF the calling agent owns it. Unknown and
+ * someone-else's answer identically (null), so the tools cannot be used to
+ * probe what other agents keep.
+ */
+function ownedSchedule(
+  ctx: AgentSchedulesToolContext,
+  owner: AgentScheduleOwner,
+  scheduleId: string
+): ScheduleDef | null {
+  return (
+    ctx.store
+      .listSchedules()
+      .find((schedule) => schedule.id === scheduleId && schedule.agentId === owner.agentId) ?? null
+  );
+}
+
+export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
+  const createTool = tool({
+    description: CREATE_DESCRIPTION,
+    inputSchema: createInputSchema,
+    async execute(input: z.infer<typeof createInputSchema>) {
+      const owner = ctx.owner();
+      if (owner === null) {
+        return { ok: false as const, created: false as const, note: NOTES.unavailable };
+      }
+      const existing = ctx.store
+        .listSchedules()
+        .filter((schedule) => schedule.agentId === owner.agentId);
+      if (existing.length >= MAX_SCHEDULES_PER_AGENT) {
+        return { ok: false as const, created: false as const, note: NOTES.limit_reached };
+      }
+      // The protocol schema is the store's own validator, run HERE first so a
+      // bad cron or zone comes back as named problems the model can fix, not as
+      // a thrown ZodError the transcript would render as a failure.
+      const request = createScheduleRequestSchema.safeParse({
+        title: input.title,
+        cron: input.cron,
+        prompt: input.prompt,
+        // The host zone, exactly as the New-routine dialog defaults it: the
+        // model does not know the user's zone, and a UTC fallback would run
+        // "7:30" routines at the wrong local hour without anyone noticing.
+        timeZone: input.timeZone ?? ctx.defaultTimeZone(),
+        agentId: owner.agentId,
+        // Dialog parity, deliberately: the admission gate re-authorizes a
+        // project against the agent's live folder grants at EVERY firing and
+        // the pump treats a project refusal as unrecoverable, so a stamped
+        // project would let one revoked grant silently halt all automation
+        // (see automation-service.ts's project_* rethrow).
+        projectId: null,
+        executionMode: input.executionMode ?? 'standalone',
+        rateCap: null,
+        enabled: true,
+      } satisfies z.input<typeof createScheduleRequestSchema>);
+      if (!request.success) {
+        return {
+          ok: false as const,
+          created: false as const,
+          note: NOTES.invalid,
+          problems: request.error.issues.map(friendlyProblem),
+        };
+      }
+      // Probed with the store's own occurrence computation, so a never-firing
+      // cadence is a named, fixable problem here instead of a throw mid-insert
+      // that could only be reported as "it did not work".
+      if (!ctx.cadenceReachable(request.data.cron, request.data.timeZone)) {
+        return {
+          ok: false as const,
+          created: false as const,
+          note: NOTES.invalid,
+          problems: [NOTES.unreachable_cadence],
+        };
+      }
+      try {
+        const schedule = ctx.store.createSchedule(request.data satisfies CreateScheduleRequest);
+        return {
+          ok: true as const,
+          created: true as const,
+          schedule: scheduleView(schedule),
+          note: NOTES.created,
+        };
+      } catch {
+        // The store re-validates and SQLite enforces its own checks; whatever
+        // it objected to, a stack trace is not an answer the model can act on.
+        return { ok: false as const, created: false as const, note: NOTES.save_failed };
+      }
+    },
+  });
+
+  const listTool = tool({
+    description: LIST_DESCRIPTION,
+    inputSchema: listInputSchema,
+    async execute() {
+      const owner = ctx.owner();
+      if (owner === null) {
+        return { ok: false as const, schedules: [], note: NOTES.unavailable };
+      }
+      const schedules = ctx.store
+        .listSchedules()
+        .filter((schedule) => schedule.agentId === owner.agentId)
+        .map(scheduleView);
+      return {
+        ok: true as const,
+        schedules,
+        ...(schedules.length === 0 ? { note: NOTES.no_schedules } : {}),
+      };
+    },
+  });
+
+  const setEnabledTool = tool({
+    description: SET_ENABLED_DESCRIPTION,
+    inputSchema: setEnabledInputSchema,
+    async execute(input: z.infer<typeof setEnabledInputSchema>) {
+      const owner = ctx.owner();
+      if (owner === null) {
+        return { ok: false as const, changed: false as const, note: NOTES.unavailable };
+      }
+      if (ownedSchedule(ctx, owner, input.scheduleId) === null) {
+        return { ok: false as const, changed: false as const, note: NOTES.unknown_schedule };
+      }
+      // The ownership check can race a concurrent delete (the Routines panel,
+      // another run). The store THROWS `not_found` when the whole arrangement
+      // is gone — a null `schedule` covers only a dangling trigger row — so
+      // both shapes are folded to the same honest answer rather than letting a
+      // raw store error reach the transcript.
+      let outcome: ReturnType<AgentSchedulesToolContext['store']['setEnabled']>;
+      try {
+        outcome = ctx.store.setEnabled({ id: input.scheduleId, enabled: input.enabled });
+      } catch {
+        return { ok: false as const, changed: false as const, note: NOTES.unknown_schedule };
+      }
+      if (outcome.schedule === null) {
+        return { ok: false as const, changed: false as const, note: NOTES.unknown_schedule };
+      }
+      return {
+        ok: true as const,
+        changed: true as const,
+        scheduleId: outcome.schedule.id,
+        enabled: outcome.schedule.enabled,
+        note: outcome.schedule.enabled ? NOTES.resumed : NOTES.paused,
+      };
+    },
+  });
+
+  const deleteTool = tool({
+    description: DELETE_DESCRIPTION,
+    inputSchema: deleteInputSchema,
+    async execute(input: z.infer<typeof deleteInputSchema>) {
+      const owner = ctx.owner();
+      if (owner === null) {
+        return { ok: false as const, deleted: false as const, note: NOTES.unavailable };
+      }
+      if (ownedSchedule(ctx, owner, input.scheduleId) === null) {
+        return { ok: false as const, deleted: false as const, note: NOTES.unknown_schedule };
+      }
+      // Same race, same fold: a concurrent removal makes the store throw
+      // `not_found`, and the model's honest answer is the unknown-id sentence.
+      let outcome: ReturnType<AgentSchedulesToolContext['store']['delete']>;
+      try {
+        outcome = ctx.store.delete({ id: input.scheduleId });
+      } catch {
+        return { ok: false as const, deleted: false as const, note: NOTES.unknown_schedule };
+      }
+      if (outcome.deletedScheduleId === null) {
+        return { ok: false as const, deleted: false as const, note: NOTES.unknown_schedule };
+      }
+      return {
+        ok: true as const,
+        deleted: true as const,
+        scheduleId: outcome.deletedScheduleId,
+        note: NOTES.deleted,
+      };
+    },
+  });
+
+  // Every tool carries gate metadata with a NON-filesystem target kind — the
+  // line that keeps the family reachable at all: without it the gate's fs seams
+  // read `input.path`, find nothing, and refuse every call `out_of_grant` with
+  // no card. `capability` on the a2a precedent: of the declared kinds it is the
+  // one that means "an addressable thing that is not a place", which is what a
+  // routine id is.
+  return {
+    [SCHEDULE_CREATE_TOOL_NAME]: attachGatedToolMetadata(createTool, {
+      permissionKey: SCHEDULE_CREATE_PERMISSION_KEY,
+      riskProfile: 'medium',
+      targetKind: 'capability',
+      // The card shows the zone the routine will actually be read in — the
+      // call's own, or the host default the execute path fills — because a
+      // cadence without its zone understates what is being consented to.
+      summarize: (toolInput) => summarizeScheduleCreate(toolInput, ctx.defaultTimeZone()),
+    }),
+    [SCHEDULE_LIST_TOOL_NAME]: attachGatedToolMetadata(listTool, {
+      permissionKey: SCHEDULE_LIST_PERMISSION_KEY,
+      riskProfile: 'low',
+      targetKind: 'capability',
+      summarize: () => summarizeScheduleList(),
+    }),
+    [SCHEDULE_SET_ENABLED_TOOL_NAME]: attachGatedToolMetadata(setEnabledTool, {
+      permissionKey: SCHEDULE_SET_ENABLED_PERMISSION_KEY,
+      riskProfile: 'medium',
+      targetKind: 'capability',
+      summarize: (toolInput) => summarizeScheduleSetEnabled(toolInput),
+    }),
+    [SCHEDULE_DELETE_TOOL_NAME]: attachGatedToolMetadata(deleteTool, {
+      permissionKey: SCHEDULE_DELETE_PERMISSION_KEY,
+      riskProfile: 'medium',
+      targetKind: 'capability',
+      summarize: (toolInput) => summarizeScheduleDelete(toolInput),
+    }),
+  };
+}

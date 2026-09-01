@@ -85,6 +85,13 @@ describe('standingGrantExpressible', () => {
     expect(chatScopedGrantExpressible('runtime.delegate')).toBe(false);
   });
 
+  it("says no for an agent's own routines, delegation's argument over time", () => {
+    expect(standingGrantExpressible('schedule.create')).toBe(false);
+    expect(standingGrantExpressible('schedule.delete')).toBe(false);
+    expect(standingGrantExpressible('schedule.list')).toBe(false);
+    expect(standingGrantExpressible('schedule.set_enabled')).toBe(false);
+  });
+
   it('names exactly the keys the grant vocabulary cannot express', () => {
     // A further non-grantable tool adds itself HERE, once — a renderer that
     // hardcoded `shell.run` would be wrong again the day that lands.
@@ -96,6 +103,10 @@ describe('standingGrantExpressible', () => {
       'capability.trigger',
       'runtime.delegate',
       'user.ask',
+      'schedule.create',
+      'schedule.delete',
+      'schedule.list',
+      'schedule.set_enabled',
     ]);
   });
 });

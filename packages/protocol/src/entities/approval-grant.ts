@@ -149,6 +149,16 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // allow" would mint a row claiming consent about folders. Same F-59 pair as
   // `a2a.message` above.
   'user.ask',
+  // An agent managing its own routines is delegation's argument over time: a
+  // create enrolls unattended future runs, and no durable category can name
+  // that right — a minted row would claim folder consent nobody gave. The
+  // read-only list key is included too, on `a2a.message`'s reasoning: it only
+  // ever asks where a rule deliberately made it a question, which is exactly
+  // the case this list has to cover.
+  'schedule.create',
+  'schedule.delete',
+  'schedule.list',
+  'schedule.set_enabled',
 ];
 
 /**
