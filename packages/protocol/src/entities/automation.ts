@@ -42,6 +42,30 @@ export const createScheduleRequestSchema = z
   .strict();
 export type CreateScheduleRequest = z.infer<typeof createScheduleRequestSchema>;
 
+/**
+ * Edit one existing schedule in place. Every field is optional — absent means
+ * "keep what the row has" — so a cadence change ("make it every 5 minutes")
+ * does not have to restate the prompt, and a rename does not touch the
+ * timetable. `rateCap` distinguishes absent (keep the cap) from an explicit
+ * `null` (clear it). `id` addresses the SCHEDULE row; the paired trigger row
+ * moves in the same transaction (see `updateSchedule` in `@worksmith/db`), for
+ * the same reason `setEnabled` moves both. Deliberately NO `executionMode`:
+ * flipping continuing ↔ standalone changes which task future firings bind to,
+ * which is a different routine's identity, not an edit of this one.
+ */
+export const updateScheduleRequestSchema = z
+  .object({
+    id: idSchema,
+    title: z.string().min(1).max(200).optional(),
+    cron: cronExpressionSchema.optional(),
+    prompt: z.string().min(1).max(65_536).optional(),
+    timeZone: ianaTimeZoneSchema.optional(),
+    rateCap: operationalTriggerRateCapSchema.nullable().optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
+export type UpdateScheduleRequest = z.infer<typeof updateScheduleRequestSchema>;
+
 export const createEventTriggerRequestSchema = z
   .object({
     title: z.string().min(1).max(200),

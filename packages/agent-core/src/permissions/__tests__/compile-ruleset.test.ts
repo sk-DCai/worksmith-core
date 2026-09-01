@@ -715,7 +715,7 @@ describe('compileRulesetForAgent', () => {
   });
 
   describe("an agent's own routines are their own permissions (schedule.*)", () => {
-    it('defaults the three mutations to ask and the read to allow, all stated', () => {
+    it('defaults the four mutations to ask and the read to allow, all stated', () => {
       const ruleset = compileRulesetForAgent(baseInput());
       expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
         expect.arrayContaining([
@@ -743,6 +743,12 @@ describe('compileRulesetForAgent', () => {
             pattern: '**',
             action: 'ask',
           },
+          {
+            id: 'builtin:defaults:schedule.update',
+            permission: 'schedule.update',
+            pattern: '**',
+            action: 'ask',
+          },
         ])
       );
       expect(
@@ -766,6 +772,10 @@ describe('compileRulesetForAgent', () => {
       ).toMatchObject({ effect: 'ask' });
       expect(
         evaluatePermission({ permission: 'schedule.delete', target: 'schedule:x' }, full)
+      ).toMatchObject({ effect: 'ask' });
+      // Editing rewrites what future unattended runs will do — same class.
+      expect(
+        evaluatePermission({ permission: 'schedule.update', target: 'schedule:x' }, full)
       ).toMatchObject({ effect: 'ask' });
     });
   });

@@ -424,9 +424,10 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       action: 'ask',
     },
     // An agent's own routines, on delegation's reasoning stretched over time:
-    // creating one enrolls FUTURE unattended runs indefinitely, and pausing or
-    // deleting one changes a standing arrangement the user may rely on — so all
-    // three mutations ask. Reading the agent's own list reaches nothing and
+    // creating one enrolls FUTURE unattended runs indefinitely; editing one
+    // rewrites what those runs will do or when; and pausing or deleting one
+    // changes a standing arrangement the user may rely on — so all four
+    // mutations ask. Reading the agent's own list reaches nothing and
     // changes nothing, so it allows, exactly as `capability.search` does. Like
     // `runtime.delegate` and unlike commands/apps/fetches, the mutating keys
     // are deliberately NOT in {@link BROADENABLE_KEYS}: the full-access tier's
@@ -453,6 +454,12 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
     {
       id: builtinRuleId('defaults', 'schedule.set_enabled'),
       permission: 'schedule.set_enabled',
+      pattern: '**',
+      action: 'ask',
+    },
+    {
+      id: builtinRuleId('defaults', 'schedule.update'),
+      permission: 'schedule.update',
       pattern: '**',
       action: 'ask',
     },

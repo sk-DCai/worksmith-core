@@ -6,7 +6,7 @@
 // for `<grant>/**` to be about, so these keys are matched by no folder-grant
 // rule and no posture short of an explicit rule the user writes.
 //
-// FOUR KEYS, NOT ONE, because the acts differ in what they commit the user to:
+// FIVE KEYS, NOT ONE, because the acts differ in what they commit the user to:
 //
 //   `schedule.list`         reads the agent's own locally-held routines. It
 //                           reaches nothing and changes nothing, so it allows by
@@ -21,11 +21,15 @@
 //                           full-access tier: that tier's sentence is about the
 //                           agent doing its CURRENT work without asking, not
 //                           about enrolling unattended future work.
+//   `schedule.update`       rewrites what those future runs will do or when —
+//                           the same consent class as create, aimed at an
+//                           arrangement that already exists — so it asks by
+//                           default and is likewise not broadened.
 //   `schedule.set_enabled`  pauses or resumes a standing arrangement the user
 //                           may be relying on; asks by default.
 //   `schedule.delete`       removes one permanently; asks by default.
 //
-// None of the four is expressible as a standing "Always allow" grant — no
+// None of the five is expressible as a standing "Always allow" grant — no
 // durable grant category describes a routine, so the keys are listed in
 // `NON_GRANTABLE_PERMISSION_KEYS` for the same F-59 reason `runtime.delegate`
 // is: a minted row would claim consent about folders that nobody gave.
@@ -35,7 +39,8 @@ export type SchedulePermissionKey =
   | 'schedule.create'
   | 'schedule.delete'
   | 'schedule.list'
-  | 'schedule.set_enabled';
+  | 'schedule.set_enabled'
+  | 'schedule.update';
 
 /** Enrolling a new standing routine for the calling agent. */
 export const SCHEDULE_CREATE_PERMISSION_KEY: SchedulePermissionKey = 'schedule.create';
@@ -49,11 +54,15 @@ export const SCHEDULE_LIST_PERMISSION_KEY: SchedulePermissionKey = 'schedule.lis
 /** Pausing or resuming one of the calling agent's routines. */
 export const SCHEDULE_SET_ENABLED_PERMISSION_KEY: SchedulePermissionKey = 'schedule.set_enabled';
 
+/** Editing one of the calling agent's routines in place. */
+export const SCHEDULE_UPDATE_PERMISSION_KEY: SchedulePermissionKey = 'schedule.update';
+
 /** The tool ids the model calls and every registration site keys on. */
 export const SCHEDULE_CREATE_TOOL_NAME = 'create_schedule';
 export const SCHEDULE_DELETE_TOOL_NAME = 'delete_schedule';
 export const SCHEDULE_LIST_TOOL_NAME = 'list_schedules';
 export const SCHEDULE_SET_ENABLED_TOOL_NAME = 'set_schedule_enabled';
+export const SCHEDULE_UPDATE_TOOL_NAME = 'update_schedule';
 
 /**
  * The prefix every routine permission target carries.

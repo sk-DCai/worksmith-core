@@ -1,5 +1,5 @@
-// The four-tool routine family: an agent setting up, reading, pausing and
-// removing its OWN standing schedules from inside a chat.
+// The five-tool routine family: an agent setting up, reading, editing, pausing
+// and removing its OWN standing schedules from inside a chat.
 //
 // WHAT A CREATE ACTUALLY COMMITS. The durable scheduler is already shipped: a
 // row in the schedules table is picked up by the automation pump within a
@@ -25,6 +25,7 @@ import {
   type CreateScheduleRequest,
   createScheduleRequestSchema,
   type ScheduleDef,
+  updateScheduleRequestSchema,
 } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
@@ -38,6 +39,8 @@ import {
   SCHEDULE_LIST_TOOL_NAME,
   SCHEDULE_SET_ENABLED_PERMISSION_KEY,
   SCHEDULE_SET_ENABLED_TOOL_NAME,
+  SCHEDULE_UPDATE_PERMISSION_KEY,
+  SCHEDULE_UPDATE_TOOL_NAME,
 } from './permission-keys.js';
 import type { AgentScheduleOwner, AgentSchedulesToolContext } from './schedules-port.js';
 import {
@@ -45,6 +48,7 @@ import {
   summarizeScheduleDelete,
   summarizeScheduleList,
   summarizeScheduleSetEnabled,
+  summarizeScheduleUpdate,
 } from './summaries.js';
 
 /** The most routines one agent may keep; see the head-of-file note. */
@@ -56,15 +60,20 @@ export const MAX_SCHEDULES_PER_AGENT = 25;
  * runs fail the same way forever. The create description carries the four facts
  * a model reliably gets wrong: the cron dialect and its one-minute floor, the
  * time zone, that the prompt must be self-contained (the future run starts with
- * fresh context), and that edits are delete-then-recreate.
+ * fresh context), and that changes go through the edit tool — a delete plus a
+ * recreate mints a new id, drops run history, and (for a continuing routine)
+ * abandons the stable task that carries thread continuity and remembered
+ * approvals, which is exactly what that mode exists to keep.
  */
-const CREATE_DESCRIPTION = `Set up a repeating routine for yourself. At the times the cron expression names, a fresh run of this agent starts on its own and follows the routine's prompt. cron is FIVE fields — minute hour day-of-month month day-of-week — e.g. "0 9 * * 1-5" is weekdays at 09:00 and "*/5 * * * *" is every 5 minutes; the finest cadence is one minute. Times are read in the given IANA timeZone (e.g. "America/New_York"); omit it to use the user's own local zone, which is the right default whenever the user names a clock time. The prompt must be complete, self-contained instructions for that future run: it starts with fresh context and cannot see this conversation, so spell out what to do, where to look, and how to report. executionMode "continuing" keeps one ongoing task across runs — right for watchers, since the stable task carries thread continuity and chat-scoped remembered approvals; "standalone" starts an independent task each time — right for self-contained digests. Routines cannot be edited: to change one, delete it with ${SCHEDULE_DELETE_TOOL_NAME} and create a replacement.`;
+const CREATE_DESCRIPTION = `Set up a repeating routine for yourself. At the times the cron expression names, a fresh run of this agent starts on its own and follows the routine's prompt. cron is FIVE fields — minute hour day-of-month month day-of-week — e.g. "0 9 * * 1-5" is weekdays at 09:00 and "*/5 * * * *" is every 5 minutes; the finest cadence is one minute. Times are read in the given IANA timeZone (e.g. "America/New_York"); omit it to use the user's own local zone, which is the right default whenever the user names a clock time. The prompt must be complete, self-contained instructions for that future run: it starts with fresh context and cannot see this conversation, so spell out what to do, where to look, and how to report. executionMode "continuing" keeps one ongoing task across runs — right for watchers, since the stable task carries thread continuity and chat-scoped remembered approvals; "standalone" starts an independent task each time — right for self-contained digests. To change an existing routine, edit it with ${SCHEDULE_UPDATE_TOOL_NAME} — never delete-and-recreate, which mints a new id and discards its history.`;
 
-const LIST_DESCRIPTION = `List the routines this agent has set up for itself. Each entry carries the id that ${SCHEDULE_SET_ENABLED_TOOL_NAME} and ${SCHEDULE_DELETE_TOOL_NAME} take, plus the cadence, time zone, whether it is currently paused, and the prompt its runs follow.`;
+const UPDATE_DESCRIPTION = `Change one of this agent's own routines in place, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns — the right tool for "make it every 5 minutes", a reworded prompt, a rename, or a new rate cap. Only the fields given change; omitted fields keep their current values, and the routine keeps its id, its run history, and (for a continuing routine) its ongoing task. cron and timeZone follow ${SCHEDULE_CREATE_TOOL_NAME}'s rules — five-field cron, IANA zone — and changing either re-bases the next firing from now, so the old cadence queues no catch-up runs. rateCap: null removes an existing cap; omitting rateCap keeps it. To pause or resume use ${SCHEDULE_SET_ENABLED_TOOL_NAME}; use ${SCHEDULE_DELETE_TOOL_NAME} only when the routine should stop existing.`;
+
+const LIST_DESCRIPTION = `List the routines this agent has set up for itself. Each entry carries the id that ${SCHEDULE_UPDATE_TOOL_NAME}, ${SCHEDULE_SET_ENABLED_TOOL_NAME} and ${SCHEDULE_DELETE_TOOL_NAME} take, plus the cadence, time zone, whether it is currently paused, and the prompt its runs follow.`;
 
 const SET_ENABLED_DESCRIPTION = `Pause (enabled: false) or resume (enabled: true) one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. A paused routine keeps its definition but starts nothing until resumed.`;
 
-const DELETE_DESCRIPTION = `Permanently remove one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. Work the routine already finished is kept. To change a routine rather than end it, delete it and create a replacement with ${SCHEDULE_CREATE_TOOL_NAME}.`;
+const DELETE_DESCRIPTION = `Permanently remove one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. Work the routine already finished is kept. Delete only when the routine should stop existing: to change one instead, use ${SCHEDULE_UPDATE_TOOL_NAME}, which keeps its id, history and ongoing task.`;
 
 /**
  * The sentences the model reads for each refusal. Compile-time constants, in
@@ -77,13 +86,18 @@ const NOTES = {
     'This run has no usable identity right now, so nothing was created or changed. Tell the user to try again from a normal chat.',
   limit_reached: `This agent already keeps ${MAX_SCHEDULES_PER_AGENT} routines, which is the most one agent may have, so nothing was created. Delete a routine that is no longer needed first, or tell the user the limit was reached.`,
   invalid: 'Nothing was created. Fix the problems listed and try again.',
+  invalid_update: 'Nothing was changed. Fix the problems listed and try again.',
   unreachable_cadence:
-    'That cron expression is five-field-valid but names a moment that never comes (like a day-of-month the month does not have), so it would never fire. Nothing was created — fix the cadence and try again.',
+    'That cron expression is five-field-valid but names a moment that never comes (like a day-of-month the month does not have), so it would never fire. Nothing was saved — fix the cadence and try again.',
+  nothing_to_change:
+    'The call named no fields to change, so nothing was changed. Pass at least one of title, prompt, cron, timeZone or rateCap.',
   save_failed:
     'The routine could not be saved, so nothing was created. Tell the user it did not work rather than trying the same call again.',
   unknown_schedule: `This agent has no routine with that id, so nothing was changed. Check the id with ${SCHEDULE_LIST_TOOL_NAME} — routines belonging to other agents cannot be managed from here.`,
   created:
     'The routine is saved and active — it will now start on its own at the scheduled times, with no further step needed. Tell the user it is set up.',
+  updated:
+    'The routine is changed in place — same routine, same id, same history. The changes apply from its next firing; if the cadence moved, the next firing was re-based from now.',
   paused: 'The routine is paused. It keeps its definition but starts nothing until resumed.',
   resumed: 'The routine is active again and will start at its scheduled times.',
   deleted: 'The routine is permanently removed and will never start again.',
@@ -99,6 +113,30 @@ const createInputSchema = z
     prompt: z.string().trim().min(1).max(65_536),
     timeZone: z.string().trim().min(1).max(100).optional(),
     executionMode: z.enum(['standalone', 'continuing']).optional(),
+  })
+  .strict();
+
+/**
+ * The edit tool's partial input: `scheduleId` plus any fields to change.
+ * Bounds mirror the create schema's; the protocol schema stays the real
+ * validator, run in the execute path so problems come back friendly. `rateCap`
+ * distinguishes absent (keep the routine's cap) from explicit null (clear it).
+ */
+const updateInputSchema = z
+  .object({
+    scheduleId: z.string().trim().min(1).max(MAX_ID_CHARS),
+    title: z.string().trim().min(1).max(200).optional(),
+    cron: z.string().trim().min(1).max(200).optional(),
+    prompt: z.string().trim().min(1).max(65_536).optional(),
+    timeZone: z.string().trim().min(1).max(100).optional(),
+    rateCap: z
+      .object({
+        maxRuns: z.number().int().positive(),
+        windowMs: z.number().int().positive(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -236,6 +274,75 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
     },
   });
 
+  const updateTool = tool({
+    description: UPDATE_DESCRIPTION,
+    inputSchema: updateInputSchema,
+    async execute(input: z.infer<typeof updateInputSchema>) {
+      const owner = ctx.owner();
+      if (owner === null) {
+        return { ok: false as const, updated: false as const, note: NOTES.unavailable };
+      }
+      const current = ownedSchedule(ctx, owner, input.scheduleId);
+      if (current === null) {
+        return { ok: false as const, updated: false as const, note: NOTES.unknown_schedule };
+      }
+      // Spread-omit rather than pass-undefined: absent means "keep the row's
+      // value" all the way down, and the strict protocol schema stays clean.
+      const changes = {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+        ...(input.cron === undefined ? {} : { cron: input.cron }),
+        ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
+        ...(input.rateCap === undefined ? {} : { rateCap: input.rateCap }),
+      };
+      if (Object.keys(changes).length === 0) {
+        return { ok: false as const, updated: false as const, note: NOTES.nothing_to_change };
+      }
+      // The store's own validator, run HERE first for the create tool's
+      // reason: a bad cron or zone comes back as named problems, not a throw.
+      const request = updateScheduleRequestSchema.safeParse({
+        id: input.scheduleId,
+        ...changes,
+      });
+      if (!request.success) {
+        return {
+          ok: false as const,
+          updated: false as const,
+          note: NOTES.invalid_update,
+          problems: request.error.issues.map(friendlyProblem),
+        };
+      }
+      // Any cadence-touching edit is probed as the PAIR it will run under —
+      // the new cron in the new zone, each falling back to the row's value —
+      // with the store's own occurrence computation, the create path's reason.
+      const cron = request.data.cron ?? current.cron;
+      const timeZone = request.data.timeZone ?? current.timeZone;
+      const cadenceTouched = request.data.cron !== undefined || request.data.timeZone !== undefined;
+      if (cadenceTouched && !ctx.cadenceReachable(cron, timeZone)) {
+        return {
+          ok: false as const,
+          updated: false as const,
+          note: NOTES.invalid_update,
+          problems: [NOTES.unreachable_cadence],
+        };
+      }
+      // The ownership check can race a concurrent delete; the store THROWS
+      // `not_found` when the row vanished, and the honest answer is the same
+      // unknown-id sentence the toggle and delete give.
+      try {
+        const schedule = ctx.store.updateSchedule(request.data);
+        return {
+          ok: true as const,
+          updated: true as const,
+          schedule: scheduleView(schedule),
+          note: NOTES.updated,
+        };
+      } catch {
+        return { ok: false as const, updated: false as const, note: NOTES.unknown_schedule };
+      }
+    },
+  });
+
   const listTool = tool({
     description: LIST_DESCRIPTION,
     inputSchema: listInputSchema,
@@ -322,6 +429,24 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
     },
   });
 
+  // The stored routine an update card shows the "old" halves of its old → new
+  // lines from — trusted state, never model input. Read defensively: a card
+  // must render whatever the input was, so a failed lookup degrades the card
+  // to new-values-only rather than throwing at the consent surface.
+  const currentScheduleForCard = (toolInput: unknown): ScheduleDef | null => {
+    try {
+      const owner = ctx.owner();
+      if (owner === null) return null;
+      const scheduleId =
+        typeof toolInput === 'object' && toolInput !== null
+          ? (toolInput as { scheduleId?: unknown }).scheduleId
+          : undefined;
+      return typeof scheduleId === 'string' ? ownedSchedule(ctx, owner, scheduleId) : null;
+    } catch {
+      return null;
+    }
+  };
+
   // Every tool carries gate metadata with a NON-filesystem target kind — the
   // line that keeps the family reachable at all: without it the gate's fs seams
   // read `input.path`, find nothing, and refuse every call `out_of_grant` with
@@ -337,6 +462,14 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       // call's own, or the host default the execute path fills — because a
       // cadence without its zone understates what is being consented to.
       summarize: (toolInput) => summarizeScheduleCreate(toolInput, ctx.defaultTimeZone()),
+    }),
+    [SCHEDULE_UPDATE_TOOL_NAME]: attachGatedToolMetadata(updateTool, {
+      permissionKey: SCHEDULE_UPDATE_PERMISSION_KEY,
+      riskProfile: 'medium',
+      targetKind: 'capability',
+      // The card's job is WHAT CHANGES: every changed field as old → new, the
+      // old halves read from the routine's stored row.
+      summarize: (toolInput) => summarizeScheduleUpdate(toolInput, currentScheduleForCard(toolInput)),
     }),
     [SCHEDULE_LIST_TOOL_NAME]: attachGatedToolMetadata(listTool, {
       permissionKey: SCHEDULE_LIST_PERMISSION_KEY,

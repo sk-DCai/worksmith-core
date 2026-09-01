@@ -15,14 +15,17 @@ import type {
   ScheduleDef,
   SetAutomationEnabledRequest,
   SetAutomationEnabledResult,
+  UpdateScheduleRequest,
 } from '@worksmith/protocol';
 
-/** The four store operations the routine tools are built over. */
+/** The five store operations the routine tools are built over. */
 export interface AgentSchedulesPort {
   createSchedule(input: CreateScheduleRequest): ScheduleDef;
   listSchedules(): readonly ScheduleDef[];
   setEnabled(input: SetAutomationEnabledRequest): SetAutomationEnabledResult;
   delete(input: DeleteAutomationRequest): DeleteAutomationResult;
+  /** Edits one schedule in place; throws `not_found` when the row is gone. */
+  updateSchedule(input: UpdateScheduleRequest): ScheduleDef;
 }
 
 /**

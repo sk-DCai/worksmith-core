@@ -71,6 +71,21 @@ function fakePort(seed: readonly ScheduleDef[] = []): AgentSchedulesPort & {
       rows.splice(index, 1);
       return { deletedScheduleId: input.id, deletedTriggerId: null };
     },
+    updateSchedule(input) {
+      const index = rows.findIndex((row) => row.id === input.id);
+      // The real store throws not_found; the tool must never let it out.
+      if (index === -1) throw new Error('Schedule was not found');
+      rows[index] = {
+        ...rows[index]!,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+        ...(input.cron === undefined ? {} : { cron: input.cron }),
+        ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
+        ...(input.rateCap === undefined ? {} : { rateCap: input.rateCap }),
+        ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+      };
+      return rows[index]!;
+    },
   };
 }
 
@@ -124,6 +139,11 @@ describe('buildScheduleTools gate metadata', () => {
         targetKind: 'capability',
         riskProfile: 'medium',
       },
+      update_schedule: {
+        permissionKey: 'schedule.update',
+        targetKind: 'capability',
+        riskProfile: 'medium',
+      },
       delete_schedule: {
         permissionKey: 'schedule.delete',
         targetKind: 'capability',
@@ -145,6 +165,10 @@ describe('buildScheduleTools gate metadata', () => {
     expect(
       summaryOf('set_schedule_enabled', { scheduleId: 'schedule-9', enabled: false })
     ).toMatchObject({ target: 'schedule:schedule-9' });
+    expect(summaryOf('update_schedule', { scheduleId: 'schedule-9', title: 'X' })).toMatchObject({
+      target: 'schedule:schedule-9',
+      riskProfile: 'medium',
+    });
     // The prompt never reaches a card, however it is passed.
     const summary = summaryOf('create_schedule', {
       title: 'Digest',
@@ -152,6 +176,31 @@ describe('buildScheduleTools gate metadata', () => {
       prompt: 'SECRET INSTRUCTIONS',
     });
     expect(JSON.stringify(summary)).not.toContain('SECRET');
+  });
+
+  it('shows an update as WHAT CHANGES: old → new from the stored row, never the prompt', () => {
+    // The old halves come from the routine's own stored row — trusted state,
+    // not model input — so an "edit routine" card can never be approved blind.
+    const port = fakePort([scheduleDef()]);
+    const tools = buildScheduleTools(context(port));
+    const summaryOf = (input: unknown) =>
+      getGatedToolMetadata(tools.update_schedule)?.summarize(input);
+
+    const cadence = summaryOf({ scheduleId: 'schedule-1', cron: '*/5 * * * *' });
+    expect(cadence?.question).toContain('Morning digest');
+    // Old cadence, new cadence, and the zone it will be read in.
+    expect(cadence?.redactedArgs).toMatchObject({
+      cadence: '0 9 * * * (UTC) → */5 * * * * (UTC)',
+    });
+
+    const renamed = summaryOf({ scheduleId: 'schedule-1', title: 'Evening digest' });
+    expect(renamed?.redactedArgs).toMatchObject({ title: 'Morning digest → Evening digest' });
+
+    // A prompt rewrite is NAMED on the card, in the card's own words — the
+    // model-written text itself never reaches a consent surface.
+    const reworded = summaryOf({ scheduleId: 'schedule-1', prompt: 'SECRET INSTRUCTIONS' });
+    expect(JSON.stringify(reworded)).not.toContain('SECRET');
+    expect(reworded?.redactedArgs).toHaveProperty('instructions');
   });
 
   it('shows the zone the cadence will be read in — the call’s own, else the host default', () => {
@@ -197,6 +246,18 @@ describe('self-only boundary', () => {
     });
     expect(toggled).toMatchObject({ ok: false, changed: false });
     expect(port.rows[0]?.enabled).toBe(true);
+    // The edit tool holds the same line with the same no-oracle sentence.
+    const editedForeign = await run(tools, 'update_schedule', {
+      scheduleId: 'schedule-theirs',
+      title: 'Hijacked',
+    });
+    const editedUnknown = await run(tools, 'update_schedule', {
+      scheduleId: 'schedule-nope',
+      title: 'Hijacked',
+    });
+    expect(editedForeign).toEqual(editedUnknown);
+    expect(editedForeign).toMatchObject({ ok: false, updated: false });
+    expect(port.rows[0]?.title).not.toBe('Hijacked');
   });
 
   it('refuses every tool when the run has no resolvable owner', async () => {
@@ -213,7 +274,90 @@ describe('self-only boundary', () => {
       ok: false,
       deleted: false,
     });
+    expect(
+      await run(tools, 'update_schedule', { scheduleId: 'schedule-1', title: 'X' })
+    ).toMatchObject({ ok: false, updated: false });
     expect(port.rows).toHaveLength(1);
+    expect(port.rows[0]?.title).toBe('Morning digest');
+  });
+});
+
+describe('editing in place', () => {
+  it('changes only the fields named and answers with the updated routine', async () => {
+    const port = fakePort([scheduleDef()]);
+    const result = await run(buildScheduleTools(context(port)), 'update_schedule', {
+      scheduleId: 'schedule-1',
+      cron: '*/5 * * * *',
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      updated: true,
+      schedule: { id: 'schedule-1', cron: '*/5 * * * *' },
+    });
+    // Everything unnamed keeps its stored value — the whole point of an edit.
+    expect(port.rows[0]).toMatchObject({
+      id: 'schedule-1',
+      title: 'Morning digest',
+      prompt: 'Summarize the inbox.',
+      timeZone: 'UTC',
+    });
+  });
+
+  it('refuses a call that names nothing to change, without touching the store', async () => {
+    const port = fakePort([scheduleDef()]);
+    const result = await run(buildScheduleTools(context(port)), 'update_schedule', {
+      scheduleId: 'schedule-1',
+    });
+    expect(result).toMatchObject({ ok: false, updated: false });
+    expect((result as { note: string }).note).toContain('no fields to change');
+  });
+
+  it('probes a cadence edit as the PAIR it will run under, falling back to the row', async () => {
+    const probed: [string, string][] = [];
+    const port = fakePort([scheduleDef({ cron: '0 9 * * *', timeZone: 'Europe/Berlin' })]);
+    const tools = buildScheduleTools(
+      context(port, OWNER, {
+        cadenceReachable: (cron, timeZone) => {
+          probed.push([cron, timeZone]);
+          return true;
+        },
+      })
+    );
+    // Only the zone moves: the probe must still see the row's cron under it.
+    await run(tools, 'update_schedule', { scheduleId: 'schedule-1', timeZone: 'America/New_York' });
+    expect(probed).toEqual([['0 9 * * *', 'America/New_York']]);
+    // A title-only edit touches no cadence and must not probe at all.
+    await run(tools, 'update_schedule', { scheduleId: 'schedule-1', title: 'Renamed' });
+    expect(probed).toHaveLength(1);
+  });
+
+  it('refuses a never-firing edited cadence as a named, fixable problem', async () => {
+    const port = fakePort([scheduleDef()]);
+    const result = await run(
+      buildScheduleTools(context(port, OWNER, { cadenceReachable: () => false })),
+      'update_schedule',
+      { scheduleId: 'schedule-1', cron: '0 9 31 2 *' }
+    );
+    expect(result).toMatchObject({ ok: false, updated: false });
+    const problems = (result as { problems: string[] }).problems;
+    expect(problems.some((problem) => problem.includes('never fire'))).toBe(true);
+    expect(port.rows[0]?.cron).toBe('0 9 * * *');
+  });
+
+  it('folds the edit/delete race into the unknown-id sentence, never a stack', async () => {
+    const throwing: AgentSchedulesPort = {
+      ...fakePort([scheduleDef()]),
+      updateSchedule() {
+        throw new Error('Schedule was not found');
+      },
+    };
+    const result = await run(buildScheduleTools(context(throwing)), 'update_schedule', {
+      scheduleId: 'schedule-1',
+      title: 'Renamed',
+    });
+    expect(result).toMatchObject({ ok: false, updated: false });
+    expect((result as { note: string }).note).toContain('no routine with that id');
+    expect(JSON.stringify(result)).not.toContain('stack');
   });
 });
 

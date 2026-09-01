@@ -13,6 +13,7 @@
 // contain a sentence aimed at whoever is reading the card. The title is echoed
 // only after the same bounding and flattening every other echoed name gets.
 
+import type { ScheduleDef } from '@worksmith/protocol';
 import { echoToolArgument } from '../fs/summaries.js';
 import type { ToolSummary } from '../tool-metadata.js';
 import { SCHEDULE_CREATE_TARGET, SCHEDULE_LIST_TARGET, scheduleTarget } from './permission-keys.js';
@@ -93,6 +94,89 @@ export function summarizeScheduleList(): ToolSummary {
     redactedArgs: {},
     riskProfile: 'low',
     target: SCHEDULE_LIST_TARGET,
+  };
+}
+
+/** The `update_schedule` input the card needs, read defensively. */
+interface UpdateSummaryInput {
+  readonly scheduleId?: unknown;
+  readonly title?: unknown;
+  readonly cron?: unknown;
+  readonly prompt?: unknown;
+  readonly timeZone?: unknown;
+  readonly rateCap?: unknown;
+}
+
+/** `“old” → “new”`, or just the new value when the old one is unknown. */
+const changeLine = (before: string | null, after: string): string =>
+  before === null || before === after ? after : `${before} → ${after}`;
+
+/** A rate cap, spelled the way a person would read it. */
+const rateCapLine = (cap: { maxRuns: number; windowMs: number } | null): string =>
+  cap === null ? 'none' : `at most ${cap.maxRuns} runs per ${cap.windowMs} ms`;
+
+/**
+ * The card for editing one existing routine in place.
+ *
+ * WHAT CHANGES is the card's whole job: an "edit routine" approved blind is
+ * consent to anything, so every changing field is shown as `old → new`, with
+ * the old half read from the routine's own stored row (`current`) — trusted
+ * state, not model input. The cadence always travels with the zone it will be
+ * read in, for the create card's reason. The prompt stays off the card (the
+ * head-of-file rule); when it changes, the card says THAT it changes, in the
+ * card's own words, so the model cannot author a sentence onto the surface.
+ * `current` is null when the id is unknown, foreign, or racing a delete — the
+ * execute path refuses those, so the card degrades to new-values-only.
+ */
+export function summarizeScheduleUpdate(input: unknown, current: ScheduleDef | null): ToolSummary {
+  const source = asRecord(input) as UpdateSummaryInput;
+  const id = echoToolArgument(source.scheduleId, MAX_ECHOED_ID_CHARS);
+  const currentTitle =
+    current === null ? null : echoToolArgument(current.title, MAX_ECHOED_TITLE_CHARS);
+  const title = echoToolArgument(source.title, MAX_ECHOED_TITLE_CHARS);
+  const cron = echoToolArgument(source.cron, MAX_ECHOED_CRON_CHARS);
+  const timeZone = echoToolArgument(source.timeZone, MAX_ECHOED_ZONE_CHARS);
+  // The zone the (possibly unchanged) cadence will be read in after the edit.
+  const effectiveZone = timeZone ?? (current === null ? null : current.timeZone);
+  const cadenceMoves = cron !== null || timeZone !== null;
+  const rateCap = asRecord(source.rateCap) as { maxRuns?: unknown; windowMs?: unknown };
+  const rateCapGiven =
+    source.rateCap === null ||
+    (typeof rateCap.maxRuns === 'number' && typeof rateCap.windowMs === 'number');
+  return {
+    question:
+      currentTitle === null
+        ? 'Let this agent change one of its own routines? Only what is shown here changes — it stays the same routine, and its past work is kept.'
+        : `Let this agent change its routine “${currentTitle}”? Only what is shown here changes — it stays the same routine, and its past work is kept.`,
+    redactedArgs: {
+      ...(id === null ? {} : { scheduleId: id }),
+      ...(title === null ? {} : { title: changeLine(currentTitle, title) }),
+      ...(cadenceMoves
+        ? {
+            cadence: changeLine(
+              current === null ? null : `${current.cron} (${current.timeZone})`,
+              `${cron ?? current?.cron ?? 'unchanged'}${effectiveZone === null ? '' : ` (${effectiveZone})`}`
+            ),
+          }
+        : {}),
+      // Model-written prose never reaches a consent surface; the card still
+      // must say the instructions move, in its own words.
+      ...(source.prompt === undefined ? {} : { instructions: 'rewritten (not shown on cards)' }),
+      ...(rateCapGiven
+        ? {
+            rateCap: changeLine(
+              current === null ? null : rateCapLine(current.rateCap),
+              rateCapLine(
+                source.rateCap === null
+                  ? null
+                  : { maxRuns: rateCap.maxRuns as number, windowMs: rateCap.windowMs as number }
+              )
+            ),
+          }
+        : {}),
+    },
+    riskProfile: 'medium',
+    target: id === null ? undefined : scheduleTarget(id),
   };
 }
 

@@ -90,6 +90,7 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible('schedule.delete')).toBe(false);
     expect(standingGrantExpressible('schedule.list')).toBe(false);
     expect(standingGrantExpressible('schedule.set_enabled')).toBe(false);
+    expect(standingGrantExpressible('schedule.update')).toBe(false);
   });
 
   it('says no for a user notification, which no durable category describes', () => {
@@ -114,6 +115,7 @@ describe('standingGrantExpressible', () => {
       'schedule.delete',
       'schedule.list',
       'schedule.set_enabled',
+      'schedule.update',
       'notify.user',
     ]);
   });
