@@ -25,6 +25,29 @@ export const GROUP_LIMITS = {
   lastLineCharacters: 200,
 } as const;
 
+/**
+ * The dispatch note a member's agent-authored @mention starts another member's
+ * turn with (F-GROUP-6, #81): `@<target> — <author> mentioned you in this
+ * room. …`. The note is the room's plumbing, not something a person said, and
+ * it has no schema field — the sentence's shape IS the durable marker — so
+ * every surface that renders or relays turn prompts must recognize it and fold
+ * it (F-GROUP-9): the room's transcript merge, the roster row's `lastLine`,
+ * and the room record another member's turn reads.
+ *
+ * The BUILDER stays with the room surface (`agentSummonPrompt`, the desktop's
+ * `group-model.ts`); the RECOGNIZER lives here because those surfaces span
+ * three import domains — renderer, `packages/db` (which may not import an app)
+ * and the agent process (which may not import renderer code) — and a mirrored
+ * regex per surface is exactly the drift a text-shaped marker cannot afford.
+ * Keep builder and pattern in step; the group-model tests pin the round trip.
+ */
+const AGENT_SUMMON_NOTE_PATTERN = /^@[^\n]+ — [^\n]+ mentioned you in this room\./u;
+
+/** Whether a turn's prompt is the summon dispatch note rather than speech. */
+export function isAgentSummonPrompt(prompt: string): boolean {
+  return AGENT_SUMMON_NOTE_PATTERN.test(prompt);
+}
+
 export const agentGroupNameSchema = z
   .string()
   .min(1)
