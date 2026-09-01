@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ASK_USER_TOOL_UI_PART_TYPE,
   capTranscriptBody,
   readTranscriptBody,
   redactedTranscriptBody,
@@ -336,6 +337,70 @@ describe('structured transcript cards (W3)', () => {
     ).toBeNull();
     expect(
       transcriptInteractivePartFromUiPart({ type: 'tool-gmail', data: { token: 'secret' } })
+    ).toBeNull();
+  });
+
+  it('promotes the ask_user tool’s settled output to EXACTLY the durable question part', () => {
+    expect(
+      transcriptInteractivePartFromUiPart({
+        type: ASK_USER_TOOL_UI_PART_TYPE,
+        toolCallId: 'call-1',
+        state: 'output-available',
+        output: {
+          ok: true,
+          presented: true,
+          card: {
+            prompt: '14 easy archives — archive them all?',
+            options: ['Archive all', 'Review first'],
+            allowFreeText: true,
+          },
+          note: 'The question is now in front of the user.',
+        },
+      })
+    ).toEqual({
+      type: 'question',
+      prompt: '14 easy archives — archive them all?',
+      options: ['Archive all', 'Review first'],
+      allowFreeText: true,
+    });
+  });
+
+  it('refuses an ask_user part that has not settled with a result', () => {
+    const card = { prompt: 'Pick one', options: ['A', 'B'], allowFreeText: true };
+    // Still streaming, denied at the gate, or errored: no card was presented,
+    // so nothing may be durably recorded as a question the user was asked.
+    for (const state of ['input-streaming', 'input-available', 'output-error', 'output-denied']) {
+      expect(
+        transcriptInteractivePartFromUiPart({
+          type: ASK_USER_TOOL_UI_PART_TYPE,
+          state,
+          output: { ok: true, presented: true, card },
+        })
+      ).toBeNull();
+    }
+    expect(
+      transcriptInteractivePartFromUiPart({
+        type: ASK_USER_TOOL_UI_PART_TYPE,
+        state: 'output-available',
+        output: { ok: true, presented: true },
+      })
+    ).toBeNull();
+  });
+
+  it('refuses an ask_user card carrying fields outside the durable vocabulary', () => {
+    expect(
+      transcriptInteractivePartFromUiPart({
+        type: ASK_USER_TOOL_UI_PART_TYPE,
+        state: 'output-available',
+        output: {
+          card: {
+            prompt: 'Pick one',
+            options: ['A', 'B'],
+            allowFreeText: true,
+            authorizationUrl: 'https://auth.example.test/?token=secret',
+          },
+        },
+      })
     ).toBeNull();
   });
 });

@@ -95,6 +95,7 @@ describe('standingGrantExpressible', () => {
       'media.generate',
       'capability.trigger',
       'runtime.delegate',
+      'user.ask',
     ]);
   });
 });

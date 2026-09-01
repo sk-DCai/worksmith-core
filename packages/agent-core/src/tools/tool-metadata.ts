@@ -6,6 +6,7 @@
 
 import type { RiskProfile } from '@worksmith/protocol';
 import type { A2APermissionKey } from './a2a/permission-keys.js';
+import type { AskUserPermissionKey } from './ask-user/permission-keys.js';
 import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
 import type { DelegationPermissionKey } from './delegation/permission-keys.js';
 import type { FetchPermissionKey } from './fetch/permission-keys.js';
@@ -26,6 +27,7 @@ export type ToolPermissionKey =
   | DelegationPermissionKey
   | FetchPermissionKey
   | A2APermissionKey
+  | AskUserPermissionKey
   | MediaPermissionKey;
 
 /**

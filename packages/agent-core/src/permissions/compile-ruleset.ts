@@ -479,6 +479,20 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'allow',
     },
+    // Asking the USER a question allows, on reasoning even stronger than
+    // `a2a.message` above: the tool renders a card in the user's own thread and
+    // ends the turn — it reaches nothing, changes nothing and spends nothing,
+    // and the person it "reaches" is the one who would be shown the approval
+    // card. Gating it would put a consent question in front of a question.
+    // Stated rather than left to the evaluator's `ask` fallthrough so the
+    // policy is legible in the compiled ruleset and a user's `deny`/`ask` rule
+    // aimed at `user.ask` overrides it like any other.
+    {
+      id: builtinRuleId('defaults', 'user.ask'),
+      permission: 'user.ask',
+      pattern: '**',
+      action: 'allow',
+    },
   ];
   if (tier === 'full-access') {
     for (const key of BROADENABLE_KEYS) {

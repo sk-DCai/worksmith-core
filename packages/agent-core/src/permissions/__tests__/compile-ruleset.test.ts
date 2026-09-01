@@ -528,6 +528,45 @@ describe('compileRulesetForAgent', () => {
     });
   });
 
+  /**
+   * Asking the user a question (`ask_user`) is the second allow-by-default
+   * non-filesystem key after `a2a.message`, and on even stronger reasoning: the
+   * call reaches nothing, changes nothing and spends nothing, and the person a
+   * gate card would ask is the person the question is for.
+   */
+  describe('asking the user allows by default and stays overridable (user.ask)', () => {
+    const askCall = { permission: 'user.ask', target: 'user:question' };
+
+    it('states the allow in the defaults layer rather than leaving it to fallthrough', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:user.ask',
+            permission: 'user.ask',
+            pattern: '**',
+            action: 'allow',
+          },
+        ])
+      );
+      expect(evaluatePermission(askCall, ruleset)).toMatchObject({ effect: 'allow' });
+    });
+
+    it('still allows under the strictest posture — a question is not a change', () => {
+      expect(
+        evaluatePermission(
+          askCall,
+          compileRulesetForAgent(baseInput({ posture: 'ask-before-changes' }))
+        )
+      ).toMatchObject({ effect: 'allow' });
+    });
+
+    it('a folder-grant pattern can never match the question target', () => {
+      expect(matchesPattern(grantSubtreePattern('/Users/jo/Design'), askCall.target)).toBe(false);
+      expect(matchesPattern('/**', askCall.target)).toBe(false);
+    });
+  });
+
   it('posture full-access allows writes everywhere EXCEPT the hardline blocklist', () => {
     const ruleset = compileRulesetForAgent(
       baseInput({

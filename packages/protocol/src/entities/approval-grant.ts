@@ -143,6 +143,12 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // per-call approval: no durable category or bounded target expresses a
   // standing right to create future child work without asking again.
   'runtime.delegate',
+  // Asking the user a question is normally allowed outright (the compiler's
+  // defaults layer), so a card exists only where a rule turned it into one —
+  // and no durable category names "a question in the thread", so an "Always
+  // allow" would mint a row claiming consent about folders. Same F-59 pair as
+  // `a2a.message` above.
+  'user.ask',
 ];
 
 /**

@@ -148,7 +148,24 @@ export const transcriptPartSchema = z
   .passthrough();
 export type TranscriptPart = z.infer<typeof transcriptPartSchema>;
 
-const transcriptCardTextSchema = z.string().trim().min(1).max(1_024);
+/**
+ * The card vocabulary's own caps, exported so the `ask_user` tool (agent-core)
+ * validates against the SAME numbers this schema enforces. A tool that admitted
+ * a longer prompt than the durable schema would not fail loudly — the card
+ * would be silently dropped at normalization, which is the worst of the three
+ * outcomes (refused, rendered, lost).
+ */
+export const TRANSCRIPT_CHOICE_LIMITS = {
+  /** One card string: the prompt, or one option's label. */
+  textCharacters: 1_024,
+  optionsPerCard: 12,
+} as const;
+
+const transcriptCardTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(TRANSCRIPT_CHOICE_LIMITS.textCharacters);
 const transcriptChoiceOptionSchema = z.union([
   transcriptCardTextSchema,
   z.object({ label: transcriptCardTextSchema }).strict(),
@@ -158,7 +175,10 @@ export const transcriptChoicePartSchema = z
   .object({
     type: z.enum(['choice', 'question']),
     prompt: transcriptCardTextSchema,
-    options: z.array(transcriptChoiceOptionSchema).min(1).max(12),
+    options: z
+      .array(transcriptChoiceOptionSchema)
+      .min(1)
+      .max(TRANSCRIPT_CHOICE_LIMITS.optionsPerCard),
     allowFreeText: z.boolean().default(true),
   })
   .strict();
@@ -182,15 +202,49 @@ export const transcriptInteractivePartSchema = z.union([
 export type TranscriptInteractivePart = z.infer<typeof transcriptInteractivePartSchema>;
 
 /**
- * The only AI-SDK UI data parts the transcript projection may promote to cards.
- * The input wrapper is deliberately strict and the durable schemas strip no
- * fields: unknown tool/provider values are omitted rather than persisted.
+ * The `ask_user` tool's identity, spelled ONCE so the tool (agent-core), the
+ * normalization below and every registration site agree. The UI part type is
+ * derived exactly the way the AI SDK derives it from a static tool's name
+ * (`tool-${name}`); a second hand-spelled copy is how the producer and the
+ * promotion seam drift apart and the card silently stops landing.
+ */
+export const ASK_USER_TOOL_NAME = 'ask_user';
+export const ASK_USER_TOOL_UI_PART_TYPE = `tool-${ASK_USER_TOOL_NAME}` as const;
+
+/**
+ * The only AI-SDK UI parts the transcript projection may promote to cards:
+ * the closed `data-*` vocabulary, plus the settled output of the one tool that
+ * exists to produce a card (`ask_user`). The input wrappers are deliberately
+ * strict and the durable schemas strip no fields: unknown tool/provider values
+ * are omitted rather than persisted.
  */
 export function transcriptInteractivePartFromUiPart(
   input: unknown
 ): TranscriptInteractivePart | null {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
-  const record = input as { readonly type?: unknown; readonly data?: unknown };
+  const record = input as {
+    readonly type?: unknown;
+    readonly data?: unknown;
+    readonly state?: unknown;
+    readonly output?: unknown;
+  };
+  // The ask_user tool's OUTPUT part. Promoted only once the call settled with a
+  // result (`output-available`): a call that was denied at the gate or errored
+  // put nothing in front of the user, so promoting its input would durably
+  // record a question nobody was asked. The card fields ride under `output.card`
+  // rather than at the output's top level so the model-facing result fields
+  // (`ok`, `note`) can never leak into the strict durable schema's parse.
+  if (record.type === ASK_USER_TOOL_UI_PART_TYPE) {
+    if (record.state !== 'output-available') return null;
+    const output = record.output;
+    if (output === null || typeof output !== 'object' || Array.isArray(output)) return null;
+    const card = (output as { readonly card?: unknown }).card;
+    if (card === null || typeof card !== 'object' || Array.isArray(card)) return null;
+    // `question`, not `choice`: the tool asks and ends the turn, which is what
+    // lets run-notifications classify the finished run as a question to answer.
+    const parsed = transcriptChoicePartSchema.safeParse({ ...(card as object), type: 'question' });
+    return parsed.success ? parsed.data : null;
+  }
   if (record.data === null || typeof record.data !== 'object' || Array.isArray(record.data)) {
     return null;
   }
