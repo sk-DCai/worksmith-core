@@ -17,6 +17,7 @@ import type {
   FolderGrantsSource,
   WriteFileOptions,
 } from './file-workspace-port.js';
+import { fsWriteDescription } from './granted-folders.js';
 import { createInMemoryFileReadReceipts, type FileReadReceipts } from './read-receipts.js';
 import {
   findMatchingLines,
@@ -360,8 +361,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   });
 
   const writeTool = tool({
-    description:
-      'Save a new file (or overwrite an existing one) inside a granted folder. Provide an absolute path and the full file contents.',
+    description: fsWriteDescription(grantsNow(), ctx.homeDir),
     inputSchema: writeInputSchema,
     async execute(input: WriteInput) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
