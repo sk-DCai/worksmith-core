@@ -57,8 +57,10 @@ describe('model price table', () => {
       // reads as a refusal rather than as free.
       'openai-chatgpt/gpt-5.1-codex',
       'openai-chatgpt/gpt-5.1-codex-mini',
+      'openrouter/anthropic/claude-opus-5',
       'openrouter/anthropic/claude-sonnet-4.5',
       'openrouter/openai/gpt-5',
+      'openrouter/openai/gpt-5.6-sol',
     ]);
   });
 
@@ -76,6 +78,11 @@ describe('model price table', () => {
     ['anthropic', 'claude-haiku-4-5', 1, 5],
     ['openrouter', 'openai/gpt-5', 1.25, 10],
     ['openrouter', 'anthropic/claude-sonnet-4.5', 3, 15],
+    // OpenRouter's own published rate, which is what it bills. Deliberately
+    // NOT OpenAI's $4/$20 list for the same model — see the divergence noted
+    // on the openrouter block in `model-prices.ts`.
+    ['openrouter', 'openai/gpt-5.6-sol', 2, 10],
+    ['openrouter', 'anthropic/claude-opus-5', 5, 25],
   ])('prices %s/%s at $%s in / $%s out per million tokens', (providerId, modelId, input, output) => {
     const price = modelPrice(providerId, modelId);
     expect(price).toBeDefined();

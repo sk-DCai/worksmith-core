@@ -49,6 +49,13 @@ const USD = 100_000_000;
  * When re-verifying: open each `source`, confirm every rate, then bump this
  * date. Bumping the date without re-reading the sources defeats the whole
  * mechanism.
+ *
+ * It is therefore the OLDEST verification in the table, not the newest: a row
+ * added or re-checked later leaves this date alone, because moving it would
+ * assert a freshness the rows around it have not earned. The expiry that falls
+ * out is early rather than late, which is the direction a staleness alarm is
+ * allowed to be wrong in. (The `openrouter` rates were last read 2026-09-01,
+ * after this date — see the block comment on those rows.)
  */
 export const MODEL_PRICES_AS_OF = '2026-08-07';
 export const MODEL_PRICE_MAX_AGE_DAYS = 180;
@@ -134,10 +141,31 @@ const modelPriceData = [
     source: CHATGPT_SUBSCRIPTION_SOURCE,
   },
   {
-    // OpenRouter publishes one rate per model and routes across upstream
-    // endpoints that can differ from it (regional variants, volume tiers). Both
-    // OpenRouter rows below match their upstream vendor's own list price, which
-    // is the cross-check that they are the pass-through rate and not a markup.
+    /**
+     * OPENROUTER IS THE BILLING PARTY FOR THESE ROWS, so its own published
+     * figure is the rate — not the upstream vendor's. Each is
+     * `pricing.prompt` / `pricing.completion` read off {@link OPENROUTER_SOURCE}
+     * on 2026-09-01 (quoted there per TOKEN, so ×1e6 for the per-MTok figures
+     * written here).
+     *
+     * Where the upstream vendor publishes the same number, that agreement is a
+     * useful cross-check that the row is a pass-through and not a markup — it
+     * holds for both `anthropic/*` rows against Anthropic's own list price. It
+     * does NOT hold for `openai/gpt-5.6-sol`: OpenAI lists $4/$20 for it
+     * (developers.openai.com/api/docs/pricing, read 2026-09-01) while
+     * OpenRouter charges $2/$10. Recorded rather than reconciled, because the
+     * invoice this table has to predict is OpenRouter's.
+     *
+     * KNOWN UNDER-REPORT ON LONG PROMPTS. Two of these four rows carry a
+     * `pricing.overrides` tier that raises the rate past a prompt-token
+     * threshold — `anthropic/claude-sonnet-4.5` to $6/$22.50 above 200K,
+     * `openai/gpt-5.6-sol` to $4/$15 above 272K — and both models take a
+     * 1M-token context, so the tier is reachable rather than theoretical. A
+     * row here holds exactly one rate pair, so a call with a prompt over the
+     * threshold is billed low. That is a floor, not a fabrication: it is
+     * bounded, in the direction that never invents spend, and fixing it means
+     * teaching the schema about tiers rather than editing a number.
+     */
     providerId: 'openrouter',
     modelId: 'openai/gpt-5',
     inputMicrocentsPerMillionTokens: 125_000_000, // $1.25 / MTok
@@ -149,6 +177,20 @@ const modelPriceData = [
     modelId: 'anthropic/claude-sonnet-4.5',
     inputMicrocentsPerMillionTokens: 3 * USD,
     outputMicrocentsPerMillionTokens: 15 * USD,
+    source: OPENROUTER_SOURCE,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-5.6-sol',
+    inputMicrocentsPerMillionTokens: 2 * USD,
+    outputMicrocentsPerMillionTokens: 10 * USD,
+    source: OPENROUTER_SOURCE,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-opus-5',
+    inputMicrocentsPerMillionTokens: 5 * USD,
+    outputMicrocentsPerMillionTokens: 25 * USD,
     source: OPENROUTER_SOURCE,
   },
 ] as const;
