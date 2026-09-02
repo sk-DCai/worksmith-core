@@ -1,3 +1,9 @@
+import {
+  initialUIMessageLifecycleState,
+  transitionUIMessageLifecycle,
+  type UIMessageLifecycleState,
+  uiMessageChunkSchema,
+} from '@worksmith/protocol';
 import type { UIMessageChunk } from 'ai';
 
 import { canonicalHash } from './canonical-hash.js';
@@ -80,6 +86,16 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
   const resets: InMemoryResetRecord[] = [];
   const chunks: InMemoryChunkRecord[] = [];
   const approvalResolutions: InMemoryApprovalResolutionRecord[] = [];
+  // The protocol's AI-message lifecycle over every chunk this fake is handed,
+  // per (run, generation) — the check the production store makes on every
+  // append and again before a terminal envelope. Kept here because the FIRST
+  // landing of the ask_user turn-yield passed every pin over this fake and
+  // parked every real question run `outcome_unknown`: the runner never sealed
+  // the yielded message, and this fake accepted the terminal checkpoint the
+  // SQLite store refused. A fake that mirrors the invariant makes the loop's
+  // pins see what the store sees.
+  const streamLifecycles = new Map<string, UIMessageLifecycleState>();
+  const lifecycleKey = (runId: string, generation: number) => `${runId}:${generation}`;
 
   return {
     get checkpoints() {
@@ -193,6 +209,7 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
         throw new Error(`model attempt was not durably dispatched: ${input.attemptId}`);
       }
       const frozenCheckpoint = validateCheckpoint(input.nextCheckpoint);
+      assertTerminalCheckpointSealsStream(frozenCheckpoint);
       const completed = Object.freeze({
         ...record,
         status: 'completed' as const,
@@ -319,16 +336,61 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
         })
       );
       const frozenResolution = Object.freeze(binding);
+      // The resolution's response chunk joins a stream only where one exists:
+      // a fake runner that streamed nothing has no lifecycle for it to answer.
+      const streamed = streamLifecycles.has(
+        lifecycleKey(frozenChunk.runId, frozenChunk.generation)
+      );
+      const advancedLifecycle = streamed ? transitionStreamLifecycle(frozenChunk) : undefined;
       // Mutation starts only after the complete transaction input is validated.
       checkpoints.push(frozenCheckpoint);
       chunks.push(frozenChunk);
       approvalResolutions.push(frozenResolution);
+      if (advancedLifecycle !== undefined) {
+        streamLifecycles.set(
+          lifecycleKey(frozenChunk.runId, frozenChunk.generation),
+          advancedLifecycle
+        );
+      }
       return frozenCheckpoint;
     },
     async writeChunk(input) {
-      chunks.push(Object.freeze(structuredClone(input)));
+      const frozen = Object.freeze(structuredClone(input));
+      const advancedLifecycle = transitionStreamLifecycle(frozen);
+      chunks.push(frozen);
+      streamLifecycles.set(lifecycleKey(frozen.runId, frozen.generation), advancedLifecycle);
     },
   };
+
+  /** The lifecycle after this chunk, or the store's refusal as a thrown error. */
+  function transitionStreamLifecycle(record: InMemoryChunkRecord): UIMessageLifecycleState {
+    const key = lifecycleKey(record.runId, record.generation);
+    const state = streamLifecycles.get(key) ?? initialUIMessageLifecycleState();
+    const transition = transitionUIMessageLifecycle(
+      state,
+      uiMessageChunkSchema.parse(record.chunk)
+    );
+    if (!transition.success) {
+      throw new Error(`AI message chunk lifecycle is invalid: ${transition.reason}`);
+    }
+    return transition.state;
+  }
+
+  /**
+   * The store's terminal invariant: a run that STREAMED in this generation may
+   * only end once its message lifecycle has (a `finish`, `error` or `abort`
+   * chunk). A generation that wrote no chunks is a fake runner's, and is left
+   * alone — the invariant is about the stream, not about the checkpoint.
+   */
+  function assertTerminalCheckpointSealsStream(checkpoint: TurnCheckpoint): void {
+    const terminal =
+      checkpoint.terminalError !== undefined || checkpoint.terminalFinishReason !== undefined;
+    if (!terminal) return;
+    const lifecycle = streamLifecycles.get(lifecycleKey(checkpoint.runId, checkpoint.generation));
+    if (lifecycle !== undefined && !lifecycle.terminal) {
+      throw new Error('Durable terminal arrived before the AI message lifecycle completed');
+    }
+  }
 
   function appendReset(
     checkpoint: TurnCheckpoint,

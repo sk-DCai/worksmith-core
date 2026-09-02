@@ -1,5 +1,6 @@
 import {
   type LanguageModel,
+  type LanguageModelMiddleware,
   type ModelMessage,
   readUIMessageStream,
   streamText,
@@ -46,12 +47,14 @@ import {
   postResumeMessageOpening,
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
+import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
   ModelStepInput,
   ModelStepResult,
   ModelStepRunner,
   ProviderDescriptor,
 } from './types.js';
+import { vendorChunkFromMirror } from './vendor-chunk.js';
 
 /** The closed status set the SDK's tool-approval seam understands. */
 export type ToolApprovalStatusValue = 'not-applicable' | 'approved' | 'denied' | 'user-approval';
@@ -226,7 +229,15 @@ function persistBeforeCollection(
   onDurableFailure: (cause: unknown) => void,
   approvalResume: ApprovalResumeReplay,
   onChunkActivity?: (rawChunk: UIMessageChunk) => void
-): ReadableStream<UIMessageChunk> {
+): {
+  readonly stream: ReadableStream<UIMessageChunk>;
+  /**
+   * The same durable/public write path the stream's chunks take, for a chunk
+   * the runner owes the run AFTER the SDK stream has closed (the yield seal in
+   * `dispatchModelStep`). Same normalization, same publication, same failure.
+   */
+  readonly persist: (chunk: UIMessageChunk) => Promise<UIMessageChunk | null>;
+} {
   let resetApprovalPrefixPersisted = false;
   const resetApprovalPrefix = approvalResume.resetPrefix;
   const openPublicToolInputs = new Set<string>();
@@ -301,7 +312,7 @@ function persistBeforeCollection(
     if (projected.type === 'tool-input-error') openPublicToolInputs.delete(projected.toolCallId);
     return persisted;
   };
-  return stream.pipeThrough(
+  const piped = stream.pipeThrough(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       async transform(rawChunk, controller) {
         onChunkActivity?.(rawChunk);
@@ -365,6 +376,7 @@ function persistBeforeCollection(
     // read is pending; cancelling the pipe releases that reader deterministically.
     { signal: abortController.signal }
   );
+  return { stream: piped, persist };
 }
 
 class DurableChunkPersistenceError extends Error {
@@ -461,6 +473,19 @@ export function createAiSdkModelStepRunner(
           usage: {},
         };
       }
+      // A resume that ends the turn on a yielding tool (turn-yield.ts): the
+      // approved call still replays through the SDK below, but the provider
+      // generation on top of it is SUPPRESSED (see dispatchModelStep). No
+      // provider is contacted, so — like the deferred-approval return above —
+      // it takes no spend reservation: a bracket around it would settle the
+      // reserved estimate against a request that never left the process.
+      const suppressGeneration =
+        input.resumeUiMessage !== undefined && resumeYieldsTurnToUser(input.messages);
+      if (suppressGeneration) {
+        return dispatchModelStep(options, input, lifecycleByGeneration, () => {}, {
+          suppressGeneration,
+        });
+      }
       // The spend checkpoint brackets the DISPATCH and nothing else, so one
       // dispatch is one liability row on every exit path — including the
       // throwing ones. The deferred-approval return above never reaches it,
@@ -502,7 +527,8 @@ async function dispatchModelStep(
   options: CreateAiSdkModelStepRunnerOptions,
   input: ModelStepInput,
   lifecycleByGeneration: Map<string, RunLifecycleState>,
-  onModelContent: () => void
+  onModelContent: () => void,
+  dispatchOptions: { readonly suppressGeneration?: boolean } = {}
 ): Promise<ModelStepResult> {
   const attemptAbortController = new AbortController();
   const dispatchSignal = AbortSignal.any([input.abortSignal, attemptAbortController.signal]);
@@ -538,6 +564,22 @@ async function dispatchModelStep(
         });
       }),
     });
+  }
+  // A resume that ends the turn on a yielding tool (turn-yield.ts): the SDK's
+  // resume flow below re-executes the approved call — the sanctioned replay
+  // path, with its input re-validation and lifecycle chunks — and then starts
+  // a provider generation on top of it. That generation is the one the yield
+  // exists to prevent: whatever the model says lands AFTER the question card,
+  // burying it, and an empty answer costs a full-context dispatch for nothing.
+  // Swapping in a synthetic empty generation keeps the replay intact while the
+  // provider is never contacted; the loop classifies the resulting `stop` step
+  // terminal from the SAME predicate over the same messages — re-read AFTER the
+  // replay, so a replay that errored (no card was ever shown) fails the run
+  // instead of yielding. That is also why this does not fall through to the
+  // provider when the replay fails: the run is failing either way, and a
+  // follow-up generation over the failed card would only cost a dispatch.
+  if (typeof model !== 'string' && dispatchOptions.suppressGeneration) {
+    model = wrapLanguageModel({ model, middleware: suppressedGenerationMiddleware() });
   }
   const tools = attachIdentityContext(input.tools, dispatchSignal);
   let resetApprovalPrefix: readonly UIMessageChunk[] = [];
@@ -676,7 +718,7 @@ async function dispatchModelStep(
   // resolves and abort propagation cannot be assumed for every adapter.
   // (Observed live: a local provider connection died mid-stream and the
   // run sat "working" indefinitely.)
-  const collectStream = persistBeforeCollection(
+  const { stream: collectStream, persist: persistOwedChunk } = persistBeforeCollection(
     rawUiStream,
     input,
     options,
@@ -746,8 +788,35 @@ async function dispatchModelStep(
     lifecycleByGeneration.delete(lifecycleKey);
     throw lifecycleFailure;
   }
-  if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
   const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
+  // A step that YIELDS the turn (turn-yield.ts) is the run's last: the SDK's
+  // own `finish(tool-calls)` was normalized away above, as for any tool step,
+  // but no next step will ever seal this message — so the runner seals it
+  // here, with the `stop` the loop is about to record as the turn's terminal
+  // finish reason, through the same durable/public path every other chunk
+  // took. Without this the durable terminal is refused (`Durable terminal
+  // arrived before the AI message lifecycle completed`) and the run parks
+  // `outcome_unknown` with the card never shown. Read from the SAME predicate
+  // the loop classifies the step with, so the two cannot disagree; an
+  // approval still pending in this generation is a step the loop suspends,
+  // never yields, and its stream stays open for the resume.
+  if (
+    !lifecycle.terminal &&
+    lifecycle.pendingApprovalIds.size === 0 &&
+    liveStepYieldsTurnToUser({
+      finishReason: step.finishReason,
+      step,
+      ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+    })
+  ) {
+    try {
+      await persistOwedChunk(vendorChunkFromMirror({ type: 'finish', finishReason: 'stop' }));
+    } catch (cause) {
+      lifecycleByGeneration.delete(lifecycleKey);
+      throw dispatchError(durableFailure ?? cause, 'partial');
+    }
+  }
+  if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
   return sanitizeModelStepResult({
     uiMessages: responseMessage ? [responseMessage] : [],
     ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
@@ -789,6 +858,42 @@ async function dispatchModelStep(
       outputTokens: totalTokenCount(step.usage.outputTokens),
     },
   });
+}
+
+/**
+ * The generation a yielding resume gets INSTEAD of the provider: an immediate,
+ * empty, zero-usage `stop`. `wrapStream` deliberately never invokes `doStream`,
+ * so no request leaves the process — the turn's remaining work (executing the
+ * approved call, settling the suspended message's card part) all happens in the
+ * SDK's pre-generation resume phase, which this middleware does not touch. The
+ * usage object reports `undefined` rather than zero because nothing was
+ * measured: the empty-response guard's evidence rule reads absent usage as
+ * "cannot classify", which is the honest reading of a step no provider saw.
+ */
+function suppressedGenerationMiddleware(): LanguageModelMiddleware {
+  return {
+    wrapStream: async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: 'stream-start', warnings: [] });
+          controller.enqueue({
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: {
+              inputTokens: {
+                total: undefined,
+                noCache: undefined,
+                cacheRead: undefined,
+                cacheWrite: undefined,
+              },
+              outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+            },
+          });
+          controller.close();
+        },
+      }),
+    }),
+  };
 }
 
 /**
