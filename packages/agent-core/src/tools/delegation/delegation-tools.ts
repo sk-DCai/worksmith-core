@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { DelegationParentIdentity, DurableDelegationPort } from './delegation-port.js';
 import {
@@ -73,10 +74,20 @@ export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): 
       targetKind: 'capability',
       summarize: (input) => {
         const parsed = delegationInputSchema.safeParse(input);
-        const preview = parsed.success ? parsed.data.instructions.slice(0, 160) : 'Delegated work';
+        // The instructions ARE the consent subject (like shell's command), so
+        // the card shows them — bounded and flattened to one line through the
+        // same echo every other producer uses, never a raw slice: a newline or
+        // an injection-shaped "SYSTEM:" paragraph renders as inert text on the
+        // card, not as a second app-voice line. Keyed `task`, not
+        // `instructions`, so model copy can never share a key with the
+        // app-authored `instructions: 'rewritten (not shown on cards)'` line
+        // the schedule cards carry.
+        const preview =
+          (parsed.success ? echoToolArgument(parsed.data.instructions, 160) : null) ??
+          'Delegated work';
         return {
           question: 'Allow the agent to queue one bounded child task?',
-          redactedArgs: { instructions: preview },
+          redactedArgs: { task: preview },
           riskProfile: 'medium',
           target: DELEGATION_PERMISSION_TARGET,
         };

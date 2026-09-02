@@ -8,6 +8,7 @@
 
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { MediaGenerationOutcome, MediaGenerationPort } from './generation-port.js';
 import {
@@ -48,8 +49,16 @@ const REFUSAL_NOTES = {
     'The generation failed before anything was produced. Retrying once is reasonable; after that, tell the user it is not working right now.',
 } as const;
 
-function excerpt(text: string): string {
-  return text.length <= SUMMARY_PROMPT_CHARS ? text : `${text.slice(0, SUMMARY_PROMPT_CHARS)}…`;
+/**
+ * The one card line for a generation: the model's prompt, bounded and
+ * flattened to a single line through the shared echo (control characters and
+ * newlines become spaces) rather than a raw slice, so what the consent card
+ * shows can never carry a line break or an injection-shaped paragraph. A
+ * whitespace-only prompt yields no line at all.
+ */
+function excerpt(key: 'prompt' | 'text', value: string): Readonly<Record<string, string>> {
+  const echoed = echoToolArgument(value, SUMMARY_PROMPT_CHARS);
+  return echoed === null ? {} : { [key]: echoed };
 }
 
 function toolResult(outcome: MediaGenerationOutcome) {
@@ -98,7 +107,7 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
         const parsed = generateImageInputSchema.safeParse(toolInput);
         return {
           question: 'Generate an image?',
-          redactedArgs: parsed.success ? { prompt: excerpt(parsed.data.prompt) } : {},
+          redactedArgs: parsed.success ? excerpt('prompt', parsed.data.prompt) : {},
           riskProfile: 'medium',
           target: mediaGenerationTarget('image-gen'),
         };
@@ -112,7 +121,7 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
         const parsed = speakTextInputSchema.safeParse(toolInput);
         return {
           question: 'Turn text into spoken audio?',
-          redactedArgs: parsed.success ? { text: excerpt(parsed.data.text) } : {},
+          redactedArgs: parsed.success ? excerpt('text', parsed.data.text) : {},
           riskProfile: 'medium',
           target: mediaGenerationTarget('tts'),
         };
