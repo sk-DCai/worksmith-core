@@ -1,0 +1,173 @@
+// Which tool calls END the turn on purpose.
+//
+// A step that resolves `ask_user` has put a question card in front of the user;
+// dispatching another model step past it would bury the card under whatever the
+// model says next — or worse, let the model answer its own question — and the
+// extra dispatch is also where every post-question degradation lived: follow-up
+// prose flipped the OS notification from `question` to `turn-complete` (the
+// classifier reads the run's LAST transcript row), and an obediently EMPTY
+// follow-up step tripped the empty-response guard and settled the run FAILED
+// after the card was already up. The loop therefore treats such a step as a
+// deliberate YIELD: the checkpoint is written terminal with finish reason
+// `stop` (the honest description — the turn is complete and nothing failed)
+// and the run settles `completed`. The user's tap, or whatever they type
+// instead, arrives as an ordinary next message and starts the next run the
+// ordinary way — there is no suspension and nothing to resume.
+//
+// TWO SEAMS SHARE THIS MODULE, because the yield can arrive two ways:
+//  - LIVE ({@link stepYieldsTurnToUser}): the step that just ran resolved a
+//    yielding call, visible in its own `toolCalls`/`toolResults`.
+//  - APPROVAL RESUME ({@link resumeYieldsTurnToUser}): a gated `ask_user` (or a
+//    gated companion beside a settled one) suspended the step, and the resumed
+//    dispatch re-executes the approved call ATTRIBUTED TO PRIOR HISTORY — the
+//    resumed step's own `toolCalls` are empty, so the live predicate can never
+//    see it. Worse, the SDK's resume flow follows that re-execution with a
+//    fresh provider generation, recreating every degradation above. Both the
+//    runner (which suppresses that generation) and the loop (which classifies
+//    the resumed step terminal) read this one predicate off the same message
+//    history, so they cannot disagree.
+
+import { ASK_USER_TOOL_NAME } from '@worksmith/protocol';
+import type { ModelMessage } from 'ai';
+import { stepToolNames } from './turn-helpers.js';
+
+/** The closed set of tools whose RESOLVED call yields the turn to the user. */
+export const TURN_YIELDING_TOOL_NAMES: ReadonlySet<string> = new Set([ASK_USER_TOOL_NAME]);
+
+/**
+ * Whether this step's tool calls include a turn-yielding one.
+ *
+ * A step may carry OTHER tool calls beside the yielding one — the step runner
+ * has already executed and settled every call of the step by the time the loop
+ * reads it, so the semantics are "finish all of this step's work, then yield":
+ * no settled companion result is discarded, and none is re-dispatched.
+ *
+ * The caller is responsible for asking only about a HEALTHY step — one whose
+ * tool calls all resolved and none errored — because a failed or suspended
+ * `ask_user` call produced no card and must keep its ordinary outcome.
+ */
+export function stepYieldsTurnToUser(step: unknown): boolean {
+  return stepToolNames(step).some((name) => TURN_YIELDING_TOOL_NAMES.has(name));
+}
+
+/** The structural face of one message content part, for the history walk. */
+interface HistoryPart {
+  readonly type?: unknown;
+  readonly toolCallId?: unknown;
+  readonly toolName?: unknown;
+  readonly approvalId?: unknown;
+  readonly approved?: unknown;
+  readonly output?: unknown;
+}
+
+function contentParts(message: ModelMessage | undefined): readonly HistoryPart[] {
+  const content: unknown = message?.content;
+  if (!Array.isArray(content)) return [];
+  return content.filter((part): part is HistoryPart => part !== null && typeof part === 'object');
+}
+
+/**
+ * Result outputs that count as A CARD ACTUALLY SHOWN. The model-message result
+ * vocabulary is the SDK's `createToolModelOutput` set: `text`/`json`/`content`
+ * are genuine outputs, `execution-denied` is a refusal and `error-text`/
+ * `error-json` are failures — neither put anything in front of the user, and an
+ * unknown shape is treated the same way (the safe direction is "no yield",
+ * which is exactly the pre-yield status quo).
+ */
+const GENUINE_RESULT_OUTPUT_TYPES: ReadonlySet<unknown> = new Set(['text', 'json', 'content']);
+
+function settledWithGenuineOutput(result: HistoryPart): boolean {
+  const output = result.output;
+  if (output === null || typeof output !== 'object') return false;
+  return GENUINE_RESULT_OUTPUT_TYPES.has((output as { readonly type?: unknown }).type);
+}
+
+/**
+ * Whether resuming this history will end the turn on a yielding tool call.
+ *
+ * True exactly when the SUSPENDED STEP — the last assistant message, with its
+ * trailing tool messages of settled results and approval responses — is about
+ * to have a turn-yielding call settled with a genuine output: either the call
+ * already settled before the suspension (a gated companion suspended beside
+ * it), or the yielding call itself is the one the user just APPROVED (the
+ * SDK's resume replay executes it before any generation). A DENIED yielding
+ * call keeps its ordinary outcome — `execution-denied` settles it, no card
+ * exists, and the model gets its normal chance to respond to the refusal.
+ *
+ * False whenever any approval-requested call of the step is still unanswered:
+ * that resume re-suspends to ask the next card (F-62) rather than finishing
+ * the step, so nothing may be suppressed or classified terminal yet.
+ *
+ * Scoped to the LAST assistant message on purpose: loaded history legitimately
+ * contains settled `ask_user` calls from PRIOR turns, and reading those as
+ * "this resume yields" would silence the model on every later approval in the
+ * conversation.
+ */
+export function resumeYieldsTurnToUser(messages: readonly ModelMessage[]): boolean {
+  let stepIndex = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const role = messages[index]?.role;
+    if (role === 'assistant') {
+      stepIndex = index;
+      break;
+    }
+    if (role !== 'tool') return false;
+  }
+  if (stepIndex < 0 || stepIndex === messages.length - 1) return false;
+
+  const callNames = new Map<string, string>();
+  const requestedCallIdByApprovalId = new Map<string, string>();
+  for (const part of contentParts(messages[stepIndex])) {
+    if (
+      part.type === 'tool-call' &&
+      typeof part.toolCallId === 'string' &&
+      typeof part.toolName === 'string'
+    ) {
+      callNames.set(part.toolCallId, part.toolName);
+    }
+    if (
+      part.type === 'tool-approval-request' &&
+      typeof part.approvalId === 'string' &&
+      typeof part.toolCallId === 'string'
+    ) {
+      requestedCallIdByApprovalId.set(part.approvalId, part.toolCallId);
+    }
+  }
+  if (callNames.size === 0) return false;
+
+  const results = new Map<string, HistoryPart>();
+  const answers = new Map<string, boolean>();
+  for (let index = stepIndex + 1; index < messages.length; index += 1) {
+    for (const part of contentParts(messages[index])) {
+      if (part.type === 'tool-result' && typeof part.toolCallId === 'string') {
+        results.set(part.toolCallId, part);
+      }
+      if (
+        part.type === 'tool-approval-response' &&
+        typeof part.approvalId === 'string' &&
+        typeof part.approved === 'boolean'
+      ) {
+        answers.set(part.approvalId, part.approved);
+      }
+    }
+  }
+  // Not a resume at all — no approval was just answered.
+  if (answers.size === 0) return false;
+  const approvedCallIds = new Set<string>();
+  for (const [approvalId, toolCallId] of requestedCallIdByApprovalId) {
+    const answer = answers.get(approvalId);
+    // An unanswered sibling means this dispatch re-suspends to ask it (F-62).
+    if (answer === undefined && !results.has(toolCallId)) return false;
+    if (answer === true) approvedCallIds.add(toolCallId);
+  }
+  for (const [toolCallId, toolName] of callNames) {
+    if (!TURN_YIELDING_TOOL_NAMES.has(toolName)) continue;
+    const result = results.get(toolCallId);
+    if (result !== undefined) {
+      if (settledWithGenuineOutput(result)) return true;
+      continue;
+    }
+    if (approvedCallIds.has(toolCallId)) return true;
+  }
+  return false;
+}

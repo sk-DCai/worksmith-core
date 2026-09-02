@@ -61,6 +61,7 @@ import {
 } from './turn-outcomes.js';
 import { compactForOverflow } from './turn-overflow-recovery.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
+import { resumeYieldsTurnToUser, stepYieldsTurnToUser } from './turn-yield.js';
 import type {
   ModelAttempt,
   ModelAttemptBilling,
@@ -299,6 +300,15 @@ export async function runAgentTurn(
     let overflowRecovered = false;
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
+    // Whether THIS dispatch is the resume EXPECTED to end the turn on a
+    // yielding tool (turn-yield.ts): the approved call settles during the SDK's
+    // resume replay, attributed to the suspended step in history, so the
+    // resumed step's own toolCalls stay empty and the live yield predicate
+    // below can never see it. Decided pre-dispatch from the same messages the
+    // runner reads to ARM its generation suppression, so the two seams agree;
+    // whether the card then actually settled is re-read post-step, below.
+    const resumeYieldArmed =
+      resumeUiMessage !== undefined && resumeYieldsTurnToUser(currentCheckpoint.messages);
     // W4 §3.2-4: the rung this step is dispatching on. It is the checkpoint's
     // own provider — the pinned source — until a source fallback moves it, and
     // it is a STEP-LOCAL variable rather than a checkpoint edit because the
@@ -648,20 +658,49 @@ export async function runAgentTurn(
     };
     const pendingSuspension =
       (await ports.suspension?.getSuspension()) ?? stepResult.suspension ?? null;
+    // The armed resume, re-read over the POST-step history that now holds the
+    // replayed result: the same predicate skips its optimistic "approved"
+    // branch once a result exists, so a replay that ERRORED (the card never
+    // reached the user) reads false here. That is a failed tool call the
+    // step-level checks below cannot see — the SDK settled it into prior
+    // history, not into the step — and it must fail the run exactly like the
+    // live path's errored `ask_user` does, never complete it silently.
+    const resumeYieldSettled = resumeYieldArmed && resumeYieldsTurnToUser(messages);
     const unresolvedToolFailure =
-      stepResult.finishReason === 'tool-calls' &&
       !pendingSuspension &&
-      (!hasResolvedToolCalls(stepResult.step) || hasErroredToolCalls(stepResult.step));
+      ((stepResult.finishReason === 'tool-calls' &&
+        (!hasResolvedToolCalls(stepResult.step) || hasErroredToolCalls(stepResult.step))) ||
+        (resumeYieldArmed && !resumeYieldSettled));
+    // A resolved `ask_user` call is a deliberate yield to the user
+    // (turn-yield.ts): the turn is COMPLETE, not mid-flight, so it is exempt
+    // from the step limit below and its checkpoint records finish reason
+    // `stop`. Only a healthy step yields — a suspended or failed call produced
+    // no card and keeps its ordinary outcome. The yield arrives one of two
+    // ways: LIVE, visible in the step's own resolved calls, or on an APPROVAL
+    // RESUME, where the approved call settled into prior history during the
+    // SDK's replay, the runner suppressed the provider generation, and the
+    // step comes back as an empty `stop` this classification makes terminal.
+    const yieldedToUser =
+      !pendingSuspension &&
+      !unresolvedToolFailure &&
+      (stepResult.finishReason === 'tool-calls'
+        ? stepYieldsTurnToUser(stepResult.step)
+        : stepResult.finishReason === 'stop' && resumeYieldSettled);
     const reachedStepLimit =
       stepResult.finishReason === 'tool-calls' &&
       !pendingSuspension &&
       !unresolvedToolFailure &&
+      !yieldedToUser &&
       currentCheckpoint.stepIndex + 1 >= currentCheckpoint.maxSteps;
     // Not consulted for a step that is already terminal for another reason: a
     // suspended approval reports no text and calls nothing, and reading it as
     // "the model said nothing" would log the wrong cause for a healthy pause.
+    // A yielded step is exempt the same way: the turn is deliberately over, so
+    // there is no continuation for the guards to protect — and a yielding
+    // RESUME is empty BY DESIGN (the runner suppressed the generation), which
+    // the empty-response guard must not misread as a stuck model.
     const guardTrip =
-      pendingSuspension || unresolvedToolFailure
+      pendingSuspension || unresolvedToolFailure || yieldedToUser
         ? null
         : turnGuards.observe(stepResult, `${dispatchProvider.modelId}|${stepResult.finishReason}`);
     if (guardTrip) {
@@ -711,8 +750,13 @@ export async function runAgentTurn(
       capabilityEpoch,
       ...(durableStepError ? { terminalError: durableStepError } : {}),
       ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
-      ...(!durableStepError && !pendingSuspension && stepResult.finishReason !== 'tool-calls'
-        ? { terminalFinishReason: stepResult.finishReason }
+      // A yielded turn is durably terminal as `stop` — the honest description
+      // (complete, nothing failed), and the one a repaired checkpoint settles
+      // as completed rather than as the step-limit shape `tool-calls` maps to.
+      ...(!durableStepError &&
+      !pendingSuspension &&
+      (stepResult.finishReason !== 'tool-calls' || yieldedToUser)
+        ? { terminalFinishReason: yieldedToUser ? 'stop' : stepResult.finishReason }
         : {}),
     });
     const nextCheckpoint = next.ok
@@ -773,8 +817,10 @@ export async function runAgentTurn(
 
     // Only the two non-failing finish reasons can reach here: `durableStepError`
     // returned above for every other one, from the SAME classification the
-    // commit above already made durable.
-    if (stepResult.finishReason === 'tool-calls') {
+    // commit above already made durable. A yielded step (`tool-calls` whose
+    // resolved call was a deliberate question to the user) finalizes instead of
+    // continuing — the same terminality its checkpoint above already recorded.
+    if (stepResult.finishReason === 'tool-calls' && !yieldedToUser) {
       currentCheckpoint = nextCheckpoint;
       continue;
     }
