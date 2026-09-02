@@ -23,7 +23,9 @@
 // minutes at best, and unbounded at worst. Blocking a tool call on that would
 // hold a model turn open across a human decision. The tool therefore returns
 // once the message is DURABLE and the run is enqueued, and says so plainly; the
-// reply lands in the pair thread, which both agents' desks read.
+// reply lands in the pair thread, which both agents' desks read — and which the
+// sender's next turn is handed as context (`pair-reply-context.ts`), so the
+// agent that asked can relay the answer when the user comes back for it.
 
 import { A2A_LIMITS } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
@@ -92,7 +94,7 @@ export interface AgentMessengerToolContext {
  * is a subordinate, that it can address itself, and that the peer's words are
  * authoritative — because each wrong assumption costs a whole turn.
  */
-const MESSAGE_AGENT_DESCRIPTION = `Send a message to another agent in this workspace, by its name. The other agent starts its own piece of work to handle it, under its own model and its own permissions — it is a colleague, not a helper you control, and it may refuse. The answer does NOT come back here: this returns as soon as the message is delivered, and the other agent's reply is written into the shared thread between the two of you, which both of you can read afterwards. You cannot message yourself. Use this to ask for something that is genuinely another agent's job, not to split up your own work.`;
+const MESSAGE_AGENT_DESCRIPTION = `Send a message to another agent in this workspace, by its name. The other agent starts its own piece of work to handle it, under its own model and its own permissions — it is a colleague, not a helper you control, and it may refuse. The answer does NOT come back here: this returns as soon as the message is delivered, and the other agent's reply is written into the shared thread between the two of you. That thread is shown to you at the start of your next turn, so the user can ask you later what the other agent said. You cannot message yourself. Use this to ask for something that is genuinely another agent's job, not to split up your own work.`;
 
 /**
  * The sentence the model reads for each refusal. Compile-time constants: these
@@ -119,7 +121,7 @@ const REFUSAL_NOTES: Readonly<Record<AgentMessageRefusal, string>> = {
 };
 
 const DELIVERED_WITH_REPLY = (recipient: string): string =>
-  `Delivered to ${recipient}, which is now working on it. The answer is not returned here: ${recipient}'s reply is written into the thread the two of you share, so finish what you can without it and tell the user where the answer will appear.`;
+  `Delivered to ${recipient}, which is now working on it. The answer is not returned here: ${recipient}'s reply is written into the thread the two of you share, and that thread is shown to you at the start of your next turn. Finish what you can without it, and tell the user the answer will be with you the next time they message you.`;
 
 const DELIVERED_NO_REPLY = (recipient: string): string =>
   `Delivered to ${recipient}, which is now working on it. You did not ask for an answer, so do not wait for one; anything ${recipient} says is recorded in the thread the two of you share.`;
