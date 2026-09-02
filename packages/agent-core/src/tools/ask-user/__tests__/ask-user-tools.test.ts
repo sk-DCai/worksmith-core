@@ -68,13 +68,11 @@ describe('ask_user output is exactly what the promotion seam accepts', () => {
     });
   });
 
-  it('records that the turn ended here, not that an answer is coming back', async () => {
+  it('tells the model the turn is over, not that an answer is coming back here', async () => {
     const output = await call(VALID_INPUT);
     expect(output.ok).toBe(true);
     expect(output.presented).toBe(true);
-    // Stated as a FACT for the next turn's history — the loop's structural
-    // yield (turn-loop/turn-yield.ts) means no model step reads this live.
-    expect(String(output.note)).toContain('your turn ended');
+    expect(String(output.note)).toContain('end your turn');
     expect(String(output.note)).toContain('next message');
   });
 });

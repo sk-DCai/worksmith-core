@@ -221,11 +221,6 @@ export {
 } from './turn-compaction.js';
 export { createTurnGuards, type TurnGuards, type TurnGuardTrip } from './turn-guards.js';
 export {
-  resumeYieldsTurnToUser,
-  stepYieldsTurnToUser,
-  TURN_YIELDING_TOOL_NAMES,
-} from './turn-yield.js';
-export {
   type AgentProvider,
   type AgentRuntimeSnapshot,
   type ApprovalResolution,

@@ -11,18 +11,12 @@
 // new answer plumbing — the answer is the user's next message, exactly as if
 // they had typed it.
 //
-// WHY THE TURN ENDS HERE BY CONSTRUCTION. Two consumers depend on the card
-// being the LAST thing the turn says: the user, who should see the question and
-// not a wall of follow-on prose, and run-notifications, which classifies a
-// finished run as a `question` only when the choice part lands on the run's
-// last message. That used to be a behavioral plea in the description, and
-// models degraded it three ways: follow-up prose buried the card (and flipped
-// the notification to `turn-complete`), an obediently EMPTY extra step tripped
-// the empty-response guard and settled the run FAILED, and every question cost
-// one more full-context dispatch. The turn loop now treats a resolved call of
-// this tool as a structural yield (turn-loop/turn-yield.ts): no further model
-// step is dispatched, so the description and result state a FACT — the turn
-// ends at this call — rather than an instruction the model could disobey.
+// WHY THE RESULT SAYS "END THE TURN". Two consumers depend on the card being
+// the LAST thing the turn says: the user, who should see the question and not
+// a wall of follow-on prose, and run-notifications, which classifies a finished
+// run as a `question` only when the choice part lands on the run's last
+// message. A model that keeps talking after asking buries its own card, so both
+// the description and the result state the contract.
 //
 // WHY VALIDATION MIRRORS THE DURABLE CAPS. The output card is parsed by the
 // STRICT durable choice schema at promotion, and a card that fails that parse
@@ -95,24 +89,20 @@ const askUserInputSchema = z
 type AskUserInput = z.infer<typeof askUserInputSchema>;
 
 /**
- * The model-facing description. It states the three facts a model would
- * otherwise get wrong — that calling this ENDS the turn (structurally: the
- * loop yields, so anything to say must be said before the call), that the
+ * The model-facing description. It states the three things a model would
+ * otherwise get wrong — that this must be its FINAL act of the turn, that the
  * answer does not come back through the tool, and that the options are labels
  * to click rather than paragraphs — because each mistake buries the card or
  * wastes the turn waiting for an answer that arrives as a message.
  */
-const ASK_USER_DESCRIPTION = `Put a short question in front of the user as a card of clickable choices — for example "14 easy archives" with options "Archive all" and "Review first". Use it when you genuinely need the user to pick before you can continue. Calling it ends your turn: the run stops once the card is up, so it is always the last thing on screen — say anything you need to say before the call. The answer does NOT come back here — the user's choice (or typed reply) arrives as their next message, which starts your next turn. Give 2 to 12 options with short clickable labels. Set allowFreeText to false only when a typed answer could not help.`;
+const ASK_USER_DESCRIPTION = `Put a short question in front of the user as a card of clickable choices — for example "14 easy archives" with options "Archive all" and "Review first". Use it when you genuinely need the user to pick before you can continue. Call it as the FINAL act of your turn: add nothing after it and end the turn, so the card is the last thing on screen. The answer does NOT come back here — this returns immediately, and the user's choice (or typed reply) arrives as their next message, which starts your next turn. Give 2 to 12 options with short clickable labels. Set allowFreeText to false only when a typed answer could not help.`;
 
 /**
- * The sentence recorded as the tool's result. The model never reads it live —
- * the loop yields at this call, so no further step is dispatched this turn —
- * but it IS the history a later turn reads, and it must say what happened:
- * the card went up, the turn ended there, the user's answer is the message
- * that follows.
+ * The sentence the model reads back. It closes the turn explicitly; a result
+ * that merely said "ok" invites one more paragraph on top of the card.
  */
 const PRESENTED_NOTE =
-  'The question was put in front of the user as a card with those choices, and your turn ended there. The user’s answer — a click or a typed reply — arrives as their next message.';
+  'The question is now in front of the user as a card with those choices. Do not answer it yourself and do not keep working: end your turn now, with the question as the last thing you said. The user’s answer will arrive as their next message.';
 
 /**
  * The shape the transcript promotion seam reads from this tool's settled
