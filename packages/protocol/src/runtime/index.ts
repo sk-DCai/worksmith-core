@@ -2,6 +2,7 @@ export * from './admission-lane.js';
 export * from './attachment-model-parts.js';
 export * from './effort-capability.js';
 export * from './limits.js';
+export * from './message-break.js';
 export * from './modality.js';
 export * from './provider-descriptor.js';
 export * from './public-error.js';

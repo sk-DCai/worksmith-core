@@ -108,6 +108,16 @@ describe('messaging voice section', () => {
   });
 
   /**
+   * F2: the runtime's message-break protocol is what makes multiple messages
+   * possible in a turn that calls no tools, and a mechanism the model is never
+   * told about is a mechanism that does not exist. The token here must be the
+   * exact one `@worksmith/protocol`'s `MESSAGE_BREAK_TOKEN` splits on.
+   */
+  it('teaches the message-break token the runtime actually honours', () => {
+    expect(MESSAGING_VOICE_DELIVERY).toContain('put <next-message> alone on a line between them');
+  });
+
+  /**
    * The clause is exactly D-64 §2 part 2 and nothing more. A draft added "a
    * blank line inside one starts another bubble", which is not in the ratified
    * text and is not true of the renderer it described: `decideBoundary` keeps a
@@ -186,7 +196,7 @@ describe('assembled prompt', () => {
 
       You are in a live messaging conversation, not writing a document.
 
-      Your text between tool calls arrives as separate messages, exactly as you write them. One idea per message, one to three sentences each. Give the short version first and offer the depth instead of delivering it unasked.
+      Your text between tool calls arrives as separate messages, exactly as you write them. To send several messages in a row, put <next-message> alone on a line between them — each piece lands as its own message. One idea per message, one to three sentences each. Give the short version first and offer the depth instead of delivering it unasked.
 
       Short, natural, human. No memo voice, no preamble, no walls of text, no restating what you just said. Skip the assistant-isms — “Great question!”, “I’d be happy to help!” — and just answer. Have opinions. Sparse, natural emoji are fine when they suit who you are.
 

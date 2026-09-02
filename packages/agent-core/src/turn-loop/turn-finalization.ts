@@ -10,6 +10,7 @@ import { buildIdempotencyKey } from '../projection/timeline-projection.js';
 import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
+import { splitAssistantUiMessages } from './message-break-messages.js';
 import { safeLogContext } from './safe-errors.js';
 import { uiMessageId, uiMessagesText, uiMessageText } from './turn-helpers.js';
 import type {
@@ -70,10 +71,17 @@ export async function finalizeAgentTurn(input: {
   /** C-38's stamp for this turn, carried from the checkpoint. */
   readonly capabilityEpoch?: CapabilityEpoch;
 }): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
-  await promoteArtifacts(input);
-  await promoteRunOutputs(input);
-  const projectedIds = await projectAssistantMessages(input);
-  await writeMemories(input);
+  // F2: the projection seams see the turn's messages the way the live stream
+  // delivered them — split at `<next-message>` lines, with the ids the stream
+  // already stamped. The checkpoint the caller holds keeps the raw messages.
+  const finalization: FinalizationInput = {
+    ...input,
+    stream: { ...input.stream, uiMessages: splitAssistantUiMessages(input.stream.uiMessages) },
+  };
+  await promoteArtifacts(finalization);
+  await promoteRunOutputs(finalization);
+  const projectedIds = await projectAssistantMessages(finalization);
+  await writeMemories(finalization);
 
   const suspension = input.suspension ?? (await input.ports.suspension?.getSuspension());
   if (suspension) {

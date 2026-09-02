@@ -28,6 +28,7 @@ import {
   settlementForResult,
 } from './attempt-spend-checkpoint.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
+import { createMessageBreakChunkTransform } from './message-break-stream.js';
 import {
   dispatchError,
   type ModelDispatchError,
@@ -242,19 +243,27 @@ function persistBeforeCollection(
   // opening flushes immediately before the chunk that triggered it — so the
   // whole group is written in order and the LAST one is what the caller reasons
   // about (the chunk it handed in, when it survived normalization at all).
+  //
+  // F2: after normalization, `<next-message>` lines in the step's text become
+  // real message boundaries (`message-break-stream.ts`). Only the durable and
+  // public streams split — the collector below keeps the raw generation, and
+  // the turn loop applies the matching collected-side split at finalization.
+  const messageBreaks = createMessageBreakChunkTransform();
   const persistPrepared = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
     let last: UIMessageChunk | null = null;
     for (const normalized of normalizeRunLifecycleChunk(chunk, lifecycle)) {
-      try {
-        await input.persistChunk?.(normalized);
-      } catch (cause) {
-        const failure = new DurableChunkPersistenceError(cause);
-        onDurableFailure(failure);
-        abortController.abort(failure);
-        throw failure;
+      for (const emitted of messageBreaks(normalized)) {
+        try {
+          await input.persistChunk?.(emitted);
+        } catch (cause) {
+          const failure = new DurableChunkPersistenceError(cause);
+          onDurableFailure(failure);
+          abortController.abort(failure);
+          throw failure;
+        }
+        publishDetached(emitted, input, options);
+        last = emitted;
       }
-      publishDetached(normalized, input, options);
-      last = normalized;
     }
     return last;
   };

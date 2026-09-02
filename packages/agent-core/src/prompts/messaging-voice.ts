@@ -51,9 +51,21 @@ export const MESSAGING_VOICE_FRAMING =
  * rule that promises the model a split it will not always get is a rule the
  * model can only follow by accident, so this section states the step→message
  * fact, which holds without exception, and nothing else.
+ *
+ * THE BREAK TOKEN IS A PROMISE THE RUNTIME NOW KEEPS (F2). Before it, a turn
+ * that called no tools was one step and therefore ONE message — "send me three
+ * messages" arrived as one bubble with three lines, and the delivery truth
+ * above was unfollowable exactly when the user asked for it. The
+ * `<next-message>` line is honoured end to end by the message-break protocol
+ * (`@worksmith/protocol` `message-break.ts`): each piece becomes its own
+ * message on the live stream and in the durable transcript. The runtime keeps
+ * two honesty carve-outs the prompt does not burden the model with: a token
+ * inside a fenced code block is content (so quoting it is safe), and past
+ * `MESSAGE_BREAK_MAX_MESSAGES` further breaks fold into the last message.
  */
 export const MESSAGING_VOICE_DELIVERY = [
   'Your text between tool calls arrives as separate messages, exactly as you write them.',
+  'To send several messages in a row, put <next-message> alone on a line between them — each piece lands as its own message.',
   'One idea per message, one to three sentences each.',
   'Give the short version first and offer the depth instead of delivering it unasked.',
 ].join(' ');
