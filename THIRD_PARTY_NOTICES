@@ -42,6 +42,35 @@ deepseek-harness — DeepSeek
   SOFTWARE.
 
 ------------------------------------------------------------------------------
+lobehub-icons — LobeHub
+
+  Portions of the following files are derived from it:
+    packages/ui/src/icons/brands/provider-marks.generated.ts
+      from icons/*.svg (903 files; 33 marks inlined by scripts/generate-provider-marks.mjs) at v1.94.0 (copy)
+
+  MIT License
+
+  Copyright (c) 2023 LobeHub
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+------------------------------------------------------------------------------
 manifest — MNFST, Inc
 
   Portions of the following files are derived from it:
@@ -179,6 +208,12 @@ Other in-tree portions, recorded for completeness
       from packages/capabilities/src/adapters/composio/vendor-error-classifier.ts (134 ln) at 27b6f66d (adapt)
     packages/composio/src/vendor-session.ts
       from packages/capabilities/src/adapters/composio/vendor-session.ts (372 ln) at 27b6f66d (adapt)
+    packages/ui/src/icons/brands/app-marks-part-1.tsx
+      from packages/agent-ui/src/brands/icons.tsx (831 ln) — the airtable…salesforce half at 27b6f66d (copy)
+    packages/ui/src/icons/brands/app-marks-part-2.tsx
+      from packages/agent-ui/src/brands/icons.tsx (831 ln) — the segment…zoom half at 27b6f66d (copy)
+    packages/ui/src/icons/brands/brand-registry.ts
+      from packages/agent-ui/src/brands/brand-registry.ts (165 ln) — the slug normaliser and channel aliases at 27b6f66d (adapt)
 
 ------------------------------------------------------------------------------
 
