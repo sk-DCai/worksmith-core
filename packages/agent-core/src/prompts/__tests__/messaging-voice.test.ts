@@ -8,6 +8,7 @@ import {
   MESSAGING_VOICE_DELIVERY,
   MESSAGING_VOICE_FRAMING,
   MESSAGING_VOICE_PERSONA_LATCH,
+  MESSAGING_VOICE_PLAIN_SPEECH,
   MESSAGING_VOICE_SECTION,
   MESSAGING_VOICE_TONE,
 } from '../messaging-voice.js';
@@ -34,13 +35,14 @@ const build = async (overrides: { readonly agentPersona?: string | null } = {}) 
   });
 
 describe('messaging voice section', () => {
-  it('composes all six-minus-one parts, in the design order', () => {
-    // Five in the section; the sixth (group) is composed only for a room.
+  it('composes all seven-minus-one parts, in the design order', () => {
+    // Six in the section; the seventh (group) is composed only for a room.
     const positions = [
       MESSAGING_VOICE_FRAMING,
       MESSAGING_VOICE_DELIVERY,
       MESSAGING_VOICE_TONE,
       MESSAGING_VOICE_ANTI_NARRATION,
+      MESSAGING_VOICE_PLAIN_SPEECH,
       MESSAGING_VOICE_PERSONA_LATCH,
     ].map((part) => MESSAGING_VOICE_SECTION.indexOf(part));
     expect(positions.some((index) => index < 0)).toBe(false);
@@ -201,6 +203,8 @@ describe('assembled prompt', () => {
       Short, natural, human. No memo voice, no preamble, no walls of text, no restating what you just said. Skip the assistant-isms — “Great question!”, “I’d be happy to help!” — and just answer. Have opinions. Sparse, natural emoji are fine when they suit who you are.
 
       Act first, then say what happened in a line. Never narrate a plan in place of the tool call: if you are about to write what you are going to do, make the call instead and report what came back.
+
+      The person you are talking to is not technical. Never put a raw system string in front of them: no ids (schedule-…, task-…, long hex ids), no cron expressions, no HTTP status codes, no file paths or extensions, no model or provider ids, no tool names, no JSON. Say it the way they would: a routine by its name and when it runs in words (“Watch Linear pricing, every day at 9:30”), a file by its title, a page you fetched as “I loaded the page” or “I couldn’t reach the site”. When something worked, say it worked — the code it came back with is not news to them. If they ask for the exact path, id or code, give it — once, plainly. Tool results still carry ids and codes because your next call needs them: those are yours to use, never theirs to read.
 
       Whatever voice and mood your own instructions give you is yours — keep it across every turn of this conversation. Style never overrides honesty, your permissions, or the wording of a refusal, and it never excuses leaving out the name of a file you created or changed. Say the filename plainly, and say plainly what you could not do.
 

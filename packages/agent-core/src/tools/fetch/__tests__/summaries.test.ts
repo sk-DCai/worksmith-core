@@ -48,3 +48,33 @@ describe('summarizeWebFetch — the approval card', () => {
     expect(summarizeWebFetch(undefined).riskProfile).toBe('high');
   });
 });
+
+/**
+ * WS-35 / leak #17, the fetch half. "Read the page at
+ * “https://example.com/pricing?ref=nav#plans” and bring the text back?" is a
+ * URL, not a sentence. The site is what a reader recognises; the full address
+ * stays in `redactedArgs` for the card's "Show the full web address" disclosure
+ * and for the Log drill-in.
+ */
+describe('the fetch card in plain words', () => {
+  it('names the site, not the whole address', () => {
+    const summary = summarizeWebFetch({ url: 'https://example.com/pricing?ref=nav#plans' });
+
+    expect(summary.question).toBe('Read the page at example.com and bring the text back?');
+    expect(summary.redactedArgs).toMatchObject({
+      site: 'example.com',
+      url: 'https://example.com/pricing?ref=nav',
+    });
+  });
+
+  it('keeps the refused question to the host, never the page it aimed at', () => {
+    const summary = summarizeWebFetch({ url: 'http://169.254.169.254/latest/meta-data' });
+
+    expect(summary.question).not.toContain('/latest/meta-data');
+    expect(summary.question).toContain('not one this agent may open');
+  });
+
+  it('says “an unnamed address” when the refused string has no host to name', () => {
+    expect(summarizeWebFetch({ url: 'not even a url' }).question).toContain('(an unnamed address)');
+  });
+});

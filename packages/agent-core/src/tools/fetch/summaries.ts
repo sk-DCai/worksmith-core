@@ -6,8 +6,10 @@
 // grant is a real boundary and the card is a second opinion; here there is no
 // host allowlist and no grant that says anything about origins, so the card IS
 // the boundary. The user reading it is the allowlist. That is why the sentence
-// names the SITE first rather than burying it in a full URL, and why the risk
-// never drops below high.
+// names the SITE and nothing else (WS-35), and why the risk never drops below
+// high. The full address stays on the card's disclosed detail lines and in the
+// durable approval, so the page is recorded even though the question is a
+// sentence.
 //
 // It cannot drift from what happens, for the same structural reason the shell
 // card cannot (F-11): the card and the runner read the SAME `checkUrl`, so the
@@ -47,17 +49,23 @@ export function summarizeWebFetch(input: unknown): ToolSummary {
 
   if (checked.allowed) {
     const site = checked.url.hostname;
-    const echoed = echoToolArgument(checked.url.href, MAX_ECHOED_URL_CHARS) ?? site;
     return {
-      // The full URL, not just the site. Which PAGE matters to consent — a
-      // reader who is happy for the agent to open a documentation site is not
-      // thereby happy for it to open that site's account settings — and the
-      // origin stays legible because it is at the front of what gets echoed.
-      question: `Read the page at “${echoed}” and bring the text back?`,
+      // The SITE, not the whole address (WS-35 / DS-05). A reader who is not
+      // technical cannot judge
+      // "https://example.com/pricing?ref=nav#plans" — they judge "example.com",
+      // which is also the unit a per-site grant would be written in (`target`
+      // below). The full address is not dropped: it is the `url` detail line,
+      // which the card shows behind its "Show the full web address" disclosure
+      // and the Log drill-in shows outright — so which PAGE was opened is one
+      // click away on the card and permanently on the record.
+      question: `Read the page at ${site} and bring the text back?`,
       // The full href, not the raw input: `checkUrl` dropped the fragment and
       // refused any credentials, so this cannot echo a secret the model put in
       // the URL, and it is byte-for-byte what the first hop requests.
-      redactedArgs: { url: checked.url.href, site },
+      redactedArgs: {
+        url: echoToolArgument(checked.url.href, MAX_ECHOED_URL_CHARS) ?? site,
+        site,
+      },
       riskProfile: 'high' as RiskProfile,
       // The ORIGIN, not the full URL. A permission rule about a site should not
       // have to enumerate its pages, and the origin is the unit a future
@@ -72,13 +80,32 @@ export function summarizeWebFetch(input: unknown): ToolSummary {
   // still reach the summary, and "Read a page from 169.254.169.254?" over a
   // call that will be refused either way is F-11 pointed the other way.
   const attempted = echoToolArgument(attemptedUrl(source), MAX_ECHOED_URL_CHARS);
-  const subject = attempted === null ? UNKNOWN_SITE : `“${attempted}”`;
+  const subject = attemptedSite(attempted);
   return {
     question: `The agent tried to open ${subject}, which is not one this agent may open. Let it keep going?`,
     redactedArgs: attempted === null ? {} : { url: attempted },
     riskProfile: 'high' as RiskProfile,
     target: attempted ?? UNKNOWN_SITE,
   };
+}
+
+/**
+ * The site of a refused address, for the sentence — never the address itself.
+ *
+ * A refused URL is the one case where the string is most likely to be hostile
+ * (`169.254.169.254/latest/meta-data`, a credential-bearing href), so the
+ * question names the host it can parse and leaves the rest to the `url` detail
+ * line. An address too malformed to parse has no host to name, and the sentence
+ * says so rather than printing the string.
+ */
+function attemptedSite(attempted: string | null): string {
+  if (attempted === null) return UNKNOWN_SITE;
+  try {
+    const { hostname } = new URL(attempted);
+    return hostname.length > 0 ? hostname : UNKNOWN_SITE;
+  } catch {
+    return UNKNOWN_SITE;
+  }
 }
 
 /**

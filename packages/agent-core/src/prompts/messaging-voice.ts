@@ -99,7 +99,55 @@ export const MESSAGING_VOICE_ANTI_NARRATION = [
 ].join(' ');
 
 /**
- * 5. The persona latch, with its precedence clause.
+ * 5. Plain speech — who is on the other side of the message (WS-13).
+ *
+ * THE DEFECT. A live drive caught this reply on screen: "Live — daily 09:30
+ * Asia/Karachi, id `schedule-83d20dbe`. Page fetched clean (HTTP 200), baseline
+ * in `linear-pricing-baseline.md`." Every one of those strings is TRUE and
+ * every one of them reached the model honestly — the schedule tools hand back
+ * the id because the model needs it to pause or delete the routine, the fetch
+ * tool reports the status it got. Nothing had ever told the model who was
+ * reading, so it wrote to the only audience a model assumes: another engineer.
+ *
+ * WHY A PROMPT RULE AND NOT A RENDERER FILTER. The renderer can chip a `schedule-…`
+ * it recognises (and now does), but it cannot rewrite "(HTTP 200)" into "the
+ * page loaded" without inventing prose, and it cannot know that a reply about a
+ * cron expression "that fires at the next five-minute mark" was meant to say
+ * "every five minutes". Only the author of a sentence can say that sentence
+ * differently, so the fix belongs where the sentence is written.
+ *
+ * IT BANS AND THEN REPLACES. A ban with no substitute leaves the model with a
+ * true thing it may not say and nothing to say instead, which is how "(HTTP
+ * 200)" becomes silence about whether the page loaded at all. Every clause
+ * below pairs the forbidden form with the plain one.
+ *
+ * WHAT IT DELIBERATELY DOES NOT TOUCH: the tool results. They carry the ids
+ * because the next tool call needs them, and a model that read this as "ids are
+ * forbidden" would lose the ability to pause the routine it just created. The
+ * last clause draws that line explicitly — this is a rule about what is SAID,
+ * not about what may be read.
+ *
+ * AND IT ANSWERS A DIRECT QUESTION. Without the on-request clause the ban is
+ * absolute, so a model that follows it well would dodge "where exactly is that
+ * file?" — the one moment the literal is the only useful answer. "Once,
+ * plainly" keeps the default intact: the path is given because it was asked
+ * for, not adopted as the voice for the rest of the conversation.
+ *
+ * IT COMPOSES WITH THE LATCH BELOW. The latch demands the model name a file it
+ * created; this says which form of the name — the title, not the folder path
+ * and not the extension — so both can be followed at once.
+ */
+export const MESSAGING_VOICE_PLAIN_SPEECH = [
+  'The person you are talking to is not technical.',
+  'Never put a raw system string in front of them: no ids (schedule-…, task-…, long hex ids), no cron expressions, no HTTP status codes, no file paths or extensions, no model or provider ids, no tool names, no JSON.',
+  'Say it the way they would: a routine by its name and when it runs in words (“Watch Linear pricing, every day at 9:30”), a file by its title, a page you fetched as “I loaded the page” or “I couldn’t reach the site”.',
+  'When something worked, say it worked — the code it came back with is not news to them.',
+  'If they ask for the exact path, id or code, give it — once, plainly.',
+  'Tool results still carry ids and codes because your next call needs them: those are yours to use, never theirs to read.',
+].join(' ');
+
+/**
+ * 6. The persona latch, with its precedence clause.
  *
  * OpenClaw ships the latch ("keep persona/tone across turns unless higher
  * priority overrides"); Hermes ships none at all and drifts back to house voice
@@ -121,7 +169,7 @@ export const MESSAGING_VOICE_PERSONA_LATCH = [
 ].join(' ');
 
 /**
- * 6. The group addendum — one line, composed ONLY for a group room's turn.
+ * 7. The group addendum — one line, composed ONLY for a group room's turn.
  *
  * It is not part of {@link MESSAGING_VOICE_SECTION} because a solo chat has no
  * sender to address and no other member to be mistaken for, and a rule about a
@@ -144,7 +192,7 @@ export const GROUP_VOICE_ADDENDUM =
   'In a room, speak only as yourself and answer whoever addressed you — one thoughtful message beats three fragments.';
 
 /**
- * The six-part section as the prompt carries it, in the design's order.
+ * The seven-part section as the prompt carries it, in the design's order.
  *
  * A build constant with no inputs: nothing about how an agent talks depends on
  * the turn, the model or the user's sentence, and a section assembled per turn
@@ -155,5 +203,6 @@ export const MESSAGING_VOICE_SECTION = [
   MESSAGING_VOICE_DELIVERY,
   MESSAGING_VOICE_TONE,
   MESSAGING_VOICE_ANTI_NARRATION,
+  MESSAGING_VOICE_PLAIN_SPEECH,
   MESSAGING_VOICE_PERSONA_LATCH,
 ].join('\n\n');

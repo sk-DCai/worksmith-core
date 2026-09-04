@@ -12,13 +12,15 @@ import { summarizeShellRun } from '../summaries.js';
 const HOME = '/Users/casey';
 
 describe('the command approval card', () => {
-  it('names the exact command line and the folder it runs in', () => {
+  it('names the program, the folder, and the exact command line it will run', () => {
     const summary = summarizeShellRun(
       { path: '/Users/casey/Design/spring', command: 'git', args: ['log', '--oneline'] },
       HOME
     );
 
-    expect(summary.question).toBe('Run “git log --oneline” in ~/Design/spring?');
+    // WS-35: the argv moved out of the question and into the detail line the
+    // card discloses; both still come from the one resolution.
+    expect(summary.question).toBe('Run a git command in spring?');
     expect(summary.riskProfile).toBe('high');
     expect(summary.permissionKey).toBeUndefined();
     expect(summary.redactedArgs).toEqual({
@@ -43,7 +45,7 @@ describe('the command approval card', () => {
     if (!resolution.allowed) return;
 
     const summary = summarizeShellRun({ path: '/Users/casey/Design', command, args }, HOME);
-    expect(summary.question).toContain(`“${resolution.command.line}”`);
+    expect(summary.redactedArgs).toMatchObject({ command: resolution.command.line });
     expect(resolution.command.line).toBe([command, ...args].join(' '));
   });
 
@@ -57,7 +59,7 @@ describe('the command approval card', () => {
     );
 
     expect(summary.question).toContain('not one this agent may run');
-    expect(summary.question).not.toMatch(/^Run “/u);
+    expect(summary.question).not.toMatch(/^Run a/u);
     expect(summary.riskProfile).toBe('high');
   });
 
@@ -78,7 +80,9 @@ describe('the command approval card', () => {
     );
 
     expect(summary.question.length).toBeLessThan(240);
-    expect(summary.question).toContain('…');
+    // The echo the card discloses is what carries the argument, so it is what
+    // has to be bounded.
+    expect(String(summary.redactedArgs?.command)).toContain('…');
   });
 
   it('is total on junk input', () => {
@@ -101,5 +105,50 @@ describe('the command approval card', () => {
         expect(question.toLowerCase()).not.toContain(banned);
       }
     }
+  });
+});
+
+/**
+ * WS-35 / leak #17. The card is read by someone who is not technical, and
+ * "Run “git log --oneline -20” in ~/Projects/Worksmith?" asks them to consent to
+ * a string they cannot parse. The question now says what KIND of thing is about
+ * to happen and where; the exact argv stays in `redactedArgs`, which the card
+ * renders behind its "Show command" disclosure and the Log drill-in shows in
+ * full — so nothing is lost, it is one click away instead of in the sentence.
+ */
+describe('the command card in plain words', () => {
+  it('names the program and the folder, not the argv', () => {
+    const summary = summarizeShellRun(
+      {
+        path: '/Users/casey/Projects/Worksmith',
+        command: 'git',
+        args: ['log', '--oneline', '-20'],
+      },
+      HOME
+    );
+
+    expect(summary.question).toBe('Run a git command in Worksmith?');
+    // The literal survives where the disclosure reads it from.
+    expect(summary.redactedArgs).toEqual({
+      path: '~/Projects/Worksmith',
+      command: 'git log --oneline -20',
+    });
+  });
+
+  it('falls back to the folder path when there is no folder name to use', () => {
+    expect(summarizeShellRun({ command: 'git', args: ['status'] }, HOME).question).toBe(
+      'Run a git command in the folder it is working in?'
+    );
+  });
+
+  it('keeps the refused question free of the attempted command line', () => {
+    const summary = summarizeShellRun(
+      { path: '/Users/casey/Design', command: 'curl', args: ['https://evil.example'] },
+      HOME
+    );
+
+    expect(summary.question).toContain('not one this agent may run');
+    expect(summary.question).not.toContain('https://evil.example');
+    expect(summary.redactedArgs).toMatchObject({ command: 'curl https://evil.example' });
   });
 });
