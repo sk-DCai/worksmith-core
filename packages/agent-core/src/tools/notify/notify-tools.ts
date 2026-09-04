@@ -6,7 +6,9 @@
 // every settled run bannered origin-blind. This is the deliberate half of that
 // fix (run-notifications.ts carries the suppression half): the agent authors
 // ONE short body, main composes the banner under the agent's own name, and a
-// click deep-links to the originating task.
+// click deep-links to the originating task. A ping from a ROUTINE's own run is
+// also posted into that routine's chat by the delivery port, because a banner
+// the focused user never sees was the whole of what a routine could say.
 //
 // WHY THE BOUNDS ARE TOOL-SIDE. The permission default is allow (see
 // permission-keys.ts — a local banner leaves nothing and starts nothing), so
@@ -104,13 +106,13 @@ export interface UserNotifyToolContext {
  * deserves a ping, and that it can ping freely — because each wrong assumption
  * costs the user an interruption.
  */
-const NOTIFY_USER_DESCRIPTION = `Show the user ONE short system notification, under this agent's name. Use it only when something changed that the user asked to hear about, or when finished work genuinely needs their eyes now — never for progress updates or to repeat what your normal response already says. One plain sentence, at most ${USER_NOTIFICATION_LIMITS.bodyCharacters} characters; no formatting. At most ${USER_NOTIFICATION_LIMITS.callsPerRun} notifications per run — further calls are refused. Nothing found, nothing changed: send no notification at all.`;
+const NOTIFY_USER_DESCRIPTION = `Tell the user ONE short thing, under this agent's name. When this run was started by one of your routines, the message is posted in that routine's chat, where the user finds it whether or not the app is open, and a banner is also shown unless they are already looking at that routine's task. Otherwise it is a banner only, shown while the app is in the background. Use it only when something changed that the user asked to hear about, or when finished work genuinely needs their eyes now — never for progress updates or to repeat what your normal response already says. One plain sentence, at most ${USER_NOTIFICATION_LIMITS.bodyCharacters} characters; no formatting. At most ${USER_NOTIFICATION_LIMITS.callsPerRun} notifications per run — further calls are refused. Nothing found, nothing changed: send no notification at all.`;
 
 /**
  * The sentence the model reads for each refusal. Compile-time constants, and
  * ordinary result fields rather than errors, for the reason the a2a tool
  * states: a refused ping is a normal outcome of a tool that SUCCEEDED at
- * deciding, and `{delivered:false}` says so without asking the sanitizer to
+ * deciding, and `{posted:false}` says so without asking the sanitizer to
  * make an exception.
  */
 const REFUSAL_NOTES = {
@@ -122,8 +124,19 @@ const REFUSAL_NOTES = {
     'The notification could not be delivered, so nothing was shown. Do not retry — state the update in your normal response instead.',
 } as const;
 
-const DELIVERED_NOTE =
-  'Delivered: the user is notified with exactly this text (unless they are already looking at the app), and clicking it opens this task. Do not send another notification unless something new changes.';
+/**
+ * The two truthful success notes, split by WHERE the words ended up.
+ *
+ * The single note these replaced said "Delivered: the user is notified with
+ * exactly this text", which the boundary could not know and which was false
+ * every time the app was focused — the model then told the user it had sent a
+ * reminder nobody ever saw. Neither of these claims a banner appeared.
+ */
+const POSTED_NOTES = {
+  chat: 'Posted in this routine’s chat under the routine’s name, so the user finds it whether or not the app is open; a banner is also shown unless they are already looking at that task. Do not repeat it in your reply, and do not send another unless something new changes.',
+  bannerOnly:
+    'Handed to the notification shell as a banner, shown while the app is in the background. This run has no routine chat to post into, so if the user is looking at the app what they see is your normal response in this task — put anything that matters there. Do not send another notification unless something new changes.',
+} as const;
 
 /**
  * Collapse the body to the single banner-shaped line main will show: newlines
@@ -139,7 +152,7 @@ export function buildUserNotifyTools(ctx: UserNotifyToolContext): ToolSet {
   const notifyUserTool = tool({
     description: NOTIFY_USER_DESCRIPTION,
     inputSchema: notifyUserInputSchema,
-    async execute(input: NotifyUserInput) {
+    async execute(input: NotifyUserInput, options: { readonly toolCallId: string }) {
       const body = normalizeBody(input.body);
       if (body.length === 0) {
         return refusal('empty_body');
@@ -156,12 +169,23 @@ export function buildUserNotifyTools(ctx: UserNotifyToolContext): ToolSet {
       if (ctx.tally.count(runId) >= USER_NOTIFICATION_LIMITS.callsPerRun) {
         return refusal('limit_reached');
       }
-      const outcome = ctx.notifier.deliver({ runId, agentId: ctx.sender.agentId, body });
-      if (!outcome.delivered) return refusal(outcome.refusal);
+      const outcome = ctx.notifier.deliver({
+        runId,
+        agentId: ctx.sender.agentId,
+        toolCallId: options.toolCallId,
+        body,
+      });
+      if (!outcome.posted) return refusal(outcome.refusal);
       // Recorded only on delivery: a refused frame post spent no attention, so
       // it must not consume one of the three the run is allowed.
       ctx.tally.record(runId);
-      return { ok: true as const, delivered: true as const, note: DELIVERED_NOTE };
+      return {
+        ok: true as const,
+        posted: true as const,
+        chat: outcome.chat,
+        banner: outcome.banner,
+        note: outcome.chat ? POSTED_NOTES.chat : POSTED_NOTES.bannerOnly,
+      };
     },
   });
 
@@ -184,7 +208,7 @@ export function buildUserNotifyTools(ctx: UserNotifyToolContext): ToolSet {
 function refusal(kind: keyof typeof REFUSAL_NOTES) {
   return {
     ok: false as const,
-    delivered: false as const,
+    posted: false as const,
     refusal: kind,
     note: REFUSAL_NOTES[kind],
   };

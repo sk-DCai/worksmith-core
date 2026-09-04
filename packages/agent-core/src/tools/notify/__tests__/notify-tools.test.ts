@@ -29,7 +29,7 @@ function harness(overrides: Partial<UserNotifyToolContext> = {}): Harness {
   const notifier: UserNotificationPort = {
     deliver: (request) => {
       seen.push(request);
-      return { delivered: true };
+      return { posted: true, chat: false, banner: 'requested' };
     },
   };
   return {
@@ -83,7 +83,7 @@ describe('the body is normalized and bounded before anything is delivered', () =
   it('refuses a body that is empty once trimmed, without reaching the port', async () => {
     const { tools, seen } = harness();
     const result = await call(tools, { body: ' \n \n ' });
-    expect(result).toMatchObject({ ok: false, delivered: false, refusal: 'empty_body' });
+    expect(result).toMatchObject({ ok: false, posted: false, refusal: 'empty_body' });
     expect(seen).toHaveLength(0);
   });
 
@@ -92,7 +92,7 @@ describe('the body is normalized and bounded before anything is delivered', () =
     const result = await call(tools, {
       body: 'x'.repeat(USER_NOTIFICATION_LIMITS.bodyCharacters + 1),
     });
-    expect(result).toMatchObject({ ok: false, delivered: false, refusal: 'body_too_long' });
+    expect(result).toMatchObject({ ok: false, posted: false, refusal: 'body_too_long' });
     expect(String(result['note'])).toContain('240');
     expect(seen).toHaveLength(0);
   });
@@ -102,7 +102,7 @@ describe('the body is normalized and bounded before anything is delivered', () =
     // 239 characters of content plus enough doubled whitespace to exceed 240
     // raw; the flattened form is what the banner shows, so it is what counts.
     const result = await call(tools, { body: `${'x'.repeat(239)}\n\n\n\n` });
-    expect(result).toMatchObject({ ok: true, delivered: true });
+    expect(result).toMatchObject({ ok: true, posted: true });
     expect(seen[0]?.body).toHaveLength(239);
   });
 });
@@ -111,10 +111,10 @@ describe('the per-run cap is three, and the tally survives a per-turn tool-set r
   it('refuses the fourth call of a run with honest copy, without reaching the port', async () => {
     const { tools, seen } = harness();
     for (let index = 0; index < USER_NOTIFICATION_LIMITS.callsPerRun; index += 1) {
-      expect(await call(tools, { body: `ping ${index}` })).toMatchObject({ delivered: true });
+      expect(await call(tools, { body: `ping ${index}` })).toMatchObject({ posted: true });
     }
     const fourth = await call(tools, { body: 'one more' });
-    expect(fourth).toMatchObject({ ok: false, delivered: false, refusal: 'limit_reached' });
+    expect(fourth).toMatchObject({ ok: false, posted: false, refusal: 'limit_reached' });
     expect(seen).toHaveLength(USER_NOTIFICATION_LIMITS.callsPerRun);
   });
 
@@ -125,7 +125,7 @@ describe('the per-run cap is three, and the tally survives a per-turn tool-set r
       notifier: {
         deliver: (request: UserNotificationRequest) => {
           seen.push(request);
-          return { delivered: true as const };
+          return { posted: true as const, chat: false, banner: 'requested' as const };
         },
       },
       sender: { agentId: 'agent-atlas', runScope: () => 'runtime-run-1' },
@@ -148,8 +148,8 @@ describe('the per-run cap is three, and the tally survives a per-turn tool-set r
       notifier: {
         deliver: () =>
           refuse
-            ? { delivered: false as const, refusal: 'delivery_failed' as const }
-            : { delivered: true as const },
+            ? { posted: false as const, refusal: 'delivery_failed' as const }
+            : { posted: true as const, chat: false, banner: 'requested' as const },
       },
       sender: { agentId: 'agent-atlas', runScope: () => 'runtime-run-1' },
       tally: createUserNotificationTally(),
@@ -157,7 +157,7 @@ describe('the per-run cap is three, and the tally survives a per-turn tool-set r
     expect(await call(tools, { body: 'lost' })).toMatchObject({ refusal: 'delivery_failed' });
     refuse = false;
     for (let index = 0; index < USER_NOTIFICATION_LIMITS.callsPerRun; index += 1) {
-      expect(await call(tools, { body: `ping ${index}` })).toMatchObject({ delivered: true });
+      expect(await call(tools, { body: `ping ${index}` })).toMatchObject({ posted: true });
     }
   });
 });
@@ -175,7 +175,45 @@ describe('the sender is the run’s identity, never the model’s', () => {
       sender: { agentId: 'agent-atlas', runScope: () => null },
     });
     const result = await call(tools, { body: 'hello' });
-    expect(result).toMatchObject({ ok: false, delivered: false, refusal: 'delivery_failed' });
+    expect(result).toMatchObject({ ok: false, posted: false, refusal: 'delivery_failed' });
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe('the result says where the words went, and never claims a banner was seen', () => {
+  it('reports the boundary’s own answer for a routine ping and points the model at the chat', async () => {
+    const tools = buildUserNotifyTools({
+      notifier: { deliver: () => ({ posted: true, chat: true, banner: 'requested' }) },
+      sender: { agentId: 'agent-atlas', runScope: () => 'runtime-run-1' },
+      tally: createUserNotificationTally(),
+    });
+    const result = await call(tools, { body: 'Water break — go drink a glass.' });
+    expect(result).toMatchObject({ ok: true, posted: true, chat: true, banner: 'requested' });
+    expect(String(result['note'])).toContain('chat');
+    // A routine ping now banners over a focused window too, unless the reader
+    // has that task open — so the note must not repeat the old "background
+    // only" rule that hid four water reminders.
+    expect(String(result['note'])).toContain('already looking at that task');
+    expect(String(result['note'])).not.toContain('background');
+    // The old note promised delivery main had already dropped; nothing may say
+    // the user was notified, because this side cannot know it.
+    expect(String(result['note'])).not.toContain('Delivered');
+    expect(result).not.toHaveProperty('delivered');
+  });
+
+  it('says only that the banner was asked for when there is no chat to post into', async () => {
+    const { tools } = harness();
+    const result = await call(tools, { body: 'The deploy finished.' });
+    expect(result).toMatchObject({ ok: true, posted: true, chat: false, banner: 'requested' });
+    // No routine chat to post into, so the background rule is the whole truth
+    // here — and the note says why rather than stating it as a general law.
+    expect(String(result['note'])).toContain('no routine chat');
+    expect(String(result['note'])).toContain('background');
+  });
+
+  it('stamps the runtime’s tool call id, so a resumed call re-posts nothing new', async () => {
+    const { tools, seen } = harness();
+    await call(tools, { body: 'hello' });
+    expect(seen[0]?.toolCallId).toBe('tool-call-1');
   });
 });

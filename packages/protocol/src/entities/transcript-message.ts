@@ -486,6 +486,16 @@ export const transcriptAppendKey = {
     readonly runId: string;
     readonly attention: 'failure' | 'needs-you';
   }): string => `routine-attention:${input.runId}:${input.attention}`,
+  /**
+   * One deliberate `notify_user` ping from an automation-origin run, posted as
+   * a routine's own words.
+   *
+   * Keyed by the TOOL CALL rather than by the body: a run may say the same
+   * sentence twice on purpose, and a resumed call re-executes under the id it
+   * already had — so this collapses the replay and keeps the repeat.
+   */
+  routinePing: (input: { readonly runId: string; readonly toolCallId: string }): string =>
+    `routine-ping:${input.runId}:${input.toolCallId}`,
   /** One delivered agent-to-agent message. */
   a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
   /**

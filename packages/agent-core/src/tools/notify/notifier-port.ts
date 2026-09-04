@@ -1,7 +1,8 @@
 // The narrow boundary `notify_user` depends on. agent-core stays free of the
 // process transport for the same reason it stays SQLite-free: this file is
 // TYPES ONLY, and a composition injects the concrete delivery — in production,
-// a one-way utility→main frame that main composes into a native OS banner.
+// a durable chat post for a routine's own run, plus a one-way utility→main
+// frame that main composes into a native OS banner.
 //
 // The split carries the same safety property the a2a port states. The PORT
 // resolves the run's product identity and posts the frame; it makes no decision
@@ -17,6 +18,12 @@ export interface UserNotificationRequest {
   readonly runId: string;
   /** The run's trusted agent identity, bound at tool-build time. */
   readonly agentId: string;
+  /**
+   * The tool call this ping IS, from the runtime — the natural key a durable
+   * post needs. A resumed call re-executes under the same id, so the chat row
+   * it writes collapses onto the one already there instead of doubling.
+   */
+  readonly toolCallId: string;
   readonly body: string;
 }
 
@@ -30,14 +37,33 @@ export interface UserNotificationRequest {
 export type UserNotificationRefusal = 'delivery_failed';
 
 /**
- * What the delivery boundary did. `delivered: true` means the frame is handed
- * to the transport — not that a banner is on screen: main still applies its own
- * focus suppression (a user already looking at the app needs no banner), which
- * is main's call and invisible from here by design.
+ * What the delivery boundary ASKED FOR, spelled so the tool cannot overclaim.
+ *
+ * The old shape was a bare `delivered: true`, and the note the model read off
+ * it said "the user is notified with exactly this text". Neither was true: main
+ * dropped the banner whenever the window was focused, so a routine's ping went
+ * nowhere and the model still reported it sent. This shape separates the two
+ * facts the boundary actually has.
+ *
+ * `chat` is knowledge: the boundary wrote the row itself, or it did not.
+ * `banner` is a REQUEST, never an observation — the frame is one-way, and main
+ * applies the preference, the focus rule and the on-screen rule after this
+ * returns. Nothing here may ever claim a banner was seen.
  */
+export type UserNotificationBannerRequest =
+  /** The frame reached the transport. Whether it becomes a banner is main's call. */
+  | 'requested'
+  /** No frame was posted — the transport refused it, so only the chat row exists. */
+  | 'not_attempted';
+
 export type UserNotificationOutcome =
-  | { readonly delivered: true }
-  | { readonly delivered: false; readonly refusal: UserNotificationRefusal };
+  | {
+      readonly posted: true;
+      /** True when the body also landed in the run's conversation as a routine post. */
+      readonly chat: boolean;
+      readonly banner: UserNotificationBannerRequest;
+    }
+  | { readonly posted: false; readonly refusal: UserNotificationRefusal };
 
 /** The delivery boundary injected into `notify_user`. Synchronous: a one-way frame post. */
 export interface UserNotificationPort {
