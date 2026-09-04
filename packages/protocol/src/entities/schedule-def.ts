@@ -110,8 +110,23 @@ const scheduleFields = {
   id: idSchema,
   projectId: idSchema.nullable(),
   title: z.string().min(1),
-  /** Cron expression driving the schedule. */
-  cron: cronExpressionSchema,
+  /**
+   * The cadence a REPEATING routine fires on, or null for a one-off.
+   *
+   * Exactly one of `cron` and `runAt` is set — see {@link scheduleShapeIssue}.
+   * A one-off is not a cadence with one occurrence: it is a moment, and the
+   * only way to say a moment in five-field cron is to name a minute of a day
+   * that comes round again every year.
+   */
+  cron: cronExpressionSchema.nullable(),
+  /**
+   * The single moment a ONE-OFF fires at, or null for a repeating routine.
+   *
+   * An absolute instant, so it survives a time-zone change and needs no
+   * cadence arithmetic: a one-off fires once and then turns itself off,
+   * keeping its row so the Routines list can show it as done.
+   */
+  runAt: isoTimestampSchema.nullable().default(null),
   /** Prompt/instructions used to seed each spawned run. */
   prompt: z.string().min(1),
   /** IANA time zone used to interpret the expression. */
@@ -131,6 +146,28 @@ const scheduleFields = {
    */
   deletedAt: isoTimestampSchema.nullable().default(null),
 };
+
+/**
+ * Why a `cron`/`runAt` pair is not a routine, or null when it is one.
+ *
+ * Spelled once and shared by every writer — the store, the create request and
+ * the edit request — so "a routine repeats OR happens once, never both and
+ * never neither" cannot be enforced three different ways. It is a FUNCTION
+ * rather than a `.refine` on the schemas because refining them wraps every
+ * request in a `ZodEffects` the IPC channel map can no longer serialize a type
+ * for; the durable guarantee is the `schedules` table's own CHECK, and this is
+ * what turns a violation into a sentence a model can act on.
+ */
+export function scheduleShapeIssue(shape: {
+  readonly cron?: string | null;
+  readonly runAt?: string | null;
+}): string | null {
+  const repeats = shape.cron !== undefined && shape.cron !== null;
+  const once = shape.runAt !== undefined && shape.runAt !== null;
+  if (repeats && once) return 'A routine either repeats on a cadence or happens once, not both.';
+  if (!repeats && !once) return 'A routine needs either a repeating cadence or a single time.';
+  return null;
+}
 
 /** Canonical Phase 2 schedule with complete execution policy and attribution. */
 export const scheduleDefSchema = z

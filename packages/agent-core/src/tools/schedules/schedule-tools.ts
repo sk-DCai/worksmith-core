@@ -25,6 +25,7 @@ import {
   type CreateScheduleRequest,
   createScheduleRequestSchema,
   type ScheduleDef,
+  scheduleShapeIssue,
   updateScheduleRequestSchema,
 } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
@@ -65,15 +66,38 @@ export const MAX_SCHEDULES_PER_AGENT = 25;
  * abandons the stable task that carries thread continuity and remembered
  * approvals, which is exactly what that mode exists to keep.
  */
-const CREATE_DESCRIPTION = `Set up a repeating routine for yourself. At the times the cron expression names, a fresh run of this agent starts on its own and follows the routine's prompt. cron is FIVE fields — minute hour day-of-month month day-of-week — e.g. "0 9 * * 1-5" is weekdays at 09:00 and "*/5 * * * *" is every 5 minutes; the finest cadence is one minute. Times are read in the given IANA timeZone (e.g. "America/New_York"); omit it to use the user's own local zone, which is the right default whenever the user names a clock time. The prompt must be complete, self-contained instructions for that future run: it starts with fresh context and cannot see this conversation, so spell out what to do, where to look, and how to report. executionMode "continuing" keeps one ongoing task across runs — right for watchers, since the stable task carries thread continuity and chat-scoped remembered approvals; "standalone" starts an independent task each time — right for self-contained digests. To change an existing routine, edit it with ${SCHEDULE_UPDATE_TOOL_NAME} — never delete-and-recreate, which mints a new id and discards its history.`;
+/**
+ * The create tool's description, which now has to teach TWO shapes and the one
+ * fact that used to cost a whole conversation.
+ *
+ * "Remind me in five minutes" had no shape to land in: the only cadence on
+ * offer was a repeating cron, so the model set an every-five-minutes one and
+ * promised to delete the routine after the first run — a promise an unattended
+ * run cannot keep, because deleting a routine asks the user every time. The
+ * reminder fired five times and parked five consent cards. So it says plainly
+ * that a single reminder is `runAt`, and that a routine cannot delete itself
+ * without the user.
+ *
+ * A COMPILE-TIME CONSTANT, and it has to stay one. A turn's tool definitions —
+ * names, descriptions, schemas — are fingerprinted into its durable checkpoint
+ * (`fingerprintTools`), and a resume that re-builds the set re-hashes it: a
+ * description that moved is read as "the tools changed under this run" and the
+ * resume is refused before any dispatch. Interpolating the clock here therefore
+ * broke every approval resume in the app with the opaque boundary error — the
+ * exact live defect `approved-write-resume.integration.test.ts` exists to catch.
+ * The current time is a VOLATILE fact and rides a tool RESULT instead:
+ * {@link SCHEDULE_LIST_TOOL_NAME} answers with the host's clock and zone.
+ */
+const CREATE_DESCRIPTION = `Set up a routine for yourself: either something that REPEATS, or a ONE-OFF that happens once. Pass exactly one of cron and runAt. runAt is a single absolute time in ISO-8601 (e.g. "2026-09-04T19:45:00+05:00" or a Z instant) — the right shape for "remind me in five minutes" or "at 7:45 tonight"; it fires once and then turns itself off, and you never have to remove it. cron is FIVE fields — minute hour day-of-month month day-of-week — e.g. "0 9 * * 1-5" is weekdays at 09:00 and "*/5 * * * *" is every 5 minutes; the finest cadence is one minute, and the first firing is the next matching mark AFTER now, never the current minute. You are NOT told what time it is: call ${SCHEDULE_LIST_TOOL_NAME} first whenever the user names a relative or clock time ("in five minutes", "at 7:45 tonight") — its answer carries the host's current time and zone, and runAt is worked out from those. Times are read in the given IANA timeZone; omit it to use the user's own. The prompt must be complete, self-contained instructions for that future run: it starts with fresh context and cannot see this conversation, so spell out what to do, where to look, and how to report. executionMode "continuing" keeps one ongoing task across runs — right for watchers, since the stable task carries thread continuity and chat-scoped remembered approvals; "standalone" starts an independent task each time — right for self-contained digests. A routine's own unattended runs CANNOT delete or pause a DIFFERENT routine without asking the user, so never promise that a repeating routine will remove itself — use runAt instead. To change an existing routine, edit it with ${SCHEDULE_UPDATE_TOOL_NAME} — never delete-and-recreate, which mints a new id and discards its history. Never quote an id, a cron expression or an ISO timestamp back to the user; say the cadence or the time in their own words.`;
 
-const UPDATE_DESCRIPTION = `Change one of this agent's own routines in place, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns — the right tool for "make it every 5 minutes", a reworded prompt, a rename, or a new rate cap. Only the fields given change; omitted fields keep their current values, and the routine keeps its id, its run history, and (for a continuing routine) its ongoing task. cron and timeZone follow ${SCHEDULE_CREATE_TOOL_NAME}'s rules — five-field cron, IANA zone — and changing either re-bases the next firing from now, so the old cadence queues no catch-up runs. rateCap: null removes an existing cap; omitting rateCap keeps it. To pause or resume use ${SCHEDULE_SET_ENABLED_TOOL_NAME}; use ${SCHEDULE_DELETE_TOOL_NAME} only when the routine should stop existing.`;
+/** Also a compile-time constant, for {@link CREATE_DESCRIPTION}'s reason. */
+const UPDATE_DESCRIPTION = `Change one of this agent's own routines in place, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns — the right tool for "make it every 5 minutes", "make that a one-off tomorrow at 8", a reworded prompt, a rename, or a new rate cap. Only the fields given change; omitted fields keep their current values, and the routine keeps its id, its run history, and (for a continuing routine) its ongoing task. cron and runAt are the two shapes from ${SCHEDULE_CREATE_TOOL_NAME}: naming one CLEARS the other, and naming both is refused. Changing the cadence, the moment or the zone re-bases the next firing from now, so the old shape queues no catch-up runs. ${SCHEDULE_LIST_TOOL_NAME} answers with the host's current time and zone; work any clock time the user names out from those. rateCap: null removes an existing cap; omitting rateCap keeps it. To pause or resume use ${SCHEDULE_SET_ENABLED_TOOL_NAME}; use ${SCHEDULE_DELETE_TOOL_NAME} only when the routine should stop existing.`;
 
-const LIST_DESCRIPTION = `List the routines this agent has set up for itself. Each entry carries the id that ${SCHEDULE_UPDATE_TOOL_NAME}, ${SCHEDULE_SET_ENABLED_TOOL_NAME} and ${SCHEDULE_DELETE_TOOL_NAME} take, plus the cadence, time zone, whether it is currently paused, and the prompt its runs follow.`;
+const LIST_DESCRIPTION = `List the routines this agent has set up for itself, AND the host's current time and time zone — which nothing else tells you, so this is the tool to call before turning "in five minutes" or "at 7:45" into a moment. Each entry carries the id that ${SCHEDULE_UPDATE_TOOL_NAME}, ${SCHEDULE_SET_ENABLED_TOOL_NAME} and ${SCHEDULE_DELETE_TOOL_NAME} take, plus its shape (cron for a repeating routine, runAt for a one-off), the time zone, whether it is currently paused, and the prompt its runs follow. Describe these to the user in their own words — "every 5 minutes", "once, today at 7:45 PM" — never as an id, a cron expression or an ISO timestamp.`;
 
-const SET_ENABLED_DESCRIPTION = `Pause (enabled: false) or resume (enabled: true) one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. A paused routine keeps its definition but starts nothing until resumed.`;
+const SET_ENABLED_DESCRIPTION = `Pause (enabled: false) or resume (enabled: true) one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. A paused routine keeps its definition but starts nothing until resumed. Pausing or resuming ANOTHER routine from inside an unattended run asks the user first; only the routine that started the run can do it without asking.`;
 
-const DELETE_DESCRIPTION = `Permanently remove one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. Work the routine already finished is kept. Delete only when the routine should stop existing: to change one instead, use ${SCHEDULE_UPDATE_TOOL_NAME}, which keeps its id, history and ongoing task.`;
+const DELETE_DESCRIPTION = `Permanently remove one of this agent's own routines, addressed by the id ${SCHEDULE_LIST_TOOL_NAME} returns. Work the routine already finished is kept. Delete only when the routine should stop existing: to change one instead, use ${SCHEDULE_UPDATE_TOOL_NAME}, which keeps its id, history and ongoing task. Deleting ANOTHER routine from inside an unattended run asks the user first — a run nobody is watching then stops until they answer — so never plan a routine around deleting itself; a one-off (${SCHEDULE_CREATE_TOOL_NAME} with runAt) needs no cleanup at all.`;
 
 /**
  * The sentences the model reads for each refusal. Compile-time constants, in
@@ -81,6 +105,21 @@ const DELETE_DESCRIPTION = `Permanently remove one of this agent's own routines,
  * SUCCEEDED at deciding — nothing broke, and `{ok:false}` plus a note says so
  * without a stack trace ever reaching the transcript.
  */
+/**
+ * The one-off shape's own refusals, in the family's `{ok:false}` + note voice.
+ *
+ * The past-moment one NAMES the current time: the model is not told the clock
+ * anywhere in its tool definitions (see {@link CREATE_DESCRIPTION}), so a
+ * refusal that only said "that is in the past" would leave it guessing a second
+ * time. Saying the instant turns one wrong guess into one correct retry.
+ */
+const SHAPE_NOTES = {
+  pastMoment: (now: string, hostZone: string): string =>
+    `That time has already gone by, so a one-off set for it would never fire. Nothing was saved. It is now ${now} and the user's zone is ${hostZone} — use a moment after that, or tell the user the time has passed.`,
+  unreadable_moment:
+    'runAt must be a single absolute time in ISO-8601, like "2026-09-04T19:45:00+05:00". Nothing was saved.',
+} as const;
+
 const NOTES = {
   unavailable:
     'This run has no usable identity right now, so nothing was created or changed. Tell the user to try again from a normal chat.',
@@ -109,7 +148,9 @@ const MAX_ID_CHARS = 200;
 const createInputSchema = z
   .object({
     title: z.string().trim().min(1).max(200),
-    cron: z.string().trim().min(1).max(200),
+    /** Exactly one of `cron` and `runAt`; the execute path says which is wrong. */
+    cron: z.string().trim().min(1).max(200).optional(),
+    runAt: z.string().trim().min(1).max(64).optional(),
     prompt: z.string().trim().min(1).max(65_536),
     timeZone: z.string().trim().min(1).max(100).optional(),
     executionMode: z.enum(['standalone', 'continuing']).optional(),
@@ -127,6 +168,7 @@ const updateInputSchema = z
     scheduleId: z.string().trim().min(1).max(MAX_ID_CHARS),
     title: z.string().trim().min(1).max(200).optional(),
     cron: z.string().trim().min(1).max(200).optional(),
+    runAt: z.string().trim().min(1).max(64).optional(),
     prompt: z.string().trim().min(1).max(65_536).optional(),
     timeZone: z.string().trim().min(1).max(100).optional(),
     rateCap: z
@@ -175,7 +217,9 @@ function scheduleView(schedule: ScheduleDef) {
   return {
     id: schedule.id,
     title: schedule.title,
+    // Exactly one of the two is set; the model reads the shape off which.
     cron: schedule.cron,
+    runAt: schedule.runAt,
     timeZone: schedule.timeZone,
     executionMode: schedule.executionMode,
     enabled: schedule.enabled,
@@ -183,6 +227,27 @@ function scheduleView(schedule: ScheduleDef) {
     lastRunAt: schedule.lastRunAt,
     prompt: schedule.prompt,
   };
+}
+
+/**
+ * A `runAt` the model wrote, as the absolute instant the store keeps — or a
+ * refusal the model can act on.
+ *
+ * The model may spell the moment in any offset ("…T19:45:00+05:00" is what a
+ * Karachi user's 7:45 PM looks like); the store keeps one instant. A moment
+ * already past is refused rather than saved: a one-off armed for the past never
+ * fires, and a routine that silently never fires is the worst outcome of all —
+ * it looks set up.
+ */
+function readMoment(
+  runAt: string,
+  now: string,
+  hostZone: string
+): { readonly iso: string } | { readonly note: string } {
+  const parsed = Date.parse(runAt);
+  if (!Number.isFinite(parsed)) return { note: SHAPE_NOTES.unreadable_moment };
+  if (parsed <= Date.parse(now)) return { note: SHAPE_NOTES.pastMoment(now, hostZone) };
+  return { iso: new Date(parsed).toISOString() };
 }
 
 /**
@@ -226,12 +291,40 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       if (existing.length >= MAX_SCHEDULES_PER_AGENT) {
         return { ok: false as const, created: false as const, note: NOTES.limit_reached };
       }
+      // A routine repeats OR happens once — the one rule both shapes share,
+      // asked of the tool input before anything else so "both" and "neither"
+      // come back as a sentence rather than as a store throw.
+      const shapeIssue = scheduleShapeIssue({
+        cron: input.cron ?? null,
+        runAt: input.runAt ?? null,
+      });
+      if (shapeIssue !== null) {
+        return {
+          ok: false as const,
+          created: false as const,
+          note: NOTES.invalid,
+          problems: [shapeIssue],
+        };
+      }
+      const moment =
+        input.runAt === undefined
+          ? null
+          : readMoment(input.runAt, ctx.now(), ctx.defaultTimeZone());
+      if (moment !== null && 'note' in moment) {
+        return {
+          ok: false as const,
+          created: false as const,
+          note: NOTES.invalid,
+          problems: [moment.note],
+        };
+      }
       // The protocol schema is the store's own validator, run HERE first so a
       // bad cron or zone comes back as named problems the model can fix, not as
       // a thrown ZodError the transcript would render as a failure.
       const request = createScheduleRequestSchema.safeParse({
         title: input.title,
-        cron: input.cron,
+        ...(input.cron === undefined ? {} : { cron: input.cron }),
+        ...(moment === null ? {} : { runAt: moment.iso }),
         prompt: input.prompt,
         // The host zone, exactly as the New-routine dialog defaults it: the
         // model does not know the user's zone, and a UTC fallback would run
@@ -259,7 +352,12 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       // Probed with the store's own occurrence computation, so a never-firing
       // cadence is a named, fixable problem here instead of a throw mid-insert
       // that could only be reported as "it did not work".
-      if (!ctx.cadenceReachable(request.data.cron, request.data.timeZone)) {
+      // A one-off has no cadence to probe — `readMoment` already refused a
+      // moment in the past.
+      if (
+        request.data.cron !== undefined &&
+        !ctx.cadenceReachable(request.data.cron, request.data.timeZone)
+      ) {
         return {
           ok: false as const,
           created: false as const,
@@ -297,10 +395,31 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       }
       // Spread-omit rather than pass-undefined: absent means "keep the row's
       // value" all the way down, and the strict protocol schema stays clean.
+      if (input.cron !== undefined && input.runAt !== undefined) {
+        return {
+          ok: false as const,
+          updated: false as const,
+          note: NOTES.invalid_update,
+          problems: [scheduleShapeIssue({ cron: input.cron, runAt: input.runAt }) ?? ''],
+        };
+      }
+      const moment =
+        input.runAt === undefined
+          ? null
+          : readMoment(input.runAt, ctx.now(), ctx.defaultTimeZone());
+      if (moment !== null && 'note' in moment) {
+        return {
+          ok: false as const,
+          updated: false as const,
+          note: NOTES.invalid_update,
+          problems: [moment.note],
+        };
+      }
       const changes = {
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
         ...(input.cron === undefined ? {} : { cron: input.cron }),
+        ...(moment === null ? {} : { runAt: moment.iso }),
         ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
         ...(input.rateCap === undefined ? {} : { rateCap: input.rateCap }),
       };
@@ -324,10 +443,13 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       // Any cadence-touching edit is probed as the PAIR it will run under —
       // the new cron in the new zone, each falling back to the row's value —
       // with the store's own occurrence computation, the create path's reason.
-      const cron = request.data.cron ?? current.cron;
+      // Only a routine that will still HAVE a cadence after the edit is probed:
+      // an edit that moves it to a one-off has a moment instead, already
+      // checked by `readMoment`.
+      const cron = request.data.runAt !== undefined ? null : (request.data.cron ?? current.cron);
       const timeZone = request.data.timeZone ?? current.timeZone;
       const cadenceTouched = request.data.cron !== undefined || request.data.timeZone !== undefined;
-      if (cadenceTouched && !ctx.cadenceReachable(cron, timeZone)) {
+      if (cadenceTouched && cron !== null && !ctx.cadenceReachable(cron, timeZone)) {
         return {
           ok: false as const,
           updated: false as const,
@@ -363,6 +485,13 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       const schedules = ownedSchedules(ctx, owner).map(scheduleView);
       return {
         ok: true as const,
+        // The host's clock, answered HERE rather than in any description: a
+        // tool definition is fingerprinted into the run's checkpoint and a
+        // moving one breaks every resume (see `CREATE_DESCRIPTION`). A result
+        // is free to change, and this is the only place the model can learn
+        // what time it is where the user is.
+        now: ctx.now(),
+        timeZone: ctx.defaultTimeZone(),
         schedules,
         ...(schedules.length === 0 ? { note: NOTES.no_schedules } : {}),
       };
@@ -467,7 +596,8 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       // The card shows the zone the routine will actually be read in — the
       // call's own, or the host default the execute path fills — because a
       // cadence without its zone understates what is being consented to.
-      summarize: (toolInput) => summarizeScheduleCreate(toolInput, ctx.defaultTimeZone()),
+      summarize: (toolInput) =>
+        summarizeScheduleCreate(toolInput, ctx.defaultTimeZone(), ctx.now()),
     }),
     [SCHEDULE_UPDATE_TOOL_NAME]: attachGatedToolMetadata(updateTool, {
       permissionKey: SCHEDULE_UPDATE_PERMISSION_KEY,
@@ -476,7 +606,12 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       // The card's job is WHAT CHANGES: every changed field as old → new, the
       // old halves read from the routine's stored row.
       summarize: (toolInput) =>
-        summarizeScheduleUpdate(toolInput, currentScheduleForCard(toolInput)),
+        summarizeScheduleUpdate(
+          toolInput,
+          currentScheduleForCard(toolInput),
+          ctx.defaultTimeZone(),
+          ctx.now()
+        ),
     }),
     [SCHEDULE_LIST_TOOL_NAME]: attachGatedToolMetadata(listTool, {
       permissionKey: SCHEDULE_LIST_PERMISSION_KEY,
@@ -494,7 +629,10 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       permissionKey: SCHEDULE_DELETE_PERMISSION_KEY,
       riskProfile: 'medium',
       targetKind: 'capability',
-      summarize: (toolInput) => summarizeScheduleDelete(toolInput),
+      // The routine's own TITLE, read from its stored row: "delete one of its
+      // own routines" told the reader nothing about WHICH one.
+      summarize: (toolInput) =>
+        summarizeScheduleDelete(toolInput, currentScheduleForCard(toolInput)),
     }),
   };
 }

@@ -16,6 +16,7 @@ import {
   rulesetSchema,
   runSchema,
   scheduleDefSchema,
+  scheduleShapeIssue,
   taskSchema,
   triggerDefSchema,
   triggerRateCapSchema,
@@ -645,6 +646,20 @@ describe('Phase 2 footprints and triggers', () => {
     expect(scheduleDefSchema.safeParse({ ...schedule, cron: 'not a cron' }).success).toBe(false);
     expect(scheduleDefSchema.safeParse({ ...schedule, cron: '60 8 * * 1' }).success).toBe(false);
     expect(scheduleDefSchema.safeParse({ ...schedule, cron: '0 24 * * 1' }).success).toBe(false);
+  });
+
+  it('says a routine either repeats or happens once, never both and never neither', () => {
+    // The rule the `schedules` table's own CHECK enforces, spelled once for
+    // every writer: the store, the create request and the edit request. It is a
+    // function rather than a `.refine` because refining the request schemas
+    // wraps them in a `ZodEffects` the IPC channel map cannot serialize.
+    expect(scheduleShapeIssue({ cron: '0 9 * * *', runAt: null })).toBeNull();
+    expect(scheduleShapeIssue({ runAt: '2026-09-04T14:45:00.000Z', cron: null })).toBeNull();
+    expect(scheduleShapeIssue({ cron: '0 9 * * *', runAt: '2026-09-04T14:45:00.000Z' })).toMatch(
+      /not both/iu
+    );
+    expect(scheduleShapeIssue({ cron: null, runAt: null })).toMatch(/either/iu);
+    expect(scheduleShapeIssue({})).toMatch(/either/iu);
   });
 
   it('migrates legacy schedules into canonical attributed records', () => {

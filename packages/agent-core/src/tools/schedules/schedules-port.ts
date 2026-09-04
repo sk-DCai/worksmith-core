@@ -60,6 +60,16 @@ export interface AgentSchedulesToolContext {
    */
   readonly defaultTimeZone: () => string;
   /**
+   * The host machine's current instant, as an ISO-8601 UTC string.
+   *
+   * A function for {@link AgentSchedulesToolContext.owner}'s reason, and named
+   * in the tool DESCRIPTIONS for the same reason `defaultTimeZone` is: nothing
+   * in a model's context says what time it is where the user is, so "remind me
+   * in five minutes" cannot be turned into a moment without being told. A model
+   * that has to guess picks a plausible-looking wrong one.
+   */
+  readonly now: () => string;
+  /**
    * Whether a schema-valid cadence produces any future firing, probed with the
    * SAME computation the store persists (`nextOccurrence`). A five-field cron
    * that never fires (February 31st) otherwise passes validation and then

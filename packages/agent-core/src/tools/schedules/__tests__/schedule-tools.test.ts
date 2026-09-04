@@ -5,9 +5,10 @@
 // package is a dependency); these tests pin the tool layer's own promises over
 // an in-memory port.
 
-import type { ScheduleDef } from '@worksmith/protocol';
+import type { CreateScheduleRequest, ScheduleDef } from '@worksmith/protocol';
 import type { Tool } from 'ai';
 import { describe, expect, it } from 'vitest';
+import { fingerprintTools } from '../../../turn-loop/turn-checkpoint.js';
 import { getGatedToolMetadata } from '../../tool-metadata.js';
 import { buildScheduleTools, MAX_SCHEDULES_PER_AGENT } from '../schedule-tools.js';
 import type { AgentSchedulesPort, AgentSchedulesToolContext } from '../schedules-port.js';
@@ -16,6 +17,9 @@ const OWNER = { agentId: 'agent-atlas' };
 
 /** The harness's stand-in for the host machine's zone. */
 const HOST_ZONE = 'Asia/Karachi';
+
+/** …and for its clock, so the descriptions and the one-off cards are pinned. */
+const HOST_NOW = '2026-09-04T14:25:17.000Z';
 
 const scheduleDef = (overrides: Partial<ScheduleDef> = {}): ScheduleDef => ({
   id: 'schedule-1',
@@ -34,30 +38,37 @@ const scheduleDef = (overrides: Partial<ScheduleDef> = {}): ScheduleDef => ({
   nextRunAt: '2026-08-31T09:00:00.000Z',
   lastRunAt: null,
   deletedAt: null,
+  runAt: null,
   ...overrides,
 });
 
 /** In-memory stand-in for `AutomationStore`, wide like the real one. */
 function fakePort(seed: readonly ScheduleDef[] = []): AgentSchedulesPort & {
   rows: ScheduleDef[];
+  /** The requests the tool actually sent, so the shape it chose is assertable. */
+  created: CreateScheduleRequest[];
 } {
   const rows = [...seed];
+  const created: CreateScheduleRequest[] = [];
   return {
     rows,
+    created,
     createSchedule(input) {
-      const created = scheduleDef({
+      created.push(input);
+      const row = scheduleDef({
         id: `schedule-${rows.length + 1}`,
         agentId: input.agentId,
         projectId: input.projectId,
         title: input.title,
-        cron: input.cron,
+        cron: input.cron ?? null,
+        runAt: input.runAt ?? null,
         prompt: input.prompt,
         timeZone: input.timeZone,
         executionMode: input.executionMode,
         enabled: input.enabled,
       });
-      rows.push(created);
-      return created;
+      rows.push(row);
+      return row;
     },
     listSchedules: () => [...rows],
     setEnabled(input) {
@@ -98,6 +109,7 @@ const context = (
   store: port,
   owner: () => owner,
   defaultTimeZone: () => HOST_ZONE,
+  now: () => HOST_NOW,
   cadenceReachable: () => true,
   ...overrides,
 });
@@ -376,6 +388,130 @@ describe('editing in place', () => {
     expect(result).toMatchObject({ ok: false, updated: false });
     expect((result as { note: string }).note).toContain('no routine with that id');
     expect(JSON.stringify(result)).not.toContain('stack');
+  });
+});
+
+describe('one-off routines', () => {
+  it('creates a routine that happens ONCE, and tells the model both shapes', async () => {
+    const port = fakePort();
+    const tools = buildScheduleTools(context(port));
+    const result = await run(tools, 'create_schedule', {
+      title: 'Drink water',
+      runAt: '2026-09-04T19:45:00+05:00',
+      prompt: 'Remind the user to drink water.',
+    });
+
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(port.created[0]?.runAt).toBe('2026-09-04T14:45:00.000Z');
+    expect(port.created[0]?.cron).toBeUndefined();
+    // The description is what the model reads BEFORE it guesses. It has to
+    // carry the one-off shape, where to find the clock it cannot otherwise
+    // know, and the promise it must never make.
+    const description = String((tools.create_schedule as { description?: unknown }).description);
+    expect(description).toContain('exactly one of cron and runAt');
+    expect(description).toContain('You are NOT told what time it is');
+    expect(description).toMatch(/CANNOT delete or pause a DIFFERENT routine without asking/u);
+  });
+
+  it('answers the host clock and zone from the LIST tool, where a moving fact belongs', async () => {
+    const result = await run(buildScheduleTools(context(fakePort())), 'list_schedules', {});
+
+    expect(result).toMatchObject({ ok: true, now: HOST_NOW, timeZone: HOST_ZONE });
+  });
+
+  it('keeps the tool DEFINITIONS still while the clock moves', async () => {
+    // The bug this pins cost a whole build. A turn's tool definitions are
+    // fingerprinted into its durable checkpoint, and a resume re-builds the set
+    // and re-hashes it: a description carrying `new Date()` hashes differently
+    // every time, so every approval resume was refused as "the tools changed"
+    // and died with the opaque boundary error — no file, no footprint. The
+    // clock belongs in a RESULT, never in a definition.
+    const earlier = buildScheduleTools(context(fakePort(), OWNER, { now: () => HOST_NOW }));
+    const later = buildScheduleTools(
+      context(fakePort(), OWNER, { now: () => '2027-03-01T09:13:44.000Z' })
+    );
+
+    expect(await fingerprintTools(later)).toBe(await fingerprintTools(earlier));
+  });
+
+  it('refuses both shapes at once, neither shape, and a moment already gone', async () => {
+    const tools = buildScheduleTools(context(fakePort()));
+    const base = { title: 'Drink water', prompt: 'Remind the user.' };
+    const both = await run(tools, 'create_schedule', {
+      ...base,
+      cron: '*/5 * * * *',
+      runAt: '2026-09-04T19:45:00+05:00',
+    });
+    const neither = await run(tools, 'create_schedule', base);
+    const past = await run(tools, 'create_schedule', { ...base, runAt: '2020-01-01T00:00:00Z' });
+
+    expect(both).toMatchObject({ ok: false, created: false });
+    expect((both as { problems: string[] }).problems[0]).toMatch(/not both/iu);
+    expect((neither as { problems: string[] }).problems[0]).toMatch(/either/iu);
+    expect((past as { problems: string[] }).problems[0]).toMatch(/already gone by/iu);
+    // …and the refusal says WHAT time it is, so the retry is not a second guess.
+    expect((past as { problems: string[] }).problems[0]).toContain(HOST_NOW);
+  });
+
+  it('asks for a ONE-TIME REMINDER on the card, not a repeating timetable', () => {
+    const tools = buildScheduleTools(context(fakePort()));
+    const summary = getGatedToolMetadata(tools.create_schedule)?.summarize({
+      title: 'Drink water',
+      runAt: '2026-09-04T19:45:00+05:00',
+      prompt: 'Remind the user.',
+    });
+
+    expect(summary?.question).toBe(
+      'Let this agent set a one-time reminder, “Drink water”, for 7:45 PM today?'
+    );
+    expect(summary?.redactedArgs).toMatchObject({ when: '7:45 PM today' });
+  });
+
+  it('reads a move BETWEEN shapes on the edit card, in both directions', () => {
+    // The card is the only place the reader learns what an allow does. An edit
+    // that only names `runAt` moved nothing on it — "Only what is shown here
+    // changes", showing nothing — and a one-off's own current shape printed as
+    // "null (Asia/Karachi)", because the old half read `cron` and a one-off has
+    // none.
+    const repeating = scheduleDef({
+      id: 'schedule-brief',
+      title: 'Daily brief',
+      cron: '0 9 * * *',
+      timeZone: HOST_ZONE,
+    });
+    const once = scheduleDef({
+      id: 'schedule-water',
+      title: 'Water reminder',
+      cron: null,
+      runAt: '2026-09-04T14:45:00.000Z',
+      timeZone: HOST_ZONE,
+    });
+    const tools = buildScheduleTools(context(fakePort([repeating, once])));
+    const card = (input: Record<string, unknown>) =>
+      getGatedToolMetadata(tools.update_schedule)?.summarize(input)?.redactedArgs as
+        | Record<string, unknown>
+        | undefined;
+
+    expect(
+      card({ scheduleId: 'schedule-brief', runAt: '2026-09-04T19:45:00+05:00' })?.cadence
+    ).toBe('0 9 * * * (Asia/Karachi) → once at 7:45 PM today');
+    expect(card({ scheduleId: 'schedule-water', cron: '0 9 * * *' })?.cadence).toBe(
+      'once at 7:45 PM today → 0 9 * * * (Asia/Karachi)'
+    );
+  });
+
+  it('names the routine on the delete card', () => {
+    const port = fakePort([scheduleDef({ id: 'schedule-water', title: 'Water reminder' })]);
+    const tools = buildScheduleTools(context(port));
+    const summary = getGatedToolMetadata(tools.delete_schedule)?.summarize({
+      scheduleId: 'schedule-water',
+    });
+
+    // "One of its own routines" left the reader approving a deletion they had
+    // no way to identify.
+    expect(summary?.question).toBe(
+      'Let this agent delete its routine “Water reminder”? The routine stops for good; past results are kept.'
+    );
   });
 });
 

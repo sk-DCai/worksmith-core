@@ -30,7 +30,9 @@ export type EventPayload = z.infer<typeof eventPayloadSchema>;
 export const createScheduleRequestSchema = z
   .object({
     title: z.string().min(1).max(200),
-    cron: cronExpressionSchema,
+    /** Exactly one of `cron` and `runAt` — see {@link scheduleShapeIssue}. */
+    cron: cronExpressionSchema.optional(),
+    runAt: isoTimestampSchema.optional(),
     prompt: z.string().min(1).max(65_536),
     timeZone: ianaTimeZoneSchema.default('UTC'),
     agentId: idSchema,
@@ -57,7 +59,14 @@ export const updateScheduleRequestSchema = z
   .object({
     id: idSchema,
     title: z.string().min(1).max(200).optional(),
+    /**
+     * The two shapes a routine can move BETWEEN as well as within: naming one
+     * clears the other, so "make that daily" and "make that a one-off at 7:45"
+     * are both an edit rather than a delete-and-recreate. Naming both is the
+     * one thing a routine cannot be.
+     */
     cron: cronExpressionSchema.optional(),
+    runAt: isoTimestampSchema.optional(),
     prompt: z.string().min(1).max(65_536).optional(),
     timeZone: ianaTimeZoneSchema.optional(),
     rateCap: operationalTriggerRateCapSchema.nullable().optional(),

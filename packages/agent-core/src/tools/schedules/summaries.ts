@@ -37,7 +37,61 @@ const MAX_ECHOED_ID_CHARS = 64;
 interface CreateSummaryInput {
   readonly title?: unknown;
   readonly cron?: unknown;
+  readonly runAt?: unknown;
   readonly timeZone?: unknown;
+}
+
+/**
+ * A one-off's moment, as the reader's own clock reads it: "7:45 PM today",
+ * "8:00 AM tomorrow", or "7:45 PM on Sep 6".
+ *
+ * The card's whole job is to say WHAT is being consented to, and an ISO
+ * timestamp says it in a vocabulary the reader does not have. Null when the
+ * moment cannot be read, so the caller falls back to its generic sentence
+ * rather than putting a broken date on a consent surface.
+ */
+export function describeMoment(runAt: unknown, timeZone: string, now: string): string | null {
+  if (typeof runAt !== 'string') return null;
+  const moment = Date.parse(runAt);
+  if (!Number.isFinite(moment)) return null;
+  const dayIn = (instant: number): string => {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(instant);
+    } catch {
+      return '';
+    }
+  };
+  const clock = ((): string => {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(moment);
+    } catch {
+      return '';
+    }
+  })();
+  if (clock.length === 0) return null;
+  const today = Date.parse(now);
+  const day = dayIn(moment);
+  if (day.length === 0) return clock;
+  if (Number.isFinite(today) && day === dayIn(today)) return `${clock} today`;
+  if (Number.isFinite(today) && day === dayIn(today + 86_400_000)) return `${clock} tomorrow`;
+  let onDate = '';
+  try {
+    onDate = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' }).format(
+      moment
+    );
+  } catch {
+    return clock;
+  }
+  return `${clock} on ${onDate}`;
 }
 
 /** The set-enabled / delete input the cards need, read defensively. */
@@ -58,7 +112,11 @@ const asRecord = (input: unknown): Record<string, unknown> =>
  * a model turn and can reach every folder this agent was granted, which is more
  * than a `low` read.
  */
-export function summarizeScheduleCreate(input: unknown, defaultTimeZone: string): ToolSummary {
+export function summarizeScheduleCreate(
+  input: unknown,
+  defaultTimeZone: string,
+  now: string
+): ToolSummary {
   const source = asRecord(input) as CreateSummaryInput;
   const title = echoToolArgument(source.title, MAX_ECHOED_TITLE_CHARS);
   const cron = echoToolArgument(source.cron, MAX_ECHOED_CRON_CHARS);
@@ -66,6 +124,21 @@ export function summarizeScheduleCreate(input: unknown, defaultTimeZone: string)
   // default the execute path fills. A cadence shown without its zone would let
   // the user approve "0 7 * * *" believing it means their 7:00.
   const timeZone = echoToolArgument(source.timeZone, MAX_ECHOED_ZONE_CHARS) ?? defaultTimeZone;
+  // A ONE-OFF is a different thing to consent to, and the old sentence said the
+  // opposite of what it does: "a repeating timetable, with nobody watching" in
+  // front of a single reminder is a card the reader cannot answer honestly.
+  const moment = describeMoment(source.runAt, timeZone, now);
+  if (moment !== null) {
+    return {
+      question:
+        title === null
+          ? `Let this agent set a one-time reminder for ${moment}?`
+          : `Let this agent set a one-time reminder, “${title}”, for ${moment}?`,
+      redactedArgs: { ...(title === null ? {} : { title }), when: moment, timeZone },
+      riskProfile: 'medium',
+      target: SCHEDULE_CREATE_TARGET,
+    };
+  }
   return {
     question:
       title === null
@@ -102,6 +175,8 @@ interface UpdateSummaryInput {
   readonly scheduleId?: unknown;
   readonly title?: unknown;
   readonly cron?: unknown;
+  /** The other shape a routine can move to — see {@link summarizeScheduleUpdate}. */
+  readonly runAt?: unknown;
   readonly prompt?: unknown;
   readonly timeZone?: unknown;
   readonly rateCap?: unknown;
@@ -128,7 +203,12 @@ const rateCapLine = (cap: { maxRuns: number; windowMs: number } | null): string 
  * `current` is null when the id is unknown, foreign, or racing a delete — the
  * execute path refuses those, so the card degrades to new-values-only.
  */
-export function summarizeScheduleUpdate(input: unknown, current: ScheduleDef | null): ToolSummary {
+export function summarizeScheduleUpdate(
+  input: unknown,
+  current: ScheduleDef | null,
+  defaultTimeZone: string,
+  now: string
+): ToolSummary {
   const source = asRecord(input) as UpdateSummaryInput;
   const id = echoToolArgument(source.scheduleId, MAX_ECHOED_ID_CHARS);
   const currentTitle =
@@ -138,7 +218,20 @@ export function summarizeScheduleUpdate(input: unknown, current: ScheduleDef | n
   const timeZone = echoToolArgument(source.timeZone, MAX_ECHOED_ZONE_CHARS);
   // The zone the (possibly unchanged) cadence will be read in after the edit.
   const effectiveZone = timeZone ?? (current === null ? null : current.timeZone);
-  const cadenceMoves = cron !== null || timeZone !== null;
+  // MOVING BETWEEN SHAPES IS A CADENCE CHANGE. An edit that names only `runAt`
+  // used to move nothing on this card — it said "Only what is shown here
+  // changes" and then showed nothing — and a one-off's own current shape
+  // printed as "null (zone)", because the old half read `cron` and a one-off
+  // has none.
+  const moment = describeMoment(source.runAt, effectiveZone ?? defaultTimeZone, now);
+  const currentShape =
+    current === null
+      ? null
+      : ((current.cron === null ? null : `${current.cron} (${current.timeZone})`) ??
+        (current.runAt === null
+          ? null
+          : `once at ${describeMoment(current.runAt, current.timeZone, now) ?? current.runAt}`));
+  const cadenceMoves = cron !== null || timeZone !== null || moment !== null;
   const rateCap = asRecord(source.rateCap) as { maxRuns?: unknown; windowMs?: unknown };
   const rateCapGiven =
     source.rateCap === null ||
@@ -154,8 +247,10 @@ export function summarizeScheduleUpdate(input: unknown, current: ScheduleDef | n
       ...(cadenceMoves
         ? {
             cadence: changeLine(
-              current === null ? null : `${current.cron} (${current.timeZone})`,
-              `${cron ?? current?.cron ?? 'unchanged'}${effectiveZone === null ? '' : ` (${effectiveZone})`}`
+              currentShape,
+              moment === null
+                ? `${cron ?? current?.cron ?? 'unchanged'}${effectiveZone === null ? '' : ` (${effectiveZone})`}`
+                : `once at ${moment}`
             ),
           }
         : {}),
@@ -196,14 +291,29 @@ export function summarizeScheduleSetEnabled(input: unknown): ToolSummary {
   };
 }
 
-/** The card for permanently removing one routine, addressed by its id. */
-export function summarizeScheduleDelete(input: unknown): ToolSummary {
+/**
+ * The card for permanently removing one routine.
+ *
+ * It NAMES the routine, from its own stored row — trusted state, never model
+ * input, exactly as the update card reads its old halves. "One of its own
+ * routines" left the reader approving a deletion they could not identify: an
+ * agent may keep several, and the id in the arguments is not a name.
+ * `current` is null when the id is unknown, foreign, or racing a delete; the
+ * execute path refuses those, so the card degrades to the generic sentence.
+ */
+export function summarizeScheduleDelete(input: unknown, current: ScheduleDef | null): ToolSummary {
   const source = asRecord(input) as AddressedSummaryInput;
   const id = echoToolArgument(source.scheduleId, MAX_ECHOED_ID_CHARS);
+  const title = current === null ? null : echoToolArgument(current.title, MAX_ECHOED_TITLE_CHARS);
   return {
     question:
-      'Let this agent delete one of its own routines? The routine stops for good; past results are kept.',
-    redactedArgs: id === null ? {} : { scheduleId: id },
+      title === null
+        ? 'Let this agent delete one of its own routines? The routine stops for good; past results are kept.'
+        : `Let this agent delete its routine “${title}”? The routine stops for good; past results are kept.`,
+    redactedArgs: {
+      ...(id === null ? {} : { scheduleId: id }),
+      ...(title === null ? {} : { title }),
+    },
     riskProfile: 'medium',
     target: id === null ? undefined : scheduleTarget(id),
   };
