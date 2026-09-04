@@ -44,7 +44,13 @@ export type PermissionsSettings = z.infer<typeof permissionsSettingsSchema>;
 
 /** General section (design-reference §08 §3 Section B). */
 export const generalSectionSettingsSchema = z.object({
-  defaultFileOpenDestination: fileOpenDestinationSchema.default('terminal'),
+  /**
+   * DS-06: the default is the app that owns the file, not a terminal. The
+   * captured reference app opened files in a shell; Worksmith is for people who
+   * do not have one, and the terminal it would open runs nothing anyway.
+   * `'terminal'` remains a choice — it is only no longer the choice nobody made.
+   */
+  defaultFileOpenDestination: fileOpenDestinationSchema.default('default-app'),
   language: z.string().default('Auto detect'),
   showInMenuBar: z.boolean().default(true),
   bottomPanel: z.boolean().default(true),
@@ -113,6 +119,19 @@ export type Theme = z.infer<typeof themeSchema>;
 export const settingsSchema = z.object({
   permissionTier: permissionTierSchema.default('default'),
   theme: themeSchema.default('light'),
+  /**
+   * The one gate every developer-only surface reads (DS-06): the terminal strip
+   * and its ⌥⌘J, the Settings rows about terminals, subagents, compaction and
+   * context windows, the Advanced nav section, the chords for panes only a
+   * developer opens, and the offline-fixture catalog in Apps.
+   *
+   * It sits at the top level beside `theme` rather than inside `general`
+   * because it is not a General-page value — it is a claim about the whole app's
+   * audience, and the shell and the desk read it without going near Settings.
+   * OFF is the honest default: everything behind it is either a developer's
+   * concept or, in the terminal's case, a control that does nothing at all.
+   */
+  showDeveloperTools: z.boolean().default(false),
   permissions: permissionsSettingsSchema.default({}),
   general: generalSectionSettingsSchema.default({}),
   composer: composerSettingsSchema.default({}),
