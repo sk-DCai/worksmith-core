@@ -120,6 +120,16 @@ const scheduleFields = {
   createdAt: isoTimestampSchema,
   nextRunAt: isoTimestampSchema.nullable(),
   lastRunAt: isoTimestampSchema.nullable(),
+  /**
+   * When the routine was removed, or null while it still exists.
+   *
+   * A removed routine keeps its row (a SOFT delete) because its identity
+   * outlives it: transcript posts from its runs are authored by this id, and
+   * the reader needs a NAME for them long after the routine is gone. Every
+   * LIST — the Routines panel, the agent's own `list_schedules` — filters
+   * these out; only title and provenance lookups read them.
+   */
+  deletedAt: isoTimestampSchema.nullable().default(null),
 };
 
 /** Canonical Phase 2 schedule with complete execution policy and attribution. */

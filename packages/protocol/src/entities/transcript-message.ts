@@ -496,6 +496,19 @@ export const transcriptAppendKey = {
    */
   routinePing: (input: { readonly runId: string; readonly toolCallId: string }): string =>
     `routine-ping:${input.runId}:${input.toolCallId}`,
+  /**
+   * One auto-pause of one routine, keyed by the run it is waiting on — so the
+   * scheduler may re-derive the pause on every tick and still say it once.
+   */
+  routinePaused: (input: { readonly automationId: string; readonly runId: string }): string =>
+    `routine-paused:${input.automationId}:${input.runId}`,
+  /**
+   * One parked run settled because its routine was removed. Keyed by the RUN:
+   * a routine may leave several runs parked, and each of them is a task the
+   * reader is still being asked about.
+   */
+  routineRemoved: (input: { readonly automationId: string; readonly runId: string }): string =>
+    `routine-removed:${input.automationId}:${input.runId}`,
   /** One delivered agent-to-agent message. */
   a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
   /**

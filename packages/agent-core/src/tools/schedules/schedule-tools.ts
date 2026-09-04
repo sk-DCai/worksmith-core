@@ -186,8 +186,23 @@ function scheduleView(schedule: ScheduleDef) {
 }
 
 /**
- * The routine an id names, IF the calling agent owns it. Unknown and
- * someone-else's answer identically (null), so the tools cannot be used to
+ * The routines this agent has. REMOVED routines are not among them: the store
+ * keeps their rows so a run's chat posts can still be given the routine's name,
+ * and they are no more a routine the agent can act on than one that never
+ * existed.
+ */
+function ownedSchedules(
+  ctx: AgentSchedulesToolContext,
+  owner: AgentScheduleOwner
+): readonly ScheduleDef[] {
+  return ctx.store
+    .listSchedules()
+    .filter((schedule) => schedule.agentId === owner.agentId && schedule.deletedAt === null);
+}
+
+/**
+ * The routine an id names, IF the calling agent owns it. Unknown, removed and
+ * someone-else's all answer identically (null), so the tools cannot be used to
  * probe what other agents keep.
  */
 function ownedSchedule(
@@ -195,11 +210,7 @@ function ownedSchedule(
   owner: AgentScheduleOwner,
   scheduleId: string
 ): ScheduleDef | null {
-  return (
-    ctx.store
-      .listSchedules()
-      .find((schedule) => schedule.id === scheduleId && schedule.agentId === owner.agentId) ?? null
-  );
+  return ownedSchedules(ctx, owner).find((schedule) => schedule.id === scheduleId) ?? null;
 }
 
 export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
@@ -211,9 +222,7 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       if (owner === null) {
         return { ok: false as const, created: false as const, note: NOTES.unavailable };
       }
-      const existing = ctx.store
-        .listSchedules()
-        .filter((schedule) => schedule.agentId === owner.agentId);
+      const existing = ownedSchedules(ctx, owner);
       if (existing.length >= MAX_SCHEDULES_PER_AGENT) {
         return { ok: false as const, created: false as const, note: NOTES.limit_reached };
       }
@@ -351,10 +360,7 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       if (owner === null) {
         return { ok: false as const, schedules: [], note: NOTES.unavailable };
       }
-      const schedules = ctx.store
-        .listSchedules()
-        .filter((schedule) => schedule.agentId === owner.agentId)
-        .map(scheduleView);
+      const schedules = ownedSchedules(ctx, owner).map(scheduleView);
       return {
         ok: true as const,
         schedules,
@@ -469,7 +475,8 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       targetKind: 'capability',
       // The card's job is WHAT CHANGES: every changed field as old → new, the
       // old halves read from the routine's stored row.
-      summarize: (toolInput) => summarizeScheduleUpdate(toolInput, currentScheduleForCard(toolInput)),
+      summarize: (toolInput) =>
+        summarizeScheduleUpdate(toolInput, currentScheduleForCard(toolInput)),
     }),
     [SCHEDULE_LIST_TOOL_NAME]: attachGatedToolMetadata(listTool, {
       permissionKey: SCHEDULE_LIST_PERMISSION_KEY,

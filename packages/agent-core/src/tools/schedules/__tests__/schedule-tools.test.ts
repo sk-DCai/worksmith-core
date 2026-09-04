@@ -33,6 +33,7 @@ const scheduleDef = (overrides: Partial<ScheduleDef> = {}): ScheduleDef => ({
   createdAt: '2026-08-30T08:00:00.000Z',
   nextRunAt: '2026-08-31T09:00:00.000Z',
   lastRunAt: null,
+  deletedAt: null,
   ...overrides,
 });
 
@@ -229,6 +230,23 @@ describe('self-only boundary', () => {
     expect((result as { schedules: { id: string }[] }).schedules.map((row) => row.id)).toEqual([
       'schedule-mine',
     ]);
+  });
+
+  it('treats a REMOVED routine as one that never existed', async () => {
+    // The store keeps a removed routine's row so its chat posts can still be
+    // given its name. It is not a routine the agent can see or act on.
+    const port = fakePort([
+      scheduleDef({ id: 'schedule-mine' }),
+      scheduleDef({ id: 'schedule-gone', deletedAt: '2026-08-31T10:00:00.000Z' }),
+    ]);
+    const tools = buildScheduleTools(context(port));
+    const listed = await run(tools, 'list_schedules', {});
+    expect((listed as { schedules: { id: string }[] }).schedules.map((row) => row.id)).toEqual([
+      'schedule-mine',
+    ]);
+    const removed = await run(tools, 'delete_schedule', { scheduleId: 'schedule-gone' });
+    const unknown = await run(tools, 'delete_schedule', { scheduleId: 'schedule-nope' });
+    expect(removed).toEqual(unknown);
   });
 
   it('refuses another agent’s routine with the SAME sentence as an unknown id', async () => {
