@@ -623,7 +623,10 @@ export function buildScheduleTools(ctx: AgentSchedulesToolContext): ToolSet {
       permissionKey: SCHEDULE_SET_ENABLED_PERMISSION_KEY,
       riskProfile: 'medium',
       targetKind: 'capability',
-      summarize: (toolInput) => summarizeScheduleSetEnabled(toolInput),
+      // The routine's own TITLE, read from its stored row, for the delete
+      // card's reason: "one of its own routines" names none of them.
+      summarize: (toolInput) =>
+        summarizeScheduleSetEnabled(toolInput, currentScheduleForCard(toolInput)),
     }),
     [SCHEDULE_DELETE_TOOL_NAME]: attachGatedToolMetadata(deleteTool, {
       permissionKey: SCHEDULE_DELETE_PERMISSION_KEY,

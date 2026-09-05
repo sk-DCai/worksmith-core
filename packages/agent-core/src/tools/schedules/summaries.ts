@@ -13,7 +13,7 @@
 // contain a sentence aimed at whoever is reading the card. The title is echoed
 // only after the same bounding and flattening every other echoed name gets.
 
-import type { ScheduleDef } from '@worksmith/protocol';
+import { describeCadence, type ScheduleDef, timeZoneInWords } from '@worksmith/protocol';
 import { echoToolArgument } from '../fs/summaries.js';
 import type { ToolSummary } from '../tool-metadata.js';
 import { SCHEDULE_CREATE_TARGET, SCHEDULE_LIST_TARGET, scheduleTarget } from './permission-keys.js';
@@ -32,6 +32,19 @@ const MAX_ECHOED_ZONE_CHARS = 48;
 
 /** Ids are generated `schedule-<hash>` strings; the bound is belt-and-braces. */
 const MAX_ECHOED_ID_CHARS = 64;
+
+/**
+ * WHOSE CLOCK THE CARD IS ON, when it is not the reader's.
+ *
+ * A cadence shown without its zone would let the user approve a 7:00 believing
+ * it is theirs — but the zone is only ever news when it DIFFERS from the host's,
+ * and printing `(America/New_York)` as a row asked the reader to translate an
+ * IANA id (DS-05). Silent on the reader's own clock; a place name otherwise.
+ */
+const withZone = (line: string, timeZone: string, readerTimeZone: string): string => {
+  const zone = timeZoneInWords(timeZone, readerTimeZone);
+  return zone === null ? line : `${line}, ${zone}`;
+};
 
 /** The `create_schedule` input the card needs, read defensively. */
 interface CreateSummaryInput {
@@ -121,8 +134,7 @@ export function summarizeScheduleCreate(
   const title = echoToolArgument(source.title, MAX_ECHOED_TITLE_CHARS);
   const cron = echoToolArgument(source.cron, MAX_ECHOED_CRON_CHARS);
   // The zone the routine will actually be read in: the call's own, or the host
-  // default the execute path fills. A cadence shown without its zone would let
-  // the user approve "0 7 * * *" believing it means their 7:00.
+  // default the execute path fills.
   const timeZone = echoToolArgument(source.timeZone, MAX_ECHOED_ZONE_CHARS) ?? defaultTimeZone;
   // A ONE-OFF is a different thing to consent to, and the old sentence said the
   // opposite of what it does: "a repeating timetable, with nobody watching" in
@@ -134,7 +146,10 @@ export function summarizeScheduleCreate(
         title === null
           ? `Let this agent set a one-time reminder for ${moment}?`
           : `Let this agent set a one-time reminder, “${title}”, for ${moment}?`,
-      redactedArgs: { ...(title === null ? {} : { title }), when: moment, timeZone },
+      redactedArgs: {
+        ...(title === null ? {} : { routine: title }),
+        when: withZone(moment, timeZone, defaultTimeZone),
+      },
       riskProfile: 'medium',
       target: SCHEDULE_CREATE_TARGET,
     };
@@ -144,11 +159,14 @@ export function summarizeScheduleCreate(
       title === null
         ? 'Let this agent set up a routine for itself? It will run on its own, on a repeating timetable, with nobody watching.'
         : `Let this agent set up the routine “${title}” for itself? It will run on its own, on a repeating timetable, with nobody watching.`,
-    // Title, cadence and zone, never the prompt. See the head-of-file note.
+    // Name and cadence, never the prompt. See the head-of-file note. The
+    // cadence is `describeCadence`'s sentence, the same one the routine's own
+    // row will read back — the card used to print the expression (WS-15).
     redactedArgs: {
-      ...(title === null ? {} : { title }),
-      ...(cron === null ? {} : { cron }),
-      timeZone,
+      ...(title === null ? {} : { routine: title }),
+      ...(cron === null
+        ? {}
+        : { cadence: withZone(describeCadence(cron), timeZone, defaultTimeZone) }),
     },
     riskProfile: 'medium',
     target: SCHEDULE_CREATE_TARGET,
@@ -186,9 +204,54 @@ interface UpdateSummaryInput {
 const changeLine = (before: string | null, after: string): string =>
   before === null || before === after ? after : `${before} → ${after}`;
 
-/** A rate cap, spelled the way a person would read it. */
-const rateCapLine = (cap: { maxRuns: number; windowMs: number } | null): string =>
-  cap === null ? 'none' : `at most ${cap.maxRuns} runs per ${cap.windowMs} ms`;
+/**
+ * The units a rate-cap window is read in, largest first: 3,600,000 ms is "an
+ * hour", not "60 minutes".
+ */
+const WINDOW_UNITS = [
+  { ms: 86_400_000, one: 'a day', many: 'days' },
+  { ms: 3_600_000, one: 'an hour', many: 'hours' },
+  { ms: 60_000, one: 'a minute', many: 'minutes' },
+  { ms: 1_000, one: 'a second', many: 'seconds' },
+] as const;
+
+/**
+ * How long a cap's window is, in a unit a person uses — or `null` when no whole
+ * unit divides it exactly, which is the caller's cue to keep the number.
+ *
+ * The bound is deliberate: this reads MODEL INPUT on the update card, so a
+ * window that is negative, fractional or absurd must fall through rather than
+ * be dressed up as a sentence.
+ */
+const windowInWords = (windowMs: number): string | null => {
+  if (!Number.isSafeInteger(windowMs) || windowMs <= 0) return null;
+  for (const unit of WINDOW_UNITS) {
+    if (windowMs % unit.ms !== 0) continue;
+    const count = windowMs / unit.ms;
+    return count === 1 ? unit.one : `every ${String(count)} ${unit.many}`;
+  }
+  return null;
+};
+
+/**
+ * A rate cap, spelled the way a person would read it: "at most 3 runs an hour".
+ *
+ * It used to end in `per 3600000 ms` — a machine number on the one surface a
+ * person is REQUIRED to read, which is the same leak as the cron expression
+ * this file stopped printing beside it (DS-05, D-98). The millisecond form
+ * survives only as the last resort, for a window no whole unit divides, on the
+ * cadence rule the rest of this change is built on: better a literal the reader
+ * can look up than a rounded sentence that is false.
+ *
+ * Local to this file on purpose — the card is the only surface that renders a
+ * cap today. A second one would move this beside `describeCadence`.
+ */
+const rateCapLine = (cap: { maxRuns: number; windowMs: number } | null): string => {
+  if (cap === null) return 'none';
+  const runs = `at most ${String(cap.maxRuns)} ${cap.maxRuns === 1 ? 'run' : 'runs'}`;
+  const window = windowInWords(cap.windowMs);
+  return window === null ? `${runs} per ${String(cap.windowMs)} ms` : `${runs} ${window}`;
+};
 
 /**
  * The card for editing one existing routine in place.
@@ -227,10 +290,28 @@ export function summarizeScheduleUpdate(
   const currentShape =
     current === null
       ? null
-      : ((current.cron === null ? null : `${current.cron} (${current.timeZone})`) ??
+      : ((current.cron === null
+          ? null
+          : withZone(describeCadence(current.cron), current.timeZone, defaultTimeZone)) ??
         (current.runAt === null
           ? null
-          : `once at ${describeMoment(current.runAt, current.timeZone, now) ?? current.runAt}`));
+          : withZone(
+              `once at ${describeMoment(current.runAt, current.timeZone, now) ?? current.runAt}`,
+              current.timeZone,
+              defaultTimeZone
+            )));
+  // Each half of the change line carries the clock it is read on, because the
+  // ZONE is one of the things an edit can move.
+  const nextCron = cron ?? current?.cron ?? null;
+  const nextShape = withZone(
+    moment !== null
+      ? `once at ${moment}`
+      : nextCron === null
+        ? 'unchanged'
+        : describeCadence(nextCron),
+    effectiveZone ?? defaultTimeZone,
+    defaultTimeZone
+  );
   const cadenceMoves = cron !== null || timeZone !== null || moment !== null;
   const rateCap = asRecord(source.rateCap) as { maxRuns?: unknown; windowMs?: unknown };
   const rateCapGiven =
@@ -241,19 +322,12 @@ export function summarizeScheduleUpdate(
       currentTitle === null
         ? 'Let this agent change one of its own routines? Only what is shown here changes — it stays the same routine, and its past work is kept.'
         : `Let this agent change its routine “${currentTitle}”? Only what is shown here changes — it stays the same routine, and its past work is kept.`,
+    // The routine's ID is deliberately absent: it was rendered as a row labelled
+    // "Routine" carrying a hash, which is the opposite of naming the thing
+    // (DS-05). The question above names it; the target below addresses it.
     redactedArgs: {
-      ...(id === null ? {} : { scheduleId: id }),
-      ...(title === null ? {} : { title: changeLine(currentTitle, title) }),
-      ...(cadenceMoves
-        ? {
-            cadence: changeLine(
-              currentShape,
-              moment === null
-                ? `${cron ?? current?.cron ?? 'unchanged'}${effectiveZone === null ? '' : ` (${effectiveZone})`}`
-                : `once at ${moment}`
-            ),
-          }
-        : {}),
+      ...(title === null ? {} : { routine: changeLine(currentTitle, title) }),
+      ...(cadenceMoves ? { cadence: changeLine(currentShape, nextShape) } : {}),
       // Model-written prose never reaches a consent surface; the card still
       // must say the instructions move, in its own words.
       ...(source.prompt === undefined ? {} : { instructions: 'rewritten (not shown on cards)' }),
@@ -275,17 +349,33 @@ export function summarizeScheduleUpdate(
   };
 }
 
-/** The card for pausing or resuming one routine, addressed by its id. */
-export function summarizeScheduleSetEnabled(input: unknown): ToolSummary {
+/**
+ * The card for pausing or resuming one routine.
+ *
+ * It NAMES the routine, from its own stored row, for the delete card's reason:
+ * an agent may keep several, and "one of its own routines" beside a hash the
+ * card called "Routine" left the reader answering about none of them in
+ * particular. `current` is null when the id is unknown, foreign, or racing a
+ * delete — the execute path refuses those, so the card degrades to the generic
+ * sentence rather than to the id.
+ */
+export function summarizeScheduleSetEnabled(
+  input: unknown,
+  current: ScheduleDef | null
+): ToolSummary {
   const source = asRecord(input) as AddressedSummaryInput;
   const id = echoToolArgument(source.scheduleId, MAX_ECHOED_ID_CHARS);
+  const title = current === null ? null : echoToolArgument(current.title, MAX_ECHOED_TITLE_CHARS);
   // A non-boolean flag falls back to the pause wording: the store will refuse
   // the call anyway, and "pause" is the direction that removes work rather than
   // adding it, so the card can never understate what an allow would do.
   const act = source.enabled === true ? 'resume' : 'pause';
   return {
-    question: `Let this agent ${act} one of its own routines?`,
-    redactedArgs: id === null ? {} : { scheduleId: id },
+    question:
+      title === null
+        ? `Let this agent ${act} one of its own routines?`
+        : `Let this agent ${act} its routine “${title}”?`,
+    redactedArgs: {},
     riskProfile: 'medium',
     target: id === null ? undefined : scheduleTarget(id),
   };
@@ -310,10 +400,9 @@ export function summarizeScheduleDelete(input: unknown, current: ScheduleDef | n
       title === null
         ? 'Let this agent delete one of its own routines? The routine stops for good; past results are kept.'
         : `Let this agent delete its routine “${title}”? The routine stops for good; past results are kept.`,
-    redactedArgs: {
-      ...(id === null ? {} : { scheduleId: id }),
-      ...(title === null ? {} : { title }),
-    },
+    // The question is the whole card. A row repeating the title would be noise,
+    // and the row that used to carry the id was a hash nobody can act on.
+    redactedArgs: {},
     riskProfile: 'medium',
     target: id === null ? undefined : scheduleTarget(id),
   };

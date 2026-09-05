@@ -9,6 +9,7 @@ export * from './approval-request.js';
 export * from './apps.js';
 export * from './artifact-ref.js';
 export * from './automation.js';
+export * from './cadence.js';
 export * from './channel.js';
 export * from './channel-voice-audio.js';
 export * from './chat.js';

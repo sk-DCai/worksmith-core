@@ -201,13 +201,18 @@ describe('buildScheduleTools gate metadata', () => {
 
     const cadence = summaryOf({ scheduleId: 'schedule-1', cron: '*/5 * * * *' });
     expect(cadence?.question).toContain('Morning digest');
-    // Old cadence, new cadence, and the zone it will be read in.
+    // Old cadence and new, both in words, both marked with the clock they are
+    // read on — this routine is defined in UTC and the reader is in Karachi.
     expect(cadence?.redactedArgs).toMatchObject({
-      cadence: '0 9 * * * (UTC) → */5 * * * * (UTC)',
+      cadence: 'Every day at 9:00 AM, UTC → Every 5 minutes, UTC',
     });
 
     const renamed = summaryOf({ scheduleId: 'schedule-1', title: 'Evening digest' });
-    expect(renamed?.redactedArgs).toMatchObject({ title: 'Morning digest → Evening digest' });
+    expect(renamed?.redactedArgs).toMatchObject({ routine: 'Morning digest → Evening digest' });
+
+    // A ROUTINE ID IS NOT A NAME. The card used to carry one as a row labelled
+    // "Routine", which told the reader nothing they could act on (DS-05).
+    expect(JSON.stringify(cadence?.redactedArgs)).not.toContain('schedule-1');
 
     // A prompt rewrite is NAMED on the card, in the card's own words — the
     // model-written text itself never reaches a consent surface.
@@ -216,18 +221,80 @@ describe('buildScheduleTools gate metadata', () => {
     expect(reworded?.redactedArgs).toHaveProperty('instructions');
   });
 
-  it('shows the zone the cadence will be read in — the call’s own, else the host default', () => {
+  it('puts the cadence on the card in words, and names another clock when it is one', () => {
     const tools = buildScheduleTools(context(fakePort()));
     const summaryOf = (input: unknown) =>
       getGatedToolMetadata(tools.create_schedule)?.summarize(input);
-    // A cadence without its zone would let the user approve "0 7 * * *"
-    // believing it means their 7:00.
-    expect(summaryOf({ title: 'Digest', cron: '0 7 * * *' })?.redactedArgs).toMatchObject({
-      timeZone: HOST_ZONE,
+    // On the reader's own clock there is nothing to mark, and marking it with
+    // an IANA id only asked them to translate `Asia/Karachi` for themselves.
+    expect(summaryOf({ title: 'Digest', cron: '0 7 * * *' })?.redactedArgs).toEqual({
+      routine: 'Digest',
+      cadence: 'Every day at 7:00 AM',
     });
+    // In another zone it is a different 7:00, and the card has to say so — in
+    // the words a person has, not in the id the machine has.
     expect(
       summaryOf({ title: 'Digest', cron: '0 7 * * *', timeZone: 'America/New_York' })?.redactedArgs
-    ).toMatchObject({ timeZone: 'America/New_York' });
+    ).toEqual({ routine: 'Digest', cadence: 'Every day at 7:00 AM, New York time' });
+  });
+
+  /**
+   * THE OTHER MACHINE NUMBER ON THE CARD (D-98, the cron rule applied again).
+   *
+   * A rate cap read "at most 3 runs per 3600000 ms" — the same leak as the cron
+   * expression beside it, on the same surface, in the same file. The window is
+   * said in a unit a person uses, and a window no whole unit divides keeps its
+   * number rather than being rounded into a cap the routine does not have.
+   */
+  it('says a rate cap in days, hours and minutes, never in milliseconds', () => {
+    const port = fakePort([scheduleDef({ rateCap: { maxRuns: 2, windowMs: 3_600_000 } })]);
+    const tools = buildScheduleTools(context(port));
+    const cap = (rateCap: unknown): unknown =>
+      (
+        getGatedToolMetadata(tools.update_schedule)?.summarize({
+          scheduleId: 'schedule-1',
+          rateCap,
+        })?.redactedArgs as Record<string, unknown> | undefined
+      )?.rateCap;
+
+    // The old half comes from the stored row, so it is read in words too.
+    expect(cap({ maxRuns: 3, windowMs: 86_400_000 })).toBe(
+      'at most 2 runs an hour → at most 3 runs a day'
+    );
+    expect(cap({ maxRuns: 1, windowMs: 1_800_000 })).toBe(
+      'at most 2 runs an hour → at most 1 run every 30 minutes'
+    );
+    expect(cap({ maxRuns: 4, windowMs: 7_200_000 })).toBe(
+      'at most 2 runs an hour → at most 4 runs every 2 hours'
+    );
+    expect(cap({ maxRuns: 3, windowMs: 90_000 })).toBe(
+      'at most 2 runs an hour → at most 3 runs every 90 seconds'
+    );
+    expect(cap(null)).toBe('at most 2 runs an hour → none');
+    // The last resort, and only there: a literal a reader can look up beats a
+    // rounded sentence that is false.
+    expect(cap({ maxRuns: 3, windowMs: 1234 })).toBe(
+      'at most 2 runs an hour → at most 3 runs per 1234 ms'
+    );
+  });
+
+  /**
+   * The guard the routines surface has, on the surface that matters most: a
+   * consent card is the one thing a person is REQUIRED to read, and it was
+   * printing `Cron: 0 30 9 * * *` at them (WS-15).
+   */
+  it('never prints a cron expression on a card for a cadence it can say', () => {
+    const tools = buildScheduleTools(context(fakePort([scheduleDef()])));
+    for (const cron of ['*/5 * * * *', '0 * * * *', '0 9 * * 1-5', '0 8 1 * *', '0 */6 * * *']) {
+      for (const tool of ['create_schedule', 'update_schedule'] as const) {
+        const args = getGatedToolMetadata(tools[tool])?.summarize({
+          scheduleId: 'schedule-1',
+          title: 'Digest',
+          cron,
+        })?.redactedArgs;
+        expect([cron, JSON.stringify(args)]).toEqual([cron, expect.not.stringMatching(/[*\\/]/u)]);
+      }
+    }
   });
 });
 
@@ -494,9 +561,9 @@ describe('one-off routines', () => {
 
     expect(
       card({ scheduleId: 'schedule-brief', runAt: '2026-09-04T19:45:00+05:00' })?.cadence
-    ).toBe('0 9 * * * (Asia/Karachi) → once at 7:45 PM today');
+    ).toBe('Every day at 9:00 AM → once at 7:45 PM today');
     expect(card({ scheduleId: 'schedule-water', cron: '0 9 * * *' })?.cadence).toBe(
-      'once at 7:45 PM today → 0 9 * * * (Asia/Karachi)'
+      'once at 7:45 PM today → Every day at 9:00 AM'
     );
   });
 
@@ -511,6 +578,29 @@ describe('one-off routines', () => {
     // no way to identify.
     expect(summary?.question).toBe(
       'Let this agent delete its routine “Water reminder”? The routine stops for good; past results are kept.'
+    );
+    // The question is the whole card: a row repeating the name would be noise
+    // and a row carrying the id would be a hash nobody can act on.
+    expect(summary?.redactedArgs).toEqual({});
+  });
+
+  it('names the routine on the pause card too, not just the one it deletes', () => {
+    const port = fakePort([scheduleDef({ id: 'schedule-water', title: 'Water reminder' })]);
+    const tools = buildScheduleTools(context(port));
+    const card = (input: Record<string, unknown>) =>
+      getGatedToolMetadata(tools.set_schedule_enabled)?.summarize(input);
+
+    expect(card({ scheduleId: 'schedule-water', enabled: false })?.question).toBe(
+      'Let this agent pause its routine “Water reminder”?'
+    );
+    expect(card({ scheduleId: 'schedule-water', enabled: true })?.question).toBe(
+      'Let this agent resume its routine “Water reminder”?'
+    );
+    expect(card({ scheduleId: 'schedule-water', enabled: false })?.redactedArgs).toEqual({});
+    // A routine this agent does not own has no name to show, and the card falls
+    // back to the sentence it always had rather than to the id.
+    expect(card({ scheduleId: 'schedule-nope', enabled: false })?.question).toBe(
+      'Let this agent pause one of its own routines?'
     );
   });
 });
