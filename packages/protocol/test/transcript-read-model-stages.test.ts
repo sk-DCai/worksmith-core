@@ -134,10 +134,10 @@ describe('the transcript reader cutover flag', () => {
       transcriptReadModelStagesFromSearch(`?${TRANSCRIPT_READ_MODEL_QUERY_PARAM}=${value}`)
     ).toEqual(stages);
     // Beside another parameter, and behind a percent-encoded comma, because the
-    // document also carries the vibrancy handshake and a URL builder may encode.
+    // document also carries the window-controls handshake and a URL builder may encode.
     expect(
       transcriptReadModelStagesFromSearch(
-        `?vibrancy=1&${TRANSCRIPT_READ_MODEL_QUERY_PARAM}=renderers%2Cconsumers`
+        `?windowControls=inset&${TRANSCRIPT_READ_MODEL_QUERY_PARAM}=renderers%2Cconsumers`
       )
     ).toMatchObject({ renderers: true, consumers: true, 'room-preview': false });
   });
@@ -150,6 +150,6 @@ describe('the transcript reader cutover flag', () => {
     // An ABSENT parameter is a rolled-back renderer, not a defaulted one: main
     // stamps what it resolved, so nothing to stamp means every stage is off and
     // the renderer must read it that way rather than re-defaulting on its own.
-    expect(transcriptReadModelStagesFromSearch('?vibrancy=1')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
+    expect(transcriptReadModelStagesFromSearch('?windowControls=inset')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
   });
 });

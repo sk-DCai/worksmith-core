@@ -98,7 +98,7 @@ export const TRANSCRIPT_READ_MODEL_ENV = 'WORKSMITH_TRANSCRIPT_READ_MODEL';
 /**
  * The one query key. Main stamps the resolved stages onto the renderer document
  * at load time, which is how the ONLY existing env-gated main→renderer
- * behaviour already travels (`?vibrancy=1`, `renderer/lib/native-vibrancy.ts`):
+ * behaviour already travels (`?windowControls=inset`, `renderer/lib/window-controls.ts`):
  * synchronous, available before first paint, and impossible to read as "the
  * runtime has not answered yet".
  */

@@ -6,7 +6,7 @@
  * way a form-encoded query is defined, so the parse agrees with the browser's.
  *
  * Shared by every main→renderer handshake that travels as a query parameter on
- * the document main loads (`?vibrancy=1`'s road, UX-FEEL r6 #17): the transcript
+ * the document main loads (`?windowControls=inset`'s road, UX-FEEL r6 #17): the transcript
  * reader cutover flag and the desk layout rollback flag both read their value
  * through this, rather than each carrying its own parser to disagree with.
  */
