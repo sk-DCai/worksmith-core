@@ -178,7 +178,8 @@ export function transcriptReadModelStagesFromEnvironment(
 
 /**
  * The renderer-side reader: hand in `window.location.search`. Mirrors
- * `applyNativeVibrancyClass`, which reads its own handshake the same way.
+ * `installWindowControls` (`renderer/lib/window-controls.ts`), which reads its
+ * own handshake the same way.
  *
  * THE RENDERER HAS NO DEFAULT OF ITS OWN, and an ABSENT parameter means every
  * stage off. Main resolves the flag once and stamps what it resolved, so the

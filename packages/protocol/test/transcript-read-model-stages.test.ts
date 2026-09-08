@@ -150,6 +150,8 @@ describe('the transcript reader cutover flag', () => {
     // An ABSENT parameter is a rolled-back renderer, not a defaulted one: main
     // stamps what it resolved, so nothing to stamp means every stage is off and
     // the renderer must read it that way rather than re-defaulting on its own.
-    expect(transcriptReadModelStagesFromSearch('?windowControls=inset')).toEqual(TRANSCRIPT_READ_MODEL_NONE);
+    expect(transcriptReadModelStagesFromSearch('?windowControls=inset')).toEqual(
+      TRANSCRIPT_READ_MODEL_NONE
+    );
   });
 });
