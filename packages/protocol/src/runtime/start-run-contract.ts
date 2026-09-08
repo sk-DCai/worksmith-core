@@ -73,6 +73,23 @@ export const startRunRequestSchema = withSerializedByteCap(
       /** W5 A1: roster identity; omission defaults to the trusted built-in assistant. */
       agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
       threadRootId: runtimeIdSchema.optional(),
+      /**
+       * The message this send ANSWERS, in the same conversation (the finalised
+       * design's quote-reply, P:191; UI audit 2026-09-08). The user's durable
+       * row is written with it as `reply_to_id`, which is what draws the quote
+       * line above the sent bubble on this machine and on a later read.
+       *
+       * A HINT, not an instruction: preparation resolves the id and keeps it
+       * only when it names a message in the very conversation this run posts
+       * into, and otherwise drops it and starts the run anyway. A quote whose
+       * target was compacted away is a missing decoration; refusing the send
+       * would lose the words the person actually typed.
+       *
+       * Distinct from `threadRootId`, which moves the whole message into a
+       * SEPARATE conversation. Sending both is a contradiction — a thread reply
+       * already names its own parent — and preparation ignores this one there.
+       */
+      replyToId: runtimeIdSchema.optional(),
       attachmentHandles: startRunAttachmentHandlesSchema.optional(),
       /**
        * M13b (D-06): the user has been shown the credential warning for THIS

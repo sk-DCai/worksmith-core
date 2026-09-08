@@ -183,8 +183,21 @@ export const taskTurnSchema = z
   .strict();
 export type TaskTurn = z.infer<typeof taskTurnSchema>;
 
-/** The append request: one turn addressed to the task that owns it. */
+/**
+ * The append request: one turn addressed to the task that owns it.
+ *
+ * `replyToId` names the message the turn's prompt ANSWERS — the finalised
+ * design's quote-reply (UI audit 2026-09-08). It sits on the REQUEST rather
+ * than on the turn because it is a fact about the transcript row this append
+ * also writes, not a property of the turn record: `task_turns` has no column
+ * for it and no turn ever reads one back.
+ *
+ * A HINT the writer validates rather than trusts. `TaskTurnStore` keeps it only
+ * when it resolves to a message in the very conversation the row lands in, and
+ * otherwise drops it and appends the message anyway — a quote that cannot be
+ * drawn is never a reason to lose what somebody typed.
+ */
 export const appendTaskTurnRequestSchema = z
-  .object({ taskId: runtimeIdSchema, turn: taskTurnSchema })
+  .object({ taskId: runtimeIdSchema, turn: taskTurnSchema, replyToId: runtimeIdSchema.optional() })
   .strict();
 export type AppendTaskTurnRequest = z.infer<typeof appendTaskTurnRequestSchema>;
