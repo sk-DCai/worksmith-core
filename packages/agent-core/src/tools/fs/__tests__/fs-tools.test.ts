@@ -251,11 +251,15 @@ describe('fs tool metadata', () => {
     expect([...FS_GRANT_GATED_PERMISSION_KEYS]).toContain(FS_OVERWRITE_PERMISSION_KEY);
   });
 
+  // C-29: the question names the file and the GRANTED FOLDER by its own name —
+  // the folder the user chose, and the name they know it by. The path itself is
+  // said exactly once per card, on the detail row `redactedArgs` feeds.
   it('summarize produces a plain-language question and risk profile', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
     const meta = getGatedToolMetadata(buildFsTools(ctx)['fs.write']);
     const summary = meta?.summarize({ path: '/Users/casey/Design/hero.md', contents: 'hi' });
-    expect(summary?.question).toBe('Save a new file hero.md in ~/Design/?');
+    expect(summary?.question).toBe('Save a new file hero.md in Design?');
+    expect(summary?.redactedArgs).toEqual({ path: '~/Design/hero.md' });
     expect(summary?.riskProfile).toBe('medium');
   });
 
@@ -263,7 +267,7 @@ describe('fs tool metadata', () => {
     const ctx = { port: makeFakePort(), grants: [grant], homeDir: HOME };
     const meta = getGatedToolMetadata(buildFsTools(ctx)['fs.list']);
     const summary = meta?.summarize({ path: '/Users/casey/Design' });
-    expect(summary?.question).toBe('List the files and folders in ~/Design?');
+    expect(summary?.question).toBe('List the files and folders in Design?');
     expect(summary?.riskProfile).toBe('low');
   });
 
@@ -291,7 +295,7 @@ describe('fs tool metadata', () => {
       path: '/Users/casey/Design',
       containsText: 'launch date',
     });
-    expect(summary?.question).toBe('Search the files in ~/Design for “launch date”?');
+    expect(summary?.question).toBe('Search the files in Design for “launch date”?');
     expect(summary?.riskProfile).toBe('low');
   });
 });

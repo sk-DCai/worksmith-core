@@ -647,17 +647,17 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       permissionKey: 'fs.read',
       riskProfile: 'low',
       // Reading is non-destructive; disk facts change nothing about the copy.
-      summarize: (input) => summarizeRead(coercePath(input), ctx.homeDir),
+      summarize: (input) => summarizeRead(coercePath(input), ctx),
     }),
     'fs.write': attachGatedToolMetadata(writeTool, {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
-      summarize: (input, facts) => summarizeWrite(coercePath(input), ctx.homeDir, facts),
+      summarize: (input, facts) => summarizeWrite(coercePath(input), ctx, facts),
     }),
     'fs.edit': attachGatedToolMetadata(editTool, {
       permissionKey: 'fs.edit',
       riskProfile: 'medium',
-      summarize: (input, facts) => summarizeEdit(coercePath(input), ctx.homeDir, facts),
+      summarize: (input, facts) => summarizeEdit(coercePath(input), ctx, facts),
     }),
     // Judged under the READ key rather than a key of its own. A listing is an
     // information-disclosure surface, but it discloses strictly LESS than
@@ -672,7 +672,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     'fs.list': attachGatedToolMetadata(listTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
-      summarize: (input) => summarizeList(coercePath(input, UNKNOWN_FOLDER), ctx.homeDir),
+      summarize: (input) => summarizeList(coercePath(input, UNKNOWN_FOLDER), ctx),
     }),
     // The read key again, and the "but a search is BULK" objection is worth
     // answering rather than waving away. A search reaches no path `fs.read`
@@ -688,7 +688,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     'fs.search': attachGatedToolMetadata(searchTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
-      summarize: (input) => summarizeSearch(coerceSearchInput(input), ctx.homeDir),
+      summarize: (input) => summarizeSearch(coerceSearchInput(input), ctx),
     }),
     // Authoring a spreadsheet IS a file write: it is judged under `fs.write`
     // (and reclassified to `fs.overwrite` by its summary when the target already
@@ -701,7 +701,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
           'fs.write_sheet': attachGatedToolMetadata(writeSheetTool, {
             permissionKey: 'fs.write',
             riskProfile: 'medium',
-            summarize: (input, facts) => summarizeWriteSheet(coercePath(input), ctx.homeDir, facts),
+            summarize: (input, facts) => summarizeWriteSheet(coercePath(input), ctx, facts),
           }),
         }),
   };

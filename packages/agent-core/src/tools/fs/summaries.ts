@@ -2,10 +2,28 @@
 // never authors these — the tool does. Copy MUST stay banned-vocabulary-clean
 // (w3-design.md §D8/§E): no `session`, `MCP`, `token`, `sandbox`, `prompt`,
 // `cron`, `webhook`, `API key`, and never a raw tool id in the question.
+//
+// A QUESTION NAMES THE OBJECT AND THE PLACE, NEVER THE PATH (C-29). The
+// sentence used to carry the whole absolute path, and the `Path` row directly
+// beneath it then printed the same characters again — so a card asking to save
+// one small file was mostly one long path, said twice, wrapping mid-token. The
+// place is now named by `describeParentFolder`: the granted folder it sits in,
+// `~/…` under home, or the folder's own name. The location belongs to the rows,
+// and `redactedArgs` still carries it verbatim — that value is what recovers
+// the grant target after a restart (`grant-target.ts`), so its shape is
+// deliberately untouched by any of this.
 
 import type { ToolSummary } from '../tool-metadata.js';
+import {
+  describeFolder,
+  describeParentFolder,
+  type FolderDisplay,
+  homeRelativePath,
+  splitPath,
+} from './path-display.js';
 import { FS_OVERWRITE_PERMISSION_KEY, type FsTargetFacts } from './permission-keys.js';
 
+export type { FolderDisplay, FolderDisplayOptions } from './path-display.js';
 export type { ToolSummary };
 
 /**
@@ -25,28 +43,55 @@ export const BANNED_SUMMARY_VOCABULARY = [
   'api key',
 ] as const;
 
-const POSIX_SEP = '/';
+/**
+ * What the fs summaries need in order to NAME a place: this machine's home
+ * directory and the folders the agent was granted. Both are optional — a
+ * summary with neither still asks a true question, it just names the folder
+ * rather than placing it.
+ */
+export interface FsSummaryContext {
+  readonly homeDir?: string;
+  /**
+   * This agent's folder grants — the same value (and the same live source) the
+   * tools themselves resolve paths against, so a tool set passes its own
+   * context straight in and a folder revoked mid-run stops naming itself on the
+   * very next card (F-13).
+   */
+  readonly grants?:
+    | readonly { readonly path: string }[]
+    | (() => readonly { readonly path: string }[]);
+}
 
-function splitPath(path: string): { readonly dir: string; readonly name: string } {
-  const trimmed = path.endsWith(POSIX_SEP) ? path.slice(0, -1) : path;
-  const lastSep = trimmed.lastIndexOf(POSIX_SEP);
-  if (lastSep < 0) return { dir: '', name: trimmed };
-  return { dir: trimmed.slice(0, lastSep), name: trimmed.slice(lastSep + 1) };
+/** The grant roots a card may name a folder by, resolved live. */
+function workspaceRoots(context: FsSummaryContext): readonly string[] {
+  const grants = typeof context.grants === 'function' ? context.grants() : (context.grants ?? []);
+  return grants.map((grant) => grant.path);
+}
+
+/** Where an object SITS, named for the question and for the detail row. */
+function folderOf(path: string, context: FsSummaryContext): FolderDisplay {
+  return describeParentFolder(path, {
+    ...(context.homeDir === undefined ? {} : { homeDir: context.homeDir }),
+    workspaceRoots: workspaceRoots(context),
+  });
+}
+
+/** The same, for the tools whose target IS a folder. */
+function folderTarget(path: string, context: FsSummaryContext): FolderDisplay {
+  return describeFolder(path, {
+    ...(context.homeDir === undefined ? {} : { homeDir: context.homeDir }),
+    workspaceRoots: workspaceRoots(context),
+  });
 }
 
 /** Shorten an absolute path for display, collapsing the home directory to `~`. */
 export function friendlyPath(path: string, homeDir?: string): string {
-  if (!homeDir) return path;
-  const home = homeDir.endsWith(POSIX_SEP) ? homeDir.slice(0, -1) : homeDir;
-  if (path === home) return '~';
-  if (path.startsWith(`${home}${POSIX_SEP}`)) return `~${path.slice(home.length)}`;
-  return path;
+  return homeRelativePath(path, homeDir);
 }
 
-function friendlyFolder(path: string, homeDir?: string): string {
-  const { dir } = splitPath(path);
-  const friendly = friendlyPath(dir, homeDir);
-  return friendly.endsWith(POSIX_SEP) ? friendly : `${friendly}${POSIX_SEP}`;
+/** ` in Acme / Drafts`, or nothing at all when there is no folder to name. */
+function placeClause(label: string, preposition: 'in' | 'from'): string {
+  return label.length === 0 ? '' : ` ${preposition} ${label}`;
 }
 
 /**
@@ -58,20 +103,24 @@ function friendlyFolder(path: string, homeDir?: string): string {
  * `undefined` facts mean the target was never probed and preserve the original
  * create wording.
  */
-export function summarizeWrite(path: string, homeDir?: string, facts?: FsTargetFacts): ToolSummary {
+export function summarizeWrite(
+  path: string,
+  context: FsSummaryContext = {},
+  facts?: FsTargetFacts
+): ToolSummary {
   const { name } = splitPath(path);
-  const folder = friendlyFolder(path, homeDir);
-  const redactedArgs = { path: friendlyPath(path, homeDir) };
+  const where = placeClause(folderOf(path, context).label, 'in');
+  const redactedArgs = { path: friendlyPath(path, context.homeDir) };
   if (facts?.targetExists === true) {
     return {
-      question: `Replace the existing file ${name} in ${folder}? Its current contents will be lost.`,
+      question: `Replace the existing file ${name}${where}? Its current contents will be lost.`,
       redactedArgs,
       riskProfile: 'high',
       permissionKey: FS_OVERWRITE_PERMISSION_KEY,
     };
   }
   return {
-    question: `Save a new file ${name} in ${folder}?`,
+    question: `Save a new file ${name}${where}?`,
     redactedArgs,
     riskProfile: 'medium',
   };
@@ -83,13 +132,17 @@ export function summarizeWrite(path: string, homeDir?: string, facts?: FsTargetF
  * reclassifies identically — otherwise it would be the bypass around the
  * overwrite gate. On a missing target it is a create, and says so.
  */
-export function summarizeEdit(path: string, homeDir?: string, facts?: FsTargetFacts): ToolSummary {
+export function summarizeEdit(
+  path: string,
+  context: FsSummaryContext = {},
+  facts?: FsTargetFacts
+): ToolSummary {
   const { name } = splitPath(path);
-  const folder = friendlyFolder(path, homeDir);
-  const redactedArgs = { path: friendlyPath(path, homeDir) };
+  const where = placeClause(folderOf(path, context).label, 'in');
+  const redactedArgs = { path: friendlyPath(path, context.homeDir) };
   if (facts?.targetExists === true) {
     return {
-      question: `Change ${name} in ${folder}? Its current contents will be replaced.`,
+      question: `Change ${name}${where}? Its current contents will be replaced.`,
       redactedArgs,
       riskProfile: 'high',
       permissionKey: FS_OVERWRITE_PERMISSION_KEY,
@@ -97,13 +150,13 @@ export function summarizeEdit(path: string, homeDir?: string, facts?: FsTargetFa
   }
   if (facts?.targetExists === false) {
     return {
-      question: `Save a new file ${name} in ${folder}?`,
+      question: `Save a new file ${name}${where}?`,
       redactedArgs,
       riskProfile: 'medium',
     };
   }
   return {
-    question: `Change ${name} in ${folder}?`,
+    question: `Change ${name}${where}?`,
     redactedArgs,
     riskProfile: 'medium',
   };
@@ -120,32 +173,33 @@ export function summarizeEdit(path: string, homeDir?: string, facts?: FsTargetFa
  */
 export function summarizeWriteSheet(
   path: string,
-  homeDir?: string,
+  context: FsSummaryContext = {},
   facts?: FsTargetFacts
 ): ToolSummary {
   const { name } = splitPath(path);
-  const folder = friendlyFolder(path, homeDir);
-  const redactedArgs = { path: friendlyPath(path, homeDir) };
+  const where = placeClause(folderOf(path, context).label, 'in');
+  const redactedArgs = { path: friendlyPath(path, context.homeDir) };
   if (facts?.targetExists === true) {
     return {
-      question: `Replace the existing spreadsheet ${name} in ${folder}? Its current contents will be lost.`,
+      question: `Replace the existing spreadsheet ${name}${where}? Its current contents will be lost.`,
       redactedArgs,
       riskProfile: 'high',
       permissionKey: FS_OVERWRITE_PERMISSION_KEY,
     };
   }
   return {
-    question: `Create a spreadsheet ${name} in ${folder}?`,
+    question: `Create a spreadsheet ${name}${where}?`,
     redactedArgs,
     riskProfile: 'medium',
   };
 }
 
-export function summarizeRead(path: string, homeDir?: string): ToolSummary {
+export function summarizeRead(path: string, context: FsSummaryContext = {}): ToolSummary {
   const { name } = splitPath(path);
+  const where = placeClause(folderOf(path, context).label, 'from');
   return {
-    question: `Read ${name} from ${friendlyFolder(path, homeDir)}?`,
-    redactedArgs: { path: friendlyPath(path, homeDir) },
+    question: `Read ${name}${where}?`,
+    redactedArgs: { path: friendlyPath(path, context.homeDir) },
     riskProfile: 'low',
   };
 }
@@ -158,12 +212,11 @@ export function summarizeRead(path: string, homeDir?: string): ToolSummary {
  * it, and promises one level — the tool never descends, so the card must not
  * imply it does.
  */
-export function summarizeList(path: string, homeDir?: string): ToolSummary {
-  const trimmed = path.length > 1 && path.endsWith(POSIX_SEP) ? path.slice(0, -1) : path;
-  const folder = friendlyPath(trimmed, homeDir);
+export function summarizeList(path: string, context: FsSummaryContext = {}): ToolSummary {
+  const folder = folderTarget(path, context);
   return {
-    question: `List the files and folders in ${folder}?`,
-    redactedArgs: { path: folder },
+    question: `List the files and folders in ${folder.label.length === 0 ? folder.path : folder.label}?`,
+    redactedArgs: { path: folder.path },
     riskProfile: 'low',
   };
 }
@@ -218,17 +271,18 @@ export interface FsSearchSummaryInput {
  * "Search the files … for …" over a call that never looks inside one would
  * overstate the act, which is the F-11 mistake pointed the other way.
  */
-export function summarizeSearch(input: FsSearchSummaryInput, homeDir?: string): ToolSummary {
+export function summarizeSearch(
+  input: FsSearchSummaryInput,
+  context: FsSummaryContext = {}
+): ToolSummary {
   const rawPath = typeof input.path === 'string' && input.path.length > 0 ? input.path : null;
-  const trimmed =
-    rawPath !== null && rawPath.length > 1 && rawPath.endsWith(POSIX_SEP)
-      ? rawPath.slice(0, -1)
-      : rawPath;
-  const folder = trimmed === null ? UNKNOWN_FOLDER : friendlyPath(trimmed, homeDir);
+  const described = rawPath === null ? null : folderTarget(rawPath, context);
+  const folder =
+    described === null || described.label.length === 0 ? UNKNOWN_FOLDER : described.label;
   const containsText = echoToolArgument(input.containsText);
   const namePattern = echoToolArgument(input.namePattern);
   const redactedArgs = {
-    path: folder,
+    path: described === null ? UNKNOWN_FOLDER : described.path,
     ...(containsText === null ? {} : { containsText }),
     ...(namePattern === null ? {} : { namePattern }),
   };

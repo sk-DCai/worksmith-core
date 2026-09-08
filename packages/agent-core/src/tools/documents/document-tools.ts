@@ -249,27 +249,27 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
     'sheet.read': attachGatedToolMetadata(readSheetTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
-      summarize: (input) => summarizeRead(coercePath(input), context.homeDir),
+      summarize: (input) => summarizeRead(coercePath(input), context),
     }),
     'doc.read': attachGatedToolMetadata(readDocumentTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
-      summarize: (input) => summarizeRead(coercePath(input), context.homeDir),
+      summarize: (input) => summarizeRead(coercePath(input), context),
     }),
     'pdf.read_text': attachGatedToolMetadata(readPdfTool, {
       permissionKey: 'fs.read',
       riskProfile: 'low',
-      summarize: (input) => summarizeRead(coercePath(input), context.homeDir),
+      summarize: (input) => summarizeRead(coercePath(input), context),
     }),
     'doc.create': attachGatedToolMetadata(createDocumentTool, {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
-      summarize: (input, facts) => summarizeWrite(coercePath(input), context.homeDir, facts),
+      summarize: (input, facts) => summarizeWrite(coercePath(input), context, facts),
     }),
     'pdf.create': attachGatedToolMetadata(createPdfTool, {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
-      summarize: (input, facts) => summarizeWrite(coercePath(input), context.homeDir, facts),
+      summarize: (input, facts) => summarizeWrite(coercePath(input), context, facts),
     }),
   };
 }
