@@ -1,5 +1,5 @@
 import { readSafeToolError, runtimeIdSchema, runtimeModelIdSchema } from '@worksmith/protocol';
-
+import { signedReasoningReplay } from './signed-reasoning-replay.js';
 import type { ModelStepResult } from './types.js';
 
 export const SAFE_DURABLE_MODEL_ERROR_TEXT = 'The model or tool operation did not complete.';
@@ -139,6 +139,10 @@ function sanitizeUnknown(
       );
     }
     const output: Record<string, unknown> = {};
+    // Signed reasoning is another private replay payload: changing its text or
+    // removing its signature makes the next thinking/tool request invalid.
+    // Public/UI passes still omit metadata and sanitize their text as before.
+    const signedReasoning = preserveReplayPayload ? signedReasoningReplay(value) : null;
     const discriminator = readOwnDataProperty(value, 'type');
     const state = readOwnDataProperty(value, 'state');
     const errorPayload =
@@ -202,7 +206,7 @@ function sanitizeUnknown(
         preserveReplayPayload
       );
     }
-    return output;
+    return signedReasoning ? { ...output, ...signedReasoning } : output;
   } finally {
     ancestors.delete(value);
   }

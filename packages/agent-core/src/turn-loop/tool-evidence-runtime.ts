@@ -1,10 +1,13 @@
 import type { ToolSet } from 'ai';
-
 import {
   getToolResultSummarizer,
   type ToolResultEvidenceSummary,
 } from '../capability-boundary/tool-evidence.js';
 import type { ToolResultSpill } from '../spill/policy.js';
+import {
+  ToolDispatchCancelledError,
+  withExecutionAbortSignal,
+} from '../tools/execution-control.js';
 import { canonicalSha256Hex } from './canonical-hash.js';
 import {
   AmbiguousToolEffectError,
@@ -83,7 +86,9 @@ export function wrapToolsWithToolFinishCallback(
           const toolCallId = suppliedToolCallId ?? `${toolName}:unknown:${fallbackSequence}`;
           const toolCall = { toolCallId, toolName, input };
           const inputHash = lifecycle ? await canonicalSha256Hex(input) : undefined;
-          let executionOptions = options;
+          let executionOptions = lifecycle
+            ? withExecutionAbortSignal(options, lifecycle.cancellation.abortSignal)
+            : options;
           const operation: ToolOperation | undefined =
             lifecycle && inputHash
               ? {
@@ -123,7 +128,7 @@ export function wrapToolsWithToolFinishCallback(
               throw new InterruptedToolDeliveryError(operation, reservation.reason);
             }
             executionOptions = withToolEffectExecutionContext(
-              options,
+              executionOptions,
               reservation.executionContext
             );
           }
@@ -305,9 +310,7 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 }
 
 function cancellationError(): Error {
-  const error = new Error('tool dispatch cancelled');
-  error.name = 'AbortError';
-  return error;
+  return new ToolDispatchCancelledError();
 }
 
 async function isCancelled(cancellation: Cancellation, options: unknown): Promise<boolean> {

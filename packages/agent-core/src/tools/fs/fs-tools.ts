@@ -1,3 +1,4 @@
+import type { ExecutionAbortOptions } from '../execution-control.js';
 // The folder-grant-scoped filesystem tools: fs.read, fs.write, fs.edit, fs.list,
 // fs.search.
 // Defined as pure AI-SDK `tool()` factories (the repo pins ai@7). agent-core is
@@ -331,9 +332,12 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
    * may legitimately be told a file's contents by the user, and refusing every
    * unread write would break the first save of every file.
    */
-  const preconditionFor = (resolved: string): WriteFileOptions => {
+  const preconditionFor = (resolved: string, control: ExecutionAbortOptions): WriteFileOptions => {
     const expected = receipts.expected(resolved);
-    return expected === undefined ? {} : { precondition: { expectedContentHash: expected } };
+    return {
+      ...(control.abortSignal ? { abortSignal: control.abortSignal } : {}),
+      ...(expected === undefined ? {} : { precondition: { expectedContentHash: expected } }),
+    };
   };
 
   // The spreadsheet author, when the composition wired one. Its presence is what
@@ -363,10 +367,14 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   const writeTool = tool({
     description: fsWriteDescription(grantsNow(), ctx.homeDir),
     inputSchema: writeInputSchema,
-    async execute(input: WriteInput) {
+    async execute(input: WriteInput, control: ExecutionAbortOptions = {}) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
-      const result = await ctx.port.writeFile(resolved, input.contents, preconditionFor(resolved));
+      const result = await ctx.port.writeFile(
+        resolved,
+        input.contents,
+        preconditionFor(resolved, control)
+      );
       // A REFUSED write observed nothing, so the receipt must stand: the retry
       // has to be measured against the bytes we really saw, not against contents
       // that never reached disk.
@@ -385,7 +393,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     description:
       'Change the contents of an existing file inside a granted folder. Provide an absolute path and the full replacement contents.',
     inputSchema: editInputSchema,
-    async execute(input: EditInput) {
+    async execute(input: EditInput, control: ExecutionAbortOptions = {}) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
       if (resolved === null) return OUT_OF_GRANT;
       // No pre-read. It used to happen here purely to feed the diffstat, and it
@@ -393,7 +401,11 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       // before the write always agrees with itself, so it would have made every
       // precondition pass. The port returns what it actually replaced, read
       // under the same lock that replaced it, so one call now does both jobs.
-      const result = await ctx.port.writeFile(resolved, input.contents, preconditionFor(resolved));
+      const result = await ctx.port.writeFile(
+        resolved,
+        input.contents,
+        preconditionFor(resolved, control)
+      );
       if (!result.ok) return { ok: false as const, error: result.error };
       receipts.observed(resolved, result.value.contentHash);
       const diffstat = computeLineDiffstat(result.value.previousContents ?? '', input.contents);
@@ -574,7 +586,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
           description:
             'Create a spreadsheet file (.xlsx) inside a granted folder. Provide an absolute path ending in .xlsx and EITHER `rows` for a single sheet — an array of rows, each an array of cell values (text, numbers, true/false, or null for an empty cell) — OR `sheets` for several, each {name?, rows}. For a live calculation, give a cell as {"formula":"SUM(B2:B6)"} with no leading "=". Overwrites the whole file, so when editing an existing workbook read it with sheet.read first and send back EVERY sheet, or the ones you omit are lost. This is the only way to produce a real .xlsx; fs.write only writes text.',
           inputSchema: writeSheetInputSchema,
-          async execute(input: WriteSheetInput) {
+          async execute(input: WriteSheetInput, control: ExecutionAbortOptions = {}) {
             // Both checks read no disk and disclose nothing, so they run before the
             // grant probe — a call that cannot work is refused without touching the
             // filesystem, and the model gets an authored sentence rather than a
@@ -621,7 +633,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
             const result = await spreadsheetAuthor.writeXlsx(
               resolved,
               workbook,
-              preconditionFor(resolved)
+              preconditionFor(resolved, control)
             );
             // A refused author observed nothing, so — like the text write — the
             // receipt must stand: a retry is measured against the bytes really on

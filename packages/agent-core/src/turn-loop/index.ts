@@ -139,6 +139,11 @@ export {
   type InMemoryTurnDurability,
 } from './in-memory-turn-durability.js';
 export {
+  createManagedAttemptModel,
+  ManagedAttemptError,
+  type ManagedAttemptModelOptions,
+} from './managed-attempt-model.js';
+export {
   dispatchError,
   isSafeToRetry,
   ModelDispatchError,

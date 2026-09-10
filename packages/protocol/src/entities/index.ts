@@ -23,6 +23,8 @@ export * from './first-use.js';
 export * from './footprint.js';
 export * from './groups.js';
 export * from './inference-source.js';
+export * from './managed-attempt.js';
+export * from './managed-catalogue.js';
 export * from './media-signatures.js';
 export * from './memory-provenance.js';
 export * from './model-sources.js';

@@ -48,6 +48,7 @@ export * from './tools/ask-user/index.js';
 export * from './tools/capabilities/index.js';
 export * from './tools/delegation/index.js';
 export * from './tools/documents/index.js';
+export * from './tools/execution-control.js';
 export * from './tools/fetch/index.js';
 export * from './tools/fs/index.js';
 export * from './tools/media/index.js';

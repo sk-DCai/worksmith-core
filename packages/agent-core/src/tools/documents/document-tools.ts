@@ -2,6 +2,7 @@ import type { FolderGrant } from '@worksmith/protocol';
 import { createSafeToolError } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import type { ExecutionAbortOptions } from '../execution-control.js';
 import type { FileWorkspacePort, WriteFileOptions } from '../fs/file-workspace-port.js';
 import { createInMemoryFileReadReceipts, type FileReadReceipts } from '../fs/read-receipts.js';
 import { summarizeRead, summarizeWrite } from '../fs/summaries.js';
@@ -132,9 +133,12 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
   const grantsNow = (): readonly FolderGrant[] =>
     typeof context.grants === 'function' ? context.grants() : context.grants;
   const receipts = context.readReceipts ?? createInMemoryFileReadReceipts();
-  const preconditionFor = (resolved: string): WriteFileOptions => {
+  const preconditionFor = (resolved: string, control: ExecutionAbortOptions): WriteFileOptions => {
     const expected = receipts.expected(resolved);
-    return expected === undefined ? {} : { precondition: { expectedContentHash: expected } };
+    return {
+      ...(control.abortSignal ? { abortSignal: control.abortSignal } : {}),
+      ...(expected === undefined ? {} : { precondition: { expectedContentHash: expected } }),
+    };
   };
 
   /** Resolve, then run `work`. Every tool here shares exactly this preamble. */
@@ -155,7 +159,9 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
       return withResolved(input.path, async (resolved) => {
         const result = await context.documents.readSheet(resolved);
         if (!result.ok) return { ok: false as const, error: result.error };
-        return { ok: true as const, path: input.path, ...result.value };
+        const { contentHash, ...parsed } = result.value;
+        receipts.observed(resolved, contentHash);
+        return { ok: true as const, path: input.path, ...parsed };
       });
     },
   });
@@ -168,7 +174,9 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
       return withResolved(input.path, async (resolved) => {
         const result = await context.documents.readDocument(resolved);
         if (!result.ok) return { ok: false as const, error: result.error };
-        return { ok: true as const, path: input.path, ...result.value };
+        const { contentHash, ...parsed } = result.value;
+        receipts.observed(resolved, contentHash);
+        return { ok: true as const, path: input.path, ...parsed };
       });
     },
   });
@@ -181,14 +189,16 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
       return withResolved(input.path, async (resolved) => {
         const result = await context.documents.readPdfText(resolved);
         if (!result.ok) return { ok: false as const, error: result.error };
-        return { ok: true as const, path: input.path, ...result.value };
+        const { contentHash, ...parsed } = result.value;
+        receipts.observed(resolved, contentHash);
+        return { ok: true as const, path: input.path, ...parsed };
       });
     },
   });
 
   /** The shared body of the two create tools — same shape, different format. */
   const createWith = (extension: 'docx' | 'pdf', write: DocumentPort['createDocument']) =>
-    async function execute(input: CreateInput) {
+    async function execute(input: CreateInput, control: ExecutionAbortOptions = {}) {
       // Both checks read no disk and disclose nothing, so they run before the
       // grant probe: a call that cannot work is refused without touching the
       // filesystem, and the model gets an authored sentence rather than a bare
@@ -209,7 +219,7 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
             blocks: input.blocks,
             ...(input.title === undefined ? {} : { title: input.title }),
           },
-          preconditionFor(resolved)
+          preconditionFor(resolved, control)
         );
         if (!result.ok) return { ok: false as const, error: result.error };
         receipts.observed(resolved, result.value.contentHash);
