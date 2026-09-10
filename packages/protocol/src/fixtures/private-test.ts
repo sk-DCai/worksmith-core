@@ -67,6 +67,7 @@ export const PRIVATE_TEST_CAPTURED_INTENT_FIXTURE = {
   model: null,
   configuration: null,
   work: null,
+  admission: null,
   checkpoint: 'captured',
   interruption: null,
   createdAt: timestamp,
@@ -82,7 +83,31 @@ const configured = {
 const committed = {
   ...configured,
   checkpoint: 'agent_created',
-  work: { agentId: 'fixture-agent', taskId: 'fixture-task', runId: 'fixture-run' },
+  work: { agentId: 'fixture-agent', taskId: 'fixture-task' },
+  admission: {
+    request: {
+      clientRequestId: 'fixture-start-request',
+      agentId: 'fixture-agent',
+      taskId: 'fixture-task',
+      inputMessageId: configured.goalMessageId,
+      content: configured.goal,
+      // Structural example only; M06 binds managed funding through the existing start seam.
+      provider: { providerId: 'anthropic', modelId: pin.modelId, options: {} },
+      projectId: null,
+      acknowledgeSensitiveContent: false,
+    },
+    receipt: null,
+  },
+} satisfies AgentCreationIntent;
+const admitted = {
+  ...committed,
+  admission: {
+    ...committed.admission,
+    receipt: {
+      runtimeRunId: 'runtime-run-9327ba002c50f5f12f49025a5b23b456',
+      productRunId: 'product-run-9327ba002c50f5f12f49025a5b23b456',
+    },
+  },
 } satisfies AgentCreationIntent;
 export const PRIVATE_TEST_INTENT_FIXTURES = {
   captured: PRIVATE_TEST_CAPTURED_INTENT_FIXTURE,
@@ -90,8 +115,9 @@ export const PRIVATE_TEST_INTENT_FIXTURES = {
   configured,
   committed,
   interruptedAfterCommit: { ...committed, interruption: 'network_unavailable' },
-  running: { ...committed, checkpoint: 'run_started' },
-  finished: { ...committed, checkpoint: 'finished' },
+  admittedBeforeCheckpoint: admitted,
+  running: { ...admitted, checkpoint: 'run_started' },
+  finished: { ...admitted, checkpoint: 'finished' },
   laterCreation: {
     ...PRIVATE_TEST_CAPTURED_INTENT_FIXTURE,
     intentId: 'fixture-intent-2',
@@ -114,12 +140,14 @@ export const PRIVATE_TEST_WORKSPACE_FIXTURE = {
 export const PRIVATE_TEST_SCOPE_FIXTURE = {
   workspaceId: 'fixture-workspace',
   ...committed.work,
+  runId: admitted.admission.receipt.runtimeRunId,
   chatScopeId: 'fixture-chat',
   folderGrantIds: [],
 } satisfies TaskWorkspaceScope;
 export const PRIVATE_TEST_OUTPUT_FIXTURE = {
   schemaVersion: 1,
   ...committed.work,
+  runId: admitted.admission.receipt.runtimeRunId,
   chatScopeId: 'fixture-chat',
   updatedAt: timestamp,
   outputs: [

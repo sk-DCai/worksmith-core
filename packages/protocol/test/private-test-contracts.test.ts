@@ -72,8 +72,54 @@ describe('private-test contract fixtures (synthetic, not live proof)', () => {
     ).toEqual([]);
     expect(PRIVATE_TEST_OUTPUT_FIXTURE.taskId).toBe(PRIVATE_TEST_SCOPE_FIXTURE.taskId);
     expect(PRIVATE_TEST_OUTPUT_FIXTURE.runId).toBe(
-      PRIVATE_TEST_INTENT_FIXTURES.committed.work.runId
+      PRIVATE_TEST_INTENT_FIXTURES.running.admission.receipt.runtimeRunId
     );
+  });
+});
+
+describe('existing runtime admission seam', () => {
+  it('retains the exact request key and payload across the admission/checkpoint crash gap', () => {
+    const { committed, admittedBeforeCheckpoint, interruptedAfterCommit, running } =
+      PRIVATE_TEST_INTENT_FIXTURES;
+    for (const fixture of [committed, admittedBeforeCheckpoint, interruptedAfterCommit, running]) {
+      const parsed = agentCreationIntentSchema.parse(JSON.parse(JSON.stringify(fixture)));
+      expect(parsed.admission?.request).toEqual(committed.admission.request);
+      expect(parsed.admission?.request.clientRequestId).toBe('fixture-start-request');
+      expect(parsed.work).not.toHaveProperty('runId');
+    }
+    expect(committed.admission.receipt).toBeNull();
+    expect(admittedBeforeCheckpoint.checkpoint).toBe('agent_created');
+    expect(running.admission.receipt.runtimeRunId).not.toBe(running.admission.receipt.productRunId);
+  });
+
+  it('requires admitted IDs after start and rejects a regenerated or mismatched original payload', () => {
+    const { committed, running } = PRIVATE_TEST_INTENT_FIXTURES;
+    expect(
+      agentCreationIntentSchema.safeParse({ ...running, admission: committed.admission }).success
+    ).toBe(false);
+    expect(agentCreationIntentSchema.safeParse({ ...committed, admission: null }).success).toBe(
+      false
+    );
+    for (const field of ['agentId', 'taskId', 'inputMessageId', 'content']) {
+      expect(
+        agentCreationIntentSchema.safeParse({
+          ...committed,
+          admission: {
+            ...committed.admission,
+            request: { ...committed.admission.request, [field]: 'changed' },
+          },
+        }).success
+      ).toBe(false);
+    }
+    expect(
+      agentCreationIntentSchema.safeParse({
+        ...committed,
+        admission: {
+          ...committed.admission,
+          request: { ...committed.admission.request, runId: 'caller-reserved' },
+        },
+      }).success
+    ).toBe(false);
   });
 });
 
@@ -181,7 +227,7 @@ describe('authority and state boundary checks', () => {
     expect(
       agentCreationIntentSchema.safeParse({
         ...PRIVATE_TEST_INTENT_FIXTURES.committed,
-        work: { agentId: 'agent', taskId: 'task' },
+        work: { agentId: 'agent' },
       }).success
     ).toBe(false);
   });
@@ -205,7 +251,7 @@ describe('authority and state boundary checks', () => {
     expect(
       agentCreationIntentSchema.safeParse({
         ...PRIVATE_TEST_INTENT_FIXTURES.committed,
-        work: { ...PRIVATE_TEST_INTENT_FIXTURES.committed.work, runId: '../escape' },
+        work: { ...PRIVATE_TEST_INTENT_FIXTURES.committed.work, taskId: '../escape' },
       }).success
     ).toBe(false);
   });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { runtimeIdSchema } from '../runtime/limits.js';
+import { startRunRequestSchema } from '../runtime/start-run-contract.js';
 import { agentDescriptionSchema, agentNameSchema, agentPersonaSchema } from './agent.js';
 import { modelPinSchema } from './agent-model-pin.js';
 import { isoTimestampSchema } from './common.js';
@@ -24,15 +25,30 @@ export const creationModelSelectionSchema = z.discriminatedUnion('kind', [
 ]);
 export type CreationModelSelection = z.infer<typeof creationModelSelectionSchema>;
 
-/** Reserved together by the desktop transaction; reused by the existing durable runtime. */
+/** Agent/task mapping committed by desktop; runtime and product runs are admitted later. */
 export const createdWorkIdentitySchema = z
   .object({
     agentId: runtimeIdSchema,
     taskId: runtimeIdSchema,
-    runId: runtimeIdSchema,
   })
   .strict();
 export type CreatedWorkIdentity = z.infer<typeof createdWorkIdentitySchema>;
+
+/** Existing start API takes this exact persisted request, never a caller-reserved runId. */
+export const firstRunAdmissionSchema = z
+  .object({
+    request: startRunRequestSchema,
+    /** Null until admission returns; a crash before saving it retries the same request. */
+    receipt: z
+      .object({
+        runtimeRunId: runtimeIdSchema,
+        productRunId: runtimeIdSchema,
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type FirstRunAdmission = z.infer<typeof firstRunAdmissionSchema>;
 
 /** Durable desktop record. Parsing a record does not authenticate or authorize its owner. */
 export const agentCreationIntentSchema = z
@@ -55,6 +71,7 @@ export const agentCreationIntentSchema = z
     model: creationModelSelectionSchema.nullable(),
     configuration: generatedAgentConfigurationSchema.nullable(),
     work: createdWorkIdentitySchema.nullable(),
+    admission: firstRunAdmissionSchema.nullable(),
     checkpoint: z.enum(['captured', 'configured', 'agent_created', 'run_started', 'finished']),
     /** Recovery never erases the last durable checkpoint or goal. */
     interruption: z
@@ -85,6 +102,37 @@ export const agentCreationIntentSchema = z
       }
     }
     const committed = ['agent_created', 'run_started', 'finished'].includes(intent.checkpoint);
+    if (committed !== (intent.admission !== null))
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['admission'],
+        message: 'Committed work requires the exact durable start request',
+      });
+    if (intent.admission !== null && intent.work !== null) {
+      const { request } = intent.admission;
+      const matches =
+        request.agentId === intent.work.agentId &&
+        request.taskId === intent.work.taskId &&
+        request.inputMessageId === intent.goalMessageId &&
+        request.content === intent.goal;
+      if (!matches)
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['admission', 'request'],
+          message: 'Start request must retain the committed owner, task and original message',
+        });
+    }
+    if (
+      ['run_started', 'finished'].includes(intent.checkpoint) &&
+      intent.admission?.receipt == null
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['admission', 'receipt'],
+        message: 'Started work requires both admitted runtime and product run identities',
+      });
+    }
+
     if (committed !== (intent.work !== null))
       context.addIssue({
         code: z.ZodIssueCode.custom,
