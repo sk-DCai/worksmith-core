@@ -73,6 +73,7 @@ import {
   subscribeRunResponseSchema,
   withSerializedByteCap,
 } from '../runtime/index.js';
+import { accountChannels } from './account-channels.js';
 import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
 import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
 import { type artifactChannels, withArtifactChannels } from './artifact-document.js';
@@ -117,6 +118,7 @@ const connectionIdSchema = runtimeIdSchema;
  * RunStreamEnvelope values.
  */
 const channelMapBase = {
+  account: accountChannels,
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
     ...notificationChannels,
