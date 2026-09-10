@@ -540,11 +540,13 @@ async function dispatchModelStep(
   // Provider clients and key material are reconstructed only at dispatch.
   let model: LanguageModel;
   try {
+    dispatchSignal.throwIfAborted();
     model = await options.resolveModel({
       descriptor: input.provider,
       abortSignal: dispatchSignal,
       attempt: { runId: input.runId, attemptId: input.attemptId, stepIndex: input.stepIndex },
     });
+    dispatchSignal.throwIfAborted();
   } catch (cause) {
     throw dispatchError(cause, 'pre_acceptance');
   }

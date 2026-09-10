@@ -39,6 +39,7 @@ export const safeToolErrorCodeSchema = z.enum([
   // an `io_error`: nothing failed on the host, and the next move is to narrow
   // the work rather than to stop and tell the user.
   'timed_out',
+  'cancelled',
   // A command RAN and reported failure itself. The tool did its job; the
   // program disagreed, and its own output is the explanation.
   'command_failed',
@@ -92,6 +93,8 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   not_a_file: { code: 'not_a_file', message: 'That path is not a file.' },
   already_exists: { code: 'already_exists', message: 'That file already exists.' },
   read_failed: { code: 'io_error', message: 'The file could not be read.' },
+  command_cancelled: { code: 'cancelled', message: 'The command was stopped.' },
+  write_cancelled: { code: 'cancelled', message: 'Stopped before the file was saved.' },
   write_failed: { code: 'io_error', message: 'The file could not be saved.' },
   stat_failed: { code: 'io_error', message: 'The file could not be inspected.' },
   link_not_readable: { code: 'io_error', message: 'That path is a link and cannot be read.' },
