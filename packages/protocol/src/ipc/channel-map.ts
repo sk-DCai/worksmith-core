@@ -84,7 +84,8 @@ import {
   browserViewportBoundsSchema,
 } from './browser-navigation.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
-import { capabilityRowSchema, effectiveAccessChannel } from './effective-access-channel.js';
+import { effectiveAccessChannel } from './effective-access-channel.js';
+import { folderAccessChannels, machineAccessResponseSchema } from './folder-access-channels.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
@@ -653,6 +654,7 @@ const channelMapBase = {
   workspace: workspaceChannels,
 
   permissions: {
+    ...folderAccessChannels,
     /** The ONE effective-access read model (plan §4.4) — see its own module. */
     effectiveAccess: effectiveAccessChannel,
     getEffectiveAccess: defineChannel({
@@ -660,20 +662,7 @@ const channelMapBase = {
         z.object({ agentId: runtimeIdSchema }).strict(),
         'Effective-access request'
       ),
-      response: responseCap(
-        z
-          .object({
-            apps: z.array(capabilityRowSchema).max(1_000),
-            machine: z
-              .object({
-                folders: z.array(folderGrantSchema).max(1_000),
-                posture: approvalPostureSchema,
-              })
-              .strict(),
-          })
-          .strict(),
-        'Effective-access response'
-      ),
+      response: responseCap(machineAccessResponseSchema, 'Effective-access response'),
     }),
     setAgentKey: defineChannel({
       request: requestCap(
