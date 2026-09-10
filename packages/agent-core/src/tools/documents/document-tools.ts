@@ -155,7 +155,9 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
       return withResolved(input.path, async (resolved) => {
         const result = await context.documents.readSheet(resolved);
         if (!result.ok) return { ok: false as const, error: result.error };
-        return { ok: true as const, path: input.path, ...result.value };
+        const { contentHash, ...parsed } = result.value;
+        receipts.observed(resolved, contentHash);
+        return { ok: true as const, path: input.path, ...parsed };
       });
     },
   });
@@ -168,7 +170,9 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
       return withResolved(input.path, async (resolved) => {
         const result = await context.documents.readDocument(resolved);
         if (!result.ok) return { ok: false as const, error: result.error };
-        return { ok: true as const, path: input.path, ...result.value };
+        const { contentHash, ...parsed } = result.value;
+        receipts.observed(resolved, contentHash);
+        return { ok: true as const, path: input.path, ...parsed };
       });
     },
   });
@@ -181,7 +185,9 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
       return withResolved(input.path, async (resolved) => {
         const result = await context.documents.readPdfText(resolved);
         if (!result.ok) return { ok: false as const, error: result.error };
-        return { ok: true as const, path: input.path, ...result.value };
+        const { contentHash, ...parsed } = result.value;
+        receipts.observed(resolved, contentHash);
+        return { ok: true as const, path: input.path, ...parsed };
       });
     },
   });
