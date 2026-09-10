@@ -1,6 +1,11 @@
 import { z } from 'zod';
+import { effortIdSchema } from '../runtime/effort-capability.js';
 import { runtimeIdSchema } from '../runtime/limits.js';
-import { agentCreationIntentSchema } from './agent-creation-intent.js';
+import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+import {
+  agentCreationIntentSchema,
+  creationModelSelectionSchema,
+} from './agent-creation-intent.js';
 
 /** Editable typing is distinct from a captured creation intent; it may be blank. */
 export const firstUseDraftSchema = z.string().max(32_000);
@@ -12,6 +17,7 @@ export const firstUseStateSchema = z
     stage: z.enum(['returning', 'draft', 'captured', 'configured', 'agent_created', 'run_started']),
     draft: firstUseDraftSchema,
     intent: agentCreationIntentSchema.nullable(),
+    selectedModel: creationModelSelectionSchema.nullable().optional(),
     recovered: z.boolean(),
     resetEnabled: z.boolean(),
   })
@@ -29,6 +35,15 @@ export const firstUseMutationSchema = z.discriminatedUnion('action', [
       action: z.literal('create-agent'),
       revision: z.number().int().nonnegative().safe(),
       intentId: runtimeIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('select-model'),
+      revision: z.number().int().nonnegative().safe(),
+      providerId: runtimeProviderIdSchema,
+      modelId: runtimeModelIdSchema,
+      effort: effortIdSchema.nullable().optional(),
     })
     .strict(),
   z
