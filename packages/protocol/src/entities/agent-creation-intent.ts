@@ -58,6 +58,10 @@ export const setupOperationSchema = z
     attemptIndex: z.number().int().min(0).max(1),
     state: z.enum(['running', 'completed', 'failed', 'unknown', 'cancelled']),
     ownerSessionId: runtimeIdSchema,
+    sourceRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
   })
   .strict();
 export type SetupOperation = z.infer<typeof setupOperationSchema>;
