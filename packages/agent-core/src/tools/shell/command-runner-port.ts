@@ -11,9 +11,10 @@
 
 import type { SafeToolError } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
+import type { ExecutionAbortOptions } from '../execution-control.js';
 
 /** A fully-decided execution. Nothing here is parsed again downstream. */
-export interface CommandRunRequest {
+export interface CommandRunRequest extends ExecutionAbortOptions {
   /**
    * The program NAME, already checked against the allowlist. Never a path: the
    * runner resolves it against {@link CommandRunRequest.env}'s `PATH` and
@@ -45,6 +46,7 @@ export interface CommandRunRequest {
 
 /** What a finished (or killed) process left behind. */
 export interface CommandRunOutcome {
+  readonly cancelled?: boolean;
   /** Null when the process was killed rather than exiting on its own. */
   readonly exitCode: number | null;
   readonly signal: string | null;
