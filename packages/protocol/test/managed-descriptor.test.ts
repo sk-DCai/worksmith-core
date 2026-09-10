@@ -50,3 +50,12 @@ it('retains exact model channel identity and caller input across the named decla
   >();
   expect(channelMap.models.setAgentPin).toBe(modelsChannels.setAgentPin);
 });
+
+it('keeps managed selections out of personal credential setup', () => {
+  const request = { providerId: 'worksmith-managed', accountLabel: 'Managed' };
+  expect(channelMap.models.connectProvider.request.safeParse(request).success).toBe(false);
+  expect(
+    channelMap.models.connectProvider.request.safeParse({ ...request, providerId: 'anthropic' })
+      .success
+  ).toBe(true);
+});

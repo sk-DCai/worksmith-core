@@ -51,6 +51,7 @@ export const RUNTIME_PROVIDER_IDS = [
   ...PERSONAL_RUNTIME_PROVIDER_IDS,
   'worksmith-managed',
 ] as const;
+export const personalRuntimeProviderIdSchema = z.enum(PERSONAL_RUNTIME_PROVIDER_IDS);
 export const runtimeProviderIdSchema = z.enum(RUNTIME_PROVIDER_IDS);
 export type RuntimeProviderId = z.infer<typeof runtimeProviderIdSchema>;
 
@@ -222,7 +223,7 @@ export const providerDescriptorSchema = z
     z
       .object({
         ...descriptorShape,
-        providerId: z.enum(PERSONAL_RUNTIME_PROVIDER_IDS),
+        providerId: personalRuntimeProviderIdSchema,
         keyReference: providerKeyReferenceSchema,
       })
       .strict(),
