@@ -81,6 +81,7 @@ import { automationChannels } from './automation-channels.js';
 import { browserChannels } from './browser-channels.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
 import { capabilityRowSchema, effectiveAccessChannel } from './effective-access-channel.js';
+import { type firstUseChannels, withFirstUseChannels } from './first-use-channels.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
 import { modelsChannels } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
@@ -841,9 +842,13 @@ const channelMapWithArtifacts: typeof channelMapWithTranscript & {
   readonly artifacts: typeof artifactChannels;
 } = withArtifactChannels(channelMapWithTranscript);
 
-export const channelMap: typeof channelMapWithArtifacts & {
+const channelMapWithAccount: typeof channelMapWithArtifacts & {
   readonly account: typeof accountChannels;
 } = withAccountChannels(channelMapWithArtifacts);
+
+export const channelMap: typeof channelMapWithAccount & {
+  readonly firstUse: typeof firstUseChannels;
+} = withFirstUseChannels(channelMapWithAccount);
 
 export type ChannelMap = typeof channelMap;
 
