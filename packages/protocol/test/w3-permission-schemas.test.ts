@@ -125,13 +125,14 @@ describe('grantModeSchema', () => {
 });
 
 describe('approvalGrantCategorySchema', () => {
-  it('covers the closed W3 category set', () => {
+  it('covers the closed approval category set', () => {
     expect(approvalGrantCategorySchema.options).toEqual([
       'file_write',
       'file_edit',
       'file_read',
       'folder_access',
       'shell_command',
+      'app_action',
     ]);
   });
 });
