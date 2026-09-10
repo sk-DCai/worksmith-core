@@ -140,8 +140,10 @@ export {
 } from './in-memory-turn-durability.js';
 export {
   createManagedAttemptModel,
+  createManagedSetupAttemptModel,
   ManagedAttemptError,
   type ManagedAttemptModelOptions,
+  type ManagedSetupAttemptModelOptions,
 } from './managed-attempt-model.js';
 export {
   dispatchError,

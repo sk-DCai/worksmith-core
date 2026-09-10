@@ -9,7 +9,7 @@ export const firstUseStateSchema = z
     profileId: runtimeIdSchema,
     firstRunId: runtimeIdSchema,
     revision: z.number().int().nonnegative().safe(),
-    stage: z.enum(['returning', 'draft', 'captured']),
+    stage: z.enum(['returning', 'draft', 'captured', 'configured']),
     draft: firstUseDraftSchema,
     intent: agentCreationIntentSchema.nullable(),
     recovered: z.boolean(),
@@ -17,6 +17,10 @@ export const firstUseStateSchema = z
   })
   .strict();
 export const firstUseMutationSchema = z.discriminatedUnion('action', [
+  z
+    .object({ action: z.literal('configure'), revision: z.number().int().nonnegative().safe() })
+    .strict(),
+  z.object({ action: z.literal('stop'), operationId: runtimeIdSchema }).strict(),
   z.object({ action: z.literal('read') }).strict(),
   z
     .object({
