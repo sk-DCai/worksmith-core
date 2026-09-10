@@ -83,6 +83,11 @@ export interface CreateAiSdkModelStepRunnerOptions {
   readonly resolveModel: (input: {
     readonly descriptor: ProviderDescriptor;
     readonly abortSignal: AbortSignal;
+    readonly attempt: {
+      readonly runId: string;
+      readonly attemptId: string;
+      readonly stepIndex: number;
+    };
   }) => LanguageModel | Promise<LanguageModel>;
   /** Detached subscriber publication. Rejections are observed but never fail the model attempt. */
   readonly publishChunk?: (
@@ -539,6 +544,7 @@ async function dispatchModelStep(
     model = await options.resolveModel({
       descriptor: input.provider,
       abortSignal: dispatchSignal,
+      attempt: { runId: input.runId, attemptId: input.attemptId, stepIndex: input.stepIndex },
     });
     dispatchSignal.throwIfAborted();
   } catch (cause) {

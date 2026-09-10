@@ -1,0 +1,182 @@
+import { z } from 'zod';
+
+export const MANAGED_ATTEMPT_MAX_BYTES = 512 * 1_024;
+export const MANAGED_STREAM_MAX_BYTES = 2 * 1_024 * 1_024;
+const id = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_.:-]+$/u);
+const text = z.string().max(MANAGED_ATTEMPT_MAX_BYTES);
+const jsonValue = z.unknown().refine((value) => value !== undefined);
+const name = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+// Only signed thinking continuity is permitted from provider metadata. This
+// cannot select credentials, endpoints, provider tools, routing or call options.
+const thinking = z.object({ signature: text.optional(), redactedData: text.optional() }).strict();
+export const managedThinkingMetadataSchema = z
+  .object({
+    anthropic: thinking.optional(),
+    amazonBedrock: thinking.optional(),
+    bedrock: thinking.optional(),
+  })
+  .strict();
+const textPart = z.object({ type: z.literal('text'), text }).strict();
+const reasoningPart = z
+  .object({
+    type: z.literal('reasoning'),
+    text,
+    providerOptions: managedThinkingMetadataSchema.optional(),
+  })
+  .strict();
+const toolCall = z
+  .object({
+    type: z.literal('tool-call'),
+    toolCallId: id,
+    toolName: name,
+    input: jsonValue,
+  })
+  .strict();
+const toolOutput = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text'), value: text }).strict(),
+  z.object({ type: z.literal('error-text'), value: text }).strict(),
+  z.object({ type: z.literal('json'), value: jsonValue }).strict(),
+  z.object({ type: z.literal('error-json'), value: jsonValue }).strict(),
+  z.object({ type: z.literal('execution-denied'), reason: text.optional() }).strict(),
+  z.object({ type: z.literal('content'), value: z.array(textPart).max(256) }).strict(),
+]);
+const toolResult = z
+  .object({
+    type: z.literal('tool-result'),
+    toolCallId: id,
+    toolName: name,
+    output: toolOutput,
+  })
+  .strict();
+export const managedPromptSchema = z
+  .array(
+    z.discriminatedUnion('role', [
+      z.object({ role: z.literal('system'), content: text }).strict(),
+      z.object({ role: z.literal('user'), content: z.array(textPart).max(256) }).strict(),
+      z
+        .object({
+          role: z.literal('assistant'),
+          content: z.array(z.union([textPart, reasoningPart, toolCall])).max(256),
+        })
+        .strict(),
+      z.object({ role: z.literal('tool'), content: z.array(toolResult).max(256) }).strict(),
+    ])
+  )
+  .min(1)
+  .max(512);
+
+/** One provider generation. No account ID, secret, URL or opaque options bag. */
+export const managedAttemptRequestSchema = z
+  .object({
+    version: z.literal(1),
+    runId: id,
+    attemptId: id,
+    stepIndex: z.number().int().min(0).max(10_000),
+    modelId: z.string().min(1).max(128),
+    prompt: managedPromptSchema,
+    maxOutputTokens: z.number().int().min(1).max(16_384),
+    reasoning: z.enum(['provider-default', 'none', 'low', 'medium', 'high']).optional(),
+    tools: z
+      .array(
+        z
+          .object({
+            type: z.literal('function'),
+            name,
+            description: text.optional(),
+            inputSchema: z.record(z.unknown()),
+          })
+          .strict()
+      )
+      .max(128)
+      .optional(),
+    toolChoice: z
+      .union([
+        z.object({ type: z.enum(['auto', 'none', 'required']) }).strict(),
+        z.object({ type: z.literal('tool'), toolName: name }).strict(),
+      ])
+      .optional(),
+  })
+  .strict();
+export type ManagedAttemptRequest = z.infer<typeof managedAttemptRequestSchema>;
+
+const count = z.number().int().nonnegative().safe().optional();
+export const managedUsageSchema = z.object({
+  inputTokens: z.object({ total: count, noCache: count, cacheRead: count, cacheWrite: count }),
+  outputTokens: z.object({ total: count, text: count, reasoning: count }),
+});
+export const managedRouteSchema = z.object({
+  requestedProvider: z.literal('bedrock'),
+  actualProvider: z.string().max(128).nullable(),
+  actualModel: z.string().max(128).nullable(),
+  credentialType: z.enum(['byok', 'system']).nullable(),
+});
+export const managedAttemptDiagnosticSchema = z
+  .object({
+    attemptId: id,
+    state: z.enum(['completed', 'unknown']),
+    usage: managedUsageSchema.nullable(),
+    route: managedRouteSchema,
+    gatewayGenerationId: z.string().max(256).nullable(),
+    gatewayCost: z
+      .string()
+      .regex(/^\d+(\.\d+)?$/u)
+      .max(64)
+      .nullable(),
+  })
+  .strict();
+export type ManagedAttemptDiagnostic = z.infer<typeof managedAttemptDiagnosticSchema>;
+
+const block = { id, providerMetadata: managedThinkingMetadataSchema.optional() };
+/** Deliberate text/reasoning/function-tool subset of the pinned SDK v4 stream. */
+export const managedModelPartSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('stream-start'), warnings: z.array(z.never()).max(0) }),
+  z.object({ type: z.literal('text-start'), ...block }),
+  z.object({ type: z.literal('text-delta'), ...block, delta: text }),
+  z.object({ type: z.literal('text-end'), ...block }),
+  z.object({ type: z.literal('reasoning-start'), ...block }),
+  z.object({ type: z.literal('reasoning-delta'), ...block, delta: text }),
+  z.object({ type: z.literal('reasoning-end'), ...block }),
+  z.object({ type: z.literal('tool-input-start'), id, toolName: name }),
+  z.object({ type: z.literal('tool-input-delta'), id, delta: text }),
+  z.object({ type: z.literal('tool-input-end'), id }),
+  z.object({ type: z.literal('tool-call'), toolCallId: id, toolName: name, input: text }),
+  z.object({
+    type: z.literal('finish'),
+    usage: managedUsageSchema,
+    finishReason: z.object({
+      unified: z.enum(['stop', 'length', 'content-filter', 'tool-calls', 'error', 'other']),
+      raw: z.string().max(128).optional(),
+    }),
+  }),
+]);
+export const managedAttemptEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('part'), part: managedModelPartSchema }).strict(),
+  z.object({ type: z.literal('diagnostic'), diagnostic: managedAttemptDiagnosticSchema }).strict(),
+  z.object({ type: z.literal('error'), code: z.literal('attempt_outcome_unknown') }).strict(),
+]);
+export type ManagedAttemptEvent = z.infer<typeof managedAttemptEventSchema>;
+export const managedAttemptErrorSchema = z
+  .object({
+    error: z.enum([
+      'validation_error',
+      'reauthentication_required',
+      'tester_not_allowed',
+      'runtime_unavailable',
+      'model_unavailable',
+      'attempt_conflict',
+      'attempt_in_progress',
+      'attempt_outcome_unknown',
+      'test_limit_exceeded',
+    ]),
+    dispatch: z.enum(['not_dispatched', 'unknown']),
+    diagnostic: managedAttemptDiagnosticSchema.optional(),
+  })
+  .strict();
