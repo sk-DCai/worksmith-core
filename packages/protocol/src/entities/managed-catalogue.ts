@@ -78,9 +78,9 @@ export const managedCatalogueSchema = z
     freshness: z.enum(['fresh', 'stale', 'unavailable']),
     observedAt: isoTimestampSchema.nullable(),
     checkedAt: isoTimestampSchema,
-    routeStatus: z.literal('unavailable'),
+    routeStatus: z.enum(['unavailable', 'configured']),
     /** M05/M06 must integrate and validate dispatch before readiness changes. */
-    routeReason: z.literal('managed_route_pending'),
+    routeReason: z.literal('managed_route_pending').nullable(),
     defaultModelId: z.string().max(160).nullable(),
     pricing: z
       .object({
@@ -96,6 +96,9 @@ export const managedCatalogueSchema = z
   .superRefine((value, ctx) => {
     const ids = value.models.map((model) => model.id);
     if (
+      (value.routeStatus === 'configured'
+        ? value.routeReason !== null
+        : value.routeReason !== 'managed_route_pending') ||
       new Set(ids).size !== ids.length ||
       (value.freshness === 'unavailable'
         ? value.observedAt !== null || value.defaultModelId !== null

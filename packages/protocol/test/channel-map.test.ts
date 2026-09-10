@@ -75,7 +75,7 @@ describe('channelMap.models', () => {
   });
 
   it('every channel is a plain invoke channel', () => {
-    for (const channel of Object.values(models)) {
+    for (const channel of Object.values({ ...models })) {
       expect(channel.kind).toBe('invoke');
     }
   });

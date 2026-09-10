@@ -82,7 +82,7 @@ import { browserChannels } from './browser-channels.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
 import { capabilityRowSchema, effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
-import { modelsChannels } from './models-channels.js';
+import { modelsChannels as modelsChannelDefinitions } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
 import { transcriptArtifactReferenceChannel } from './transcript-artifact-reference-channel.js';
 import { type transcriptChannels, withTranscriptChannels } from './transcript-channels.js';
@@ -112,6 +112,10 @@ const connectionIdSchema = runtimeIdSchema;
  * setup; its transferred MessagePort carries independently validated
  * RunStreamEnvelope values.
  */
+// A named interface preserves exact schemas while bounding declaration serialization.
+interface ModelsChannels extends Readonly<typeof modelsChannelDefinitions> {}
+const modelsChannels: ModelsChannels = modelsChannelDefinitions;
+
 const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
