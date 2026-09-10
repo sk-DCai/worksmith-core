@@ -73,21 +73,18 @@ import {
   subscribeRunResponseSchema,
   withSerializedByteCap,
 } from '../runtime/index.js';
+import { type accountChannels, withAccountChannels } from './account-channels.js';
 import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
 import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
 import { type artifactChannels, withArtifactChannels } from './artifact-document.js';
 import { automationChannels } from './automation-channels.js';
-import {
-  BROWSER_URL_MAX_LENGTH,
-  browserNavigationAckSequenceSchema,
-  browserNavigationResultSchema,
-  browserViewportBoundsSchema,
-} from './browser-navigation.js';
+import { browserChannels } from './browser-channels.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
 import { effectiveAccessChannel } from './effective-access-channel.js';
+import { type firstUseChannels, withFirstUseChannels } from './first-use-channels.js';
 import { folderAccessChannels, machineAccessResponseSchema } from './folder-access-channels.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
-import { modelsChannels } from './models-channels.js';
+import { modelsChannels as modelsChannelDefinitions } from './models-channels.js';
 import { notificationChannels } from './notification-channels.js';
 import { transcriptArtifactReferenceChannel } from './transcript-artifact-reference-channel.js';
 import { type transcriptChannels, withTranscriptChannels } from './transcript-channels.js';
@@ -196,6 +193,10 @@ const permissionsChannels: PermissionsChannels = permissionsChannelDefinitions;
  * setup; its transferred MessagePort carries independently validated
  * RunStreamEnvelope values.
  */
+// A named interface preserves exact schemas while bounding declaration serialization.
+interface ModelsChannels extends Readonly<typeof modelsChannelDefinitions> {}
+const modelsChannels: ModelsChannels = modelsChannelDefinitions;
+
 const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
@@ -672,38 +673,7 @@ const channelMapBase = {
    */
   models: modelsChannels,
 
-  /**
-   * The built-in browser side panel (spec 04 §5c; QA remediation #4). Both
-   * channels terminate in MAIN, which owns the isolated guest surface and the
-   * navigation policy: the renderer sends the raw typed input, main normalizes
-   * and validates it (http/https only, `resolveBrowserNavigationTarget`) and
-   * answers with the honest outcome — loaded, blocked, or failed. The renderer
-   * never gets to claim a navigation happened; only main's verdict does.
-   * `setViewport` mirrors the panel's content-area geometry so main can place
-   * the guest view; no page content crosses in either direction.
-   */
-  browser: {
-    navigate: defineChannel({
-      request: requestCap(
-        z.object({ url: z.string().min(1).max(BROWSER_URL_MAX_LENGTH) }).strict(),
-        'Browser-navigate request'
-      ),
-      response: publicResponseSchema(browserNavigationResultSchema),
-    }),
-    setViewport: defineChannel({
-      request: requestCap(
-        z
-          .object({
-            bounds: browserViewportBoundsSchema,
-            visible: z.boolean(),
-            navigationSequence: browserNavigationAckSequenceSchema,
-          })
-          .strict(),
-        'Browser-viewport request'
-      ),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-  },
+  browser: browserChannels,
 
   /**
    * The Home "Needs your decision" inbox (W3 §D2). Additive to the per-run
@@ -868,9 +838,17 @@ const channelMapWithTranscript: typeof channelMapBase & {
   readonly transcript: typeof transcriptChannels;
 } = withTranscriptChannels(channelMapBase);
 
-export const channelMap: typeof channelMapWithTranscript & {
+const channelMapWithArtifacts: typeof channelMapWithTranscript & {
   readonly artifacts: typeof artifactChannels;
 } = withArtifactChannels(channelMapWithTranscript);
+
+const channelMapWithAccount: typeof channelMapWithArtifacts & {
+  readonly account: typeof accountChannels;
+} = withAccountChannels(channelMapWithArtifacts);
+
+export const channelMap: typeof channelMapWithAccount & {
+  readonly firstUse: typeof firstUseChannels;
+} = withFirstUseChannels(channelMapWithAccount);
 
 export type ChannelMap = typeof channelMap;
 

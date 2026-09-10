@@ -172,19 +172,7 @@ describe('prepareAgentTurn agent persona', () => {
   });
 });
 
-// -- The three turn-context ports production has not composed yet -------------
-//
-// `skillContext`, `designSystem` and `history.loadInboundAttachments` are all
-// still bootstrap-smoke doubles in shipped builds (see
-// `apps/desktop/src/agent/production-port-manifest.ts`). Each is blocked on a
-// producer that does not exist — there is no product-real skill catalog, no
-// durable design-system record, and nothing anywhere writes an attachment.
-//
-// What CAN be pinned today is the half that will be inherited unexamined the
-// day a producer arrives: whether the runtime actually CONSUMES what these
-// ports return. A port whose adapter is written against a consumption path that
-// silently drops it is the exact defect this workstream exists to end, so the
-// consumption side is proven here first, while it is still cheap.
+// Context consumption stays covered independently of production adapters.
 
 describe('prepareAgentTurn skill context', () => {
   it('carries the skill context section into the built instructions', async () => {
@@ -206,6 +194,7 @@ describe('prepareAgentTurn skill context', () => {
       agentId: 'agent-1',
       conversationId: 'conv-1',
       taskId: 'task-1',
+      inventory: { tools: [], capabilities: [] },
     });
   });
 
@@ -450,5 +439,97 @@ describe('default prompt builder persona fragment', () => {
 
   it('omits the section entirely for a null persona', () => {
     expect(build(null)).not.toContain('configured this agent');
+  });
+});
+
+describe('verified first-party instruction context', () => {
+  const context = {
+    kind: 'verified-first-party' as const,
+    skills: [
+      {
+        id: 'worksmith:planning',
+        version: '1.0.0',
+        contentHash: `sha256:${'a'.repeat(64)}`,
+        body: `${'Complete guidance. '.repeat(240)}FINAL WORKFLOW STEP`,
+      },
+    ],
+  };
+
+  it('retains a complete body beyond the legacy budget and records its identity in the capability surface', async () => {
+    const result = await prepare({
+      ports: ports({ skillContext: { loadAvailableSkillsContext: async () => context } }),
+    });
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.instructions).toContain(context.skills[0]?.body);
+    expect(result.value.instructions).toContain('worksmith:planning');
+    expect(result.value.instructions).toContain(context.skills[0]?.contentHash);
+    expect(result.value.instructions).toContain('VERIFIED_FIRST_PARTY_SKILLS');
+    expect(result.value.instructions).not.toContain('UNTRUSTED_SKILL_CONTEXT');
+    expect(result.value.capabilitySurface.skillIndex).toContain('FINAL WORKFLOW STEP');
+  });
+
+  it('builds the actual tools once before reading context and keeps non-enumerable capability metadata', async () => {
+    const { attachGatedToolMetadata } = await import('../../tools/tool-metadata.js');
+    const { tool } = await import('ai');
+    const { z } = await import('zod');
+    const order: string[] = [];
+    const definition = attachGatedToolMetadata(
+      tool({ inputSchema: z.object({}), execute: async () => 'done' }),
+      {
+        permissionKey: 'fs.read',
+        riskProfile: 'low',
+        summarize: () => ({ question: 'Read?', redactedArgs: {}, riskProfile: 'low' }),
+      }
+    );
+    const buildTools = vi.fn(async () => {
+      order.push('tools');
+      return { 'sheet.read': definition };
+    });
+    const loadAvailableSkillsContext = vi.fn(async () => {
+      order.push('skills');
+      return context;
+    });
+    const result = await prepare({
+      ports: ports({ toolRegistry: { buildTools }, skillContext: { loadAvailableSkillsContext } }),
+    });
+    expect(result.ok).toBe(true);
+    expect(buildTools).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['tools', 'skills']);
+    expect(loadAvailableSkillsContext).toHaveBeenCalledWith(
+      expect.objectContaining({ inventory: { tools: ['sheet.read'], capabilities: ['fs.read'] } })
+    );
+    if (result.ok) expect(Object.keys(result.value.tools)).toEqual(['sheet.read']);
+  });
+
+  it('does not read instruction context when tool initialization fails', async () => {
+    const loadAvailableSkillsContext = vi.fn(async () => context);
+    const result = await prepare({
+      ports: ports({
+        toolRegistry: {
+          buildTools: async () => {
+            throw new Error('registry unavailable');
+          },
+        },
+        skillContext: { loadAvailableSkillsContext },
+      }),
+    });
+    expect(result.ok).toBe(false);
+    expect(loadAvailableSkillsContext).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized typed packets whole instead of truncating their guidance', async () => {
+    const result = await prepare({
+      ports: ports({
+        skillContext: {
+          loadAvailableSkillsContext: async () => ({
+            ...context,
+            skills: context.skills.map((skill) => ({ ...skill, body: 'too large'.repeat(1000) })),
+          }),
+        },
+      }),
+    });
+    if (!result.ok) throw new Error('preparation failed');
+    expect(result.value.instructions).not.toContain('VERIFIED_FIRST_PARTY_SKILLS');
+    expect(result.value.capabilitySurface.skillIndex).toBeNull();
   });
 });

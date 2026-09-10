@@ -108,7 +108,10 @@ describe('MODEL_CATALOG', () => {
 
   it('never leaves a catalog model on a ceiling too small for a long answer', () => {
     for (const entry of MODEL_CATALOG) {
-      expect(entry.maxOutputTokens ?? 0).toBeGreaterThanOrEqual(8_192);
+      // Private-test managed attempts have the operator's conservative output cap.
+      expect(entry.maxOutputTokens ?? 0).toBeGreaterThanOrEqual(
+        entry.providerId === 'worksmith-managed' ? 4_096 : 8_192
+      );
     }
   });
 

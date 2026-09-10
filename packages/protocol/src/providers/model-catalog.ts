@@ -297,6 +297,30 @@ const modelCatalogData = [
     file: false,
     audio: false,
   },
+  {
+    providerId: 'worksmith-managed',
+    modelId: 'anthropic/claude-sonnet-4.6',
+    displayName: 'Claude Sonnet 4.6 (Worksmith)',
+    contextLimit: 200_000,
+    maxOutputTokens: 4096,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: ['medium', 'high', 'extra-high'],
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'worksmith-managed',
+    modelId: 'anthropic/claude-haiku-4.5',
+    displayName: 'Claude Haiku 4.5 (Worksmith)',
+    contextLimit: 200_000,
+    maxOutputTokens: 4096,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: false,
+    file: false,
+    audio: false,
+  },
 ] as const;
 
 /** Frozen curated catalog. Parsed once so a malformed entry fails at load. */

@@ -7,6 +7,7 @@ export const publicErrorCodeSchema = z.enum([
   'not_found',
   'conflict',
   'credential_unavailable',
+  'managed_account_required',
   'permission_denied',
   'agent_paused',
   'workspace_suspended',
@@ -39,6 +40,10 @@ type PublicErrorDefinition = {
 };
 
 export const PUBLIC_ERROR_DEFINITIONS = {
+  managed_account_required: {
+    message: 'Sign in to your Worksmith account to use managed models.',
+    retryable: false,
+  },
   validation_error: { message: 'The request was invalid.', retryable: false },
   payload_too_large: { message: 'The request was too large.', retryable: false },
   not_found: { message: 'The requested item was not found.', retryable: false },

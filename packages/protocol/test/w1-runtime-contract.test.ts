@@ -19,11 +19,11 @@ import {
   isTransportByteLengthAllowed,
   mapToPublicError,
   mapToSafeChunkErrorText,
+  PERSONAL_RUNTIME_PROVIDER_IDS,
   PROVIDER_REGISTRY,
   providerDescriptorSchema,
   providerOptionsSchema,
   RUNTIME_LIMITS,
-  RUNTIME_PROVIDER_IDS,
   RunStreamEnvelopeLifecycleValidator,
   runStatusSchema,
   runStreamControlSchema,
@@ -344,7 +344,9 @@ describe('W1 provider authority and run command schemas', () => {
         provider: { ...provider, modelId: 'https://user:secret@example.com/model' },
       }).success
     ).toBe(false);
-    expect(new Set(PROVIDER_REGISTRY.map(({ id }) => id))).toEqual(new Set(RUNTIME_PROVIDER_IDS));
+    expect(new Set(PROVIDER_REGISTRY.map(({ id }) => id))).toEqual(
+      new Set(PERSONAL_RUNTIME_PROVIDER_IDS)
+    );
   });
 
   it.each([

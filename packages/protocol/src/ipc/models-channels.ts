@@ -22,7 +22,7 @@ import {
   runtimeIdSchema,
   withSerializedByteCap,
 } from '../runtime/index.js';
-import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+import { personalRuntimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { defineChannel } from './channel.js';
 
 /**
@@ -81,7 +81,7 @@ export const modelsChannels = {
     request: requestCap(
       z
         .object({
-          providerId: runtimeProviderIdSchema,
+          providerId: personalRuntimeProviderIdSchema,
           accountLabel: z.string().min(1).max(256),
           baseUrl: providerBaseUrlSchema.optional(),
           key: providerKeyInputSchema.optional(),

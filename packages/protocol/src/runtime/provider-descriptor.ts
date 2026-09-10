@@ -3,7 +3,7 @@ import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
 
 /** Credential authority is LOCKED in docs/contracts/w1-runtime.md §5. */
 
-export const RUNTIME_PROVIDER_IDS = [
+export const PERSONAL_RUNTIME_PROVIDER_IDS = [
   'qwen',
   'anthropic',
   'bedrock',
@@ -47,6 +47,11 @@ export const RUNTIME_PROVIDER_IDS = [
   'zai',
 ] as const;
 
+export const RUNTIME_PROVIDER_IDS = [
+  ...PERSONAL_RUNTIME_PROVIDER_IDS,
+  'worksmith-managed',
+] as const;
+export const personalRuntimeProviderIdSchema = z.enum(PERSONAL_RUNTIME_PROVIDER_IDS);
 export const runtimeProviderIdSchema = z.enum(RUNTIME_PROVIDER_IDS);
 export type RuntimeProviderId = z.infer<typeof runtimeProviderIdSchema>;
 
@@ -115,7 +120,15 @@ export const providerOptionsSchema = withSerializedByteCap(
 );
 export type ProviderOptions = z.infer<typeof providerOptionsSchema>;
 
+const managedProviderOptionsSchema = z
+  .object({
+    maxOutputTokens: z.number().int().positive().max(16_384).optional(),
+    reasoningEffort: z.enum(['low', 'medium', 'high']).optional(),
+  })
+  .strict();
+
 const providerOptionProfile = (providerId: RuntimeProviderId) => {
+  if (providerId === 'worksmith-managed') return managedProviderOptionsSchema;
   if (providerId === 'anthropic') return anthropicProviderOptionsSchema;
   // Both OpenAI seats take the same option profile: the Responses API reads the
   // same `reasoningEffort`/`parallelToolCalls` controls the metered endpoint does.
@@ -189,17 +202,45 @@ const descriptorRunScopeIdSchema = z
  * existed must still parse (ADDENDUM #4). The trusted stamping path in
  * `production-admission.ts` always supplies them — treat them as required there.
  */
-export const providerDescriptorSchema = z
+/** Managed authority is scoped account identity, never a provider credential handle. */
+export const managedDispatchScopeSchema = z
   .object({
-    providerId: runtimeProviderIdSchema,
-    modelId: runtimeModelIdSchema,
-    keyReference: providerKeyReferenceSchema,
-    options: providerOptionsSchema,
-    runId: descriptorRunScopeIdSchema.optional(),
-    agentId: descriptorRunScopeIdSchema.optional(),
+    profileId: descriptorRunScopeIdSchema,
+    accountId: descriptorRunScopeIdSchema,
+    fastModelId: runtimeModelIdSchema,
   })
-  .strict()
+  .strict();
+export type ManagedDispatchScope = z.infer<typeof managedDispatchScopeSchema>;
+
+const descriptorShape = {
+  modelId: runtimeModelIdSchema,
+  options: providerOptionsSchema,
+  runId: descriptorRunScopeIdSchema.optional(),
+  agentId: descriptorRunScopeIdSchema.optional(),
+};
+export const providerDescriptorSchema = z
+  .union([
+    z
+      .object({
+        ...descriptorShape,
+        providerId: personalRuntimeProviderIdSchema,
+        keyReference: providerKeyReferenceSchema,
+      })
+      .strict(),
+    z
+      .object({
+        ...descriptorShape,
+        providerId: z.literal('worksmith-managed'),
+        keyReference: z.null(),
+        managedScope: managedDispatchScopeSchema,
+      })
+      .strict(),
+  ])
   .superRefine(({ options, providerId }, context) => {
     addProviderOptionIssues(providerId, options, context);
   });
 export type ProviderDescriptor = z.infer<typeof providerDescriptorSchema>;
+export type PersonalProviderDescriptor = Exclude<
+  ProviderDescriptor,
+  { providerId: 'worksmith-managed' }
+>;
