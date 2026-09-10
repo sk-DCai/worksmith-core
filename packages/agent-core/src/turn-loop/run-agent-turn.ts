@@ -45,8 +45,7 @@ import {
   describeProvider,
   fingerprintTools,
   finishReasonError,
-  hasErroredToolCalls,
-  hasResolvedToolCalls,
+  liveToolStepHasFailure,
   positiveOption,
 } from './turn-checkpoint.js';
 import { createTurnCompactionHooks } from './turn-compaction.js';
@@ -668,9 +667,7 @@ export async function runAgentTurn(
     const resumeYieldSettled = resumeYieldArmed && resumeYieldsTurnToUser(messages);
     const unresolvedToolFailure =
       !pendingSuspension &&
-      ((stepResult.finishReason === 'tool-calls' &&
-        (!hasResolvedToolCalls(stepResult.step) || hasErroredToolCalls(stepResult.step))) ||
-        (resumeYieldArmed && !resumeYieldSettled));
+      (liveToolStepHasFailure(stepResult) || (resumeYieldArmed && !resumeYieldSettled));
     // A resolved `ask_user` call is a deliberate yield to the user
     // (turn-yield.ts): the turn is COMPLETE, not mid-flight, so it is exempt
     // from the step limit below and its checkpoint records finish reason

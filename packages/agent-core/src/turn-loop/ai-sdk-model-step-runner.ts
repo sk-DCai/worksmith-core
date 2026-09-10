@@ -47,6 +47,7 @@ import {
   postResumeMessageOpening,
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
+import { liveToolStepHasFailure } from './turn-checkpoint.js';
 import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
   ModelStepInput,
@@ -791,28 +792,29 @@ async function dispatchModelStep(
     throw lifecycleFailure;
   }
   const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
-  // A step that YIELDS the turn (turn-yield.ts) is the run's last: the SDK's
-  // own `finish(tool-calls)` was normalized away above, as for any tool step,
-  // but no next step will ever seal this message — so the runner seals it
-  // here, with the `stop` the loop is about to record as the turn's terminal
-  // finish reason, through the same durable/public path every other chunk
-  // took. Without this the durable terminal is refused (`Durable terminal
-  // arrived before the AI message lifecycle completed`) and the run parks
-  // `outcome_unknown` with the card never shown. Read from the SAME predicate
-  // the loop classifies the step with, so the two cannot disagree; an
-  // approval still pending in this generation is a step the loop suspends,
-  // never yields, and its stream stays open for the resume.
+  const terminalToolFailure =
+    !approvalSuspension && liveToolStepHasFailure({ finishReason: step.finishReason, step });
+  // The loop terminates both healthy ask_user yields and unresolved/errored tool
+  // steps. Their SDK finish(tool-calls) was normalized away, so seal the UI
+  // lifecycle before either terminal checkpoint. Share the loop's predicate;
+  // pending user approvals stay open for resume and unknown dispatch still throws.
   if (
     !lifecycle.terminal &&
     lifecycle.pendingApprovalIds.size === 0 &&
-    liveStepYieldsTurnToUser({
-      finishReason: step.finishReason,
-      step,
-      ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
-    })
+    (terminalToolFailure ||
+      liveStepYieldsTurnToUser({
+        finishReason: step.finishReason,
+        step,
+        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+      }))
   ) {
     try {
-      await persistOwedChunk(vendorChunkFromMirror({ type: 'finish', finishReason: 'stop' }));
+      await persistOwedChunk(
+        vendorChunkFromMirror({
+          type: 'finish',
+          finishReason: terminalToolFailure ? 'error' : 'stop',
+        })
+      );
     } catch (cause) {
       lifecycleByGeneration.delete(lifecycleKey);
       throw dispatchError(durableFailure ?? cause, 'partial');

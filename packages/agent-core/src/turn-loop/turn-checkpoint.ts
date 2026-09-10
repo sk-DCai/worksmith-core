@@ -19,6 +19,7 @@ import {
 } from './tool-definition-fingerprint.js';
 import { stepToolNames } from './turn-helpers.js';
 import type {
+  ModelStepResult,
   ProviderDescriptor,
   RunAgentTurnError,
   RunAgentTurnPorts,
@@ -240,6 +241,16 @@ export function hasResolvedToolCalls(step: StepSnapshot): boolean {
   const calls = step.toolCalls?.length ?? 0;
   const results = step.toolResults?.length ?? 0;
   return calls > 0 && results >= calls;
+}
+
+/** Shared live-step terminal predicate; the SDK seals the same failures the loop commits. */
+export function liveToolStepHasFailure(
+  result: Pick<ModelStepResult, 'finishReason' | 'step'>
+): boolean {
+  return (
+    result.finishReason === 'tool-calls' &&
+    (!hasResolvedToolCalls(result.step) || hasErroredToolCalls(result.step))
+  );
 }
 
 /** Structural tool failures are ordinary terminal failures, never lifecycle sentinels. */
