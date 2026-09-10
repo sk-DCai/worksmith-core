@@ -1,3 +1,4 @@
+import type { ExecutionAbortOptions } from '../execution-control.js';
 // `shell.run` — the sixth tool, and the first one whose reach the folder-grant
 // model cannot describe.
 //
@@ -99,7 +100,7 @@ export function buildShellTools(ctx: ShellToolContext): ToolSet {
   const shellRunTool = tool({
     description: SHELL_RUN_DESCRIPTION,
     inputSchema: shellRunInputSchema,
-    async execute(input: ShellRunInput) {
+    async execute(input: ShellRunInput, control: ExecutionAbortOptions = {}) {
       // The allowlist is checked BEFORE the grant on purpose: it reads no disk,
       // discloses nothing, and a call that can never run should not cost a
       // filesystem probe. The gate short-circuits the same case before the card.
@@ -123,6 +124,7 @@ export function buildShellTools(ctx: ShellToolContext): ToolSet {
       if (resolved === null) return OUT_OF_GRANT;
 
       const outcome = await ctx.runner.run({
+        ...(control.abortSignal ? { abortSignal: control.abortSignal } : {}),
         binary: resolution.command.command,
         args: resolution.command.args,
         workingDirectory: resolved,
@@ -178,6 +180,9 @@ function commandResult(path: string, line: string, outcome: CommandRunOutcome) {
     ...(outcome.stderrTruncated ? { stderrTruncated: true } : {}),
     ...(notice === null ? {} : { notice }),
   };
+  if (outcome.cancelled) {
+    return { ok: false as const, error: createSafeToolError('command_cancelled'), ...base };
+  }
   if (outcome.timedOut) {
     return { ok: false as const, error: createSafeToolError('command_timed_out'), ...base };
   }

@@ -5,6 +5,7 @@
 
 import type { FolderGrant, SafeToolError, SafeToolErrorCode } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
+import type { ExecutionAbortOptions } from '../execution-control.js';
 
 /** Why a filesystem operation could not be performed. */
 export type FileWorkspaceErrorCode = SafeToolErrorCode;
@@ -48,7 +49,7 @@ export interface WritePrecondition {
   readonly expectedContentHash: string | null;
 }
 
-export interface WriteFileOptions {
+export interface WriteFileOptions extends ExecutionAbortOptions {
   /** Absent means no precondition: the write proceeds unguarded. */
   readonly precondition?: WritePrecondition;
 }
