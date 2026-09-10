@@ -1,12 +1,14 @@
+import { type LoadedSkillContext, loadedSkillContextSchema } from '@worksmith/protocol';
 import type { ModelMessage, ToolSet, UserContent } from 'ai';
-
 import { buildRuntimeIdentityContext } from '../agents/identity-context.js';
 import {
   type EvidenceToolCallFinishEvent,
   projectToolFinishEvidence,
   projectUserMessageEvidence,
 } from '../memory/evidence-capture.js';
+import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.js';
 import { createToolResultSpill } from '../spill/policy.js';
+import { getGatedToolMetadata } from '../tools/tool-metadata.js';
 import { assembleUserContent } from './attachment-parts.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
@@ -121,23 +123,6 @@ export async function prepareAgentTurn(input: {
     capabilities,
     messageId: input.turn.inputMessageId,
   });
-  const promptContext = await loadPromptContext({
-    turn: input.turn,
-    ports: input.ports,
-    digestLimit: input.digestLimit,
-  });
-  const instructions = await resolvePrompt(input.ports.promptBuilder, {
-    agentId: input.turn.agentId,
-    conversationId: input.turn.conversationId,
-    ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
-    ...(input.turn.projectId ? { projectId: input.turn.projectId } : {}),
-    userPrompt: input.turn.prompt,
-    digestSnippets: promptContext.digestHits,
-    designSystem: promptContext.designSystem,
-    skillContextSection: promptContext.skillContextSection,
-    agentPersona: agentPersona(agentSnapshot),
-  });
-
   const toolsResult = await buildTools({
     turn: input.turn,
     ports: input.ports,
@@ -148,6 +133,25 @@ export async function prepareAgentTurn(input: {
   });
   if (!toolsResult.ok) return toolsResult;
 
+  const promptContext = await loadPromptContext({
+    turn: input.turn,
+    ports: input.ports,
+    digestLimit: input.digestLimit,
+    inventory: toolsResult.value.inventory,
+  });
+  const instructions = await resolvePrompt(input.ports.promptBuilder, {
+    agentId: input.turn.agentId,
+    conversationId: input.turn.conversationId,
+    ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
+    ...(input.turn.projectId ? { projectId: input.turn.projectId } : {}),
+    userPrompt: input.turn.prompt,
+    digestSnippets: promptContext.digestHits,
+    designSystem: promptContext.designSystem,
+    skillContextSection: promptContext.skillContextSection,
+    verifiedSkillContext: promptContext.verifiedSkillContext,
+    agentPersona: agentPersona(agentSnapshot),
+  });
+
   return {
     ok: true,
     value: {
@@ -155,7 +159,7 @@ export async function prepareAgentTurn(input: {
       userContent,
       modelId,
       instructions,
-      tools: toolsResult.value,
+      tools: toolsResult.value.tools,
       identity: buildRuntimeIdentityContext({
         agentId: input.turn.agentId,
         userId: input.turn.userId ?? null,
@@ -166,7 +170,9 @@ export async function prepareAgentTurn(input: {
         persona: agentPersona(agentSnapshot),
         title: agentTitle(agentSnapshot),
         description: null,
-        skillIndex: promptContext.skillContextSection,
+        skillIndex: promptContext.verifiedSkillContext
+          ? (buildVerifiedSkillContextFragment(promptContext.verifiedSkillContext)?.text ?? null)
+          : promptContext.skillContextSection,
         rulesText: promptContext.designSystem,
       },
     },
@@ -265,8 +271,13 @@ async function loadPromptContext(input: {
   readonly turn: RunAgentTurnInput;
   readonly ports: RunAgentTurnPorts;
   readonly digestLimit: number;
+  readonly inventory: {
+    readonly tools: readonly string[];
+    readonly capabilities: readonly string[];
+  };
 }): Promise<{
   readonly skillContextSection: string | null;
+  readonly verifiedSkillContext: LoadedSkillContext | null;
   readonly designSystem: string | null;
   readonly digestHits: readonly MemoryRecallSnippet[];
 }> {
@@ -279,7 +290,7 @@ async function loadPromptContext(input: {
   };
   const [skillContextSection, designSystem, digestHits] = await Promise.all([
     safeCall(ports.logger, 'skillContext.loadAvailableSkillsContext', () =>
-      ports.skillContext.loadAvailableSkillsContext(shared)
+      ports.skillContext.loadAvailableSkillsContext({ ...shared, inventory: input.inventory })
     ),
     safeCall(ports.logger, 'designSystem.loadDesignSystem', () =>
       ports.designSystem.loadDesignSystem(shared)
@@ -295,8 +306,10 @@ async function loadPromptContext(input: {
       })
     ),
   ]);
+  const verified = loadedSkillContextSchema.safeParse(skillContextSection);
   return {
-    skillContextSection: skillContextSection ?? null,
+    skillContextSection: typeof skillContextSection === 'string' ? skillContextSection : null,
+    verifiedSkillContext: verified.success ? verified.data : null,
     designSystem: designSystem ?? null,
     digestHits: digestHits ?? [],
   };
@@ -310,7 +323,16 @@ async function buildTools(input: {
   readonly now: () => number;
   readonly extendTools?: (tools: ToolSet, modelId: string) => ToolSet;
 }): Promise<
-  | { readonly ok: true; readonly value: ToolSet }
+  | {
+      readonly ok: true;
+      readonly value: {
+        readonly tools: ToolSet;
+        readonly inventory: {
+          readonly tools: readonly string[];
+          readonly capabilities: readonly string[];
+        };
+      };
+    }
   | { readonly ok: false; readonly error: PrepareAgentTurnError }
 > {
   try {
@@ -339,19 +361,32 @@ async function buildTools(input: {
     });
     return {
       ok: true,
-      value: wrapToolsWithToolFinishCallback(
-        tools,
-        callback,
-        input.now,
-        input.ports.logger,
-        {
-          runId: input.runId,
-          port: input.ports.toolLifecycle,
-          cancellation: input.ports.cancellation,
+      value: {
+        inventory: {
+          tools: Object.keys(tools),
+          capabilities: [
+            ...new Set(
+              Object.values(tools).flatMap((definition) => {
+                const metadata = getGatedToolMetadata(definition);
+                return metadata ? [metadata.permissionKey] : [];
+              })
+            ),
+          ],
         },
-        // The spill policy (§3.2-8): scoped per run, best-effort, `read` exempt.
-        createToolResultSpill({ scopeId: input.runId, logger: input.ports.logger })
-      ),
+        tools: wrapToolsWithToolFinishCallback(
+          tools,
+          callback,
+          input.now,
+          input.ports.logger,
+          {
+            runId: input.runId,
+            port: input.ports.toolLifecycle,
+            cancellation: input.ports.cancellation,
+          },
+          // The spill policy (§3.2-8): scoped per run, best-effort, `read` exempt.
+          createToolResultSpill({ scopeId: input.runId, logger: input.ports.logger })
+        ),
+      },
     };
   } catch {
     return {

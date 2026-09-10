@@ -1,3 +1,4 @@
+import { SKILL_LOADING_LIMITS } from '@worksmith/protocol';
 import { z } from 'zod';
 
 export const PROMPT_FRAGMENT_TEXT_MAX_CHARS = 8_000;
@@ -22,6 +23,9 @@ export const PromptFragmentSchema = z.discriminatedUnion('kind', [
     text: z.string().min(1).max(8_000),
     itemCount: z.number().int().min(0).max(64),
   }),
-  z.object({ kind: z.literal('skill_context'), text: z.string().min(1).max(8_000) }),
+  z.object({
+    kind: z.literal('skill_context'),
+    text: z.string().min(1).max(SKILL_LOADING_LIMITS.fragmentChars),
+  }),
 ]);
 export type PromptFragment = z.infer<typeof PromptFragmentSchema>;

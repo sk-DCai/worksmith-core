@@ -533,3 +533,62 @@ describe('artifact promotion wiring', () => {
     expect(warnings).toContain('artifactPromotion.promoteRunOutputs failed');
   });
 });
+
+describe('skill loading initialization and cancellation', () => {
+  it('does not initialize tools or skills for an already cancelled turn', async () => {
+    const order: string[] = [];
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        cancellation: {
+          abortSignal: new AbortController().signal,
+          isCancelled: async () => true,
+          getReason: async () => 'user',
+        },
+        toolRegistry: {
+          buildTools: async () => {
+            order.push('tools');
+            return {};
+          },
+        },
+        skillContext: {
+          loadAvailableSkillsContext: async () => {
+            order.push('skills');
+            return null;
+          },
+        },
+      })
+    );
+    expect(result).toMatchObject({ ok: true, value: { cancelled: true } });
+    expect(order).toEqual([]);
+  });
+
+  it('does not dispatch a model when Stop arrives during tool initialization', async () => {
+    let cancelled = false;
+    let dispatched = false;
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        cancellation: {
+          abortSignal: new AbortController().signal,
+          isCancelled: async () => cancelled,
+          getReason: async () => 'user',
+        },
+        toolRegistry: {
+          buildTools: async () => {
+            cancelled = true;
+            return {};
+          },
+        },
+        modelStepRunner: {
+          runModelStep: async () => {
+            dispatched = true;
+            throw new Error('must not dispatch');
+          },
+        },
+      })
+    );
+    expect(result).toMatchObject({ ok: true, value: { cancelled: true } });
+    expect(dispatched).toBe(false);
+  });
+});

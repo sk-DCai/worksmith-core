@@ -1,5 +1,8 @@
 export * from './entities/index.js';
 export {
+  type LoadedSkillContext,
+  loadedSkillContextSchema,
+  SKILL_LOADING_LIMITS,
   type SkillDefinition,
   skillDefinitionSchema,
   skillUnavailableReasonSchema,
