@@ -57,3 +57,40 @@ export const verifiedSkillSchema = z.discriminatedUnion('status', [
     .strict(),
 ]);
 export type VerifiedSkill = z.infer<typeof verifiedSkillSchema>;
+
+/** Complete first-party bodies admitted into one turn; never a permission grant. */
+export const SKILL_LOADING_LIMITS = {
+  skills: 3,
+  bodyChars: 6000,
+  totalBodyChars: 11000,
+  fragmentChars: 14000,
+} as const;
+export const loadedSkillContextSchema = z
+  .object({
+    kind: z.literal('verified-first-party'),
+    skills: z
+      .array(
+        z
+          .object({
+            id: skillDefinitionSchema.shape.id.max(128),
+            version: skillDefinitionSchema.shape.version.max(40),
+            contentHash: skillDefinitionSchema.shape.contentHash,
+            body: z.string().min(1).max(SKILL_LOADING_LIMITS.bodyChars),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(SKILL_LOADING_LIMITS.skills),
+  })
+  .strict()
+  .refine(
+    (context) =>
+      context.skills.reduce((total, skill) => total + skill.body.length, 0) <=
+      SKILL_LOADING_LIMITS.totalBodyChars,
+    'Skill instruction budget exceeded'
+  )
+  .refine(
+    (context) => new Set(context.skills.map((skill) => skill.id)).size === context.skills.length,
+    'Duplicate loaded skill'
+  );
+export type LoadedSkillContext = z.infer<typeof loadedSkillContextSchema>;

@@ -1,6 +1,10 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
 
-import { type ProviderDescriptor, TRANSCRIPT_LIMITS } from '@worksmith/protocol';
+import {
+  type LoadedSkillContext,
+  type ProviderDescriptor,
+  TRANSCRIPT_LIMITS,
+} from '@worksmith/protocol';
 import type { FinishReason, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
 import type { RuntimeIdentityContext } from '../agents/identity-context.js';
@@ -583,11 +587,16 @@ export interface Suspension {
 
 export interface SkillContextProvider {
   loadAvailableSkillsContext(input: {
+    /** Actual registered tool implementations, not grants or catalogue claims. */
+    readonly inventory?: {
+      readonly tools: readonly string[];
+      readonly capabilities: readonly string[];
+    };
     readonly agentId: string;
     readonly conversationId: string;
     readonly taskId?: string;
     readonly projectId?: string;
-  }): Promise<string | null>;
+  }): Promise<string | LoadedSkillContext | null>;
 }
 
 export interface AgentProvider {
@@ -680,6 +689,7 @@ export interface PromptBuilderInput {
   readonly digestSnippets: readonly MemoryRecallSnippet[];
   readonly designSystem: string | null;
   readonly skillContextSection: string | null;
+  readonly verifiedSkillContext?: LoadedSkillContext | null;
   /** The running agent's configured instructions, or null when it has none. */
   readonly agentPersona: string | null;
 }

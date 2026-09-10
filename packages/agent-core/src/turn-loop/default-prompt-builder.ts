@@ -9,6 +9,7 @@ import {
   buildMessagingVoiceFragment,
   buildSkillContextFragment,
   buildSystemRulesFragment,
+  buildVerifiedSkillContextFragment,
 } from '../prompts/fragment-builders.js';
 import { renderMemoryContextPrompt } from '../prompts/memory-context-prompt.js';
 import {
@@ -141,7 +142,9 @@ export function createDefaultPromptBuilder(
             : null,
         // F-60: a slot like every other section, so `DEFAULT_AGENT_TEMPLATE`
         // decides where it lands. It used to bypass the template entirely.
-        skill_context: buildSkillContextFragment(input.skillContextSection),
+        skill_context: input.verifiedSkillContext
+          ? buildVerifiedSkillContextFragment(input.verifiedSkillContext)
+          : buildSkillContextFragment(input.skillContextSection),
       };
       return buildSystemPrompt({
         identity,
