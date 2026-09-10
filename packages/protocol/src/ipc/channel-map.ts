@@ -106,6 +106,85 @@ const requestCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) 
 
 const connectionIdSchema = runtimeIdSchema;
 
+const permissionsChannelDefinitions = {
+  ...folderAccessChannels,
+  /** The ONE effective-access read model (plan §4.4) — see its own module. */
+  effectiveAccess: effectiveAccessChannel,
+  getEffectiveAccess: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema }).strict(),
+      'Effective-access request'
+    ),
+    response: responseCap(machineAccessResponseSchema, 'Effective-access response'),
+  }),
+  setAgentKey: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          agentId: runtimeIdSchema,
+          connectionId: connectionIdSchema,
+          capabilities: capabilityGrantsSchema,
+          readOnlyMode: z.boolean(),
+          /**
+           * L6 F8 selection: make this the account the agent's runs use for
+           * the connection's toolkit. OMITTED LEAVES THE CHOICE ALONE — a
+           * bucket edit is not a selection, and a card that silently
+           * re-pointed which mailbox an agent reaches would be the worst kind
+           * of permissions surprise.
+           */
+          preferred: z.boolean().optional(),
+        })
+        .strict(),
+      'Set-agent-key request'
+    ),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+  setFolderGrant: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          agentId: runtimeIdSchema,
+          path: z.string().min(1).max(4_096),
+          read: z.boolean(),
+          write: z.boolean(),
+        })
+        .strict(),
+      'Set-folder-grant request'
+    ),
+    response: publicResponseSchema(z.object({ grant: folderGrantSchema }).strict()),
+  }),
+  deleteFolderGrant: defineChannel({
+    request: requestCap(
+      z.object({ grantId: runtimeIdSchema }).strict(),
+      'Delete-folder-grant request'
+    ),
+    response: publicResponseSchema(z.object({ deleted: z.literal(true) }).strict()),
+  }),
+  setPosture: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema, posture: approvalPostureSchema }).strict(),
+      'Set-posture request'
+    ),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+  listGrants: defineChannel({
+    request: requestCap(z.object({ agentId: runtimeIdSchema }).strict(), 'List-grants request'),
+    response: responseCap(
+      z.object({ grants: z.array(approvalGrantSchema).max(1_000) }).strict(),
+      'List-grants response'
+    ),
+  }),
+  revokeGrant: defineChannel({
+    request: requestCap(z.object({ grantId: runtimeIdSchema }).strict(), 'Revoke-grant request'),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+} as const;
+
+// A named namespace boundary keeps declaration serialization bounded without
+// erasing any concrete request/response schema or caller/handler inference.
+interface PermissionsChannels extends Readonly<typeof permissionsChannelDefinitions> {}
+const permissionsChannels: PermissionsChannels = permissionsChannelDefinitions;
+
 /**
  * The typed IPC channel map — the spine of the process boundary
  * (ARCHITECTURE.md §6). The preload surface (`window.worksmith.*`) is
@@ -653,79 +732,7 @@ const channelMapBase = {
    */
   workspace: workspaceChannels,
 
-  permissions: {
-    ...folderAccessChannels,
-    /** The ONE effective-access read model (plan §4.4) — see its own module. */
-    effectiveAccess: effectiveAccessChannel,
-    getEffectiveAccess: defineChannel({
-      request: requestCap(
-        z.object({ agentId: runtimeIdSchema }).strict(),
-        'Effective-access request'
-      ),
-      response: responseCap(machineAccessResponseSchema, 'Effective-access response'),
-    }),
-    setAgentKey: defineChannel({
-      request: requestCap(
-        z
-          .object({
-            agentId: runtimeIdSchema,
-            connectionId: connectionIdSchema,
-            capabilities: capabilityGrantsSchema,
-            readOnlyMode: z.boolean(),
-            /**
-             * L6 F8 selection: make this the account the agent's runs use for
-             * the connection's toolkit. OMITTED LEAVES THE CHOICE ALONE — a
-             * bucket edit is not a selection, and a card that silently
-             * re-pointed which mailbox an agent reaches would be the worst kind
-             * of permissions surprise.
-             */
-            preferred: z.boolean().optional(),
-          })
-          .strict(),
-        'Set-agent-key request'
-      ),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-    setFolderGrant: defineChannel({
-      request: requestCap(
-        z
-          .object({
-            agentId: runtimeIdSchema,
-            path: z.string().min(1).max(4_096),
-            read: z.boolean(),
-            write: z.boolean(),
-          })
-          .strict(),
-        'Set-folder-grant request'
-      ),
-      response: publicResponseSchema(z.object({ grant: folderGrantSchema }).strict()),
-    }),
-    deleteFolderGrant: defineChannel({
-      request: requestCap(
-        z.object({ grantId: runtimeIdSchema }).strict(),
-        'Delete-folder-grant request'
-      ),
-      response: publicResponseSchema(z.object({ deleted: z.literal(true) }).strict()),
-    }),
-    setPosture: defineChannel({
-      request: requestCap(
-        z.object({ agentId: runtimeIdSchema, posture: approvalPostureSchema }).strict(),
-        'Set-posture request'
-      ),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-    listGrants: defineChannel({
-      request: requestCap(z.object({ agentId: runtimeIdSchema }).strict(), 'List-grants request'),
-      response: responseCap(
-        z.object({ grants: z.array(approvalGrantSchema).max(1_000) }).strict(),
-        'List-grants response'
-      ),
-    }),
-    revokeGrant: defineChannel({
-      request: requestCap(z.object({ grantId: runtimeIdSchema }).strict(), 'Revoke-grant request'),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-  },
+  permissions: permissionsChannels,
 
   /**
    * The "What ‹agent› knows" surface (W4 §D8). Every channel reads or writes the
