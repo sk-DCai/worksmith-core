@@ -8,9 +8,11 @@ import {
   MANAGED_STREAM_MAX_BYTES,
   type ManagedAttemptDiagnostic,
   type ManagedAttemptRequest,
+  type ManagedSetupAttemptRequest,
   managedAttemptErrorSchema,
   managedAttemptEventSchema,
   managedAttemptRequestSchema,
+  managedSetupAttemptRequestSchema,
   managedThinkingMetadataSchema,
 } from '@worksmith/protocol';
 import { ModelDispatchError } from './model-dispatch-error.js';
@@ -50,7 +52,10 @@ function withAbort<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> 
   });
 }
 
-function requestFor(options: ManagedAttemptModelOptions, call: LanguageModelV4CallOptions) {
+function requestFields(
+  options: Pick<ManagedAttemptModelOptions, 'modelId' | 'attemptId' | 'stepIndex'>,
+  call: LanguageModelV4CallOptions
+) {
   // SDK prompt metadata may contain price/routing diagnostics from earlier calls.
   // Strip those; carry only the signed thinking continuation and semantic content.
   const prompt = call.prompt.map(({ role, content }) => ({
@@ -80,9 +85,8 @@ function requestFor(options: ManagedAttemptModelOptions, call: LanguageModelV4Ca
             return semantic;
           }),
   }));
-  const parsed = managedAttemptRequestSchema.safeParse({
+  return {
     version: 1,
-    runId: options.runId,
     attemptId: options.attemptId,
     stepIndex: options.stepIndex,
     modelId: options.modelId,
@@ -91,7 +95,10 @@ function requestFor(options: ManagedAttemptModelOptions, call: LanguageModelV4Ca
     reasoning: call.reasoning,
     tools: call.tools,
     toolChoice: call.toolChoice,
-  });
+  };
+}
+
+function checkedRequest<T>(parsed: { success: true; data: T } | { success: false }): T {
   if (
     !parsed.success ||
     new TextEncoder().encode(JSON.stringify(parsed.data)).byteLength > MANAGED_ATTEMPT_MAX_BYTES
@@ -132,6 +139,45 @@ async function* events(response: Response, signal: AbortSignal) {
 
 /** A streaming provider adapter, never a turn loop and never a tool executor. */
 export function createManagedAttemptModel(options: ManagedAttemptModelOptions): LanguageModelV4 {
+  return createManagedStreamModel({
+    ...options,
+    requestFor: (call) =>
+      checkedRequest(
+        managedAttemptRequestSchema.safeParse({
+          ...requestFields(options, call),
+          runId: options.runId,
+        })
+      ),
+  });
+}
+export interface ManagedSetupAttemptModelOptions
+  extends Omit<ManagedAttemptModelOptions, 'runId' | 'sendAttempt'> {
+  readonly operationId: string;
+  readonly sendAttempt: (
+    request: ManagedSetupAttemptRequest,
+    signal: AbortSignal
+  ) => Promise<Response>;
+}
+export function createManagedSetupAttemptModel(
+  options: ManagedSetupAttemptModelOptions
+): LanguageModelV4 {
+  return createManagedStreamModel({
+    ...options,
+    requestFor: (call) =>
+      checkedRequest(
+        managedSetupAttemptRequestSchema.safeParse({
+          ...requestFields(options, call),
+          subject: { kind: 'agent_setup', operationId: options.operationId },
+        })
+      ),
+  });
+}
+function createManagedStreamModel<T>(
+  options: Pick<ManagedAttemptModelOptions, 'modelId' | 'attemptId' | 'onDiagnostic'> & {
+    requestFor(call: LanguageModelV4CallOptions): T;
+    sendAttempt(request: T, signal: AbortSignal): Promise<Response>;
+  }
+): LanguageModelV4 {
   return {
     specificationVersion: 'v4',
     provider: 'worksmith-managed',
@@ -148,7 +194,7 @@ export function createManagedAttemptModel(options: ManagedAttemptModelOptions): 
         ? AbortSignal.any([call.abortSignal, abort.signal])
         : abort.signal;
       signal.throwIfAborted();
-      const input = requestFor(options, call);
+      const input = options.requestFor(call);
       signal.throwIfAborted();
       let response: Response;
       try {

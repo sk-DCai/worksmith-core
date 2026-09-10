@@ -107,6 +107,23 @@ export const managedAttemptRequestSchema = z
   .strict();
 export type ManagedAttemptRequest = z.infer<typeof managedAttemptRequestSchema>;
 
+/** Setup is a separately authorized operation, never a fabricated runtime run. */
+export const managedSetupAttemptRequestSchema = managedAttemptRequestSchema
+  .omit({ runId: true })
+  .extend({
+    subject: z.object({ kind: z.literal('agent_setup'), operationId: id }).strict(),
+    stepIndex: z.number().int().min(0).max(1),
+    tools: z.array(z.never()).max(0).optional(),
+    toolChoice: z.object({ type: z.literal('none') }).strict(),
+  })
+  .strict();
+export type ManagedSetupAttemptRequest = z.infer<typeof managedSetupAttemptRequestSchema>;
+export const managedServiceAttemptRequestSchema = z.union([
+  managedAttemptRequestSchema,
+  managedSetupAttemptRequestSchema,
+]);
+export type ManagedServiceAttemptRequest = z.infer<typeof managedServiceAttemptRequestSchema>;
+
 const count = z.number().int().nonnegative().safe().optional();
 export const managedUsageSchema = z.object({
   inputTokens: z.object({ total: count, noCache: count, cacheRead: count, cacheWrite: count }),
