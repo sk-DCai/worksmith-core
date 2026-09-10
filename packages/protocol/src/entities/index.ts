@@ -19,6 +19,7 @@ export * from './chat.js';
 export * from './common.js';
 export * from './composer-attachment.js';
 export * from './connection.js';
+export * from './first-use.js';
 export * from './footprint.js';
 export * from './groups.js';
 export * from './inference-source.js';
