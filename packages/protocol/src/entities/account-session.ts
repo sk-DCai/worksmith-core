@@ -14,6 +14,7 @@ export const accountSessionSchema = z
       'tester_not_allowed',
       'unavailable',
     ]),
+    canSignOut: z.boolean(),
     profileId: z
       .string()
       .regex(/^[a-f0-9]{32}$/u)
