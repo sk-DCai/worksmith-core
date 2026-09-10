@@ -153,7 +153,7 @@ export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
  * call and writes no standing grant; `chat` writes a grant scoped to the
  * admission-frozen opaque chat identity; `always` keeps the agent-wide grant.
  */
-export const grantModeSchema = z.enum(['once', 'chat', 'always']);
+export const grantModeSchema = z.enum(['once', 'task', 'chat', 'always']);
 export type GrantMode = z.infer<typeof grantModeSchema>;
 
 /**
@@ -166,5 +166,6 @@ export const approvalGrantCategorySchema = z.enum([
   'file_read',
   'folder_access',
   'shell_command',
+  'app_action',
 ]);
 export type ApprovalGrantCategory = z.infer<typeof approvalGrantCategorySchema>;

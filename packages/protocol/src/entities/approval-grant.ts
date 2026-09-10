@@ -7,6 +7,7 @@ import { approvalGrantCategorySchema } from './ruleset.js';
 export const approvalGrantScopeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('agent') }).strict(),
   z.object({ kind: z.literal('chat'), chatScopeId: idSchema }).strict(),
+  z.object({ kind: z.literal('task'), runtimeRunId: idSchema }).strict(),
 ]);
 export type ApprovalGrantScope = z.infer<typeof approvalGrantScopeSchema>;
 

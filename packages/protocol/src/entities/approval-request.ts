@@ -61,6 +61,7 @@ export const approvalRequestSchema = z
      * default to null; renderers must never infer this from ids or keys.
      */
     rememberScope: approvalRememberScopeSchema.nullable().default(null),
+    taskScope: z.boolean().optional(),
   })
   .strict();
 
@@ -95,6 +96,7 @@ export const approvalInboxItemSchema = z
     requestedAt: isoTimestampSchema,
     /** Utility-authored, display-safe scope witness; never an opaque scope id. */
     rememberScope: approvalRememberScopeSchema.nullable().default(null),
+    taskScope: z.boolean().optional(),
   })
   .strict();
 type ParsedApprovalInboxItem = z.infer<typeof approvalInboxItemSchema>;

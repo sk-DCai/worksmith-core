@@ -7,6 +7,10 @@ export * from './agent-model-pin.js';
 export * from './agent-workspace.js';
 export * from './analytics.js';
 export * from './approval-grant.js';
+export {
+  type ApprovalOperationScope,
+  approvalOperationScopeSchema,
+} from './approval-operation-scope.js';
 export * from './approval-request.js';
 export * from './apps.js';
 export * from './artifact-ref.js';
