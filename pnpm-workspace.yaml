@@ -10,12 +10,21 @@ packages:
 # because pnpm 11 reads overrides only from this file.
 overrides:
   ai: "7.0.18"
+  # Clerk wallet types pull Node 12 globals into the Electron 43 type graph.
+  "@types/node": "24.13.3"
 allowBuilds:
   better-sqlite3: true
+  browser-tabs-lock: false
+  bufferutil: false
+  core-js: false
   electron: true
   electron-winstaller: false
   esbuild: true
+  utf-8-validate: false
 minimumReleaseAgeExclude:
   - read-excel-file@9.3.9
   - '@clerk/backend@3.17.2'
   - '@clerk/shared@4.31.1'
+  - '@clerk/clerk-js@6.31.1'
+  - '@clerk/electron@0.0.42'
+  - '@clerk/react@6.15.2'
