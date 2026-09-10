@@ -555,3 +555,27 @@ describe('F-67: private-path redaction must not corrupt the assistant prose', ()
     expect(sanitized.output.text).toBe('listing `[REDACTED_PATH]` failed');
   });
 });
+
+it('preserves only signed reasoning continuity in private replay while public metadata stays stripped', () => {
+  const part = {
+    type: 'reasoning',
+    text: 'Read /Users/tester/private.md with token-example-private-value.',
+    providerOptions: {
+      bedrock: { signature: 'signed-exact-text', apiKey: 'never-keep' },
+      gateway: { byok: { secret: 'never-keep' } },
+    },
+  };
+  const privatePart = sanitizeDurableModelValue(part);
+  expect(privatePart).toEqual({
+    type: 'reasoning',
+    text: part.text,
+    providerOptions: { bedrock: { signature: 'signed-exact-text' } },
+  });
+  const publicPart = sanitizePublicModelValue(part);
+  expect(publicPart).not.toHaveProperty('providerOptions');
+  expect(JSON.stringify(publicPart)).not.toContain('signed-exact-text');
+  expect(JSON.stringify(publicPart)).not.toContain('token-example-private-value');
+  expect(sanitizeDurableModelValue({ ...part, type: 'text' })).not.toHaveProperty(
+    'providerOptions'
+  );
+});
