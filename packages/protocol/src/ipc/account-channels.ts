@@ -6,3 +6,10 @@ export const accountChannels = {
   signIn: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
   signOut: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
 } as const;
+
+/** Keep the large base declaration and account namespace as named type references. */
+export function withAccountChannels<Map extends object>(
+  base: Map
+): Map & { readonly account: typeof accountChannels } {
+  return { ...base, account: accountChannels };
+}

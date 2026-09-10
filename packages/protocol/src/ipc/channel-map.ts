@@ -73,17 +73,12 @@ import {
   subscribeRunResponseSchema,
   withSerializedByteCap,
 } from '../runtime/index.js';
-import { accountChannels } from './account-channels.js';
+import { type accountChannels, withAccountChannels } from './account-channels.js';
 import { agentLifecycleChannels } from './agent-lifecycle-channels.js';
 import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
 import { type artifactChannels, withArtifactChannels } from './artifact-document.js';
 import { automationChannels } from './automation-channels.js';
-import {
-  BROWSER_URL_MAX_LENGTH,
-  browserNavigationAckSequenceSchema,
-  browserNavigationResultSchema,
-  browserViewportBoundsSchema,
-} from './browser-navigation.js';
+import { browserChannels } from './browser-channels.js';
 import { defineChannel, defineStreamChannel } from './channel.js';
 import { capabilityRowSchema, effectiveAccessChannel } from './effective-access-channel.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
@@ -118,7 +113,6 @@ const connectionIdSchema = runtimeIdSchema;
  * RunStreamEnvelope values.
  */
 const channelMapBase = {
-  account: accountChannels,
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
     ...notificationChannels,
@@ -594,38 +588,7 @@ const channelMapBase = {
    */
   models: modelsChannels,
 
-  /**
-   * The built-in browser side panel (spec 04 §5c; QA remediation #4). Both
-   * channels terminate in MAIN, which owns the isolated guest surface and the
-   * navigation policy: the renderer sends the raw typed input, main normalizes
-   * and validates it (http/https only, `resolveBrowserNavigationTarget`) and
-   * answers with the honest outcome — loaded, blocked, or failed. The renderer
-   * never gets to claim a navigation happened; only main's verdict does.
-   * `setViewport` mirrors the panel's content-area geometry so main can place
-   * the guest view; no page content crosses in either direction.
-   */
-  browser: {
-    navigate: defineChannel({
-      request: requestCap(
-        z.object({ url: z.string().min(1).max(BROWSER_URL_MAX_LENGTH) }).strict(),
-        'Browser-navigate request'
-      ),
-      response: publicResponseSchema(browserNavigationResultSchema),
-    }),
-    setViewport: defineChannel({
-      request: requestCap(
-        z
-          .object({
-            bounds: browserViewportBoundsSchema,
-            visible: z.boolean(),
-            navigationSequence: browserNavigationAckSequenceSchema,
-          })
-          .strict(),
-        'Browser-viewport request'
-      ),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-  },
+  browser: browserChannels,
 
   /**
    * The Home "Needs your decision" inbox (W3 §D2). Additive to the per-run
@@ -874,9 +837,13 @@ const channelMapWithTranscript: typeof channelMapBase & {
   readonly transcript: typeof transcriptChannels;
 } = withTranscriptChannels(channelMapBase);
 
-export const channelMap: typeof channelMapWithTranscript & {
+const channelMapWithArtifacts: typeof channelMapWithTranscript & {
   readonly artifacts: typeof artifactChannels;
 } = withArtifactChannels(channelMapWithTranscript);
+
+export const channelMap: typeof channelMapWithArtifacts & {
+  readonly account: typeof accountChannels;
+} = withAccountChannels(channelMapWithArtifacts);
 
 export type ChannelMap = typeof channelMap;
 
