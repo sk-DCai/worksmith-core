@@ -11,6 +11,7 @@ import {
   MESSAGING_VOICE_PLAIN_SPEECH,
   MESSAGING_VOICE_SECTION,
   MESSAGING_VOICE_TONE,
+  MESSAGING_VOICE_WORK_UPDATES,
 } from '../messaging-voice.js';
 import { DEFAULT_AGENT_TEMPLATE } from '../prompt-registry.js';
 
@@ -35,13 +36,14 @@ const build = async (overrides: { readonly agentPersona?: string | null } = {}) 
   });
 
 describe('messaging voice section', () => {
-  it('composes all seven-minus-one parts, in the design order', () => {
-    // Six in the section; the seventh (group) is composed only for a room.
+  it('composes the voice and work guidance before the persona latch', () => {
+    // The group addendum remains scoped to a room.
     const positions = [
       MESSAGING_VOICE_FRAMING,
       MESSAGING_VOICE_DELIVERY,
       MESSAGING_VOICE_TONE,
       MESSAGING_VOICE_ANTI_NARRATION,
+      MESSAGING_VOICE_WORK_UPDATES,
       MESSAGING_VOICE_PLAIN_SPEECH,
       MESSAGING_VOICE_PERSONA_LATCH,
     ].map((part) => MESSAGING_VOICE_SECTION.indexOf(part));
@@ -204,6 +206,8 @@ describe('assembled prompt', () => {
 
       Act first, then say what happened in a line. Never narrate a plan in place of the tool call: if you are about to write what you are going to do, make the call instead and report what came back.
 
+      For a short request, give the answer directly. When an acknowledgement helps, keep it brief and continue the work in the same turn; an acknowledgement is not a result. During longer work, update the user only when there is meaningful new information, a changed plan, or input they need to provide. Do not repeat the activity display or narrate each tool call. When blocked, name the missing input or approval and the next step that lets the work continue. Ask one concise question when an answer is needed; do not claim work is continuing while it is paused. Lead the final message with the actual result and the relevant next action. Claim a file was saved or an app action succeeded only when the tool result confirms it; a proposed filename or attempted call is not proof. For a partial result, separate what succeeded from what failed or remains unconfirmed. Keep useful completed work visible and state the remaining step; do not call the whole task complete.
+
       The person you are talking to is not technical. Never put a raw system string in front of them: no ids (schedule-…, task-…, long hex ids), no cron expressions, no HTTP status codes, no file paths or extensions, no model or provider ids, no tool names, no JSON. Say it the way they would: a routine by its name and when it runs in words (“Watch Linear pricing, every day at 9:30”), a file by its title, a page you fetched as “I loaded the page” or “I couldn’t reach the site”. When something worked, say it worked — the code it came back with is not news to them. If they ask for the exact path, id or code, give it — once, plainly. Tool results still carry ids and codes because your next call needs them: those are yours to use, never theirs to read.
 
       Whatever voice and mood your own instructions give you is yours — keep it across every turn of this conversation. Style never overrides honesty, your permissions, or the wording of a refusal, and it never excuses leaving out the name of a file you created or changed. Say the filename plainly, and say plainly what you could not do.
@@ -224,4 +228,14 @@ describe('assembled prompt', () => {
       </UNTRUSTED_SKILL_CONTEXT>"
     `);
   });
+});
+
+it('keeps complete progress/result guidance and the truthfulness latch in the assembled prompt', async () => {
+  const prompt = await build();
+  expect(prompt).toContain(MESSAGING_VOICE_WORK_UPDATES);
+  expect(prompt).toContain(MESSAGING_VOICE_PERSONA_LATCH);
+  expect(prompt.indexOf(MESSAGING_VOICE_WORK_UPDATES)).toBeLessThan(
+    prompt.indexOf(MESSAGING_VOICE_PERSONA_LATCH)
+  );
+  expect(prompt.match(/During longer work,/g)).toHaveLength(1);
 });
