@@ -50,6 +50,18 @@ export const firstRunAdmissionSchema = z
   .strict();
 export type FirstRunAdmission = z.infer<typeof firstRunAdmissionSchema>;
 
+/** Bounded configuration attempt lifecycle owned by the existing creation intent. */
+export const setupOperationSchema = z
+  .object({
+    operationId: runtimeIdSchema,
+    attemptId: runtimeIdSchema,
+    attemptIndex: z.number().int().min(0).max(1),
+    state: z.enum(['running', 'completed', 'failed', 'unknown', 'cancelled']),
+    ownerSessionId: runtimeIdSchema,
+  })
+  .strict();
+export type SetupOperation = z.infer<typeof setupOperationSchema>;
+
 /** Durable desktop record. Parsing a record does not authenticate or authorize its owner. */
 export const agentCreationIntentSchema = z
   .object({
@@ -70,6 +82,7 @@ export const agentCreationIntentSchema = z
       .refine((goal) => goal.trim().length > 0, 'Goal cannot be blank'),
     model: creationModelSelectionSchema.nullable(),
     configuration: generatedAgentConfigurationSchema.nullable(),
+    setup: setupOperationSchema.optional(),
     work: createdWorkIdentitySchema.nullable(),
     admission: firstRunAdmissionSchema.nullable(),
     checkpoint: z.enum(['captured', 'configured', 'agent_created', 'run_started', 'finished']),
