@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./fixtures/private-test": {
+      "types": "./src/fixtures/private-test.ts",
+      "import": "./src/fixtures/private-test.ts"
     }
   },
   "scripts": {

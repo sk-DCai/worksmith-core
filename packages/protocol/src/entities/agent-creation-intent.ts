@@ -1,0 +1,95 @@
+import { z } from 'zod';
+import { runtimeIdSchema } from '../runtime/limits.js';
+import { agentDescriptionSchema, agentNameSchema, agentPersonaSchema } from './agent.js';
+import { modelPinSchema } from './agent-model-pin.js';
+import { isoTimestampSchema } from './common.js';
+import { managedModelSelectionSchema } from './private-test-account.js';
+
+/** Model output is descriptive, never an AgentCreateRequest with access authority. */
+export const generatedAgentConfigurationSchema = z
+  .object({
+    name: agentNameSchema,
+    description: agentDescriptionSchema,
+    persona: agentPersonaSchema,
+    /** Requirements are requests for supported behavior, not tool or permission grants. */
+    requirements: z.array(z.enum(['documents', 'data_summary', 'planning'])).max(3),
+  })
+  .strict();
+export type GeneratedAgentConfiguration = z.infer<typeof generatedAgentConfigurationSchema>;
+
+/** Explicit funding choice. Existing personal pins are never silently converted. */
+export const creationModelSelectionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('managed'), pin: managedModelSelectionSchema }).strict(),
+  z.object({ kind: z.literal('personal'), pin: modelPinSchema }).strict(),
+]);
+export type CreationModelSelection = z.infer<typeof creationModelSelectionSchema>;
+
+/** Reserved together by the desktop transaction; reused by the existing durable runtime. */
+export const createdWorkIdentitySchema = z
+  .object({
+    agentId: runtimeIdSchema,
+    taskId: runtimeIdSchema,
+    runId: runtimeIdSchema,
+  })
+  .strict();
+export type CreatedWorkIdentity = z.infer<typeof createdWorkIdentitySchema>;
+
+/** Durable desktop record. Parsing a record does not authenticate or authorize its owner. */
+export const agentCreationIntentSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    intentId: runtimeIdSchema,
+    profileId: runtimeIdSchema,
+    /** Bound once by trusted desktop session code; null while preserving a pre-auth goal. */
+    accountId: runtimeIdSchema.nullable(),
+    /** First-use reset creates a new ID; later ordinary creation uses null. */
+    firstRunId: runtimeIdSchema.nullable(),
+    /** Existing transcript scope and original user message; never create a second conversation. */
+    chatScopeId: runtimeIdSchema,
+    goalMessageId: runtimeIdSchema,
+    goal: z
+      .string()
+      .min(1)
+      .max(32_000)
+      .refine((goal) => goal.trim().length > 0, 'Goal cannot be blank'),
+    model: creationModelSelectionSchema.nullable(),
+    configuration: generatedAgentConfigurationSchema.nullable(),
+    work: createdWorkIdentitySchema.nullable(),
+    checkpoint: z.enum(['captured', 'configured', 'agent_created', 'run_started', 'finished']),
+    /** Recovery never erases the last durable checkpoint or goal. */
+    interruption: z
+      .enum([
+        'sign_in_cancelled',
+        'reauthentication_required',
+        'network_unavailable',
+        'allowance_unavailable',
+        'configuration_failed',
+        'creation_failed',
+        'run_failed',
+        'cancelled',
+      ])
+      .nullable(),
+    createdAt: isoTimestampSchema,
+    updatedAt: isoTimestampSchema,
+  })
+  .strict()
+  .superRefine((intent, context) => {
+    if (intent.checkpoint !== 'captured') {
+      for (const field of ['accountId', 'model', 'configuration'] as const) {
+        if (intent[field] === null)
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: 'Configured work requires this field',
+          });
+      }
+    }
+    const committed = ['agent_created', 'run_started', 'finished'].includes(intent.checkpoint);
+    if (committed !== (intent.work !== null))
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['work'],
+        message: 'Work identity exists exactly when agent creation has committed',
+      });
+  });
+export type AgentCreationIntent = z.infer<typeof agentCreationIntentSchema>;
