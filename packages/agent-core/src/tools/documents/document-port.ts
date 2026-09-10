@@ -46,6 +46,8 @@ export interface DocumentSheet {
 }
 
 export interface DocumentWorkbookRead {
+  /** Hash of the exact raw bytes parsed by this successful read. */
+  readonly contentHash: string;
   readonly sheets: readonly DocumentSheet[];
   readonly truncated: boolean;
 }
@@ -64,6 +66,8 @@ export interface DocumentDraftInput {
 }
 
 export interface DocumentProseRead {
+  /** Hash of the exact raw bytes parsed by this successful read. */
+  readonly contentHash: string;
   readonly blocks: readonly DocumentBlock[];
   readonly text: string;
   readonly truncated: boolean;
