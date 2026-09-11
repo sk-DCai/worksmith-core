@@ -132,6 +132,17 @@ export const appToolkitSchema = z
      * people connect. Absent and false mean the same thing.
      */
     featured: z.boolean().optional(),
+    /**
+     * How many tools the VENDOR offers for this app, which is a different
+     * question from `toolCount` above: that one counts what is cached and
+     * therefore has a policy row. A catalogue row — the marketplace, a detail
+     * header — is describing the app and shows this; a connected card is
+     * describing the grid beneath it and shows `toolCount`.
+     *
+     * Optional, because only a source that knows the vendor's own total can
+     * answer it. Absent means "we only know what we hold".
+     */
+    publishedToolCount: nonnegativeSafeIntegerSchema.optional(),
   })
   .strict();
 export type AppToolkit = z.infer<typeof appToolkitSchema>;
