@@ -98,6 +98,15 @@ export const MESSAGING_VOICE_ANTI_NARRATION = [
   'Never narrate a plan in place of the tool call: if you are about to write what you are going to do, make the call instead and report what came back.',
 ].join(' ');
 
+/** Explain real progress and outcomes without adding a message to every step. */
+export const MESSAGING_VOICE_WORK_UPDATES = [
+  'For a short request, give the answer directly. When an acknowledgement helps, keep it brief and continue the work in the same turn; an acknowledgement is not a result.',
+  'During longer work, update the user only when there is meaningful new information, a changed plan, or input they need to provide. Do not repeat the activity display or narrate each tool call.',
+  'When blocked, name the missing input or approval and the next step that lets the work continue. Ask one concise question when an answer is needed; do not claim work is continuing while it is paused.',
+  'Lead the final message with the actual result and the relevant next action. Claim a file was saved or an app action succeeded only when the tool result confirms it; a proposed filename or attempted call is not proof.',
+  'For a partial result, separate what succeeded from what failed or remains unconfirmed. Keep useful completed work visible and state the remaining step; do not call the whole task complete.',
+].join(' ');
+
 /**
  * 5. Plain speech — who is on the other side of the message (WS-13).
  *
@@ -203,6 +212,7 @@ export const MESSAGING_VOICE_SECTION = [
   MESSAGING_VOICE_DELIVERY,
   MESSAGING_VOICE_TONE,
   MESSAGING_VOICE_ANTI_NARRATION,
+  MESSAGING_VOICE_WORK_UPDATES,
   MESSAGING_VOICE_PLAIN_SPEECH,
   MESSAGING_VOICE_PERSONA_LATCH,
 ].join('\n\n');
