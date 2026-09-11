@@ -41,6 +41,55 @@ export type AppToolLabelSource = z.infer<typeof appToolLabelSourceSchema>;
 export const appToolPolicyModeSchema = z.enum(['allow', 'ask', 'deny']);
 export type AppToolPolicyMode = z.infer<typeof appToolPolicyModeSchema>;
 
+/**
+ * The shelf an app sits on in the Apps surfaces, from a FIXED set rather than
+ * the vendor's own category string.
+ *
+ * Composio spells one shelf several ways — Notion is "notes", Google Docs is
+ * "documents", Confluence is "team collaboration", Airtable is "productivity" —
+ * so a filter strip built from whatever a sync happened to send would grow a
+ * near-duplicate tab per app. Twelve shelves, in the order a person scans them:
+ * the things they do with other people first, the specialist tools last.
+ *
+ * The order of the members IS the order of the strip (`appCategorySchema.options`),
+ * so there is no second list to keep in step with this one.
+ */
+export const appCategorySchema = z.enum([
+  'email',
+  'calendar',
+  'files',
+  'chat',
+  'project',
+  'crm',
+  'finance',
+  'support',
+  'marketing',
+  'developer',
+  'design',
+  'data',
+]);
+export type AppCategory = z.infer<typeof appCategorySchema>;
+
+const APP_CATEGORY_LABELS: Readonly<Record<AppCategory, string>> = {
+  email: 'Email',
+  calendar: 'Calendar',
+  files: 'Files & docs',
+  chat: 'Chat',
+  project: 'Project management',
+  crm: 'CRM & sales',
+  finance: 'Finance',
+  support: 'Support',
+  marketing: 'Marketing',
+  developer: 'Developer',
+  design: 'Design',
+  data: 'Data',
+};
+
+/** The words a surface prints for a category. Sentence case, never a token. */
+export function appCategoryLabel(category: AppCategory): string {
+  return APP_CATEGORY_LABELS[category];
+}
+
 export const APP_LIMITS = {
   toolkits: 500,
   tools: 2_000,
@@ -68,6 +117,21 @@ export const appToolkitSchema = z
     logoUrl: z.string().max(2_048).nullable(),
     toolCount: nonnegativeSafeIntegerSchema,
     syncedAt: isoTimestampSchema,
+    /**
+     * The shelf this app sits on, when the catalog knows one.
+     *
+     * OPTIONAL on the repo's additive convention: a live sync returns the
+     * vendor's own category string, which is not one of these, and a required
+     * field would force every existing constructor to invent a shelf. Absent
+     * means "not filed yet", which a surface shows under no heading rather than
+     * under a wrong one.
+     */
+    category: appCategorySchema.optional(),
+    /**
+     * True for the handful of apps the marketplace puts first — the ones most
+     * people connect. Absent and false mean the same thing.
+     */
+    featured: z.boolean().optional(),
   })
   .strict();
 export type AppToolkit = z.infer<typeof appToolkitSchema>;
