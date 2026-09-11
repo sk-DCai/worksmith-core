@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { effortIdSchema } from '../runtime/effort-capability.js';
 import { runtimeIdSchema } from '../runtime/limits.js';
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+import { publicErrorSchema } from '../runtime/public-error.js';
 import {
   agentCreationIntentSchema,
   creationModelSelectionSchema,
@@ -20,6 +21,8 @@ export const firstUseStateSchema = z
     selectedModel: creationModelSelectionSchema.nullable().optional(),
     recovered: z.boolean(),
     resetEnabled: z.boolean(),
+    /** Transient command refusal alongside the unchanged saved state; never durable authority. */
+    refusal: publicErrorSchema.optional(),
   })
   .strict();
 export const firstUseMutationSchema = z.discriminatedUnion('action', [
