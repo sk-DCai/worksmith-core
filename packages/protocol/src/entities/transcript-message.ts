@@ -5,6 +5,7 @@ import {
   runtimeIdSchema,
   utf8ByteLength,
 } from '../runtime/limits.js';
+import { channelPlatformSchema } from './channel.js';
 import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
 /**
@@ -568,6 +569,21 @@ export const transcriptReactionSchema = z
 export type TranscriptReaction = z.infer<typeof transcriptReactionSchema>;
 
 /**
+ * Where a message crossed a phone channel: the platform it arrived from (a
+ * user's message relayed in from WhatsApp or Telegram) or the one its reply
+ * was sent to. Absent for everything typed and answered here. Derived from the
+ * run the message belongs to — see `run_channel_provenance` — so the chat can
+ * mark the message without the write path minting a second id for it.
+ */
+export const transcriptChannelProvenanceSchema = z
+  .object({
+    platform: channelPlatformSchema,
+    direction: z.enum(['inbound', 'outbound']),
+  })
+  .strict();
+export type TranscriptChannelProvenance = z.infer<typeof transcriptChannelProvenanceSchema>;
+
+/**
  * Everything a message is EXCEPT its body, so the durable record and the read
  * view below cannot drift apart: they differ in exactly one field, and one
  * refinement governs both.
@@ -589,6 +605,7 @@ const transcriptMessageIdentity = {
   supersededById: runtimeIdSchema.nullable(),
   createdAt: isoTimestampSchema,
   attachments: z.array(transcriptAttachmentSchema).max(TRANSCRIPT_LIMITS.attachmentsPerMessage),
+  channel: transcriptChannelProvenanceSchema.optional(),
 } as const;
 
 const refineMessageScope = (
