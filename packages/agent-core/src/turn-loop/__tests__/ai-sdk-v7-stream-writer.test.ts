@@ -1,9 +1,11 @@
-import { uiMessageChunkSequenceSchema } from '@worksmith/protocol';
+import { PUBLIC_ERROR_DEFINITIONS, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
 import { simulateReadableStream, type ToolSet, tool, type UIMessageChunk } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
+import { ok } from '../../shared/result.js';
 import {
   createAiSdkModelStepRunner,
   SAFE_UI_CHUNK_ERROR_TEXT,
@@ -14,10 +16,14 @@ import {
   createInMemoryToolLifecycle,
   ToolLifecycleFailureError,
 } from '../in-memory-tool-lifecycle.js';
+import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-error.js';
+import { runAgentTurn } from '../run-agent-turn.js';
 import { wrapToolsWithToolFinishCallback } from '../tool-evidence-runtime.js';
 import { toolOperationId } from '../tool-operation-identity.js';
-import type { ModelStepInput, ToolLifecyclePort } from '../types.js';
+import type { ModelStepInput, RunAgentTurnPorts, ToolLifecyclePort } from '../types.js';
+
+const MODEL_ID = 'mock/model';
 
 const STOP_REASON = { unified: 'stop' as const, raw: undefined };
 const TOOL_REASON = { unified: 'tool-calls' as const, raw: undefined };
@@ -63,6 +69,51 @@ function baseStepInput(overrides: Partial<ModelStepInput> = {}): ModelStepInput 
     },
     toolsContext: {},
     abortSignal: new AbortController().signal,
+    ...overrides,
+  };
+}
+
+/** The in-memory turn ports, for the few cases that assert a whole run's terminal. */
+function turnPorts(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
+  return {
+    history: { loadHistory: async () => [], loadInboundAttachments: async () => [] },
+    toolRegistry: { buildTools: async () => ({}) },
+    timelineProjection: { writeMessageTimeline: async () => ok(undefined) },
+    modelStepRunner: { runModelStep: async () => Promise.reject(new Error('unused')) },
+    providerDescriptor: {
+      describe: async ({ modelId }) => ({
+        providerId: 'openai',
+        modelId,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      }),
+    },
+    turnDurability: createInMemoryTurnDurability(),
+    toolLifecycle: createInMemoryToolLifecycle(),
+    runtimeMetadata: { getRunId: () => 'run-1' },
+    modelRouting: {
+      defaultModelByTask: {
+        chat: MODEL_ID,
+        plan: MODEL_ID,
+        summary: MODEL_ID,
+        tool_assist: MODEL_ID,
+      },
+      candidateModelIds: [MODEL_ID],
+      capabilitiesByModelId: { [MODEL_ID]: { image: true, file: true, audio: false } },
+    },
+    cancellation: NO_CANCELLATION,
+    memoryRead: { recallDigest: async () => [], search: async () => [] },
+    memoryWrite: { upsert: async () => ok({ redaction: { applied: false, patterns: [] } }) },
+    skillContext: { loadAvailableSkillsContext: async () => null },
+    agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) },
+    designSystem: { loadDesignSystem: async () => null },
+    costMeter: createInMemoryCostMeter(),
+    artifactPromotion: {
+      policy: { evaluate: () => ({ kind: 'skip', reason: 'test' }) },
+      promote: async () => ok(undefined),
+      promoteRunOutputs: async () => ok({ promoted: 0, unchanged: 0, skipped: 0 }),
+    },
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
     ...overrides,
   };
 }
@@ -886,5 +937,180 @@ describe('createAiSdkModelStepRunner', () => {
 
     expect(toolSignal?.aborted).toBe(true);
     expect(sideEffectCompleted).toBe(false);
+  });
+});
+
+/**
+ * A weak model answering "remind me tomorrow at 9am" emits a tool call whose
+ * input fails the tool's schema. `ai@7.0.18` turns that into an invalid
+ * `tool-call` part AND a `tool-error` part for the same call, which
+ * `toUIMessageStream` maps to `tool-input-error` followed by
+ * `tool-output-error`. The protocol lifecycle CLOSES the tool on the
+ * input error (`ui-message-lifecycle.ts` `tool-input-error` → `removeTool`)
+ * and then refuses the output error ("Tool output has no available tool
+ * input"), which used to abort the attempt as a durable persistence failure
+ * and park the whole run `outcome_unknown` — a dead end for a bad argument the
+ * SDK had already handed back to the model.
+ */
+describe('a schema-invalid tool call', () => {
+  const INVALID_SCHEDULE_INPUT = '{"runAt":"tomorrow at 9"}';
+
+  function invalidToolCallStream() {
+    return {
+      stream: simulateReadableStream({
+        chunks: [
+          { type: 'stream-start' as const, warnings: [] },
+          { type: 'text-start' as const, id: 'text-1' },
+          { type: 'text-delta' as const, id: 'text-1', delta: 'Sure, one moment.' },
+          { type: 'text-end' as const, id: 'text-1' },
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'call-1',
+            toolName: 'create_schedule',
+            input: INVALID_SCHEDULE_INPUT,
+          },
+          { type: 'finish' as const, finishReason: TOOL_REASON, usage: usage() },
+        ],
+      }),
+    };
+  }
+
+  const scheduleTools = {
+    create_schedule: tool({
+      description: 'Create a one-off schedule',
+      inputSchema: z.object({ runAt: z.string().datetime() }),
+      execute: async () => ({ ok: true }),
+    }),
+  } satisfies ToolSet;
+
+  function durableChunkWriter(durability: ReturnType<typeof createInMemoryTurnDurability>) {
+    const chunks: UIMessageChunk[] = [];
+    return {
+      chunks,
+      persistChunk: async (chunk: UIMessageChunk) => {
+        chunks.push(chunk);
+        await durability.writeChunk?.({
+          runId: 'run-1',
+          generation: 0,
+          attemptId: 'attempt-1',
+          chunk,
+        });
+      },
+    };
+  }
+
+  it('settles the attempt instead of failing the durable stream', async () => {
+    const durability = createInMemoryTurnDurability();
+    const { chunks, persistChunk } = durableChunkWriter(durability);
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: invalidToolCallStream() }),
+    });
+
+    const result = await runner.runModelStep(
+      baseStepInput({
+        tools: scheduleTools,
+        activeTools: ['create_schedule'],
+        toolsContext: {
+          create_schedule: {
+            agentId: 'agent-1',
+            userId: 'user-1',
+            conversationId: 'conversation-1',
+            taskId: 'task-1',
+          },
+        },
+        persistChunk,
+      })
+    );
+
+    expect(result.finishReason).toBe('tool-calls');
+    // The validation failure is durable exactly once, and the output error the
+    // SDK pairs with it never reaches the lifecycle that just closed the tool.
+    expect(chunks.filter((chunk) => chunk.type === 'tool-input-error')).toHaveLength(1);
+    expect(chunks.filter((chunk) => chunk.type === 'tool-output-error')).toHaveLength(0);
+    expect(chunks.map((chunk) => chunk.type).slice(-3)).toEqual([
+      'tool-input-error',
+      'finish-step',
+      'finish',
+    ]);
+    expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(true);
+    // The renderer still shows the call as errored: the input error opened and
+    // closed the part with its own safe text.
+    expect(chunks.find((chunk) => chunk.type === 'tool-input-error')).toMatchObject({
+      errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolInput,
+    });
+  });
+
+  it('ends the run failed and retryable rather than outcome unknown', async () => {
+    const durability = createInMemoryTurnDurability();
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: invalidToolCallStream() }),
+    });
+
+    const result = await runAgentTurn(
+      {
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        inputMessageId: 'input-1',
+        prompt: 'Remind me tomorrow at 9am to call the dentist.',
+        hasAttachments: false,
+        modelId: MODEL_ID,
+        agentRunId: 'run-1',
+      },
+      turnPorts({
+        modelStepRunner: runner,
+        turnDurability: durability,
+        toolRegistry: { buildTools: async () => scheduleTools },
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected the turn to fail');
+    expect(result.error.kind).toBe('model_stream_failed');
+    // `model_stream_failed` publishes as `internal_boundary_error`, which
+    // offers Try again; a parked run publishes `outcome_unknown`, which does not
+    // (the kinds are mapped in agent-runtime's `TERMINAL_ERROR_CODES`).
+    expect(PUBLIC_ERROR_DEFINITIONS.internal_boundary_error.retryable).toBe(true);
+    expect(PUBLIC_ERROR_DEFINITIONS.outcome_unknown.retryable).toBe(false);
+    // Nothing was parked: the attempt completed and the run failed at its
+    // terminal checkpoint instead of being interrupted with unknown billing.
+    expect(durability.attempts.map((attempt) => attempt.status)).toEqual(['completed']);
+    expect(
+      durability.chunks.filter((record) => record.chunk.type === 'tool-input-error')
+    ).toHaveLength(1);
+  });
+
+  // The seal is the one durable write left after the SDK stream closes. A
+  // refusal there is a half-written durable stream, which is what `partial`
+  // means — and the only failure at that seam entitled to claim it.
+  it('still reports a refused terminal seal as a partial dispatch', async () => {
+    const attempted: string[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: invalidToolCallStream() }),
+    });
+
+    const rejected = runner.runModelStep(
+      baseStepInput({
+        tools: scheduleTools,
+        activeTools: ['create_schedule'],
+        toolsContext: {
+          create_schedule: {
+            agentId: 'agent-1',
+            userId: 'user-1',
+            conversationId: 'conversation-1',
+            taskId: 'task-1',
+          },
+        },
+        persistChunk: async (chunk) => {
+          attempted.push(chunk.type);
+          if (chunk.type === 'finish') throw new Error('journal unavailable at the seal');
+        },
+      })
+    );
+
+    await expect(rejected).rejects.toMatchObject({ certainty: 'partial' });
+    // The refusal happened at the owed seal, after the whole generation had
+    // been written — the SDK's own finish(tool-calls) is normalized away.
+    expect(attempted.at(-1)).toBe('finish');
+    expect(attempted).toContain('tool-input-error');
   });
 });

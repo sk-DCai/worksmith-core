@@ -247,6 +247,19 @@ function persistBeforeCollection(
   let resetApprovalPrefixPersisted = false;
   const resetApprovalPrefix = approvalResume.resetPrefix;
   const openPublicToolInputs = new Set<string>();
+  // A tool call the SDK could not validate is reported TWICE: an invalid
+  // `tool-call` part that reaches the UI stream as `tool-input-error`, and a
+  // `tool-error` part for the SAME call that reaches it as `tool-output-error`.
+  // The protocol lifecycle CLOSES the tool on the input error
+  // (`ui-message-lifecycle.ts`, `tool-input-error` → `removeTool`) and then
+  // refuses the output error, because no tool is awaiting output any more
+  // ("Tool output has no available tool input"). That refusal aborted the whole
+  // attempt as a durable write failure and parked the run `outcome_unknown` —
+  // for a bad argument the SDK had already handed back to the model. The second
+  // chunk carries nothing the first has not recorded, so the durable and public
+  // streams drop it; the SDK collector below still receives the raw chunk, so
+  // the checkpoint's UI message keeps its `output-error` part.
+  const toolInputErrored = new Set<string>();
   // A refusal the ruleset decided INSIDE this step gets its approval request and
   // its `approved:false` response from the SDK — and no output chunk at all, so
   // the tool part never closes: the step cannot finish, the terminal checkpoint
@@ -314,8 +327,15 @@ function persistBeforeCollection(
       openPublicToolInputs.delete(projected.toolCallId);
       return persisted;
     }
+    if (projected.type === 'tool-output-error' && toolInputErrored.has(projected.toolCallId)) {
+      toolInputErrored.delete(projected.toolCallId);
+      return null;
+    }
     const persisted = await persistPrepared(projected);
-    if (projected.type === 'tool-input-error') openPublicToolInputs.delete(projected.toolCallId);
+    if (projected.type === 'tool-input-error') {
+      openPublicToolInputs.delete(projected.toolCallId);
+      toolInputErrored.add(projected.toolCallId);
+    }
     return persisted;
   };
   const piped = stream.pipeThrough(
@@ -823,7 +843,16 @@ async function dispatchModelStep(
       );
     } catch (cause) {
       lifecycleByGeneration.delete(lifecycleKey);
-      throw dispatchError(durableFailure ?? cause, 'partial');
+      // Only a refusal from the durable lifecycle may claim `partial` — that is
+      // the one failure that leaves a half-written durable stream. Anything else
+      // escaping the seal keeps its own certainty (`unknown`), rather than
+      // borrowing `partial` from `durableFailure`, which by this point is either
+      // undefined or this very cause: an earlier durable refusal aborts the
+      // stream and is thrown from the collection catch above, never here.
+      throw dispatchError(
+        cause,
+        cause instanceof DurableChunkPersistenceError ? 'partial' : 'unknown'
+      );
     }
   }
   if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
