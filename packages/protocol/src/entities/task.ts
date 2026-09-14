@@ -162,6 +162,18 @@ const taskFields = {
   /** Redacted error line shown on a failed task. */
   errorMessage: z.string().nullable().default(null),
   /**
+   * Whether the agent is holding a QUESTION this task cannot move past until
+   * the user answers it (`tasks.awaiting_answer`).
+   *
+   * It cannot be read off {@link status}: a resolved `ask_user` ends the turn,
+   * so the run settles `completed` and the task reads "Done" while the card sits
+   * there unanswered. OPTIONAL, and absent means "not waiting" — a fixture row
+   * and a row projected before this column existed carry no flag, and painting
+   * them amber would be the worse failure. Read it through
+   * {@link taskAwaitsAnswer}, never bare.
+   */
+  awaitingAnswer: z.boolean().optional(),
+  /**
    * Whether this work unit has earned the name TASK (CONTRACTS §4), joined on
    * by `projectTasks` from `task_promotion_candidates` plus the live material
    * evidence beside it. OPTIONAL, and absent means `promoted`: a fixture row
@@ -253,6 +265,16 @@ export type Task = z.infer<typeof taskSchema>;
  */
 export function taskIsPromoted(task: Pick<Task, 'promotion'>): boolean {
   return (task.promotion ?? 'promoted') === 'promoted';
+}
+
+/**
+ * Is this task holding a question for the user? The one predicate behind every
+ * amber surface while an `ask_user` card is unanswered, so "needs you" cannot
+ * mean two things on two screens. An absent flag is not waiting — see the
+ * field's note.
+ */
+export function taskAwaitsAnswer(task: Pick<Task, 'awaitingAnswer'>): boolean {
+  return task.awaitingAnswer === true;
 }
 
 /** The origin a task row and its log entries are labelled with. */
