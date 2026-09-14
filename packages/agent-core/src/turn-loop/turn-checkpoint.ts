@@ -17,6 +17,7 @@ import {
   originalToolExecuteSource,
   toolSchemaSemanticIdentity,
 } from './tool-definition-fingerprint.js';
+import { isToolError, toolStepOutcome } from './tool-step-outcome.js';
 import { stepToolNames } from './turn-helpers.js';
 import type {
   ModelStepResult,
@@ -238,39 +239,23 @@ export function terminalError(
 }
 
 export function hasResolvedToolCalls(step: StepSnapshot): boolean {
-  const calls = step.toolCalls?.length ?? 0;
-  const results = step.toolResults?.length ?? 0;
-  return calls > 0 && results >= calls;
+  const outcome = toolStepOutcome(step);
+  return outcome === 'failed' || outcome === 'resolved';
 }
 
-/** Shared live-step terminal predicate; the SDK seals the same failures the loop commits. */
+/** Unsettled calls remain terminal; a settled error is model-visible feedback. */
 export function liveToolStepHasFailure(
   result: Pick<ModelStepResult, 'finishReason' | 'step'>
 ): boolean {
-  return (
-    result.finishReason === 'tool-calls' &&
-    (!hasResolvedToolCalls(result.step) || hasErroredToolCalls(result.step))
-  );
+  return result.finishReason === 'tool-calls' && !hasResolvedToolCalls(result.step);
 }
 
-/** Structural tool failures are ordinary terminal failures, never lifecycle sentinels. */
 export function hasErroredToolCalls(step: StepSnapshot): boolean {
-  const explicitErrors = step.toolErrors;
-  if (Array.isArray(explicitErrors) && explicitErrors.length > 0) return true;
-  return [...(step.toolResults ?? []), ...(Array.isArray(step.content) ? step.content : [])].some(
-    (value) => {
-      if (value === null || typeof value !== 'object') return false;
-      const record = value as Record<string, unknown>;
-      return (
-        record.type === 'tool-error' ||
-        record.type === 'tool-input-error' ||
-        record.type === 'tool-output-error' ||
-        record.state === 'input-error' ||
-        record.state === 'output-error' ||
-        Object.hasOwn(record, 'error')
-      );
-    }
-  );
+  return [
+    ...(step.toolResults ?? []),
+    ...(Array.isArray(step.content) ? step.content : []),
+    ...(Array.isArray(step.toolErrors) ? step.toolErrors : []),
+  ].some(isToolError);
 }
 
 export async function fingerprintTools(tools: ToolSet): Promise<string> {

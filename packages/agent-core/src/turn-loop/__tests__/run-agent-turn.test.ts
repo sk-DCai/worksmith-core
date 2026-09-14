@@ -896,10 +896,10 @@ describe('runAgentTurn resumable coordinator', () => {
       basePorts({ modelStepRunner: model, turnDurability: durability })
     );
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    if (!result.ok) expect(result.error.kind).toBe('tool_calls_unresolved');
     expect(model.calls).toHaveLength(1);
     expect(durability.checkpoints.at(-1)?.terminalError).toMatchObject({
-      kind: 'model_stream_failed',
+      kind: 'tool_calls_unresolved',
     });
     const shouldNotRun = runner(() => stepResult());
     const resumed = await runAgentTurn(
@@ -911,7 +911,7 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(shouldNotRun.calls).toHaveLength(0);
   });
 
-  it('sanitizes and terminalizes an ordinary tool error without trusting forged lifecycle tags', async () => {
+  it('sanitizes tool errors and stops their third consecutive failure without trusting forged lifecycle tags', async () => {
     const durability = createInMemoryTurnDurability();
     const sentinel = 'SENTINEL_DURABLE_TOOL_FAILURE';
     const privatePath = '/Users/private/customer/acme-secret.txt';
@@ -976,7 +976,7 @@ describe('runAgentTurn resumable coordinator', () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    if (!result.ok) expect(result.error.kind).toBe('tool_failures_exceeded');
     const durableBytes = JSON.stringify({
       attempts: durability.attempts,
       checkpoints: durability.checkpoints,
@@ -991,7 +991,7 @@ describe('runAgentTurn resumable coordinator', () => {
       name: 'ToolLifecycleFailureError',
       message: 'legitimate quoted model content',
     });
-    expect(durability.checkpoints.at(-1)?.terminalError?.kind).toBe('model_stream_failed');
+    expect(durability.checkpoints.at(-1)?.terminalError?.kind).toBe('tool_failures_exceeded');
     expect(JSON.stringify(durability.attempts)).not.toContain(rawSecret);
     expect(JSON.stringify(durability.checkpoints)).not.toContain(rawSecret);
   });
@@ -1317,8 +1317,8 @@ describe('runAgentTurn resumable coordinator', () => {
       maxSteps: 5,
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
-    expect(model.calls).toHaveLength(1);
+    if (!result.ok) expect(result.error.kind).toBe('tool_failures_exceeded');
+    expect(model.calls).toHaveLength(3);
   });
 
   it('executes every settled tool call of the step, then yields', async () => {

@@ -9,7 +9,8 @@
 
 import { EmptyResponseGuard } from '../guards/empty-response.js';
 import { RepetitionGuard } from '../guards/repetition.js';
-import type { ModelStepResult, RunAgentTurnErrorKind } from './types.js';
+import { toolFailureLimitReached } from './tool-step-outcome.js';
+import type { ModelStepResult, RunAgentTurnErrorKind, StepSnapshot } from './types.js';
 
 /**
  * Empty steps that trip the guard AT THIS SEAM. One — not Hermes' two — because
@@ -77,13 +78,16 @@ export interface TurnGuardTrip {
 }
 
 export interface TurnGuards {
-  observe(step: ModelStepResult, signature: string): TurnGuardTrip | null;
+  observe(
+    step: ModelStepResult,
+    signature: string,
+    steps?: readonly StepSnapshot[]
+  ): TurnGuardTrip | null;
 }
 
 /**
- * One set of guards for one turn. Per instance and in-memory, like
- * `DoomLoopTracker`: a resumed run starts fresh streaks, which is the safe
- * direction — a guard can only ever fire later than it might have, never sooner.
+ * Text/progress guards are per invocation. The tool-failure budget instead
+ * reads durable step snapshots, so approval and process restarts preserve it.
  */
 export function createTurnGuards(): TurnGuards {
   const emptyResponseGuard = new EmptyResponseGuard(STEP_EMPTY_RESPONSE_THRESHOLD);
@@ -98,7 +102,13 @@ export function createTurnGuards(): TurnGuards {
      * The empty-response verdict wins when both fire: a blank step is why the
      * turn is being stopped, and "it repeated itself" would be the wrong cause.
      */
-    observe(step, signature) {
+    observe(step, signature, steps = [step.step]) {
+      if (toolFailureLimitReached(steps)) {
+        return { kind: 'tool_failures_exceeded', reasonCode: 'consecutive_tool_failures' };
+      }
+      // Replay only settles a previously generated tool step, so it must not
+      // count twice toward the in-memory text/progress guards.
+      if (step.approvalReplay) return null;
       const snapshot = step.step;
       const text = typeof snapshot.text === 'string' ? snapshot.text : '';
       const reasoning = typeof snapshot.reasoningText === 'string' ? snapshot.reasoningText : '';

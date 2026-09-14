@@ -47,6 +47,11 @@ import {
   postResumeMessageOpening,
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
+import {
+  modelStepCount,
+  settleReplayedToolSteps,
+  toolFailureLimitReached,
+} from './tool-step-outcome.js';
 import { liveToolStepHasFailure } from './turn-checkpoint.js';
 import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
@@ -499,14 +504,13 @@ export function createAiSdkModelStepRunner(
           usage: {},
         };
       }
-      // A resume that ends the turn on a yielding tool (turn-yield.ts): the
+      // Approval replay is committed before a further generation: the
       // approved call still replays through the SDK below, but the provider
       // generation on top of it is SUPPRESSED (see dispatchModelStep). No
       // provider is contacted, so — like the deferred-approval return above —
       // it takes no spend reservation: a bracket around it would settle the
       // reserved estimate against a request that never left the process.
-      const suppressGeneration =
-        input.resumeUiMessage !== undefined && resumeYieldsTurnToUser(input.messages);
+      const suppressGeneration = input.resumeUiMessage !== undefined;
       if (suppressGeneration) {
         return dispatchModelStep(options, input, lifecycleByGeneration, () => {}, {
           suppressGeneration,
@@ -594,19 +598,9 @@ async function dispatchModelStep(
       }),
     });
   }
-  // A resume that ends the turn on a yielding tool (turn-yield.ts): the SDK's
-  // resume flow below re-executes the approved call — the sanctioned replay
-  // path, with its input re-validation and lifecycle chunks — and then starts
-  // a provider generation on top of it. That generation is the one the yield
-  // exists to prevent: whatever the model says lands AFTER the question card,
-  // burying it, and an empty answer costs a full-context dispatch for nothing.
-  // Swapping in a synthetic empty generation keeps the replay intact while the
-  // provider is never contacted; the loop classifies the resulting `stop` step
-  // terminal from the SAME predicate over the same messages — re-read AFTER the
-  // replay, so a replay that errored (no card was ever shown) fails the run
-  // instead of yielding. That is also why this does not fall through to the
-  // provider when the replay fails: the run is failing either way, and a
-  // follow-up generation over the failed card would only cost a dispatch.
+  // Approval replay is its own durable boundary. The SDK still validates and
+  // executes only the approved calls, but a provider cannot act on their result
+  // until the loop commits it and checks the same failure budget as a live step.
   if (typeof model !== 'string' && dispatchOptions.suppressGeneration) {
     model = wrapLanguageModel({ model, middleware: suppressedGenerationMiddleware() });
   }
@@ -700,7 +694,7 @@ async function dispatchModelStep(
     onToolExecutionEnd: ({ toolOutput }) => {
       resumeStallTimerAfterTool();
       if (toolOutput.type !== 'tool-error') return;
-      trustedLifecycleFailure = trustedToolLifecycleError(toolOutput.error);
+      trustedLifecycleFailure ??= trustedToolLifecycleError(toolOutput.error);
     },
     onError: () => {},
   });
@@ -811,28 +805,68 @@ async function dispatchModelStep(
     lifecycleByGeneration.delete(lifecycleKey);
     throw new Error(`ModelStepRunner expected exactly one generation, received ${steps.length}`);
   }
-  const step = steps[0];
+  const sdkStep = steps[0];
+  const replayedSteps = settleReplayedToolSteps(input.priorSteps ?? [], [
+    ...input.messages,
+    ...responseMessages,
+  ]);
+  const settledLiveStep =
+    settleReplayedToolSteps(
+      [
+        {
+          content: sdkStep.content,
+          toolCalls: sdkStep.toolCalls,
+          toolResults: sdkStep.toolResults,
+        },
+      ],
+      responseMessages
+    )[0] ?? sdkStep;
+  const replayStep = replayedSteps.findLast((snapshot) => (snapshot.toolCalls?.length ?? 0) > 0);
+  const step = dispatchOptions.suppressGeneration
+    ? {
+        ...sdkStep,
+        content: replayStep?.content ?? sdkStep.content,
+        toolCalls: replayStep?.toolCalls ?? [],
+        toolResults: replayStep?.toolResults ?? [],
+        finishReason: 'tool-calls' as const,
+      }
+    : sdkStep;
   const lifecycleFailure = trustedLifecycleFailure as Error | null;
   if (lifecycleFailure) {
     lifecycleByGeneration.delete(lifecycleKey);
     throw lifecycleFailure;
   }
-  const approvalSuspension = approvalSuspensionFromSdkStep(step.content);
+  const approvalSuspension = dispatchOptions.suppressGeneration
+    ? undefined
+    : approvalSuspensionFromSdkStep(sdkStep.content);
+  const observedSteps = dispatchOptions.suppressGeneration
+    ? replayedSteps
+    : [...replayedSteps, settledLiveStep];
+  const yieldedToUser = dispatchOptions.suppressGeneration
+    ? resumeYieldsTurnToUser([...input.messages, ...responseMessages])
+    : liveStepYieldsTurnToUser({
+        finishReason: step.finishReason,
+        step: settledLiveStep,
+        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+      });
   const terminalToolFailure =
-    !approvalSuspension && liveToolStepHasFailure({ finishReason: step.finishReason, step });
-  // The loop terminates both healthy ask_user yields and unresolved/errored tool
-  // steps. Their SDK finish(tool-calls) was normalized away, so seal the UI
-  // lifecycle before either terminal checkpoint. Share the loop's predicate;
-  // pending user approvals stay open for resume and unknown dispatch still throws.
+    !approvalSuspension &&
+    (liveToolStepHasFailure({
+      finishReason: step.finishReason,
+      step: dispatchOptions.suppressGeneration ? step : settledLiveStep,
+    }) ||
+      toolFailureLimitReached(observedSteps) ||
+      (!yieldedToUser &&
+        step.finishReason === 'tool-calls' &&
+        input.maxSteps !== undefined &&
+        modelStepCount(observedSteps) >= input.maxSteps));
+  // The loop terminates yields, unresolved calls and exhausted step/failure
+  // budgets. Seal the same disposition before its terminal checkpoint commits;
+  // pending approvals stay open and unknown dispatch still throws.
   if (
     !lifecycle.terminal &&
     lifecycle.pendingApprovalIds.size === 0 &&
-    (terminalToolFailure ||
-      liveStepYieldsTurnToUser({
-        finishReason: step.finishReason,
-        step,
-        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
-      }))
+    (terminalToolFailure || yieldedToUser)
   ) {
     try {
       await persistOwedChunk(
@@ -855,8 +889,12 @@ async function dispatchModelStep(
       );
     }
   }
+  // Replay emitted no new message. Its deferred opening must not survive into
+  // the next real generation, whose durable coordinate gives it a different id.
+  if (dispatchOptions.suppressGeneration) lifecycle.pendingMessageOpening = null;
   if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
   return sanitizeModelStepResult({
+    ...(dispatchOptions.suppressGeneration ? { approvalReplay: true } : {}),
     uiMessages: responseMessage ? [responseMessage] : [],
     ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
     responseMessages: responseMessages as ModelMessage[],
@@ -873,7 +911,9 @@ async function dispatchModelStep(
       toolCalls: step.toolCalls,
       staticToolCalls: step.staticToolCalls,
       dynamicToolCalls: step.dynamicToolCalls,
-      toolResults: step.toolResults,
+      toolResults: dispatchOptions.suppressGeneration
+        ? step.toolResults
+        : settledLiveStep.toolResults,
       staticToolResults: step.staticToolResults,
       dynamicToolResults: step.dynamicToolResults,
       finishReason: step.finishReason,
@@ -900,8 +940,8 @@ async function dispatchModelStep(
 }
 
 /**
- * The generation a yielding resume gets INSTEAD of the provider: an immediate,
- * empty, zero-usage `stop`. `wrapStream` deliberately never invokes `doStream`,
+ * The generation an approval replay gets instead of the provider: an immediate,
+ * empty, zero-usage `tool-calls`. `wrapStream` deliberately never invokes `doStream`,
  * so no request leaves the process — the turn's remaining work (executing the
  * approved call, settling the suspended message's card part) all happens in the
  * SDK's pre-generation resume phase, which this middleware does not touch. The
@@ -917,7 +957,7 @@ function suppressedGenerationMiddleware(): LanguageModelMiddleware {
           controller.enqueue({ type: 'stream-start', warnings: [] });
           controller.enqueue({
             type: 'finish',
-            finishReason: { unified: 'stop', raw: undefined },
+            finishReason: { unified: 'tool-calls', raw: undefined },
             usage: {
               inputTokens: {
                 total: undefined,
