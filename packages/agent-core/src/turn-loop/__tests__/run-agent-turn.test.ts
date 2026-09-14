@@ -1999,6 +1999,127 @@ describe('runAgentTurn resumable coordinator', () => {
   });
 });
 
+// The runner throws three genuinely different failures into the loop's single
+// catch, and all three used to reach the attempt row as one sentence, so a
+// drive could report that an attempt stopped but never which of them happened.
+// The residual ("model generation interrupted") is pinned by the two tests
+// above; these cover the ones that used to hide inside it. What must NOT move:
+// the run status, the certainty and whether a resume may redispatch.
+describe('runAgentTurn interruption reason', () => {
+  /** The runner's failure for a durable chunk the run's own stream refused. */
+  const refusedDurableWrite = (inner: unknown) =>
+    new ModelDispatchError(
+      'partial',
+      'durable UI chunk persistence failed',
+      Object.assign(new Error('durable UI chunk persistence failed'), {
+        name: 'DurableChunkPersistenceError',
+        cause: inner,
+      })
+    );
+
+  const streamOpening = async (input: ModelStepInput) => {
+    await input.persistChunk?.({ type: 'start' });
+    await input.persistChunk?.({ type: 'start-step' });
+    await input.persistChunk?.({ type: 'text-start', id: 'text-1' });
+    await input.persistChunk?.({ type: 'text-delta', id: 'text-1', delta: 'one moment' });
+  };
+
+  it('names the protocol refusal when the durable stream refuses a chunk', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(async (input) => {
+      await streamOpening(input);
+      throw refusedDurableWrite(
+        new Error('AI message chunk lifecycle is invalid: Tool output has no available tool input')
+      );
+    });
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('model_outcome_unknown');
+    expect(durability.attempts[0]).toMatchObject({
+      status: 'interrupted',
+      certainty: 'partial',
+      reason: 'durable stream refused a chunk: Tool output has no available tool input',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+
+    // A refused write is still not retry-safe: the resume must not redispatch.
+    const shouldNotRun = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: shouldNotRun, turnDurability: durability })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('model_outcome_unknown');
+    expect(shouldNotRun.calls).toHaveLength(0);
+  });
+
+  it('records a refused write with no protocol refusal without the adapter message', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(async (input) => {
+      await streamOpening(input);
+      throw refusedDurableWrite(new Error('SQLITE_BUSY: database is locked at /Users/someone/db'));
+    });
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: model, turnDurability: durability })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(durability.attempts[0]).toMatchObject({
+      certainty: 'partial',
+      reason: 'durable stream refused a chunk',
+    });
+    expect(JSON.stringify(durability.attempts)).not.toContain('SQLITE_BUSY');
+  });
+
+  it('tells a stall before any model output from one between chunks', async () => {
+    const before = createInMemoryTurnDurability();
+    const beforeResult = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: runner(() => {
+          throw new ModelStreamStallError(300_000);
+        }),
+        turnDurability: before,
+      })
+    );
+
+    const after = createInMemoryTurnDurability();
+    const afterResult = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: runner(async (input) => {
+          await streamOpening(input);
+          throw new ModelStreamStallError(120_000);
+        }),
+        turnDurability: after,
+      })
+    );
+
+    // Same terminal, same certainty — only the reason tells them apart.
+    for (const result of [beforeResult, afterResult]) {
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    }
+    expect(before.attempts[0]).toMatchObject({
+      certainty: 'unknown',
+      reason: 'model stream stalled before any model output',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+    expect(after.attempts[0]).toMatchObject({
+      certainty: 'unknown',
+      reason: 'model stream stalled after partial model output',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+  });
+});
+
 describe('runAgentTurn output-token ceiling', () => {
   const CATALOG_MODEL = { providerId: 'bedrock' as const, modelId: 'us.anthropic.claude-opus-5' };
 

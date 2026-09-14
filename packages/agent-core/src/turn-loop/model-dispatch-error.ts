@@ -2,10 +2,54 @@ import type { ModelAttemptBilling, ModelDispatchCertainty } from './types.js';
 
 const MODEL_STREAM_STALL_BRAND = Symbol.for('@worksmith/agent-core/model-stream-stall');
 
+/**
+ * Why an interrupted model attempt stopped. A closed set, and the reason the
+ * set exists: the runner throws three genuinely different failures into the
+ * loop's single catch — a durable chunk the run's own stream refused, the
+ * inactivity watchdog, and anything else the provider stream did — and all
+ * three used to reach the durable attempt row as one sentence, "model
+ * generation interrupted". A drive could then report that an attempt stopped
+ * but never which of the three had happened.
+ *
+ * Certainty is unchanged by any of this: these name the CAUSE, not the outcome.
+ */
+export type ModelInterruptionCause =
+  | 'durable_chunk_refused'
+  | 'stream_stalled_before_output'
+  | 'stream_stalled_after_output'
+  | 'stream_error';
+
+/**
+ * The durable interruption reason for each cause. Fixed strings from a closed
+ * vocabulary — the durable record and the audit trail never carry provider or
+ * adapter prose. `stream_error` keeps the sentence every interruption used to
+ * write, so a reason that still reads "model generation interrupted" now MEANS
+ * the residual: not a refusal, not a stall.
+ */
+export const MODEL_INTERRUPTION_REASON: Readonly<Record<ModelInterruptionCause, string>> = {
+  durable_chunk_refused: 'durable stream refused a chunk',
+  stream_stalled_before_output: 'model stream stalled before any model output',
+  stream_stalled_after_output: 'model stream stalled after partial model output',
+  stream_error: 'model generation interrupted',
+};
+
 export class ModelDispatchError extends Error {
   readonly certainty: ModelDispatchCertainty;
   readonly billing: ModelAttemptBilling;
   override readonly cause: unknown;
+  /**
+   * How the model stream ended, once the turn loop has classified it.
+   *
+   * Undefined on the error as the runner throws it: the runner cannot know
+   * whether any model output had already reached the run's durable stream, and
+   * that is precisely what separates a stall before the first chunk from a
+   * stall between chunks. The loop classifies and tags the failure it records.
+   *
+   * It describes a stream that existed. A failure refused BEFORE the stream —
+   * a spend refusal, a pre-acceptance rejection — is named by that instead, and
+   * the durable reason takes the more specific classification.
+   */
+  readonly interruption: ModelInterruptionCause | undefined;
 
   constructor(
     certainty: ModelDispatchCertainty,
@@ -13,13 +57,15 @@ export class ModelDispatchError extends Error {
     cause?: unknown,
     billing: ModelAttemptBilling = certainty === 'pre_acceptance'
       ? { status: 'none' }
-      : { status: 'unknown_after_interrupt' }
+      : { status: 'unknown_after_interrupt' },
+    interruption?: ModelInterruptionCause
   ) {
     super(message);
     this.name = 'ModelDispatchError';
     this.certainty = certainty;
     this.billing = billing;
     this.cause = cause;
+    this.interruption = interruption;
   }
 }
 
@@ -50,6 +96,83 @@ export function isModelStreamStallError(cause: unknown): cause is ModelStreamSta
       typeof cause === 'object' &&
       MODEL_STREAM_STALL_BRAND in cause &&
       cause[MODEL_STREAM_STALL_BRAND] === true)
+  );
+}
+
+/**
+ * Which of the runner's failures this was.
+ *
+ * `partial` has exactly one producer — a durable chunk write that the run's own
+ * stream refused (`ai-sdk-model-step-runner` wraps both persist sites) — so the
+ * certainty itself is the discriminator, and no coupling to the runner's private
+ * failure class is needed. A stall is branded. Everything else is the residual.
+ *
+ * `modelOutputStreamed` is the loop's own fact: whether a chunk of real model
+ * output (not stream scaffolding) reached the durable writer before the
+ * failure. That, not a timeout constant, is what tells the two stalls apart.
+ */
+export function classifyModelInterruption(input: {
+  readonly cause: unknown;
+  readonly certainty: ModelDispatchCertainty;
+  readonly modelOutputStreamed: boolean;
+}): ModelInterruptionCause {
+  if (input.certainty === 'partial') return 'durable_chunk_refused';
+  if (isModelStreamStallError(input.cause)) {
+    return input.modelOutputStreamed
+      ? 'stream_stalled_after_output'
+      : 'stream_stalled_before_output';
+  }
+  return 'stream_error';
+}
+
+/** How far down a `cause` chain to look for the refusal. */
+const MAX_CAUSE_DEPTH = 8;
+
+/**
+ * The protocol's refusal sentence, when a refused durable write carries one.
+ *
+ * Our own vocabulary and nothing else: the prefix is written by
+ * `run-stream-state.ts` (and by the in-memory double), and the sentence after
+ * it comes from the closed list of refusals in `ui-message-lifecycle.ts`. A
+ * refusal that does not carry the prefix — a disk failure, a lease conflict —
+ * contributes no detail at all rather than leaking adapter prose into the
+ * durable record.
+ */
+const LIFECYCLE_REFUSAL_PREFIX = 'AI message chunk lifecycle is invalid: ';
+const MAX_REFUSAL_DETAIL_LENGTH = 200;
+
+export function durableChunkRefusalDetail(cause: unknown): string | undefined {
+  let current = cause;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== 'object' || current === null) return undefined;
+    const candidate = current as { readonly message?: unknown; readonly cause?: unknown };
+    if (
+      typeof candidate.message === 'string' &&
+      candidate.message.startsWith(LIFECYCLE_REFUSAL_PREFIX)
+    ) {
+      const detail = candidate.message.slice(LIFECYCLE_REFUSAL_PREFIX.length).trim();
+      return detail.length === 0 ? undefined : detail.slice(0, MAX_REFUSAL_DETAIL_LENGTH);
+    }
+    current = candidate.cause;
+  }
+  return undefined;
+}
+
+/**
+ * The same dispatch failure, tagged with the cause the loop classified.
+ * A new instance rather than a mutated one: certainty, billing, message and
+ * cause are carried over untouched, so nothing about the outcome moves.
+ */
+export function withInterruption(
+  failure: ModelDispatchError,
+  interruption: ModelInterruptionCause
+): ModelDispatchError {
+  return new ModelDispatchError(
+    failure.certainty,
+    failure.message,
+    failure.cause,
+    failure.billing,
+    interruption
   );
 }
 

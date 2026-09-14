@@ -17,6 +17,7 @@ import {
   type AttemptSpendRefusal,
 } from './attempt-spend-checkpoint.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
+import { MODEL_INTERRUPTION_REASON, type ModelInterruptionCause } from './model-dispatch-error.js';
 import {
   PRE_ACCEPTANCE_REJECTION_REASON,
   type PreAcceptanceRejection,
@@ -38,6 +39,10 @@ import type {
  * The durable interruption reason for a failed model attempt. Every branch is a
  * fixed string from a closed vocabulary — the durable record and the audit trail
  * must never carry provider or adapter detail.
+ *
+ * The branches are ordered by how much they know: a failure refused before the
+ * stream existed (a spend refusal, a pre-acceptance rejection) names itself,
+ * and only what is left falls through to the stream-level cause.
  */
 export function interruptionReason(input: {
   readonly interruptedDelivery: boolean;
@@ -46,7 +51,9 @@ export function interruptionReason(input: {
   readonly duringCallCancellation: boolean;
   readonly spendRefusal: AttemptSpendRefusal | undefined;
   readonly preAcceptanceRejection: PreAcceptanceRejection | undefined;
-  readonly streamStalled: boolean;
+  readonly interruption: ModelInterruptionCause;
+  /** The protocol's own refusal sentence, when a refused durable write had one. */
+  readonly refusalDetail: string | undefined;
 }): string {
   if (input.interruptedDelivery) return 'tool delivery ownership ended before effect execution';
   if (input.lifecycleFailure) return 'mandatory tool lifecycle interrupted';
@@ -60,8 +67,14 @@ export function interruptionReason(input: {
   if (input.preAcceptanceRejection) {
     return PRE_ACCEPTANCE_REJECTION_REASON[input.preAcceptanceRejection.kind];
   }
-  if (input.streamStalled) return 'model stream inactivity watchdog fired';
-  return 'model generation interrupted';
+  // The refusal sentence is the whole diagnostic value of a refused durable
+  // write — "durable stream refused a chunk" alone says which of the runner's
+  // failures it was, but not which rule the chunk broke. It is our own closed
+  // vocabulary (see `durableChunkRefusalDetail`), never adapter prose.
+  if (input.interruption === 'durable_chunk_refused' && input.refusalDetail !== undefined) {
+    return `${MODEL_INTERRUPTION_REASON.durable_chunk_refused}: ${input.refusalDetail}`;
+  }
+  return MODEL_INTERRUPTION_REASON[input.interruption];
 }
 
 export function checkpointResult(

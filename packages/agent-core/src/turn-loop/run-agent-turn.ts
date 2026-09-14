@@ -16,10 +16,13 @@ import {
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
 import {
+  classifyModelInterruption,
   dispatchError,
+  durableChunkRefusalDetail,
   isModelStreamStallError,
   isSafeToRetry,
   ModelDispatchError,
+  withInterruption,
 } from './model-dispatch-error.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
@@ -421,9 +424,23 @@ export async function runAgentTurn(
           !modelContentStreamed
             ? classifyPreAcceptanceRejection(cause)
             : undefined;
-        const modelFailure = preAcceptanceRejection
-          ? new ModelDispatchError('pre_acceptance', reportedFailure.message, cause)
-          : reportedFailure;
+        // Which of the runner's failures this was. The runner throws three
+        // genuinely different things into this one catch — a durable chunk the
+        // run's own stream refused (`partial`), the inactivity watchdog, and
+        // anything else the provider stream did (`unknown`) — and every one of
+        // them used to reach the attempt row as the same sentence. The outcome
+        // is untouched by the classification: it only records WHY.
+        const interruptionCause = classifyModelInterruption({
+          cause,
+          certainty: reportedFailure.certainty,
+          modelOutputStreamed: modelContentStreamed,
+        });
+        const modelFailure = withInterruption(
+          preAcceptanceRejection
+            ? new ModelDispatchError('pre_acceptance', reportedFailure.message, cause)
+            : reportedFailure,
+          interruptionCause
+        );
         // W0b checkpoint (b): the ledger refused this dispatch before the
         // credential lease. It is a `ModelDispatchError` like any other, so
         // everything below records it correctly — but the REASON is the point,
@@ -439,11 +456,25 @@ export async function runAgentTurn(
             duringCallCancellation: duringCallCancellation !== null,
             spendRefusal,
             preAcceptanceRejection,
-            streamStalled,
+            interruption: interruptionCause,
+            refusalDetail: durableChunkRefusalDetail(cause),
           }),
           certainty: modelFailure.certainty,
           billing: modelFailure.billing,
         };
+        // For the developer watching a run live; production composes this
+        // logger as a no-op, so the durable reason above is the record that
+        // survives. Only the two causes that NAME something are logged: the
+        // residual would speak over a refusal or a cancellation, which the
+        // reason's own precedence has already described better.
+        if (interruptionCause !== 'stream_error') {
+          ports.logger.warn('model attempt interrupted', {
+            runId,
+            attemptId: attempt.attemptId,
+            certainty: modelFailure.certainty,
+            ...safeLogContext(`model_interrupted_${interruptionCause}`),
+          });
+        }
         if (streamStalled && !duringCallCancellation) {
           await ports.turnDurability.failModelAttemptAndRun({
             ...interruption,
