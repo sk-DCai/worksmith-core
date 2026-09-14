@@ -846,7 +846,7 @@ async function dispatchModelStep(
     ? resumeYieldsTurnToUser([...input.messages, ...responseMessages])
     : liveStepYieldsTurnToUser({
         finishReason: step.finishReason,
-        step,
+        step: settledLiveStep,
         ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
       });
   const terminalToolFailure =
