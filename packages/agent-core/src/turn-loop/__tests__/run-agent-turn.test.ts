@@ -1918,7 +1918,11 @@ describe('runAgentTurn resumable coordinator', () => {
     const model = runner(async (input) => {
       await input.persistChunk?.({ type: 'start' });
       await input.persistChunk?.({ type: 'start-step' });
-      // The provider generated real content before the connection died.
+      // The provider generated real content before the connection died. The
+      // part has to be OPENED first: a delta with no start is refused by the
+      // durable stream, and the refusal — not the 4xx below — would then be
+      // what the loop classifies, leaving this pin guarding nothing.
+      await input.persistChunk?.({ type: 'text-start', id: 'T'.repeat(40) });
       await input.persistChunk?.({
         type: 'text-delta',
         id: 'T'.repeat(40),

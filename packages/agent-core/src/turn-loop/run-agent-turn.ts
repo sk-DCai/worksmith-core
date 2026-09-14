@@ -464,10 +464,11 @@ export async function runAgentTurn(
         };
         // For the developer watching a run live; production composes this
         // logger as a no-op, so the durable reason above is the record that
-        // survives. Only the two causes that NAME something are logged: the
-        // residual would speak over a refusal or a cancellation, which the
-        // reason's own precedence has already described better.
-        if (interruptionCause !== 'stream_error') {
+        // survives. It says exactly what the reason says: the residual is
+        // silent (it would speak over a refusal the precedence describes
+        // better), and so is a cancellation, which a stall can race — the
+        // attempt is recorded as cancelled, so the log must not call it a stall.
+        if (interruptionCause !== 'stream_error' && !duringCallCancellation) {
           ports.logger.warn('model attempt interrupted', {
             runId,
             attemptId: attempt.attemptId,

@@ -159,9 +159,15 @@ export function durableChunkRefusalDetail(cause: unknown): string | undefined {
 }
 
 /**
- * The same dispatch failure, tagged with the cause the loop classified.
- * A new instance rather than a mutated one: certainty, billing, message and
- * cause are carried over untouched, so nothing about the outcome moves.
+ * A base `ModelDispatchError` carrying this failure's outcome and the cause the
+ * loop classified: certainty, billing, message and cause are copied verbatim, so
+ * nothing about the outcome moves.
+ *
+ * A new instance rather than a mutated one — and a BASE one, so a subclass
+ * (`ModelStreamStallError`, `AttemptSpendRefusedError`) keeps its own fields
+ * only on the original. Pass the thrown `cause` to anything that tests for a
+ * subclass; the loop does, and reads this value for nothing but its certainty
+ * and billing.
  */
 export function withInterruption(
   failure: ModelDispatchError,
