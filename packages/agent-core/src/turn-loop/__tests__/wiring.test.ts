@@ -150,6 +150,8 @@ describe('default prompt builder', () => {
       designSystem: 'Spacing is a 4px grid.',
       skillContextSection: 'Available skills:\n- demo-skill',
       agentPersona: 'Answer like a research analyst.',
+      nowMs: Date.parse('2026-09-14T15:32:00Z'),
+      timeZone: 'Europe/London',
       ...overrides,
     });
 
@@ -242,6 +244,8 @@ describe('default prompt builder', () => {
         designSystem: null,
         skillContextSection: null,
         agentPersona: null,
+        nowMs: Date.parse('2026-09-14T15:32:00Z'),
+        timeZone: 'Europe/London',
       });
 
     it('discloses deterministic persistence when the turn carries an eligible teach', async () => {

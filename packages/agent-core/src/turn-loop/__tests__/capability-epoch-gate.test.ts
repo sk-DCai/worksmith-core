@@ -304,6 +304,36 @@ describe('C-38 — the stamp reaches the transcript, and moves exactly once', ()
     }
     expect(new Set(projection.stamps.map((stamp) => stamp?.epoch)).size).toBe(1);
   });
+
+  /**
+   * P12, through the real loop. The system prompt now states the current date
+   * and time, which changes every turn by construction — the one input that
+   * could not be "left alone" by a careful author. A resume that crosses a
+   * minute boundary must still land on the epoch it was suspended under, or the
+   * summary cache it was built against becomes unservable for no reason at all.
+   */
+  it('does NOT move when the only thing that changed is the clock', async () => {
+    const tracker = createCapabilityEpochTracker();
+    const projection = recordingProjection();
+    const start = Date.parse('2026-09-14T15:32:00Z');
+    // The same turn, the same agent, the same tools: a minute later, and a day
+    // later.
+    for (const [index, nowMs] of [start, start + 60_000, start + 86_400_000].entries()) {
+      const runId = `run-${index}`;
+      const result = await runAgentTurn(
+        baseInput({ agentRunId: runId, inputMessageId: `msg-${runId}` }),
+        buildPorts({
+          toolRegistry: toolRegistry(['fs.read']),
+          transcriptProjection: projection.port,
+          runtimeMetadata: { getRunId: () => runId },
+        }),
+        { capabilityEpochTracker: tracker, now: () => nowMs }
+      );
+      expect(result.ok).toBe(true);
+    }
+    expect(projection.stamps).toHaveLength(3);
+    expect(new Set(projection.stamps.map((stamp) => stamp?.epoch)).size).toBe(1);
+  });
 });
 
 describe('§3.2-6b — a non-shrinking compaction does not loop', () => {

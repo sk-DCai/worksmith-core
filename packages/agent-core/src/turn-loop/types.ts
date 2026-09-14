@@ -692,6 +692,15 @@ export interface PromptBuilderInput {
   readonly verifiedSkillContext?: LoadedSkillContext | null;
   /** The running agent's configured instructions, or null when it has none. */
   readonly agentPersona: string | null;
+  /**
+   * The host clock at the moment this turn was prepared, and the IANA zone to
+   * state it in. Both are resolved once by `turn-preparation.ts` and passed in
+   * rather than read here, so a built prompt stays a pure function of its
+   * inputs — and so the only clock in the turn is the one the loop already
+   * injects.
+   */
+  readonly nowMs: number;
+  readonly timeZone: string;
 }
 
 export interface RunAgentTurnPorts {
