@@ -19,6 +19,7 @@ import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
 
 import { err, ok, type Result } from '../shared/result.js';
+import { mergeTrailingToolMessages } from './approval-resume-chunks.js';
 import { sanitizeDurableModelValue } from './model-step-sanitizer.js';
 import { safeTurnError } from './safe-errors.js';
 import { advanceCheckpointForApproval } from './turn-checkpoint.js';
@@ -35,23 +36,38 @@ const approvalResolutionSchema = z
   .strict();
 
 /**
- * The suspended assistant UI message a resumed-approval dispatch continues.
- * Present exactly when the checkpoint's LAST model message is the durable
- * tool-approval response — the state the SDK re-executes the paused call from.
- * (Live regression: without this seed the resumed stream's tool output had no
- * invocation to land on, the read failed, and the approved effect's result —
- * file, footprint, receipt — was reported as a run failure instead.)
+ * The suspended assistant message whose answered call still needs SDK replay.
+ * Automatic approvals/denials carry a response AND a settled result in live
+ * history; replaying those would treat an already closed step as still open.
+ * Only a matching result proves settlement. Unmatched responses retain the
+ * existing fail-closed replay path rather than assuming an effect completed.
  */
-export function approvalResumeUiMessage(checkpoint: TurnCheckpoint): UIMessage | undefined {
-  const lastMessage = checkpoint.messages.at(-1);
+export function approvalResumeUiMessage(
+  checkpoint: Pick<TurnCheckpoint, 'messages' | 'privateUiMessage' | 'uiMessages'>
+): UIMessage | undefined {
+  const lastMessage = mergeTrailingToolMessages(checkpoint.messages).at(-1);
   if (lastMessage?.role !== 'tool' || !Array.isArray(lastMessage.content)) return undefined;
-  const hasApprovalResponse = lastMessage.content.some(
-    (part) =>
-      typeof part === 'object' &&
-      part !== null &&
-      (part as { readonly type?: unknown }).type === 'tool-approval-response'
-  );
-  if (!hasApprovalResponse) return undefined;
+  const callByApprovalId = new Map<string, string>();
+  const settledCalls = new Set<string>();
+  for (const message of checkpoint.messages) {
+    if (!Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (message.role === 'assistant' && part.type === 'tool-approval-request') {
+        callByApprovalId.set(part.approvalId, part.toolCallId);
+        // A reused call id cannot borrow a result from before this request.
+        settledCalls.delete(part.toolCallId);
+      }
+      if (message.role === 'tool' && part.type === 'tool-result') {
+        settledCalls.add(part.toolCallId);
+      }
+    }
+  }
+  const needsReplay = lastMessage.content.some((part) => {
+    if (part.type !== 'tool-approval-response') return false;
+    const toolCallId = callByApprovalId.get(part.approvalId);
+    return toolCallId === undefined || !settledCalls.has(toolCallId);
+  });
+  if (!needsReplay) return undefined;
   const lastUiMessage = checkpoint.privateUiMessage ?? checkpoint.uiMessages.at(-1);
   return lastUiMessage?.role === 'assistant' ? lastUiMessage : undefined;
 }
