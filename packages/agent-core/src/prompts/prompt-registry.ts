@@ -37,10 +37,17 @@ export const DEFAULT_AGENT_TEMPLATE = immutableSnapshot(
     // and read before the context blocks it is a rule about the reply rather
     // than one more thing recalled about the world. It carries its own
     // precedence clause for the same reason the persona heading does.
+    //
+    // `current_time` leads the context blocks. It is context — a fact about the
+    // world rather than a rule — so it sits below the rules, the persona and the
+    // voice; and it leads the rest because it is the only context block this
+    // product asserts itself, where everything after it is recalled, configured
+    // or file-authored and framed as such.
     slots: [
       'system_rules',
       'agent_persona',
       'messaging_voice',
+      'current_time',
       'design_system',
       'memory_digest',
       'skill_context',

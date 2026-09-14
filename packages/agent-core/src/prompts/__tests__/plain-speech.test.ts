@@ -24,6 +24,8 @@ const build = async () =>
     designSystem: null,
     skillContextSection: null,
     agentPersona: 'You are Sol. Dry, direct, allergic to filler.',
+    nowMs: Date.parse('2026-09-14T15:32:00Z'),
+    timeZone: 'Europe/London',
   });
 
 describe('plain-speech guidance', () => {

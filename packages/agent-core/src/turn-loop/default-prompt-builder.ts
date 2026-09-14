@@ -5,6 +5,7 @@ import { extractPersistableTeachCandidates, type TeachCandidate } from '../memor
 import { buildSystemPrompt } from '../prompts/build-system-prompt.js';
 import {
   buildAgentPersonaFragment,
+  buildCurrentTimeFragment,
   buildDesignSystemFragment,
   buildMessagingVoiceFragment,
   buildSkillContextFragment,
@@ -131,6 +132,14 @@ export function createDefaultPromptBuilder(
         // agent or the turn. The template decides where it lands (directly after
         // the persona); this decides only that it always lands.
         messaging_voice: buildMessagingVoiceFragment(),
+        // The clock, stated once per turn from the instant and zone the loop
+        // resolved. Per-turn text, like the memory digest below it — which is
+        // exactly why it is safe: the capability epoch is computed from the
+        // agent's capability surface, never from this prompt.
+        current_time: buildCurrentTimeFragment({
+          nowMs: input.nowMs,
+          timeZone: input.timeZone,
+        }),
         design_system: buildDesignSystemFragment(input.designSystem),
         memory_digest:
           memoryBlock.length > 0

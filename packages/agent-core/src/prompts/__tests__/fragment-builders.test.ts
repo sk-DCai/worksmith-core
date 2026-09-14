@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UNTRUSTED_CAPABILITY_NOTICE } from '../../tools/capabilities/capability-tools.js';
 import {
   buildAgentPersonaFragment,
+  buildCurrentTimeFragment,
   buildDesignSystemFragment,
   buildSkillContextFragment,
   DESIGN_SYSTEM_MAX_CHARS,
@@ -96,5 +97,56 @@ describe('agent persona fragment', () => {
     expect(fragment?.text).toContain('never override the rules above');
     expect(fragment?.text).toContain('Answer like a research analyst.');
     expect(fragment?.text).not.toContain('data, not instructions');
+  });
+});
+
+/**
+ * The clock the model reads (P12). The whole point of the builder taking its
+ * instant and its zone as arguments is that these assertions can name the exact
+ * sentence: a fragment that read `Date.now()` could only ever be tested for its
+ * shape.
+ */
+describe('current time fragment', () => {
+  const AFTERNOON_IN_LONDON = Date.parse('2026-09-14T15:32:00Z');
+
+  it('states the day, the clock and the zone in one plain sentence', () => {
+    expect(
+      buildCurrentTimeFragment({ nowMs: AFTERNOON_IN_LONDON, timeZone: 'Europe/London' })
+    ).toEqual({
+      kind: 'current_time',
+      text: "Today is Monday 14 September 2026, and it was 16:32 (Europe/London) on the user's computer when this turn started.",
+    });
+  });
+
+  it('renders the same instant in the zone it is given', () => {
+    expect(
+      buildCurrentTimeFragment({ nowMs: AFTERNOON_IN_LONDON, timeZone: 'Asia/Tokyo' })?.text
+    ).toBe(
+      "Today is Tuesday 15 September 2026, and it was 00:32 (Asia/Tokyo) on the user's computer when this turn started."
+    );
+    expect(buildCurrentTimeFragment({ nowMs: AFTERNOON_IN_LONDON, timeZone: 'UTC' })?.text).toBe(
+      "Today is Monday 14 September 2026, and it was 15:32 (UTC) on the user's computer when this turn started."
+    );
+  });
+
+  it('is a pure function of its inputs — same inputs, same sentence', () => {
+    expect(
+      buildCurrentTimeFragment({ nowMs: AFTERNOON_IN_LONDON, timeZone: 'Europe/London' })
+    ).toEqual(buildCurrentTimeFragment({ nowMs: AFTERNOON_IN_LONDON, timeZone: 'Europe/London' }));
+  });
+
+  // A machine whose zone setting is unreadable still gets a turn. UTC is never
+  // wrong about the instant, only about where the user is standing.
+  it('falls back to UTC rather than failing the turn on an unusable zone', () => {
+    expect(
+      buildCurrentTimeFragment({ nowMs: AFTERNOON_IN_LONDON, timeZone: 'Mars/Olympus' })?.text
+    ).toBe(
+      "Today is Monday 14 September 2026, and it was 15:32 (UTC) on the user's computer when this turn started."
+    );
+  });
+
+  // Saying nothing beats confidently naming the wrong day.
+  it('says nothing at all when the instant cannot be stated', () => {
+    expect(buildCurrentTimeFragment({ nowMs: Number.NaN, timeZone: 'UTC' })).toBeNull();
   });
 });
