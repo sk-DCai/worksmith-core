@@ -138,16 +138,16 @@ export const managedRouteSchema = z.object({
 });
 /**
  * Why an attempt did not complete. A fixed, coarse vocabulary: never a provider
- * message, response body or token. `provider_refused` is the only class the
- * service will report before any model content streamed, and it is the only one
- * that leaves its run re-attemptable.
+ * message, response body or token. Only a verified whole-request rejection
+ * before the upstream stream opens is `provider_refused` and leaves its run
+ * re-attemptable. A lack of received content does not establish non-dispatch.
  */
 export const managedAttemptFailureSchema = z.enum([
   /** The provider declined the whole request and generated nothing. */
   'provider_refused',
   /** The provider could not be reached or answered 5xx before generating. */
   'provider_unavailable',
-  /** The stream broke after model content had already arrived. */
+  /** The upstream stream failed, including before its first content arrived. */
   'stream_error',
   /** The service's own attempt timeout fired. */
   'timeout',
@@ -162,8 +162,8 @@ export const managedAttemptDiagnosticSchema = z
   .object({
     attemptId: id,
     /**
-     * `refused` is a provider refusal observed before any model content: no
-     * generation happened, so the run stays open. `unknown` keeps its meaning —
+     * `refused` is a verified whole-request rejection before the upstream stream
+     * opened, so the run stays open. `unknown` keeps its meaning —
      * the outcome, and therefore the spend, cannot be established.
      */
     state: z.enum(['completed', 'unknown', 'refused']),

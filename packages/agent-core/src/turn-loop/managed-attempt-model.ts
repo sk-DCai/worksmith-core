@@ -237,7 +237,8 @@ function createManagedStreamModel<T>(
       let finish: LanguageModelV4StreamPart | undefined;
       let completed = false;
       // Whether the provider streamed anything the model actually generated.
-      // A refusal reported before this flips provably spent nothing.
+      // The service separately verifies whole-request rejection; this guard
+      // prevents a contradictory refusal after content from claiming no spend.
       let streamed = false;
       const stream = new ReadableStream<LanguageModelV4StreamPart>({
         async pull(sink) {
