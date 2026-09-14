@@ -34,6 +34,23 @@ export const managedModelSelectionSchema = modelPinSchema
   .strict();
 export type ManagedModelSelection = z.infer<typeof managedModelSelectionSchema>;
 
+/**
+ * Why the service refused a session. A fixed, coarse vocabulary: never a claim value,
+ * vendor message or token fragment. Diagnostic only — it grants and denies nothing.
+ */
+export const sessionRefusalDetailSchema = z.enum([
+  'malformed_authorization',
+  'invalid_signature',
+  'expired',
+  'invalid_token',
+  'issuer_mismatch',
+  'azp_missing',
+  'azp_mismatch',
+  'not_session',
+  'not_a_tester',
+]);
+export type SessionRefusalDetail = z.infer<typeof sessionRefusalDetailSchema>;
+
 /** No provider key reference, endpoint, header or credential bag crosses this boundary. */
 export const managedReadinessSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('signed_out') }).strict(),
@@ -66,6 +83,8 @@ export const managedReadinessSchema = z.discriminatedUnion('status', [
         'allowance_exhausted',
         'test_paused',
       ]),
+      /** Present when the service refused the session, so the desktop can say why. */
+      detail: sessionRefusalDetailSchema.optional(),
       observedAt: isoTimestampSchema,
     })
     .strict(),

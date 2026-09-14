@@ -51,6 +51,17 @@ describe('private-test contract fixtures (synthetic, not live proof)', () => {
     }
   });
 
+  it('carries a refusal cause on an unavailable state and refuses an unknown one', () => {
+    const refused = {
+      ...PRIVATE_TEST_UNAVAILABLE_FIXTURES.expired,
+      detail: 'azp_missing' as const,
+    };
+    expect(managedReadinessSchema.parse(refused)).toEqual(refused);
+    expect(
+      managedReadinessSchema.safeParse({ ...refused, detail: 'because-i-said-so' }).success
+    ).toBe(false);
+  });
+
   it('preserves the source pin shape and explicitly selected personal funding', () => {
     const fixture = PRIVATE_TEST_INTENT_FIXTURES.configured;
     const personal = { ...fixture, model: { ...fixture.model, kind: 'personal' } };
