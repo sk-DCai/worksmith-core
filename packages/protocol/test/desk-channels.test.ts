@@ -14,6 +14,24 @@ import {
 const AT = '2026-08-13T09:00:00.000Z';
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
+// The row a member-task binding names; `groups.list-tasks` carries it beside the binding.
+const memberTask = {
+  id: 'task-researcher',
+  projectId: null,
+  agentId: 'researcher',
+  title: 'Scan the inbox',
+  outcome: null,
+  lifecycle: 'open',
+  howStarted: 'user',
+  triggerProvenance: null,
+  status: 'running',
+  worldRunRef: null,
+  createdAt: AT,
+  updatedAt: AT,
+  startedAt: AT,
+  completedAt: null,
+} as const;
+
 const thread = {
   id: 'thread-1',
   pairKey: 'atlas|researcher',
@@ -450,8 +468,10 @@ describe('groups channels', () => {
     expect(() => channelMap.groups.bindTask.response.parse(ok({ binding }))).not.toThrow();
     expect(() => channelMap.groups.listTasks.request.parse({ groupId: 'group-1' })).not.toThrow();
     expect(() =>
-      channelMap.groups.listTasks.response.parse(ok({ bindings: [binding] }))
+      channelMap.groups.listTasks.response.parse(ok({ bindings: [binding], tasks: [memberTask] }))
     ).not.toThrow();
+    // The rows travel with the bindings; a bindings-only reply is incomplete.
+    expect(() => channelMap.groups.listTasks.response.parse(ok({ bindings: [binding] }))).toThrow();
     // Bounded by the membership cap: a room holds at most one task per member.
     expect(() =>
       channelMap.groups.listTasks.response.parse(
@@ -459,6 +479,18 @@ describe('groups channels', () => {
           bindings: Array.from({ length: GROUP_LIMITS.membersPerGroup + 1 }, (_unused, index) => ({
             ...binding,
             agentId: `agent-${index}`,
+          })),
+          tasks: [],
+        })
+      )
+    ).toThrow();
+    expect(() =>
+      channelMap.groups.listTasks.response.parse(
+        ok({
+          bindings: [binding],
+          tasks: Array.from({ length: GROUP_LIMITS.membersPerGroup + 1 }, (_unused, index) => ({
+            ...memberTask,
+            id: `task-${index}`,
           })),
         })
       )
