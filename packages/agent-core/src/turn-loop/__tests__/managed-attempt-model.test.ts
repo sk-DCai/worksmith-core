@@ -156,6 +156,35 @@ describe('managed model adapter certainty and stream validation', () => {
       expect(send).toHaveBeenCalledTimes(2); // two explicit caller attempts, zero internal retries
     }
   });
+  it('reports a pre-token refusal as pre-acceptance and a mid-stream one as unknown', async () => {
+    const refusal = {
+      type: 'diagnostic',
+      diagnostic: { ...diagnostic.diagnostic, state: 'refused', failure: 'provider_refused' },
+    };
+    // Nothing was generated, so the turn loop may try again under a new attempt.
+    const refused = model(async () =>
+      response({ type: 'part', part: { type: 'stream-start', warnings: [] } }, refusal, {
+        type: 'error',
+        code: 'attempt_refused',
+      })
+    );
+    await expect(drain((await refused.value.doStream(call)).stream)).rejects.toMatchObject({
+      code: 'attempt_refused',
+      certainty: 'pre_acceptance',
+      billing: { status: 'none' },
+    });
+    // The same code after real content cannot claim nothing was spent.
+    const streamed = model(async () =>
+      response(
+        { type: 'part', part: { type: 'text-start', id: 'txt' } },
+        { type: 'error', code: 'attempt_refused' }
+      )
+    );
+    await expect(drain((await streamed.value.doStream(call)).stream)).rejects.toMatchObject({
+      certainty: 'unknown',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+  });
   it('does not call transport on a pre-aborted signal or unsupported media', async () => {
     const { value, sendAttempt } = model();
     const abort = new AbortController();

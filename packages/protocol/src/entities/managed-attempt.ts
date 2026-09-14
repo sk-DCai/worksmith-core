@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sessionRefusalDetailSchema } from './private-test-account.js';
 
 export const MANAGED_ATTEMPT_MAX_BYTES = 512 * 1_024;
 export const MANAGED_STREAM_MAX_BYTES = 2 * 1_024 * 1_024;
@@ -135,10 +136,39 @@ export const managedRouteSchema = z.object({
   actualModel: z.string().max(128).nullable(),
   credentialType: z.enum(['byok', 'system']).nullable(),
 });
+/**
+ * Why an attempt did not complete. A fixed, coarse vocabulary: never a provider
+ * message, response body or token. Only a verified whole-request rejection
+ * before the upstream stream opens is `provider_refused` and leaves its run
+ * re-attemptable. A lack of received content does not establish non-dispatch.
+ */
+export const managedAttemptFailureSchema = z.enum([
+  /** The provider declined the whole request and generated nothing. */
+  'provider_refused',
+  /** The provider could not be reached or answered 5xx before generating. */
+  'provider_unavailable',
+  /** The upstream stream failed, including before its first content arrived. */
+  'stream_error',
+  /** The service's own attempt timeout fired. */
+  'timeout',
+  /** The caller went away. */
+  'interrupted',
+  /** A limit or persistence failure on this side of the boundary. */
+  'service_error',
+]);
+export type ManagedAttemptFailure = z.infer<typeof managedAttemptFailureSchema>;
+
 export const managedAttemptDiagnosticSchema = z
   .object({
     attemptId: id,
-    state: z.enum(['completed', 'unknown']),
+    /**
+     * `refused` is a verified whole-request rejection before the upstream stream
+     * opened, so the run stays open. `unknown` keeps its meaning —
+     * the outcome, and therefore the spend, cannot be established.
+     */
+    state: z.enum(['completed', 'unknown', 'refused']),
+    /** Present on a non-completed attempt so the desktop can say why. */
+    failure: managedAttemptFailureSchema.optional(),
     usage: managedUsageSchema.nullable(),
     route: managedRouteSchema,
     gatewayGenerationId: z.string().max(256).nullable(),
@@ -177,7 +207,12 @@ export const managedModelPartSchema = z.discriminatedUnion('type', [
 export const managedAttemptEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('part'), part: managedModelPartSchema }).strict(),
   z.object({ type: z.literal('diagnostic'), diagnostic: managedAttemptDiagnosticSchema }).strict(),
-  z.object({ type: z.literal('error'), code: z.literal('attempt_outcome_unknown') }).strict(),
+  z
+    .object({
+      type: z.literal('error'),
+      code: z.enum(['attempt_outcome_unknown', 'attempt_refused']),
+    })
+    .strict(),
 ]);
 export type ManagedAttemptEvent = z.infer<typeof managedAttemptEventSchema>;
 export const managedAttemptErrorSchema = z
@@ -191,9 +226,14 @@ export const managedAttemptErrorSchema = z
       'attempt_conflict',
       'attempt_in_progress',
       'attempt_outcome_unknown',
+      'attempt_refused',
       'test_limit_exceeded',
     ]),
     dispatch: z.enum(['not_dispatched', 'unknown']),
     diagnostic: managedAttemptDiagnosticSchema.optional(),
+    /** Present when a session was refused, so the same word reaches the desktop here too. */
+    detail: sessionRefusalDetailSchema.optional(),
   })
   .strict();
+/** Named `Body` because agent-core owns the `ManagedAttemptError` exception class. */
+export type ManagedAttemptErrorBody = z.infer<typeof managedAttemptErrorSchema>;
