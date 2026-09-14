@@ -236,6 +236,9 @@ function createManagedStreamModel<T>(
       const iterator = events(response, signal);
       let finish: LanguageModelV4StreamPart | undefined;
       let completed = false;
+      // Whether the provider streamed anything the model actually generated.
+      // A refusal reported before this flips provably spent nothing.
+      let streamed = false;
       const stream = new ReadableStream<LanguageModelV4StreamPart>({
         async pull(sink) {
           try {
@@ -248,7 +251,14 @@ function createManagedStreamModel<T>(
                 return;
               }
               const event = next.value;
-              if (event.type === 'error') throw new Error('Unknown attempt');
+              // `attempt_refused` is the service saying the provider declined the
+              // whole request before generating: a pre-acceptance failure the turn
+              // loop may retry, not an outcome nobody can account for.
+              if (event.type === 'error')
+                throw new ManagedAttemptError(
+                  event.code,
+                  event.code === 'attempt_refused' && !streamed ? 'not_dispatched' : 'unknown'
+                );
               if (event.type === 'diagnostic') {
                 if (completed || event.diagnostic.attemptId !== options.attemptId)
                   throw new Error('Invalid completion');
@@ -266,13 +276,20 @@ function createManagedStreamModel<T>(
                 finish = part;
                 continue;
               }
+              // `stream-start` carries no generated content, so a refusal that
+              // arrives after it is still a refusal before the first token.
+              if (part.type !== 'stream-start') streamed = true;
               sink.enqueue(part);
               return;
             }
-          } catch {
+          } catch (error) {
             abort.abort();
             void iterator.return(undefined).catch(() => {});
-            sink.error(new ManagedAttemptError('attempt_outcome_unknown', 'unknown'));
+            sink.error(
+              error instanceof ManagedAttemptError
+                ? error
+                : new ManagedAttemptError('attempt_outcome_unknown', 'unknown')
+            );
           }
         },
         cancel() {
