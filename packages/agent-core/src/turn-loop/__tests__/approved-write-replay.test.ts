@@ -224,6 +224,7 @@ async function suspendApprovedWrite(
   options: {
     readonly toolInput?: Record<string, unknown>;
     readonly failFirstResumePreAcceptance?: boolean;
+    readonly maxSteps?: number;
   } = {}
 ): Promise<SuspendedRun> {
   const durability = createInMemoryTurnDurability();
@@ -258,7 +259,7 @@ async function suspendApprovedWrite(
       approvalResolution,
     });
 
-  const suspendedResult = await runAgentTurn(baseInput(), ports());
+  const suspendedResult = await runAgentTurn(baseInput(), ports(), { maxSteps: options.maxSteps });
   expect(
     suspendedResult.ok && !suspendedResult.value.cancelled && suspendedResult.value.suspended
   ).toBe(true);
@@ -280,6 +281,27 @@ async function suspendApprovedWrite(
 }
 
 describe('approved fs.write replay through the real SDK resume surface', () => {
+  it('reserves both model steps for an approved write and its final answer', async () => {
+    const run = await suspendApprovedWrite({ maxSteps: 2 });
+    run.approvalResolution.setResolution({
+      resolutionId: 'resolution-budget',
+      approvalId: run.approvalId,
+      toolCallId: run.toolCallId,
+      approved: true,
+    });
+    run.gate.approved.add(run.toolCallId);
+    expect(await runAgentTurn(baseInput(), run.ports())).toMatchObject({ ok: true });
+    expect(run.harness.written).toEqual([WRITE_INPUT]);
+    expect(run.model.doStreamCalls).toHaveLength(2);
+    const checkpoint = run.durability.checkpoints.at(-1);
+    expect(checkpoint).toMatchObject({ stepIndex: 3, maxSteps: 2, terminalFinishReason: 'stop' });
+    expect(checkpoint?.steps).toHaveLength(2);
+    expect(JSON.stringify(checkpoint?.messages)).toContain('The report has been saved.');
+    await runAgentTurn(baseInput(), run.ports());
+    expect(run.harness.written).toHaveLength(1);
+    expect(run.model.doStreamCalls).toHaveLength(2);
+  });
+
   it('preserves the replay-critical tool input in the durable suspension checkpoint', async () => {
     const run = await suspendApprovedWrite();
     const checkpoint = run.durability.checkpoints.at(-1);

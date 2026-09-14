@@ -214,6 +214,7 @@ async function suspendQuestionRun(options: {
   readonly gate: ReturnType<typeof createGateStub>;
   readonly withCompanionWrite?: boolean;
   readonly followUpText?: string;
+  readonly maxSteps?: number;
   /** Make the REPLAYED `ask_user` execute throw (the gate suspends before the first execute). */
   readonly askUserReplayFails?: boolean;
 }) {
@@ -273,7 +274,7 @@ async function suspendQuestionRun(options: {
       },
     });
 
-  const suspendedResult = await runAgentTurn(baseInput(), ports());
+  const suspendedResult = await runAgentTurn(baseInput(), ports(), { maxSteps: options.maxSteps });
   expect(
     suspendedResult.ok && !suspendedResult.value.cancelled && suspendedResult.value.suspended
   ).toBe(true);
@@ -298,6 +299,45 @@ const questionParts = (rows: readonly ProjectedRow[]) =>
   rows.map((row) => row.parts.some((part) => part.type === 'question'));
 
 describe('ask_user turn yield across the real SDK live surface', () => {
+  it.each([
+    { maxSteps: 1, withRefusedSibling: false },
+    { maxSteps: 1, withRefusedSibling: true },
+    { maxSteps: 2, withRefusedSibling: true },
+  ])('seals a live question with budget $maxSteps and refused sibling $withRefusedSibling', async ({
+    maxSteps,
+    withRefusedSibling,
+  }) => {
+    const durability = createInMemoryTurnDurability();
+    const harness = createWriteHarness();
+    let generations = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        generations += 1;
+        if (generations > 1) throw new Error('unwanted post-question provider request');
+        return questionStream({ withCompanionWrite: withRefusedSibling });
+      },
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: createAiSdkModelStepRunner({
+          resolveModel: () => model,
+          toolApproval: createGateStub({ 'fs.write': 'denied' }).resolver,
+        }),
+        turnDurability: durability,
+        toolRegistry: { buildTools: async () => ({ ...harness.tools, ...buildAskUserTools() }) },
+      }),
+      { maxSteps }
+    );
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(generations).toBe(1);
+    expect(harness.written).toHaveLength(0);
+    expect(durability.checkpoints.at(-1)).toMatchObject({ terminalFinishReason: 'stop' });
+    expect(durability.chunks.at(-1)?.chunk).toEqual({ type: 'finish', finishReason: 'stop' });
+    expect(
+      uiMessageChunkSequenceSchema.safeParse(durability.chunks.map(({ chunk }) => chunk)).success
+    ).toBe(true);
+  });
   it('a live ask_user completes the run with its message sealed and ZERO further generations', async () => {
     // DEFAULT config: nothing gated, the question executes inside the step.
     const durability = createInMemoryTurnDurability();
@@ -359,10 +399,12 @@ describe('ask_user turn yield across the real SDK live surface', () => {
 });
 
 describe('ask_user turn yield across the real SDK approval-resume surface', () => {
-  it('approving a gated ask_user resumes to the card and ZERO further generations', async () => {
+  it.each([
+    1, 2,
+  ])('approving a gated ask_user yields within a %s model-step budget', async (maxSteps) => {
     // `user.ask` set to ask: the question itself is gated.
     const gate = createGateStub({ ask_user: 'user-approval' });
-    const run = await suspendQuestionRun({ gate });
+    const run = await suspendQuestionRun({ gate, maxSteps });
     expect(run.suspendedToolName).toBe('ask_user');
 
     run.approvalResolution.setResolution({
@@ -390,6 +432,10 @@ describe('ask_user turn yield across the real SDK approval-resume surface', () =
     const terminal = run.durability.checkpoints.at(-1);
     expect(terminal?.terminalFinishReason).toBe('stop');
     expect(terminal?.terminalError).toBeUndefined();
+    expect(run.durability.chunks.at(-1)?.chunk).toMatchObject({
+      type: 'finish',
+      finishReason: 'stop',
+    });
 
     // The card settled into the resumed message and is the run's LAST
     // projected transcript row — the exact premise run-notifications reads to
@@ -474,14 +520,15 @@ describe('ask_user turn yield across the real SDK approval-resume surface', () =
     expect(questionParts(run.projected).at(-1)).toBe(true);
   });
 
-  it('a gated ask_user whose replay FAILS does not yield: the run fails like the live path', async () => {
-    // The yield is decided pre-dispatch from the approval, but the card only
-    // exists once the replay settles it. If the replay errors, no card reached
-    // the user — so the run must not complete silently on an empty step that
-    // looks terminal: it fails with the same kind the live path gives an
-    // errored ask_user, with the error durable and no question part anywhere.
+  it('a gated ask_user whose replay FAILS does not yield: the model receives its error like the live path', async () => {
+    // A failed replay presents no card; its settled error reaches a fresh
+    // model generation after the replay result has been committed.
     const gate = createGateStub({ ask_user: 'user-approval' });
-    const run = await suspendQuestionRun({ gate, askUserReplayFails: true });
+    const run = await suspendQuestionRun({
+      gate,
+      askUserReplayFails: true,
+      followUpText: 'The question could not be shown.',
+    });
     expect(run.suspendedToolName).toBe('ask_user');
 
     run.approvalResolution.setResolution({
@@ -493,13 +540,12 @@ describe('ask_user turn yield across the real SDK approval-resume surface', () =
     gate.approved.add(run.toolCallId);
 
     const resumed = await runAgentTurn(baseInput(), run.ports());
-    expect(resumed.ok).toBe(false);
-    if (!resumed.ok) expect(resumed.error.kind).toBe('model_stream_failed');
-    // No follow-up generation was spent on a card that never existed.
-    expect(run.generationCount()).toBe(1);
+    expect(resumed.ok).toBe(true);
+    // The follow-up sees the error instead of silently completing an empty yield.
+    expect(run.generationCount()).toBe(2);
     const terminal = run.durability.checkpoints.at(-1);
-    expect(terminal?.terminalError?.kind).toBe('model_stream_failed');
-    expect(terminal?.terminalFinishReason).toBeUndefined();
+    expect(terminal?.terminalError).toBeUndefined();
+    expect(terminal?.terminalFinishReason).toBe('stop');
     expect(JSON.stringify(terminal?.messages)).toContain('error-text');
     expect(questionParts(run.projected).every((flag) => flag === false)).toBe(true);
   });

@@ -114,6 +114,8 @@ export type RunAgentTurnErrorKind =
   | 'tool_lifecycle_failed'
   | 'model_outcome_unknown'
   | 'model_stream_failed'
+  | 'tool_calls_unresolved'
+  | 'tool_failures_exceeded'
   | 'content_filtered'
   | 'output_limit_exceeded'
   | 'step_limit_exceeded'
@@ -302,6 +304,10 @@ export interface ModelStepRunner {
 }
 
 export interface ModelStepInput {
+  /** Completed/suspended snapshots used by the durable tool-failure guard. */
+  readonly priorSteps?: readonly StepSnapshot[];
+  /** Model-step budget, independent of the durable attempt coordinate. */
+  readonly maxSteps?: number;
   readonly runId: string;
   readonly generation: number;
   readonly stepIndex: number;
@@ -341,6 +347,8 @@ export interface StepSnapshot {
 }
 
 export interface ModelStepResult {
+  /** SDK approval replay only; no provider generation was dispatched. */
+  readonly approvalReplay?: boolean;
   readonly uiMessages: readonly UIMessage[];
   /**
    * Private collector state used only to continue a suspended approval. Unlike

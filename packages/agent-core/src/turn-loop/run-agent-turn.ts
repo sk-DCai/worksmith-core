@@ -42,6 +42,7 @@ import {
   consultSourceFailover,
   sourceFailoverLogReason,
 } from './source-failover.js';
+import { modelStepCount, settleReplayedToolSteps } from './tool-step-outcome.js';
 import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
 import {
   buildCheckpoint,
@@ -290,7 +291,9 @@ export async function runAgentTurn(
   while (true) {
     const cancelled = await checkCancellation(ports);
     if (cancelled) return ok(cancelled);
-    if (currentCheckpoint.stepIndex >= currentCheckpoint.maxSteps) {
+    const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
+    // Approval replay settles existing calls without spending a model step.
+    if (!resumeUiMessage && modelStepCount(currentCheckpoint.steps) >= currentCheckpoint.maxSteps) {
       return err(safeTurnError('step_limit_exceeded'));
     }
 
@@ -300,7 +303,6 @@ export async function runAgentTurn(
     // compaction that PROVABLY shrank the surface, so this step is dispatched
     // again from the smaller checkpoint with a fresh attempt budget.
     let overflowRecovered = false;
-    const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
     // Whether THIS dispatch is the resume EXPECTED to end the turn on a
     // yielding tool (turn-yield.ts): the approved call settles during the SDK's
@@ -359,6 +361,8 @@ export async function runAgentTurn(
             provider: dispatchProvider,
             instructions: currentCheckpoint.instructions,
             messages: currentCheckpoint.messages,
+            priorSteps: currentCheckpoint.steps,
+            maxSteps: currentCheckpoint.maxSteps,
             tools,
             activeTools: currentCheckpoint.activeTools,
             maxOutputTokens: currentCheckpoint.maxOutputTokens,
@@ -662,7 +666,12 @@ export async function runAgentTurn(
       return err(safeTurnError('model_stream_failed'));
     }
 
-    const steps = [...currentCheckpoint.steps, stepResult.step];
+    const steps = settleReplayedToolSteps(
+      stepResult.approvalReplay
+        ? currentCheckpoint.steps
+        : [...currentCheckpoint.steps, stepResult.step],
+      [...currentCheckpoint.messages, ...stepResult.responseMessages]
+    );
     // A resumed approval CONTINUED the suspended assistant message (see
     // ModelStepInput.resumeUiMessage), so its completed snapshot supersedes that
     // message instead of appending a second copy of it — and, since D-63,
@@ -689,17 +698,10 @@ export async function runAgentTurn(
     };
     const pendingSuspension =
       (await ports.suspension?.getSuspension()) ?? stepResult.suspension ?? null;
-    // The armed resume, re-read over the POST-step history that now holds the
-    // replayed result: the same predicate skips its optimistic "approved"
-    // branch once a result exists, so a replay that ERRORED (the card never
-    // reached the user) reads false here. That is a failed tool call the
-    // step-level checks below cannot see — the SDK settled it into prior
-    // history, not into the step — and it must fail the run exactly like the
-    // live path's errored `ask_user` does, never complete it silently.
+    // Re-read after replay: only a genuine question result yields. A settled
+    // error instead returns to the model after the shared guard and commit.
     const resumeYieldSettled = resumeYieldArmed && resumeYieldsTurnToUser(messages);
-    const unresolvedToolFailure =
-      !pendingSuspension &&
-      (liveToolStepHasFailure(stepResult) || (resumeYieldArmed && !resumeYieldSettled));
+    const unresolvedToolFailure = !pendingSuspension && liveToolStepHasFailure(stepResult);
     // A resolved `ask_user` call is a deliberate yield to the user
     // (turn-yield.ts): the turn is COMPLETE, not mid-flight, so it is exempt
     // from the step limit below and its checkpoint records finish reason
@@ -710,19 +712,21 @@ export async function runAgentTurn(
     // terminal this checkpoint asks for is legal — or on an APPROVAL RESUME,
     // where the approved call settled into prior history during the SDK's
     // replay, the runner suppressed the provider generation, and the step comes
-    // back as an empty `stop` this classification makes terminal.
+    // back as a replay-only tool step this classification makes terminal.
     const yieldedToUser =
       !pendingSuspension &&
       !unresolvedToolFailure &&
-      (stepResult.finishReason === 'tool-calls'
-        ? liveStepYieldsTurnToUser(stepResult)
-        : stepResult.finishReason === 'stop' && resumeYieldSettled);
+      (stepResult.approvalReplay
+        ? resumeYieldSettled
+        : stepResult.finishReason === 'tool-calls'
+          ? liveStepYieldsTurnToUser(stepResult)
+          : stepResult.finishReason === 'stop' && resumeYieldSettled);
     const reachedStepLimit =
       stepResult.finishReason === 'tool-calls' &&
       !pendingSuspension &&
       !unresolvedToolFailure &&
       !yieldedToUser &&
-      currentCheckpoint.stepIndex + 1 >= currentCheckpoint.maxSteps;
+      modelStepCount(steps) >= currentCheckpoint.maxSteps;
     // Not consulted for a step that is already terminal for another reason: a
     // suspended approval reports no text and calls nothing, and reading it as
     // "the model said nothing" would log the wrong cause for a healthy pause.
@@ -733,7 +737,11 @@ export async function runAgentTurn(
     const guardTrip =
       pendingSuspension || unresolvedToolFailure || yieldedToUser
         ? null
-        : turnGuards.observe(stepResult, `${dispatchProvider.modelId}|${stepResult.finishReason}`);
+        : turnGuards.observe(
+            stepResult,
+            `${dispatchProvider.modelId}|${stepResult.finishReason}`,
+            steps
+          );
     if (guardTrip) {
       ports.logger.warn('turn guard tripped', {
         runId,
@@ -747,8 +755,8 @@ export async function runAgentTurn(
     // again is a failing finish reason reaching the commit as a plain terminal
     // finish, because that writes the run `completed` (F-22).
     const durableStepError: RunAgentTurnError | undefined = unresolvedToolFailure
-      ? safeTurnError('model_stream_failed')
-      : reachedStepLimit
+      ? safeTurnError('tool_calls_unresolved')
+      : reachedStepLimit && guardTrip?.kind !== 'tool_failures_exceeded'
         ? safeTurnError('step_limit_exceeded')
         : pendingSuspension
           ? undefined
