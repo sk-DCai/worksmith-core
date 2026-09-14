@@ -472,11 +472,14 @@ describe('one-off routines', () => {
     expect(port.created[0]?.runAt).toBe('2026-09-04T14:45:00.000Z');
     expect(port.created[0]?.cron).toBeUndefined();
     // The description is what the model reads BEFORE it guesses. It has to
-    // carry the one-off shape, where to find the clock it cannot otherwise
-    // know, and the promise it must never make.
+    // carry the one-off shape, where the clock is, and the promise it must never
+    // make. It no longer claims the model has not been told the time: the
+    // per-turn system prompt states it, and two pieces of copy disagreeing about
+    // that is how the model ends up calling a tool it does not need.
     const description = String((tools.create_schedule as { description?: unknown }).description);
     expect(description).toContain('exactly one of cron and runAt');
-    expect(description).toContain('You are NOT told what time it is');
+    expect(description).toContain('Your instructions state the current date and time');
+    expect(description).not.toContain('NOT told what time it is');
     expect(description).toMatch(/CANNOT delete or pause a DIFFERENT routine without asking/u);
   });
 

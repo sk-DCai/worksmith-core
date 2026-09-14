@@ -425,6 +425,8 @@ describe('default prompt builder persona fragment', () => {
       designSystem: null,
       skillContextSection: null,
       agentPersona,
+      nowMs: Date.parse('2026-09-14T15:32:00Z'),
+      timeZone: 'Europe/London',
     });
 
   it('includes the persona text', () => {

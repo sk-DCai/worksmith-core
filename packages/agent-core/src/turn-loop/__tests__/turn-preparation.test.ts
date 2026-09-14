@@ -1,0 +1,166 @@
+// P12 — the model is told the time, and the capability epoch does not move.
+//
+// The two halves are one test file on purpose. A time fragment is trivial to
+// add and easy to add in the wrong lane: fold it into the capability surface and
+// every agent re-fingerprints every minute, every stored transcript summary
+// becomes unservable, and the failure shows up days later as a cache that never
+// hits. So the fragment reaching the prompt and the epoch staying still are
+// pinned side by side.
+
+import { describe, expect, it } from 'vitest';
+
+import { buildCurrentTimeFragment } from '../../prompts/fragment-builders.js';
+import { computeCapabilityEpoch } from '../capability-epoch.js';
+import { prepareAgentTurn } from '../turn-preparation.js';
+import type { RunAgentTurnInput, RunAgentTurnPorts } from '../types.js';
+
+const MODEL_ID = 'test/model';
+const MONDAY_AFTERNOON = Date.parse('2026-09-14T15:32:00Z');
+
+function turn(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInput {
+  return {
+    agentId: 'agent-1',
+    conversationId: 'conv-1',
+    inputMessageId: 'input-1',
+    prompt: 'what day is it?',
+    hasAttachments: false,
+    modelId: MODEL_ID,
+    taskId: 'task-1',
+    agentRunId: 'run-1',
+    ...overrides,
+  };
+}
+
+function ports(overrides: Partial<RunAgentTurnPorts> = {}): RunAgentTurnPorts {
+  return {
+    history: { loadHistory: async () => [], loadInboundAttachments: async () => [] },
+    toolRegistry: { buildTools: async () => ({}) },
+    modelRouting: {
+      defaultModelByTask: {
+        chat: MODEL_ID,
+        plan: MODEL_ID,
+        summary: MODEL_ID,
+        tool_assist: MODEL_ID,
+      },
+      candidateModelIds: [MODEL_ID],
+      capabilitiesByModelId: { [MODEL_ID]: { image: false, file: false, audio: false } },
+    },
+    memoryRead: { recallDigest: async () => [], search: async () => [] },
+    memoryWrite: { upsert: async () => ({ ok: true, value: null }) },
+    skillContext: { loadAvailableSkillsContext: async () => null },
+    agent: {
+      loadAgentRuntimeConfig: async () => ({
+        agentId: 'agent-1',
+        displayName: 'Atlas',
+        persona: 'Answer like an analyst.',
+      }),
+    },
+    designSystem: { loadDesignSystem: async () => 'Spacing is a 4px grid.' },
+    cancellation: {
+      abortSignal: new AbortController().signal,
+      isCancelled: async () => false,
+      getReason: async () => null,
+    },
+    toolLifecycle: {
+      beforeExecute: async () => ({ kind: 'execute' as const }),
+      afterExecute: async () => undefined,
+      onError: async () => 'failed' as const,
+    },
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    ...overrides,
+  } as unknown as RunAgentTurnPorts;
+}
+
+async function prepareAt(nowMs: number) {
+  const result = await prepareAgentTurn({
+    turn: turn(),
+    ports: ports(),
+    digestLimit: 5,
+    runId: 'run-1',
+    now: () => nowMs,
+  });
+  if (!result.ok) throw new Error(`preparation failed: ${result.error.kind}`);
+  return result.value;
+}
+
+/** The epoch as `runAgentTurn` computes it: the prepared surface plus the tools. */
+function epochOf(surface: Awaited<ReturnType<typeof prepareAt>>['capabilitySurface']) {
+  return computeCapabilityEpoch({
+    ...surface,
+    toolRoster: ['fs.read'],
+    toolDefinitionHash: 'sha256:tools',
+  });
+}
+
+describe('the prompt states the time', () => {
+  it('renders the turn clock, in the host zone, into the instructions', async () => {
+    const prepared = await prepareAt(MONDAY_AFTERNOON);
+    // The zone is the machine's, so the expectation is built from the same two
+    // inputs the turn passes down rather than hard-coded to one timezone. What
+    // is pinned is that the INSTANT is the loop's injected clock — not
+    // `Date.now()` — and that the sentence reaches the system prompt.
+    const expected = buildCurrentTimeFragment({
+      nowMs: MONDAY_AFTERNOON,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    expect(expected).not.toBeNull();
+    expect(prepared.instructions).toContain(expected?.text);
+    // One plain sentence, and it says day, clock and zone.
+    expect(prepared.instructions).toMatch(
+      /Today is \w+ \d{1,2} \w+ 2026, and it was \d{2}:\d{2} \([\w/+-]+\) on the user's computer when this turn started\./u
+    );
+  });
+
+  it('moves with the clock, once per turn', async () => {
+    const early = await prepareAt(MONDAY_AFTERNOON);
+    const later = await prepareAt(MONDAY_AFTERNOON + 60_000);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(early.instructions).not.toBe(later.instructions);
+    expect(later.instructions).toContain(
+      buildCurrentTimeFragment({ nowMs: MONDAY_AFTERNOON + 60_000, timeZone: zone })?.text
+    );
+  });
+});
+
+describe('the capability epoch does not move with the clock', () => {
+  it('fingerprints byte-identically across two times a minute and a day apart', async () => {
+    const surfaces = await Promise.all(
+      [MONDAY_AFTERNOON, MONDAY_AFTERNOON + 60_000, MONDAY_AFTERNOON + 24 * 60 * 60_000].map(
+        async (nowMs) => (await prepareAt(nowMs)).capabilitySurface
+      )
+    );
+
+    // The surface itself carries no clock — that is the property, stated before
+    // it is hashed, so a failure names the field that leaked rather than an
+    // opaque hash mismatch.
+    for (const surface of surfaces) expect(surface).toEqual(surfaces[0]);
+
+    const epochs = await Promise.all(surfaces.map(epochOf));
+    expect(new Set(epochs.map((epoch) => epoch.epoch)).size).toBe(1);
+    expect(epochs[0]?.epoch).toBe(epochs[2]?.epoch);
+  });
+
+  it('still moves when the AGENT moves', async () => {
+    const base = await prepareAt(MONDAY_AFTERNOON);
+    const rewritten = await prepareAgentTurn({
+      turn: turn(),
+      ports: ports({
+        agent: {
+          loadAgentRuntimeConfig: async () => ({
+            agentId: 'agent-1',
+            displayName: 'Atlas',
+            persona: 'Answer like a lawyer.',
+          }),
+        },
+      } as Partial<RunAgentTurnPorts>),
+      digestLimit: 5,
+      runId: 'run-1',
+      now: () => MONDAY_AFTERNOON,
+    });
+    if (!rewritten.ok) throw new Error('preparation failed');
+
+    expect((await epochOf(base.capabilitySurface)).epoch).not.toBe(
+      (await epochOf(rewritten.value.capabilitySurface)).epoch
+    );
+  });
+});

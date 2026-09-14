@@ -187,6 +187,82 @@ export function buildMessagingVoiceFragment(): PromptFragment {
   return { kind: 'messaging_voice', text: trimAndLimit(MESSAGING_VOICE_SECTION) };
 }
 
+const CURRENT_TIME_FORMAT = {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+} as const satisfies Intl.DateTimeFormatOptions;
+
+/**
+ * A formatter in the zone asked for, or in UTC when that zone is unusable.
+ *
+ * A machine with an unreadable zone setting must not cost the user a turn, and
+ * UTC is the one answer that is never wrong about the instant — only about
+ * where the user is standing. The zone comes back with the formatter because
+ * the sentence names it, and naming the zone we failed to use would be worse
+ * than naming none.
+ */
+function currentTimeFormatter(timeZone: string): {
+  readonly formatter: Intl.DateTimeFormat;
+  readonly zone: string;
+} {
+  try {
+    return {
+      formatter: new Intl.DateTimeFormat('en-GB', { ...CURRENT_TIME_FORMAT, timeZone }),
+      zone: timeZone,
+    };
+  } catch {
+    return {
+      formatter: new Intl.DateTimeFormat('en-GB', { ...CURRENT_TIME_FORMAT, timeZone: 'UTC' }),
+      zone: 'UTC',
+    };
+  }
+}
+
+/**
+ * What day it is, and what the clock said when the turn started.
+ *
+ * Takes the instant and the zone as ARGUMENTS and reads no clock of its own —
+ * the host resolves both at the turn boundary (`turn-preparation.ts`) — so the
+ * same inputs render the same sentence in every process and in every test.
+ *
+ * It rides the per-turn prompt lane deliberately. The capability epoch
+ * (`capability-epoch.ts`) fingerprints the agent's capability surface: persona,
+ * title, description, skill index, rules text and the tool roster. A clock in
+ * any of those would mint a new epoch every minute and make every stored
+ * transcript summary unservable, which is the same reason the schedule tools
+ * keep the time out of their tool DESCRIPTIONS. Nothing here reaches that
+ * surface: the fragment is prompt text and prompt text alone.
+ *
+ * Returns null for an instant that cannot be stated, because a prompt that
+ * confidently names the wrong day is worse than one that names none.
+ */
+export function buildCurrentTimeFragment(input: {
+  readonly nowMs: number;
+  readonly timeZone: string;
+}): PromptFragment | null {
+  if (!Number.isFinite(input.nowMs)) return null;
+  const { formatter, zone } = currentTimeFormatter(input.timeZone);
+  const parts = formatter.formatToParts(new Date(input.nowMs));
+  // Assembled from parts rather than from `format`, so the separators are this
+  // product's and not the locale data's: the sentence reads the same whatever
+  // ICU a future Node ships with.
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((candidate) => candidate.type === type)?.value ?? '';
+  const date = `${part('weekday')} ${part('day')} ${part('month')} ${part('year')}`;
+  const clock = `${part('hour')}:${part('minute')}`;
+  return {
+    kind: 'current_time',
+    text: trimAndLimit(
+      `Today is ${date}, and it was ${clock} (${zone}) on the user's computer when this turn started.`
+    ),
+  };
+}
+
 /** Verified product-bundled workflows remain below operator, user and configured agent intent. */
 export function buildVerifiedSkillContextFragment(
   context: LoadedSkillContext | null | undefined

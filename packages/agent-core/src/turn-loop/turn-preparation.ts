@@ -43,10 +43,11 @@ export interface PreparedAgentTurn {
    *
    * Surfaced from here rather than re-derived because THIS is where the prompt's
    * inputs are actually assembled — and hashing the finished `instructions`
-   * instead would fold in the memory digest and the explicit-teach note, both of
-   * which change with the user's sentence. That is the per-turn drift §3.2-5
-   * forbids: the epoch must move when the AGENT changes, never when the question
-   * does.
+   * instead would fold in the memory digest, the explicit-teach note and the
+   * clock: the first two change with the user's sentence and the third changes
+   * every minute on its own. That is the per-turn drift §3.2-5 forbids: the
+   * epoch must move when the AGENT changes, never when the question or the
+   * time does.
    */
   readonly capabilitySurface: PreparedCapabilitySurface;
 }
@@ -150,6 +151,12 @@ export async function prepareAgentTurn(input: {
     skillContextSection: promptContext.skillContextSection,
     verifiedSkillContext: promptContext.verifiedSkillContext,
     agentPersona: agentPersona(agentSnapshot),
+    // The clock the prompt states. Read from the loop's injected `now`, not from
+    // `Date.now()`, so a test can prepare two turns an hour apart; and kept out
+    // of `capabilitySurface` below, where a per-turn value would re-fingerprint
+    // the agent every minute.
+    nowMs: input.now(),
+    timeZone: hostTimeZone(),
   });
 
   return {
@@ -232,6 +239,23 @@ function resolveModelHint(turn: RunAgentTurnInput, agent: AgentRuntimeSnapshot |
     ok: false as const,
     error: safeTurnError('validation'),
   };
+}
+
+/**
+ * The IANA zone this desktop's clock is displayed in.
+ *
+ * Resolved here, at the turn boundary, rather than inside the fragment builder:
+ * the builder takes the instant and the zone as arguments so its output is a
+ * pure function of them, and this is the only layer that knows which machine the
+ * turn is running on. A host with no resolvable zone falls back to UTC rather
+ * than costing the user a turn.
+ */
+function hostTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
 }
 
 /** The display name as the identity block renders it: real text, or nothing at all. */
