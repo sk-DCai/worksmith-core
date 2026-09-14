@@ -1027,12 +1027,14 @@ describe('a schema-invalid tool call', () => {
     // SDK pairs with it never reaches the lifecycle that just closed the tool.
     expect(chunks.filter((chunk) => chunk.type === 'tool-input-error')).toHaveLength(1);
     expect(chunks.filter((chunk) => chunk.type === 'tool-output-error')).toHaveLength(0);
-    expect(chunks.map((chunk) => chunk.type).slice(-3)).toEqual([
+    expect(chunks.map((chunk) => chunk.type).slice(-2)).toEqual([
       'tool-input-error',
       'finish-step',
-      'finish',
     ]);
-    expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(true);
+    expect(
+      uiMessageChunkSequenceSchema.safeParse([...chunks, { type: 'finish', finishReason: 'stop' }])
+        .success
+    ).toBe(true);
     // The renderer still shows the call as errored: the input error opened and
     // closed the part with its own safe text.
     expect(chunks.find((chunk) => chunk.type === 'tool-input-error')).toMatchObject({
@@ -1040,7 +1042,7 @@ describe('a schema-invalid tool call', () => {
     });
   });
 
-  it('ends the run failed and retryable rather than outcome unknown', async () => {
+  it('ends three failed tool steps under the non-retryable failure guard', async () => {
     const durability = createInMemoryTurnDurability();
     const runner = createAiSdkModelStepRunner({
       resolveModel: () => new MockLanguageModelV4({ doStream: invalidToolCallStream() }),
@@ -1065,18 +1067,18 @@ describe('a schema-invalid tool call', () => {
 
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected the turn to fail');
-    expect(result.error.kind).toBe('model_stream_failed');
-    // `model_stream_failed` publishes as `internal_boundary_error`, which
-    // offers Try again; a parked run publishes `outcome_unknown`, which does not
-    // (the kinds are mapped in agent-runtime's `TERMINAL_ERROR_CODES`).
-    expect(PUBLIC_ERROR_DEFINITIONS.internal_boundary_error.retryable).toBe(true);
-    expect(PUBLIC_ERROR_DEFINITIONS.outcome_unknown.retryable).toBe(false);
+    expect(result.error.kind).toBe('tool_failures_exceeded');
+    expect(PUBLIC_ERROR_DEFINITIONS.progress_stalled.retryable).toBe(false);
     // Nothing was parked: the attempt completed and the run failed at its
     // terminal checkpoint instead of being interrupted with unknown billing.
-    expect(durability.attempts.map((attempt) => attempt.status)).toEqual(['completed']);
+    expect(durability.attempts.map((attempt) => attempt.status)).toEqual([
+      'completed',
+      'completed',
+      'completed',
+    ]);
     expect(
       durability.chunks.filter((record) => record.chunk.type === 'tool-input-error')
-    ).toHaveLength(1);
+    ).toHaveLength(3);
   });
 
   // The seal is the one durable write left after the SDK stream closes. A
@@ -1090,6 +1092,10 @@ describe('a schema-invalid tool call', () => {
 
     const rejected = runner.runModelStep(
       baseStepInput({
+        priorSteps: [1, 2].map((index) => ({
+          toolCalls: [{ toolCallId: `prior-${index}` }],
+          content: [{ type: 'tool-error', toolCallId: `prior-${index}`, error: 'failed' }],
+        })),
         tools: scheduleTools,
         activeTools: ['create_schedule'],
         toolsContext: {

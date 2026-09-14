@@ -474,14 +474,15 @@ describe('ask_user turn yield across the real SDK approval-resume surface', () =
     expect(questionParts(run.projected).at(-1)).toBe(true);
   });
 
-  it('a gated ask_user whose replay FAILS does not yield: the run fails like the live path', async () => {
-    // The yield is decided pre-dispatch from the approval, but the card only
-    // exists once the replay settles it. If the replay errors, no card reached
-    // the user — so the run must not complete silently on an empty step that
-    // looks terminal: it fails with the same kind the live path gives an
-    // errored ask_user, with the error durable and no question part anywhere.
+  it('a gated ask_user whose replay FAILS does not yield: the model receives its error like the live path', async () => {
+    // A failed replay presents no card; its settled error reaches a fresh
+    // model generation after the replay result has been committed.
     const gate = createGateStub({ ask_user: 'user-approval' });
-    const run = await suspendQuestionRun({ gate, askUserReplayFails: true });
+    const run = await suspendQuestionRun({
+      gate,
+      askUserReplayFails: true,
+      followUpText: 'The question could not be shown.',
+    });
     expect(run.suspendedToolName).toBe('ask_user');
 
     run.approvalResolution.setResolution({
@@ -493,13 +494,12 @@ describe('ask_user turn yield across the real SDK approval-resume surface', () =
     gate.approved.add(run.toolCallId);
 
     const resumed = await runAgentTurn(baseInput(), run.ports());
-    expect(resumed.ok).toBe(false);
-    if (!resumed.ok) expect(resumed.error.kind).toBe('model_stream_failed');
-    // No follow-up generation was spent on a card that never existed.
-    expect(run.generationCount()).toBe(1);
+    expect(resumed.ok).toBe(true);
+    // The follow-up sees the error instead of silently completing an empty yield.
+    expect(run.generationCount()).toBe(2);
     const terminal = run.durability.checkpoints.at(-1);
-    expect(terminal?.terminalError?.kind).toBe('model_stream_failed');
-    expect(terminal?.terminalFinishReason).toBeUndefined();
+    expect(terminal?.terminalError).toBeUndefined();
+    expect(terminal?.terminalFinishReason).toBe('stop');
     expect(JSON.stringify(terminal?.messages)).toContain('error-text');
     expect(questionParts(run.projected).every((flag) => flag === false)).toBe(true);
   });
