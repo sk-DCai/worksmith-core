@@ -42,7 +42,7 @@ import {
   consultSourceFailover,
   sourceFailoverLogReason,
 } from './source-failover.js';
-import { settleReplayedToolSteps } from './tool-step-outcome.js';
+import { modelStepCount, settleReplayedToolSteps } from './tool-step-outcome.js';
 import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
 import {
   buildCheckpoint,
@@ -291,7 +291,9 @@ export async function runAgentTurn(
   while (true) {
     const cancelled = await checkCancellation(ports);
     if (cancelled) return ok(cancelled);
-    if (currentCheckpoint.stepIndex >= currentCheckpoint.maxSteps) {
+    const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
+    // Approval replay settles existing calls without spending a model step.
+    if (!resumeUiMessage && modelStepCount(currentCheckpoint.steps) >= currentCheckpoint.maxSteps) {
       return err(safeTurnError('step_limit_exceeded'));
     }
 
@@ -301,7 +303,6 @@ export async function runAgentTurn(
     // compaction that PROVABLY shrank the surface, so this step is dispatched
     // again from the smaller checkpoint with a fresh attempt budget.
     let overflowRecovered = false;
-    const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
     // Whether THIS dispatch is the resume EXPECTED to end the turn on a
     // yielding tool (turn-yield.ts): the approved call settles during the SDK's
@@ -361,6 +362,7 @@ export async function runAgentTurn(
             instructions: currentCheckpoint.instructions,
             messages: currentCheckpoint.messages,
             priorSteps: currentCheckpoint.steps,
+            maxSteps: currentCheckpoint.maxSteps,
             tools,
             activeTools: currentCheckpoint.activeTools,
             maxOutputTokens: currentCheckpoint.maxOutputTokens,
@@ -664,11 +666,12 @@ export async function runAgentTurn(
       return err(safeTurnError('model_stream_failed'));
     }
 
-    const replayedSteps = settleReplayedToolSteps(
-      currentCheckpoint.steps,
-      stepResult.responseMessages
+    const steps = settleReplayedToolSteps(
+      stepResult.approvalReplay
+        ? currentCheckpoint.steps
+        : [...currentCheckpoint.steps, stepResult.step],
+      [...currentCheckpoint.messages, ...stepResult.responseMessages]
     );
-    const steps = stepResult.approvalReplay ? replayedSteps : [...replayedSteps, stepResult.step];
     // A resumed approval CONTINUED the suspended assistant message (see
     // ModelStepInput.resumeUiMessage), so its completed snapshot supersedes that
     // message instead of appending a second copy of it — and, since D-63,
@@ -723,7 +726,7 @@ export async function runAgentTurn(
       !pendingSuspension &&
       !unresolvedToolFailure &&
       !yieldedToUser &&
-      currentCheckpoint.stepIndex + 1 >= currentCheckpoint.maxSteps;
+      modelStepCount(steps) >= currentCheckpoint.maxSteps;
     // Not consulted for a step that is already terminal for another reason: a
     // suspended approval reports no text and calls nothing, and reading it as
     // "the model said nothing" would log the wrong cause for a healthy pause.

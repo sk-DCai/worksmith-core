@@ -47,7 +47,11 @@ import {
   postResumeMessageOpening,
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
-import { settleReplayedToolSteps, toolFailureLimitReached } from './tool-step-outcome.js';
+import {
+  modelStepCount,
+  settleReplayedToolSteps,
+  toolFailureLimitReached,
+} from './tool-step-outcome.js';
 import { liveToolStepHasFailure } from './turn-checkpoint.js';
 import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
@@ -802,7 +806,21 @@ async function dispatchModelStep(
     throw new Error(`ModelStepRunner expected exactly one generation, received ${steps.length}`);
   }
   const sdkStep = steps[0];
-  const replayedSteps = settleReplayedToolSteps(input.priorSteps ?? [], responseMessages);
+  const replayedSteps = settleReplayedToolSteps(input.priorSteps ?? [], [
+    ...input.messages,
+    ...responseMessages,
+  ]);
+  const settledLiveStep =
+    settleReplayedToolSteps(
+      [
+        {
+          content: sdkStep.content,
+          toolCalls: sdkStep.toolCalls,
+          toolResults: sdkStep.toolResults,
+        },
+      ],
+      responseMessages
+    )[0] ?? sdkStep;
   const replayStep = replayedSteps.findLast((snapshot) => (snapshot.toolCalls?.length ?? 0) > 0);
   const step = dispatchOptions.suppressGeneration
     ? {
@@ -821,27 +839,34 @@ async function dispatchModelStep(
   const approvalSuspension = dispatchOptions.suppressGeneration
     ? undefined
     : approvalSuspensionFromSdkStep(sdkStep.content);
+  const observedSteps = dispatchOptions.suppressGeneration
+    ? replayedSteps
+    : [...replayedSteps, settledLiveStep];
+  const yieldedToUser = dispatchOptions.suppressGeneration
+    ? resumeYieldsTurnToUser([...input.messages, ...responseMessages])
+    : liveStepYieldsTurnToUser({
+        finishReason: step.finishReason,
+        step,
+        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+      });
   const terminalToolFailure =
     !approvalSuspension &&
-    (liveToolStepHasFailure({ finishReason: step.finishReason, step }) ||
-      toolFailureLimitReached(
-        dispatchOptions.suppressGeneration ? replayedSteps : [...replayedSteps, step]
-      ));
-  // The loop terminates healthy ask_user yields, unresolved calls and the
-  // third consecutive failed tool step. Their SDK finish(tool-calls) was
-  // normalized away, so seal the UI lifecycle before a terminal checkpoint. Share the loop's predicate;
-  // pending user approvals stay open for resume and unknown dispatch still throws.
+    (liveToolStepHasFailure({
+      finishReason: step.finishReason,
+      step: dispatchOptions.suppressGeneration ? step : settledLiveStep,
+    }) ||
+      toolFailureLimitReached(observedSteps) ||
+      (!yieldedToUser &&
+        step.finishReason === 'tool-calls' &&
+        input.maxSteps !== undefined &&
+        modelStepCount(observedSteps) >= input.maxSteps));
+  // The loop terminates yields, unresolved calls and exhausted step/failure
+  // budgets. Seal the same disposition before its terminal checkpoint commits;
+  // pending approvals stay open and unknown dispatch still throws.
   if (
     !lifecycle.terminal &&
     lifecycle.pendingApprovalIds.size === 0 &&
-    (terminalToolFailure ||
-      (dispatchOptions.suppressGeneration
-        ? resumeYieldsTurnToUser([...input.messages, ...responseMessages])
-        : liveStepYieldsTurnToUser({
-            finishReason: step.finishReason,
-            step,
-            ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
-          })))
+    (terminalToolFailure || yieldedToUser)
   ) {
     try {
       await persistOwedChunk(
@@ -864,6 +889,9 @@ async function dispatchModelStep(
       );
     }
   }
+  // Replay emitted no new message. Its deferred opening must not survive into
+  // the next real generation, whose durable coordinate gives it a different id.
+  if (dispatchOptions.suppressGeneration) lifecycle.pendingMessageOpening = null;
   if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
   return sanitizeModelStepResult({
     ...(dispatchOptions.suppressGeneration ? { approvalReplay: true } : {}),
@@ -883,7 +911,9 @@ async function dispatchModelStep(
       toolCalls: step.toolCalls,
       staticToolCalls: step.staticToolCalls,
       dynamicToolCalls: step.dynamicToolCalls,
-      toolResults: step.toolResults,
+      toolResults: dispatchOptions.suppressGeneration
+        ? step.toolResults
+        : settledLiveStep.toolResults,
       staticToolResults: step.staticToolResults,
       dynamicToolResults: step.dynamicToolResults,
       finishReason: step.finishReason,

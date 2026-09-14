@@ -4,6 +4,16 @@ import type { StepSnapshot } from './types.js';
 
 export const CONSECUTIVE_TOOL_FAILURE_LIMIT = 3;
 
+/**
+ * The durable attempt coordinate also advances for approval bookkeeping.
+ * Replays merge into the original model snapshot; deferred sibling approvals
+ * have always persisted exactly {}. Exclude those legacy placeholders as well.
+ * Real SDK generations carry snapshot fields even when their output is empty.
+ */
+export function modelStepCount(steps: readonly StepSnapshot[]): number {
+  return steps.filter((step) => Object.keys(step).length > 0).length;
+}
+
 type Part = Record<string, unknown>;
 function part(value: unknown): Part | null {
   return value !== null && typeof value === 'object' ? (value as Part) : null;

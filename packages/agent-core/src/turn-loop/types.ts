@@ -306,6 +306,8 @@ export interface ModelStepRunner {
 export interface ModelStepInput {
   /** Completed/suspended snapshots used by the durable tool-failure guard. */
   readonly priorSteps?: readonly StepSnapshot[];
+  /** Model-step budget, independent of the durable attempt coordinate. */
+  readonly maxSteps?: number;
   readonly runId: string;
   readonly generation: number;
   readonly stepIndex: number;

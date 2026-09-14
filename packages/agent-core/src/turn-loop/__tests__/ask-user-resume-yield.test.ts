@@ -214,6 +214,7 @@ async function suspendQuestionRun(options: {
   readonly gate: ReturnType<typeof createGateStub>;
   readonly withCompanionWrite?: boolean;
   readonly followUpText?: string;
+  readonly maxSteps?: number;
   /** Make the REPLAYED `ask_user` execute throw (the gate suspends before the first execute). */
   readonly askUserReplayFails?: boolean;
 }) {
@@ -273,7 +274,7 @@ async function suspendQuestionRun(options: {
       },
     });
 
-  const suspendedResult = await runAgentTurn(baseInput(), ports());
+  const suspendedResult = await runAgentTurn(baseInput(), ports(), { maxSteps: options.maxSteps });
   expect(
     suspendedResult.ok && !suspendedResult.value.cancelled && suspendedResult.value.suspended
   ).toBe(true);
@@ -359,10 +360,12 @@ describe('ask_user turn yield across the real SDK live surface', () => {
 });
 
 describe('ask_user turn yield across the real SDK approval-resume surface', () => {
-  it('approving a gated ask_user resumes to the card and ZERO further generations', async () => {
+  it.each([
+    1, 2,
+  ])('approving a gated ask_user yields within a %s model-step budget', async (maxSteps) => {
     // `user.ask` set to ask: the question itself is gated.
     const gate = createGateStub({ ask_user: 'user-approval' });
-    const run = await suspendQuestionRun({ gate });
+    const run = await suspendQuestionRun({ gate, maxSteps });
     expect(run.suspendedToolName).toBe('ask_user');
 
     run.approvalResolution.setResolution({
@@ -390,6 +393,10 @@ describe('ask_user turn yield across the real SDK approval-resume surface', () =
     const terminal = run.durability.checkpoints.at(-1);
     expect(terminal?.terminalFinishReason).toBe('stop');
     expect(terminal?.terminalError).toBeUndefined();
+    expect(run.durability.chunks.at(-1)?.chunk).toMatchObject({
+      type: 'finish',
+      finishReason: 'stop',
+    });
 
     // The card settled into the resumed message and is the run's LAST
     // projected transcript row — the exact premise run-notifications reads to

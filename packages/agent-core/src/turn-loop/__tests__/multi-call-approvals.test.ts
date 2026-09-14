@@ -299,9 +299,10 @@ async function replayDurableStream(run: MultiCallRun): Promise<UIMessage | undef
  */
 async function driveToSettlement(
   run: MultiCallRun,
-  decide: (suspension: SuspensionInfo) => boolean
+  decide: (suspension: SuspensionInfo) => boolean,
+  maxSteps?: number
 ): Promise<Awaited<ReturnType<typeof runAgentTurn>>> {
-  let result = await runAgentTurn(baseInput(), run.ports());
+  let result = await runAgentTurn(baseInput(), run.ports(), { maxSteps });
   for (let round = 0; round < 6; round += 1) {
     if (!result.ok) return result;
     if (result.value.cancelled || !result.value.suspended) return result;
@@ -322,6 +323,30 @@ async function driveToSettlement(
 }
 
 describe('two gated tool calls in one model step (F-62)', () => {
+  it.each([1, 2])('settles sibling approvals within a %s model-step budget', async (maxSteps) => {
+    const run = startMultiCallRun();
+    const settled = await driveToSettlement(run, () => true, maxSteps);
+    expect([...run.harness.ran].sort()).toEqual([STATUS_INPUT.command, DIFF_INPUT.command].sort());
+    expect(durableSuspensions(run)).toHaveLength(2);
+    const checkpoint = run.durability.checkpoints.at(-1);
+    // The legacy deferred-sibling checkpoint is {}, never a provider step.
+    expect(checkpoint?.steps).toContainEqual({});
+    if (maxSteps === 1) {
+      expect(settled).toMatchObject({ ok: false, error: { kind: 'step_limit_exceeded' } });
+      expect(checkpoint).toMatchObject({
+        stepIndex: 3,
+        terminalError: { kind: 'step_limit_exceeded' },
+      });
+      expect(JSON.stringify(checkpoint?.messages)).not.toContain(FINAL_TEXT);
+    } else {
+      expect(settled).toMatchObject({ ok: true });
+      expect(checkpoint).toMatchObject({ stepIndex: 4, terminalFinishReason: 'stop' });
+      expect(JSON.stringify(checkpoint?.messages)).toContain(FINAL_TEXT);
+    }
+    await runAgentTurn(baseInput(), run.ports());
+    expect(run.harness.ran).toHaveLength(2);
+  });
+
   it('asks every card it raises, one durable suspension at a time', async () => {
     const run = startMultiCallRun();
     const first = await runAgentTurn(baseInput(), run.ports());
