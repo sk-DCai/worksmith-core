@@ -55,4 +55,66 @@ describe('managed catalogue public boundary', () => {
         .success
     ).toBe(false);
   });
+  it('keeps v1 strict and represents v2 input-context price bands coherently', () => {
+    const band = (first: string, second: string) => ({
+      base: first,
+      tiers: [
+        { cost: first, min: 0, max: 272_001 },
+        { cost: second, min: 272_001 },
+      ],
+    });
+    const prices = [
+      {
+        scope: 'us',
+        tierBasis: 'input-context-tokens',
+        input: band('0.0000044', '0.0000088'),
+        output: band('0.000022', '0.000033'),
+        cacheRead: band('0.00000044', '0.00000088'),
+        cacheWrite: band('0.0000055', '0.000011'),
+      },
+    ];
+    const v2 = {
+      ...catalogue,
+      version: 2,
+      pricing: { ...catalogue.pricing, scope: 'us' },
+      models: [{ ...model, prices }],
+    };
+    expect(managedCatalogueSchema.safeParse(v2).success).toBe(true);
+    expect(managedCatalogueSchema.safeParse({ ...catalogue, version: 2 }).success).toBe(true);
+    expect(managedCatalogueSchema.safeParse({ ...v2, version: 1 }).success).toBe(false);
+    expect(
+      managedCatalogueSchema.safeParse({
+        ...v2,
+        models: [
+          {
+            ...model,
+            prices: [
+              {
+                ...prices[0],
+                output: band('0.000022', '0.000033'),
+                input: {
+                  base: '0.0000044',
+                  tiers: [
+                    { cost: '0.0000044', min: 0, max: 100 },
+                    { cost: '0.0000088', min: 100 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }).success
+    ).toBe(false);
+    expect(
+      managedCatalogueSchema.safeParse({
+        ...v2,
+        models: [
+          {
+            ...model,
+            prices: [{ ...prices[0], cacheRead: { base: '0.1', tiers: null } }],
+          },
+        ],
+      }).success
+    ).toBe(false);
+  });
 });

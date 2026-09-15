@@ -47,6 +47,16 @@ describe('MODEL_CATALOG', () => {
     expect(covered.has('openrouter')).toBe(true);
   });
 
+  it('offers only the honest native Sol identity for Worksmith managed', () => {
+    expect(MODEL_CATALOG.filter((entry) => entry.providerId === 'worksmith-managed')).toEqual([
+      expect.objectContaining({
+        modelId: 'us.openai.gpt-5.6-sol',
+        reasoningControl: 'openai-effort',
+        allowedEfforts: ['high'],
+      }),
+    ]);
+  });
+
   it('feeds capabilitiesByModelId with three booleans per model', () => {
     for (const entry of MODEL_CATALOG) {
       expect(typeof entry.image).toBe('boolean');

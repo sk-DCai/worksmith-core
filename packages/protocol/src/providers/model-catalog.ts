@@ -299,24 +299,15 @@ const modelCatalogData = [
   },
   {
     providerId: 'worksmith-managed',
-    modelId: 'anthropic/claude-sonnet-4.6',
-    displayName: 'Claude Sonnet 4.6 (Worksmith)',
-    contextLimit: 200_000,
+    // Keep the native US inference-profile ID here. The generic
+    // `openai/gpt-5.6-sol` ID already belongs to OpenRouter, while the routing
+    // capability map requires cloud model IDs to remain globally unique.
+    modelId: 'us.openai.gpt-5.6-sol',
+    displayName: 'GPT-5.6 Sol (Worksmith)',
+    contextLimit: 1_000_000,
     maxOutputTokens: 4096,
     reasoningControl: 'openai-effort',
-    allowedEfforts: ['medium', 'high', 'extra-high'],
-    image: false,
-    file: false,
-    audio: false,
-  },
-  {
-    providerId: 'worksmith-managed',
-    modelId: 'anthropic/claude-haiku-4.5',
-    displayName: 'Claude Haiku 4.5 (Worksmith)',
-    contextLimit: 200_000,
-    maxOutputTokens: 4096,
-    reasoningControl: 'none',
-    allowedEfforts: [],
+    allowedEfforts: ['high'],
     image: false,
     file: false,
     audio: false,

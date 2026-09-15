@@ -42,8 +42,33 @@ export const tokenPriceScopeSchema = z
     output: tokenPriceSchema,
     cacheRead: tokenPriceSchema.nullable(),
     cacheWrite: tokenPriceSchema.nullable(),
+    /** When present, every rate band is selected from total input-context tokens. */
+    tierBasis: z.literal('input-context-tokens').optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((scope, ctx) => {
+    if (scope.tierBasis === undefined) return;
+    const rates = [scope.input, scope.output, scope.cacheRead, scope.cacheWrite].filter(
+      (rate): rate is z.infer<typeof tokenPriceSchema> => rate !== null
+    );
+    if (rates.some((rate) => rate.tiers === null)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Input-context pricing requires tiers for every non-null rate',
+      });
+      return;
+    }
+    const boundaries = JSON.stringify(rates[0]?.tiers?.map(({ min, max }) => ({ min, max })));
+    if (
+      rates.some(
+        (rate) => JSON.stringify(rate.tiers?.map(({ min, max }) => ({ min, max }))) !== boundaries
+      )
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Input-context pricing requires shared tier boundaries',
+      });
+  });
 export const managedCatalogueModelSchema = z
   .object({
     id: z.string().min(1).max(160),
@@ -74,7 +99,7 @@ export const managedCatalogueModelSchema = z
 /** Read-only catalogue; does not confer dispatch authority or introduce a provider registry. */
 export const managedCatalogueSchema = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     freshness: z.enum(['fresh', 'stale', 'unavailable']),
     observedAt: isoTimestampSchema.nullable(),
     checkedAt: isoTimestampSchema,
@@ -96,6 +121,10 @@ export const managedCatalogueSchema = z
   .superRefine((value, ctx) => {
     const ids = value.models.map((model) => model.id);
     if (
+      (value.version === 1 &&
+        value.models.some((model) =>
+          model.prices.some((price) => price.tierBasis !== undefined)
+        )) ||
       (value.routeStatus === 'configured'
         ? value.routeReason !== null
         : value.routeReason !== 'managed_route_pending') ||
