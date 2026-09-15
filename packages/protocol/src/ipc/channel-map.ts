@@ -396,6 +396,10 @@ const channelMapBase = {
         z.object({ items: z.array(channelHistoryItemSchema).max(500) }).strict()
       ),
     }),
+    resetIdentity: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(z.object({ reset: z.literal(true) }).strict()),
+    }),
   },
 
   /**
