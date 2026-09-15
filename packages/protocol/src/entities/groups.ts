@@ -99,26 +99,25 @@ export type AgentGroup = z.infer<typeof agentGroupSchema>;
 
 /**
  * A room as the ROSTER reads it (Wave C2): the group, plus the one line under
- * its name and when that line was said.
+ * its name, when that line was said, and who said it.
  *
- * `lastLine` is the last message SENT INTO the room, not the last reply out of
- * it. That is a deliberate limit, not an oversight: the prompt of every turn is
- * durable for every run, while a reply's text is only durable once a surface
- * has mirrored it, so a line derived from replies would be present for some
- * rooms and silently missing for others. One rule that always holds beats a
- * richer one that intermittently lies.
+ * `lastLine`, `lastActivityAt` and `lastAuthor` describe the same newest
+ * eligible user or agent speech row. Agent replies come from their durable
+ * assistant snapshot text; empty/redacted rows and internal summon prompts are
+ * not speech.
  *
- * Both fields are `null` on a room nobody has spoken in yet — the roster says
- * so rather than inventing a line.
+ * A room with no speech and no bound task has three nulls. A bound task with no
+ * speech may still expose its opening title and task time as the legacy
+ * fallback, with a null author because nobody said that title in the room.
  */
 export const agentGroupSummarySchema = agentGroupObjectSchema
   .extend({
     lastLine: z.string().min(1).max(GROUP_LIMITS.lastLineCharacters).nullable(),
     lastActivityAt: isoTimestampSchema.nullable(),
     /**
-     * Latest durable speaker, independently of the user-prompt `lastLine` and
-     * its timestamp. Uses transcript identity: the local user or an agent id.
-     * Null when no speech is recorded; omitted by older producers.
+     * Author of `lastLine`, using transcript identity: the local user or an
+     * agent id. Null for a title fallback or no speech; omitted by older
+     * producers.
      */
     lastAuthor: z
       .object({ kind: z.enum(['user', 'agent']), id: runtimeIdSchema })

@@ -421,7 +421,7 @@ describe('apps channels', () => {
 });
 
 describe('groups channels', () => {
-  it('accepts additive speaker identities, null and older payloads, and rejects malformed identities', () => {
+  it('accepts additive preview authors, title fallbacks and older payloads', () => {
     const summary = { ...group, lastLine: 'Question', lastActivityAt: AT };
     for (const lastAuthor of [
       undefined,
