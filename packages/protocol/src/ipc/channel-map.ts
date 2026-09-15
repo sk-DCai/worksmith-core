@@ -593,6 +593,17 @@ const channelMapBase = {
         z
           .object({
             bindings: z.array(groupTaskBindingSchema).max(GROUP_LIMITS.membersPerGroup),
+            /**
+             * The bound tasks THEMSELVES, not only which ids they are.
+             *
+             * `tasks.list` hides every `group_tasks.task_id` on purpose — a
+             * room's member task must never be offered as an ordinary chat —
+             * and that left the room the one surface unable to say what its own
+             * members are carrying. This read is scoped to a single room, which
+             * is exactly where those rows belong, so the exclusion stands
+             * everywhere else.
+             */
+            tasks: z.array(taskSchema).max(GROUP_LIMITS.membersPerGroup),
           })
           .strict()
       ),
