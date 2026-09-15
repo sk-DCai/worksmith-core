@@ -154,6 +154,22 @@ const modelCatalogData = [
     audio: false,
   },
   {
+    // US Geo inference profile on Bedrock Runtime. Effort is intentionally not
+    // picker-controlled: Bedrock's shared provider option schema has no
+    // per-model reasoning field, so Sol's required high effort is trusted
+    // dispatch policy rather than a renderer-supplied option.
+    providerId: 'bedrock',
+    modelId: 'us.openai.gpt-5.6-sol',
+    displayName: 'GPT-5.6 Sol (Bedrock)',
+    contextLimit: 1_000_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: false,
+    audio: false,
+  },
+  {
     // The only OpenAI-family chat models on Bedrock are the gpt-oss weights.
     providerId: 'bedrock',
     modelId: 'openai.gpt-oss-120b-1:0',
