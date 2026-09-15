@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { idSchema, isoTimestampSchema } from './common.js';
+import { grantModeSchema } from './ruleset.js';
 
 /**
  * The Log chip's read model (D-A8, narrowed): "every tool call, file touch, and
@@ -115,6 +116,10 @@ export const agentActivityEntrySchema = z
     taskId: idSchema.nullable(),
     runId: idSchema.nullable(),
     occurredAt: isoTimestampSchema,
+    /** Approval decision scope; null when no mode was recorded, omitted for other sources. */
+    grantMode: grantModeSchema.nullable().optional(),
+    /** Approval settlement time; null while waiting, omitted for other sources. */
+    resolvedAt: isoTimestampSchema.nullable().optional(),
   })
   .strict();
 export type AgentActivityEntry = z.infer<typeof agentActivityEntrySchema>;
