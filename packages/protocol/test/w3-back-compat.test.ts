@@ -119,7 +119,17 @@ describe('approvalInboxItemSchema', () => {
   };
 
   it('parses a display-safe inbox item', () => {
-    expect(approvalInboxItemSchema.parse(valid).rememberScope).toBeNull();
+    const parsed = approvalInboxItemSchema.parse(valid);
+    expect(parsed.rememberScope).toBeNull();
+    expect(parsed.conversationId).toBeUndefined();
+  });
+
+  it('preserves an additive transcript conversation id and validates its boundary', () => {
+    expect(
+      approvalInboxItemSchema.parse({ ...valid, conversationId: 'conv-agent-assistant' })
+        .conversationId
+    ).toBe('conv-agent-assistant');
+    expect(() => approvalInboxItemSchema.parse({ ...valid, conversationId: '' })).toThrow();
   });
 
   it('requires question and taskId (no W1 optionality on the inbox surface)', () => {
