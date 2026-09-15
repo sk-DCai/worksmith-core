@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { jsonObjectSchema, RUNTIME_LIMITS, withSerializedByteCap } from '../runtime/limits.js';
 import { idSchema, isoTimestampSchema, riskProfileSchema } from './common.js';
+import { grantModeSchema } from './ruleset.js';
 
 /** Lifecycle of a durable approval request (W3 §C). */
 export const approvalStatusSchema = z.enum(['waiting', 'approved', 'denied', 'expired']);
@@ -56,6 +57,8 @@ export const approvalRequestSchema = z
     status: approvalStatusSchema.optional(),
     /** W3 (optional in S1): when the request was resolved, else null. */
     resolvedAt: isoTimestampSchema.nullable().optional(),
+    /** Recorded approval scope; null when no mode was recorded. Never infer from grants. */
+    grantMode: grantModeSchema.nullable().optional(),
     /**
      * Utility-authored authority witness for L6 E7. Legacy/unscoped requests
      * default to null; renderers must never infer this from ids or keys.
