@@ -421,6 +421,30 @@ describe('apps channels', () => {
 });
 
 describe('groups channels', () => {
+  it('accepts additive speaker identities, null and older payloads, and rejects malformed identities', () => {
+    const summary = { ...group, lastLine: 'Question', lastActivityAt: AT };
+    for (const lastAuthor of [
+      undefined,
+      null,
+      { kind: 'user', id: 'local-user' },
+      { kind: 'agent', id: 'atlas' },
+    ]) {
+      expect(() =>
+        channelMap.groups.list.response.parse(ok({ groups: [{ ...summary, lastAuthor }] }))
+      ).not.toThrow();
+    }
+    for (const lastAuthor of [
+      { kind: 'agent', id: '' },
+      { kind: 'unknown', id: 'atlas' },
+      { kind: 'agent' },
+      { kind: 'user', id: 'local-user', name: 'Invented' },
+    ]) {
+      expect(() =>
+        channelMap.groups.list.response.parse(ok({ groups: [{ ...summary, lastAuthor }] }))
+      ).toThrow();
+    }
+  });
+
   it('round-trips a create and a list', () => {
     expect(() =>
       channelMap.groups.create.request.parse({

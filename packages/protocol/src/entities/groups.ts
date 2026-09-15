@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { runtimeIdSchema } from '../runtime/limits.js';
 import { idSchema, isoTimestampSchema } from './common.js';
 
 /**
@@ -114,6 +115,16 @@ export const agentGroupSummarySchema = agentGroupObjectSchema
   .extend({
     lastLine: z.string().min(1).max(GROUP_LIMITS.lastLineCharacters).nullable(),
     lastActivityAt: isoTimestampSchema.nullable(),
+    /**
+     * Latest durable speaker, independently of the user-prompt `lastLine` and
+     * its timestamp. Uses transcript identity: the local user or an agent id.
+     * Null when no speech is recorded; omitted by older producers.
+     */
+    lastAuthor: z
+      .object({ kind: z.enum(['user', 'agent']), id: runtimeIdSchema })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict()
   .superRefine(refineGroupMembership);
