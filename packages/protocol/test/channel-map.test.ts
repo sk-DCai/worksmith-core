@@ -17,6 +17,40 @@ import {
 
 const models = channelMap.models;
 
+describe('channelMap.tasks turn replies', () => {
+  const turn = {
+    runId: 'run-1',
+    prompt: 'Continue from the quoted message',
+    projectId: null,
+    selection: {
+      providerId: 'bedrock',
+      model: 'us.openai.gpt-5.6-sol',
+      effort: 'high' as const,
+      speed: 'standard' as const,
+    },
+    status: 'done' as const,
+    replyToId: 'message-quoted',
+    createdAt: '2026-09-17T00:00:00.000Z',
+  };
+
+  it('returns the optional canonical reply target on a durable turn', () => {
+    expect(channelMap.tasks.listTurns.response.parse(ok({ turns: [turn] }))).toEqual(
+      ok({ turns: [turn] })
+    );
+  });
+
+  it('keeps legacy turns without a reply target compatible', () => {
+    const { replyToId: _drop, ...legacy } = turn;
+    expect(() => channelMap.tasks.listTurns.response.parse(ok({ turns: [legacy] }))).not.toThrow();
+  });
+
+  it('rejects a malformed reply target', () => {
+    expect(() =>
+      channelMap.tasks.listTurns.response.parse(ok({ turns: [{ ...turn, replyToId: '' }] }))
+    ).toThrow();
+  });
+});
+
 const validConnection = {
   id: 'conn-1',
   providerId: 'anthropic',

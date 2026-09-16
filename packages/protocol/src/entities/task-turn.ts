@@ -177,6 +177,8 @@ export const taskTurnSchema = z
     projectId: runtimeIdSchema.nullable(),
     selection: taskTurnSelectionSchema,
     status: taskTurnStatusSchema,
+    /** Canonical transcript message this user turn answers, when one was accepted. */
+    replyToId: runtimeIdSchema.optional(),
     assistantJson: taskTurnAssistantSchema.optional(),
     createdAt: isoTimestampSchema,
   })
@@ -188,9 +190,9 @@ export type TaskTurn = z.infer<typeof taskTurnSchema>;
  *
  * `replyToId` names the message the turn's prompt ANSWERS — the finalised
  * design's quote-reply (UI audit 2026-09-08). It sits on the REQUEST rather
- * than on the turn because it is a fact about the transcript row this append
- * also writes, not a property of the turn record: `task_turns` has no column
- * for it and no turn ever reads one back.
+ * than requiring the turn because it is a hint for the transcript row this
+ * append also writes. `task_turns` has no column for it; read-back projects the
+ * validated canonical link from that transcript row onto `TaskTurn`.
  *
  * A HINT the writer validates rather than trusts. `TaskTurnStore` keeps it only
  * when it resolves to a message in the very conversation the row lands in, and
