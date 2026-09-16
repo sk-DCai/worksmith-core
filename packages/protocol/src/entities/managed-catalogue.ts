@@ -111,7 +111,7 @@ export const managedCatalogueSchema = z
       .object({
         currency: z.literal('USD'),
         unit: z.literal('token'),
-        plannedMarkupPercent: z.literal(10),
+        plannedMarkupPercent: z.union([z.literal(0), z.literal(10)]),
         scope: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
       })
       .strict(),
