@@ -59,8 +59,8 @@ describe('managed catalogue public boundary', () => {
     const band = (first: string, second: string) => ({
       base: first,
       tiers: [
-        { cost: first, min: 0, max: 272_001 },
-        { cost: second, min: 272_001 },
+        { cost: first, min: 0, max: 272_000 },
+        { cost: second, min: 272_000 },
       ],
     });
     const prices = [
@@ -80,6 +80,18 @@ describe('managed catalogue public boundary', () => {
       models: [{ ...model, prices }],
     };
     expect(managedCatalogueSchema.safeParse(v2).success).toBe(true);
+    expect(
+      managedCatalogueSchema.safeParse({
+        ...v2,
+        pricing: { ...v2.pricing, plannedMarkupPercent: 0 },
+      }).success
+    ).toBe(true);
+    expect(
+      managedCatalogueSchema.safeParse({
+        ...v2,
+        pricing: { ...v2.pricing, plannedMarkupPercent: 1 },
+      }).success
+    ).toBe(false);
     expect(managedCatalogueSchema.safeParse({ ...catalogue, version: 2 }).success).toBe(true);
     expect(managedCatalogueSchema.safeParse({ ...v2, version: 1 }).success).toBe(false);
     expect(
