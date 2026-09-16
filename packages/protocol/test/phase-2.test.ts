@@ -165,6 +165,16 @@ describe('Phase 2 task and run schemas', () => {
     expect(legacyTaskSchema.parse(canonicalTask).workedMs).toBeNull();
   });
 
+  it('defaults legacy closing notes to null and bounds new notes', () => {
+    expect(taskSchema.parse(canonicalTask).closingNote).toBeNull();
+    expect(legacyTaskSchema.parse(canonicalTask).closingNote).toBeNull();
+    expect(taskSchema.parse({ ...canonicalTask, closingNote: 'Finished the report.' }).closingNote)
+      .toBe('Finished the report.');
+    expect(
+      taskSchema.safeParse({ ...canonicalTask, closingNote: 'x'.repeat(1_501) }).success
+    ).toBe(false);
+  });
+
   it('enforces task terminal timestamps', () => {
     expect(
       taskSchema.safeParse({

@@ -162,6 +162,11 @@ const taskFields = {
   /** Redacted error line shown on a failed task. */
   errorMessage: z.string().nullable().default(null),
   /**
+   * A bounded, model-written closing note for the newest eligible terminal run.
+   * Null covers legacy rows, BYOK-only use, and any refused or uncertain digest.
+   */
+  closingNote: z.string().max(1_500).nullable().default(null),
+  /**
    * Whether the agent is holding a QUESTION this task cannot move past until
    * the user answers it (`tasks.awaiting_answer`).
    *
