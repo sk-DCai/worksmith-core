@@ -76,6 +76,25 @@ describe('MODEL_CATALOG', () => {
     expect(new Set(cloudIds).size).toBe(cloudIds.length);
   });
 
+  it('catalogues the Bedrock US Geo Sol route with its provider limits and modalities', () => {
+    const sol = MODEL_CATALOG.find(
+      (entry) => entry.providerId === 'bedrock' && entry.modelId === 'us.openai.gpt-5.6-sol'
+    );
+
+    expect(sol).toEqual({
+      providerId: 'bedrock',
+      modelId: 'us.openai.gpt-5.6-sol',
+      displayName: 'GPT-5.6 Sol (Bedrock)',
+      contextLimit: 1_000_000,
+      maxOutputTokens: 128_000,
+      reasoningControl: 'none',
+      allowedEfforts: [],
+      image: true,
+      file: false,
+      audio: false,
+    });
+  });
+
   it('identifies only local/cloud model-id collisions as unroutable', () => {
     expect(
       localModelIdCollidesWithCloudCatalog(
