@@ -4,7 +4,7 @@ import { modelsChannels } from '../src/ipc/models-channels.js';
 
 const managed = {
   providerId: 'worksmith-managed',
-  modelId: 'anthropic/claude-sonnet-4.6',
+  modelId: 'gpt-5.6-sol',
   options: {},
   keyReference: null,
   runId: 'run-a',
@@ -12,7 +12,7 @@ const managed = {
   managedScope: {
     profileId: 'profile-a',
     accountId: 'account-a',
-    fastModelId: 'anthropic/claude-haiku-4.5',
+    fastModelId: 'gpt-5.6-sol',
   },
 };
 it('distinguishes scoped managed funding from unchanged personal credential descriptors', () => {

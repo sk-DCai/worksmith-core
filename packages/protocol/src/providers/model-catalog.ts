@@ -299,11 +299,10 @@ const modelCatalogData = [
   },
   {
     providerId: 'worksmith-managed',
-    // Keep the native US inference-profile ID here. The generic
-    // `openai/gpt-5.6-sol` ID already belongs to OpenRouter, while the routing
-    // capability map requires cloud model IDs to remain globally unique.
-    modelId: 'us.openai.gpt-5.6-sol',
-    displayName: 'GPT-5.6 Sol (Worksmith)',
+    // Worksmith owns this stable public name. The managed service maps it to
+    // the current native route without exposing that provider-specific ID.
+    modelId: 'gpt-5.6-sol',
+    displayName: 'GPT-5.6 Sol',
     contextLimit: 1_000_000,
     maxOutputTokens: 4096,
     reasoningControl: 'openai-effort',

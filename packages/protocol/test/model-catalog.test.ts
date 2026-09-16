@@ -47,10 +47,11 @@ describe('MODEL_CATALOG', () => {
     expect(covered.has('openrouter')).toBe(true);
   });
 
-  it('offers only the honest native Sol identity for Worksmith managed', () => {
+  it('offers only the stable public Sol identity for Worksmith managed', () => {
     expect(MODEL_CATALOG.filter((entry) => entry.providerId === 'worksmith-managed')).toEqual([
       expect.objectContaining({
-        modelId: 'us.openai.gpt-5.6-sol',
+        modelId: 'gpt-5.6-sol',
+        displayName: 'GPT-5.6 Sol',
         reasoningControl: 'openai-effort',
         allowedEfforts: ['high'],
       }),
