@@ -125,7 +125,12 @@ export const starterAppRegistryEntrySchema = z
     starterTools: z.array(appSlugSchema).min(1).max(APP_LIMITS.tools),
   })
   .strict();
-export type StarterAppRegistryEntry = z.infer<typeof starterAppRegistryEntrySchema>;
+type ParsedStarterAppRegistryEntry = z.infer<typeof starterAppRegistryEntrySchema>;
+export type StarterAppRegistryEntry = Readonly<
+  Omit<ParsedStarterAppRegistryEntry, 'starterTools'> & {
+    readonly starterTools: readonly string[];
+  }
+>;
 
 export const starterAppRegistrySchema = z.array(starterAppRegistryEntrySchema);
 

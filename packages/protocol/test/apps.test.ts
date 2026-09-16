@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   STARTER_APP_REGISTRY,
-  starterAppRegistrySchema,
   starterAppRegistryEntrySchema,
+  starterAppRegistrySchema,
 } from '../src/index.js';
 
 describe('STARTER_APP_REGISTRY', () => {
