@@ -108,6 +108,105 @@ const appSlugSchema = z
     'Toolkit and tool slugs contain only alphanumerics, dot, underscore and dash'
   );
 
+/**
+ * One app whose connected tools are available to an agent.
+ *
+ * `starterTools` is the complete allowlist for the agent-facing capability
+ * index. The wider app catalogue remains a person-facing browse/connect
+ * directory; connecting a catalogue-only app does not silently expose every
+ * tool the vendor happens to publish.
+ */
+export const starterAppRegistryEntrySchema = z
+  .object({
+    appId: appSlugSchema,
+    toolkit: appSlugSchema,
+    displayName: z.string().min(1).max(APP_LIMITS.nameCharacters),
+    icon: appSlugSchema,
+    starterTools: z.array(appSlugSchema).min(1).max(APP_LIMITS.tools),
+  })
+  .strict();
+export type StarterAppRegistryEntry = z.infer<typeof starterAppRegistryEntrySchema>;
+
+export const starterAppRegistrySchema = z.array(starterAppRegistryEntrySchema);
+
+/** The single static starter registry shared by catalogue and capability code. */
+export const STARTER_APP_REGISTRY: readonly StarterAppRegistryEntry[] = Object.freeze(
+  starterAppRegistrySchema
+    .parse([
+      {
+        appId: 'gmail',
+        toolkit: 'gmail',
+        displayName: 'Gmail',
+        icon: 'gmail',
+        starterTools: [
+          'GMAIL_FETCH_EMAILS',
+          'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID',
+          'GMAIL_LIST_THREADS',
+          'GMAIL_GET_ATTACHMENT',
+          'GMAIL_CREATE_EMAIL_DRAFT',
+          'GMAIL_ADD_LABEL_TO_EMAIL',
+          'GMAIL_SEND_EMAIL',
+          'GMAIL_REPLY_TO_THREAD',
+          'GMAIL_MOVE_TO_TRASH',
+          'GMAIL_DELETE_MESSAGE',
+        ],
+      },
+      {
+        appId: 'google-drive',
+        toolkit: 'googledrive',
+        displayName: 'Google Drive',
+        icon: 'drive',
+        starterTools: [
+          'GOOGLEDRIVE_FIND_FILE',
+          'GOOGLEDRIVE_FIND_FOLDER',
+          'GOOGLEDRIVE_DOWNLOAD_FILE',
+          'GOOGLEDRIVE_CREATE_FILE',
+          'GOOGLEDRIVE_UPLOAD_FILE',
+          'GOOGLEDRIVE_EDIT_FILE',
+          'GOOGLEDRIVE_CREATE_PERMISSION',
+          'GOOGLEDRIVE_GOOGLE_DRIVE_DELETE_FOLDER_OR_FILE_ACTION',
+        ],
+      },
+      {
+        appId: 'google-calendar',
+        toolkit: 'googlecalendar',
+        displayName: 'Google Calendar',
+        icon: 'calendar',
+        starterTools: [
+          'GOOGLECALENDAR_FIND_EVENT',
+          'GOOGLECALENDAR_EVENTS_LIST',
+          'GOOGLECALENDAR_GET_CALENDAR',
+          'GOOGLECALENDAR_FIND_FREE_SLOTS',
+          'GOOGLECALENDAR_CREATE_EVENT',
+          'GOOGLECALENDAR_PATCH_EVENT',
+          'GOOGLECALENDAR_QUICK_ADD',
+          'GOOGLECALENDAR_DELETE_EVENT',
+        ],
+      },
+      {
+        appId: 'slack',
+        toolkit: 'slack',
+        displayName: 'Slack',
+        icon: 'slack',
+        starterTools: [
+          'SLACK_LIST_ALL_CHANNELS',
+          'SLACK_FETCH_CONVERSATION_HISTORY',
+          'SLACK_LIST_ALL_USERS',
+          'SLACK_SEND_MESSAGE',
+          'SLACK_UPDATES_A_SLACK_MESSAGE',
+          'SLACK_ADD_REACTION_TO_AN_ITEM',
+          'SLACK_CREATE_CHANNEL',
+          'SLACK_UPLOAD_OR_CREATE_A_FILE_IN_SLACK',
+          'SLACK_DELETES_A_MESSAGE_FROM_A_CHAT',
+          'SLACK_ARCHIVE_CONVERSATION',
+        ],
+      },
+    ])
+    .map((entry) =>
+      Object.freeze({ ...entry, starterTools: Object.freeze([...entry.starterTools]) })
+    )
+);
+
 /** One cached toolkit (Gmail, Slack, Drive …) as the catalog knows it. */
 export const appToolkitSchema = z
   .object({
@@ -143,6 +242,8 @@ export const appToolkitSchema = z
      * answer it. Absent means "we only know what we hold".
      */
     publishedToolCount: nonnegativeSafeIntegerSchema.optional(),
+    /** The connected starter shelf; absent means browse/connect-only. */
+    shelf: z.literal('starter').optional(),
   })
   .strict();
 export type AppToolkit = z.infer<typeof appToolkitSchema>;
