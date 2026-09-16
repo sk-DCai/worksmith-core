@@ -163,9 +163,10 @@ const taskFields = {
   errorMessage: z.string().nullable().default(null),
   /**
    * A bounded, model-written closing note for the newest eligible terminal run.
-   * Null covers legacy rows, BYOK-only use, and any refused or uncertain digest.
+   * Null covers BYOK-only use and any refused or uncertain digest. Absent covers
+   * callers and fixtures created before this additive field existed.
    */
-  closingNote: z.string().max(1_500).nullable().default(null),
+  closingNote: z.string().max(1_500).nullable().optional(),
   /**
    * Whether the agent is holding a QUESTION this task cannot move past until
    * the user answers it (`tasks.awaiting_answer`).

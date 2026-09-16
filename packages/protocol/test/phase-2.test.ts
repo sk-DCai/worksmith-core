@@ -165,14 +165,16 @@ describe('Phase 2 task and run schemas', () => {
     expect(legacyTaskSchema.parse(canonicalTask).workedMs).toBeNull();
   });
 
-  it('defaults legacy closing notes to null and bounds new notes', () => {
-    expect(taskSchema.parse(canonicalTask).closingNote).toBeNull();
-    expect(legacyTaskSchema.parse(canonicalTask).closingNote).toBeNull();
-    expect(taskSchema.parse({ ...canonicalTask, closingNote: 'Finished the report.' }).closingNote)
-      .toBe('Finished the report.');
+  it('accepts absent legacy closing notes and bounds new notes', () => {
+    expect(taskSchema.parse(canonicalTask).closingNote).toBeUndefined();
+    expect(legacyTaskSchema.parse(canonicalTask).closingNote).toBeUndefined();
+    expect(taskSchema.parse({ ...canonicalTask, closingNote: null }).closingNote).toBeNull();
     expect(
-      taskSchema.safeParse({ ...canonicalTask, closingNote: 'x'.repeat(1_501) }).success
-    ).toBe(false);
+      taskSchema.parse({ ...canonicalTask, closingNote: 'Finished the report.' }).closingNote
+    ).toBe('Finished the report.');
+    expect(taskSchema.safeParse({ ...canonicalTask, closingNote: 'x'.repeat(1_501) }).success).toBe(
+      false
+    );
   });
 
   it('enforces task terminal timestamps', () => {
