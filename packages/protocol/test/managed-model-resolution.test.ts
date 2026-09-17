@@ -7,6 +7,13 @@ import {
 } from '../src/providers/managed-model-resolution.js';
 
 describe('resolveManagedModelId', () => {
+  it('pins the complete retired managed alias set', () => {
+    expect(RETIRED_MANAGED_MODEL_IDS).toEqual([
+      'anthropic/claude-sonnet-4.6',
+      'anthropic/claude-haiku-4.5',
+    ]);
+  });
+
   it.each(RETIRED_MANAGED_MODEL_IDS)('maps managed %s to Sol', (modelId) => {
     expect(resolveManagedModelId(MANAGED_PROVIDER_ID, modelId)).toBe(CANONICAL_MANAGED_MODEL_ID);
   });
