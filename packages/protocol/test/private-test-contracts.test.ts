@@ -211,6 +211,35 @@ describe('authority and state boundary checks', () => {
     ).toBe(false);
   });
 
+  it('allows an unbound configured intent only for exact personal Bedrock Sol first use', () => {
+    const fixture = PRIVATE_TEST_INTENT_FIXTURES.configured;
+    const exact = {
+      ...fixture,
+      accountId: null,
+      model: {
+        kind: 'personal' as const,
+        pin: {
+          sourceId: 'bedrock-source',
+          modelId: 'us.openai.gpt-5.6-sol',
+          effort: null,
+        },
+      },
+    };
+    expect(agentCreationIntentSchema.safeParse(exact).success).toBe(true);
+    expect(
+      agentCreationIntentSchema.safeParse({
+        ...exact,
+        model: { ...exact.model, pin: { ...exact.model.pin, modelId: 'anthropic.claude' } },
+      }).success
+    ).toBe(false);
+    expect(
+      agentCreationIntentSchema.safeParse({
+        ...exact,
+        model: { ...exact.model, pin: { ...exact.model.pin, effort: 'high' } },
+      }).success
+    ).toBe(false);
+  });
+
   it.each([
     'accountId',
     'model',

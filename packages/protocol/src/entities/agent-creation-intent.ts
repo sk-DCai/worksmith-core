@@ -25,6 +25,15 @@ export const creationModelSelectionSchema = z.discriminatedUnion('kind', [
 ]);
 export type CreationModelSelection = z.infer<typeof creationModelSelectionSchema>;
 
+export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'us.openai.gpt-5.6-sol';
+export function isUnboundFirstUseModelSelection(selection: CreationModelSelection | null): boolean {
+  return (
+    selection?.kind === 'personal' &&
+    selection.pin.modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID &&
+    selection.pin.effort === null
+  );
+}
+
 /** Agent/task mapping committed by desktop; runtime and product runs are admitted later. */
 export const createdWorkIdentitySchema = z
   .object({
@@ -109,7 +118,7 @@ export const agentCreationIntentSchema = z
   .strict()
   .superRefine((intent, context) => {
     if (intent.checkpoint !== 'captured') {
-      for (const field of ['accountId', 'model', 'configuration'] as const) {
+      for (const field of ['model', 'configuration'] as const) {
         if (intent[field] === null)
           context.addIssue({
             code: z.ZodIssueCode.custom,
@@ -117,6 +126,12 @@ export const agentCreationIntentSchema = z
             message: 'Configured work requires this field',
           });
       }
+      if (intent.accountId === null && !isUnboundFirstUseModelSelection(intent.model))
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['accountId'],
+          message: 'Configured work requires a bound account or exact personal first-use model',
+        });
     }
     const committed = ['agent_created', 'run_started', 'finished'].includes(intent.checkpoint);
     if (committed !== (intent.admission !== null))
