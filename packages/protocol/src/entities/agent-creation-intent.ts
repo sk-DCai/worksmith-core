@@ -126,11 +126,15 @@ export const agentCreationIntentSchema = z
             message: 'Configured work requires this field',
           });
       }
-      if (intent.accountId === null && !isUnboundFirstUseModelSelection(intent.model))
+      if (
+        intent.accountId === null &&
+        (!intent.firstRunId || !isUnboundFirstUseModelSelection(intent.model))
+      )
         context.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['accountId'],
-          message: 'Configured work requires a bound account or exact personal first-use model',
+          message:
+            'Configured work requires a bound account or exact personal first-use generation',
         });
     }
     const committed = ['agent_created', 'run_started', 'finished'].includes(intent.checkpoint);

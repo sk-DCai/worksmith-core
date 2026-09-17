@@ -238,6 +238,7 @@ describe('authority and state boundary checks', () => {
         model: { ...exact.model, pin: { ...exact.model.pin, effort: 'high' } },
       }).success
     ).toBe(false);
+    expect(agentCreationIntentSchema.safeParse({ ...exact, firstRunId: null }).success).toBe(false);
   });
 
   it.each([
