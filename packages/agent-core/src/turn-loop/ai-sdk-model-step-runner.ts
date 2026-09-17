@@ -94,6 +94,8 @@ export interface CreateAiSdkModelStepRunnerOptions {
       readonly attemptId: string;
       readonly stepIndex: number;
     };
+    /** The conversation the step belongs to, when the run has one. */
+    readonly conversationId?: string;
   }) => LanguageModel | Promise<LanguageModel>;
   /** Detached subscriber publication. Rejections are observed but never fail the model attempt. */
   readonly publishChunk?: (
@@ -570,6 +572,9 @@ async function dispatchModelStep(
       descriptor: input.provider,
       abortSignal: dispatchSignal,
       attempt: { runId: input.runId, attemptId: input.attemptId, stepIndex: input.stepIndex },
+      ...(input.runtimeContext.conversationId === undefined
+        ? {}
+        : { conversationId: input.runtimeContext.conversationId }),
     });
     dispatchSignal.throwIfAborted();
   } catch (cause) {
