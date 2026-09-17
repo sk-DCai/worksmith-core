@@ -14,7 +14,7 @@ describe('resolveManagedModelId', () => {
   it.each([
     [MANAGED_PROVIDER_ID, CANONICAL_MANAGED_MODEL_ID],
     [MANAGED_PROVIDER_ID, 'future-managed-model'],
-    ['bedrock', 'us.openai.gpt-5.6-sol-v1:0'],
+    ['bedrock', 'us.openai.gpt-5.6-sol'],
     ['anthropic', 'claude-sonnet-4.6'],
     ['openrouter', 'anthropic/claude-haiku-4.5'],
   ])('leaves %s / %s byte-identical', (providerId, modelId) => {
