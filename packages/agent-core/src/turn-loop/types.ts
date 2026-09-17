@@ -303,6 +303,22 @@ export interface ModelStepRunner {
   runModelStep(input: ModelStepInput): Promise<ModelStepResult>;
 }
 
+/**
+ * What the step runner hands `resolveModel` at each dispatch. `conversationId`
+ * rides along for a transport that routes by conversation — the ChatGPT seat's
+ * `session_id` — and is absent for a run outside one.
+ */
+export interface ModelResolutionRequest {
+  readonly descriptor: ProviderDescriptor;
+  readonly abortSignal: AbortSignal;
+  readonly attempt: {
+    readonly runId: string;
+    readonly attemptId: string;
+    readonly stepIndex: number;
+  };
+  readonly conversationId?: string | undefined;
+}
+
 export interface ModelStepInput {
   /** Completed/suspended snapshots used by the durable tool-failure guard. */
   readonly priorSteps?: readonly StepSnapshot[];

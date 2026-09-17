@@ -55,10 +55,10 @@ import {
 import { liveToolStepHasFailure } from './turn-checkpoint.js';
 import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
+  ModelResolutionRequest,
   ModelStepInput,
   ModelStepResult,
   ModelStepRunner,
-  ProviderDescriptor,
 } from './types.js';
 import { vendorChunkFromMirror } from './vendor-chunk.js';
 
@@ -86,16 +86,7 @@ export type ToolApprovalResolver = (
 
 export interface CreateAiSdkModelStepRunnerOptions {
   /** Reconstructs an ephemeral client; key resolution belongs inside this callback. */
-  readonly resolveModel: (input: {
-    readonly descriptor: ProviderDescriptor;
-    readonly abortSignal: AbortSignal;
-    readonly attempt: {
-      readonly runId: string;
-      readonly attemptId: string;
-      readonly stepIndex: number;
-    };
-    readonly conversationId?: string | undefined; // the run's conversation, when it has one
-  }) => LanguageModel | Promise<LanguageModel>;
+  readonly resolveModel: (input: ModelResolutionRequest) => LanguageModel | Promise<LanguageModel>;
   /** Detached subscriber publication. Rejections are observed but never fail the model attempt. */
   readonly publishChunk?: (
     chunk: UIMessageChunk,
