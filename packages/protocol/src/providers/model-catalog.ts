@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   EFFORT_IDS,
+  type EffortId,
   effortIdSchema,
   reasoningControlSchema,
 } from '../runtime/effort-capability.js';
@@ -90,6 +91,8 @@ export const modelCatalogSchema = z.array(modelCatalogEntrySchema).readonly();
 
 /** The full 5-level effort ladder, for models whose family exposes every level. */
 const ALL_EFFORTS = EFFORT_IDS;
+/** The ChatGPT seat's pre-5.6 families: the Codex backend rejects `max` (our `ultra`) for them. */
+const CHATGPT_LEGACY_EFFORTS: readonly EffortId[] = ['light', 'medium', 'high', 'extra-high'];
 
 const modelCatalogData = [
   {
@@ -210,39 +213,124 @@ const modelCatalogData = [
   },
   {
     /**
-     * THE CHATGPT-SUBSCRIPTION SEAT (D-52). Suffixed per the catalog convention
-     * for the same reason the Bedrock entries are: the agent Configure "Main"
-     * select is a flat list of `displayName`, and an unsuffixed "GPT-5.1 Codex"
-     * would be indistinguishable from a metered OpenAI entry of the same name —
-     * which is exactly the distinction that decides whether a run spends money
-     * or plan quota.
+     * THE CHATGPT-SUBSCRIPTION SEAT (D-52; models re-read for R18a, D-10).
+     * Suffixed per the catalog convention for the same reason the Bedrock
+     * entries are: the agent Configure "Main" select is a flat list of
+     * `displayName`, and an unsuffixed "GPT-5.6 Sol" would be indistinguishable
+     * from a metered entry of the same name — which is exactly the distinction
+     * that decides whether a run spends money or plan quota.
      *
-     * These are the model ids the Codex backend accepts for a subscription
-     * seat, not the `api.openai.com` catalogue; the two lists differ and are
-     * versioned separately by the vendor. The pair here is what the hermetic
-     * conformance case pins — TODO(L3b:model-list) re-read against a live
-     * signed-in seat when one exists.
+     * THESE ARE THE SLUGS THE CODEX OAUTH BACKEND ACCEPTS, per Hermes's curated
+     * `DEFAULT_CODEX_MODELS` (head 98f758ae): the L3b pair `gpt-5.1-codex` /
+     * `gpt-5.1-codex-mini` answers HTTP 400 there now. The order and ids are
+     * mirrored by `CHATGPT_SEED_MODELS` in `@worksmith/inference` (a test
+     * asserts the two agree), and main merges the plan's LIVE catalogue over
+     * these rows before the picker sees them: a row the plan cannot run is
+     * dropped, and a live context window replaces `contextLimit`. The 272K
+     * windows are the vendor's advertised figures; Spark is 128K.
+     *
+     * `allowedEfforts` follows Hermes's live-verified table: `max` (our `ultra`)
+     * is gpt-5.6-only; every family takes the other four.
+     *
+     * `image: false` ON EVERY ROW, for two reasons. The seat's multimodal leg
+     * has never been proven live (R18b owns that; flip the flag when it is).
+     * And `gpt-5.6-sol` is ALSO the managed catalogue's public model name, and
+     * routing's capability map is keyed by model id alone — so the two rows
+     * that share the id must declare the same flags, or whichever is parsed
+     * last silently wins for both (the catalogue test guards this).
      */
     providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.1-codex',
-    displayName: 'GPT-5.1 Codex (ChatGPT)',
-    contextLimit: 400_000,
+    modelId: 'gpt-5.6-sol',
+    displayName: 'GPT-5.6 Sol (ChatGPT)',
+    contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
     allowedEfforts: ALL_EFFORTS,
-    image: true,
+    image: false,
     file: false,
     audio: false,
   },
   {
     providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.1-codex-mini',
-    displayName: 'GPT-5.1 Codex mini (ChatGPT)',
-    contextLimit: 400_000,
+    modelId: 'gpt-5.6-terra',
+    displayName: 'GPT-5.6 Terra (ChatGPT)',
+    contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
     allowedEfforts: ALL_EFFORTS,
-    image: true,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.6-luna',
+    displayName: 'GPT-5.6 Luna (ChatGPT)',
+    contextLimit: 272_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: ALL_EFFORTS,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.5',
+    displayName: 'GPT-5.5 (ChatGPT)',
+    contextLimit: 272_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.4',
+    displayName: 'GPT-5.4 (ChatGPT)',
+    contextLimit: 272_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.4-mini',
+    displayName: 'GPT-5.4 mini (ChatGPT)',
+    contextLimit: 272_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.3-codex',
+    displayName: 'GPT-5.3 Codex (ChatGPT)',
+    contextLimit: 272_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-5.3-codex-spark',
+    displayName: 'GPT-5.3 Codex Spark (ChatGPT)',
+    contextLimit: 128_000,
+    maxOutputTokens: 64_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    image: false,
     file: false,
     audio: false,
   },

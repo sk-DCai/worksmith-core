@@ -66,14 +66,25 @@ describe('MODEL_CATALOG', () => {
     }
   });
 
-  it('keeps non-local model ids globally unique for model-only capability maps', () => {
+  it('keeps non-local model ids unique for model-only capability maps — or identical where two providers share a public name', () => {
     const local = new Set(
       PROVIDER_REGISTRY.filter((provider) => provider.localOnly).map((provider) => provider.id)
     );
-    const cloudIds = MODEL_CATALOG.filter((entry) => !local.has(entry.providerId)).map(
-      (entry) => entry.modelId
-    );
-    expect(new Set(cloudIds).size).toBe(cloudIds.length);
+    const cloud = MODEL_CATALOG.filter((entry) => !local.has(entry.providerId));
+    const flagsById = new Map<string, string>();
+    for (const entry of cloud) {
+      const flags = JSON.stringify([entry.image, entry.file, entry.audio]);
+      // `capabilitiesByModelId` is keyed by model id alone (W2), so a second
+      // provider carrying the same id — the ChatGPT seat's `gpt-5.6-sol` beside
+      // the managed row's public name — must declare the same three booleans,
+      // otherwise whichever row is parsed last decides for both.
+      expect(flagsById.get(entry.modelId) ?? flags).toBe(flags);
+      flagsById.set(entry.modelId, flags);
+    }
+    const shared = cloud
+      .map((entry) => entry.modelId)
+      .filter((id, index, ids) => ids.indexOf(id) !== index);
+    expect(shared).toEqual(['gpt-5.6-sol']);
   });
 
   it('catalogues the Bedrock US Geo Sol route with its provider limits and modalities', () => {

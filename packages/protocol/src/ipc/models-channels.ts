@@ -236,6 +236,22 @@ export const modelsChannels = {
     ),
     response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
   }),
+  /**
+   * R18a — adopt the Codex CLI's sign-in (`$CODEX_HOME/auth.json`) as OUR OWN
+   * grant. One request, one answer: main reads the file, refuses a dead or
+   * non-ChatGPT one with a sentence, or stores the grant in its own vault and
+   * answers the ordinary handle-only connection row. The file is never written,
+   * and no token crosses this channel.
+   */
+  importCodexCliSignIn: defineChannel({
+    request: z.undefined(),
+    response: publicResponseSchema(
+      z.discriminatedUnion('state', [
+        z.object({ state: z.literal('connected'), connection: providerConnectionSchema }).strict(),
+        z.object({ state: z.literal('unavailable'), message: z.string().min(1).max(512) }).strict(),
+      ])
+    ),
+  }),
   refreshSourceQuota: defineChannel({
     request: requestCap(refreshSourceQuotaRequestSchema, 'Refresh-source-quota request'),
     response: publicResponseSchema(

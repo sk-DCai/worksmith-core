@@ -77,7 +77,7 @@ const validCatalogEntry = {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
 describe('channelMap.models', () => {
-  it('declares the seven model-management channels, the five W4 source channels, and the ChatGPT sign-in pair', () => {
+  it('declares the seven model-management channels, the five W4 source channels, and the ChatGPT sign-in channels', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
@@ -104,6 +104,8 @@ describe('channelMap.models', () => {
         'beginChatGptSignIn',
         'pollChatGptSignIn',
         'cancelChatGptSignIn',
+        // R18a: adopt the Codex CLI's own sign-in as our grant, opt-in from the tile.
+        'importCodexCliSignIn',
       ].sort()
     );
   });
