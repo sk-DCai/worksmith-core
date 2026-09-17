@@ -17,7 +17,18 @@ const name = z
   .regex(/^[A-Za-z0-9_-]+$/u);
 // Only signed thinking continuity is permitted from provider metadata. This
 // cannot select credentials, endpoints, provider tools, routing or call options.
-const thinking = z.object({ signature: text.optional(), redactedData: text.optional() }).strict();
+// `redactedContent` is the documented Bedrock `ReasoningContentBlock` member
+// (OpenAI models on Bedrock return their encrypted reasoning there, surfaced by
+// @ai-sdk/amazon-bedrock 5.0.59 as `amazonBedrock.redactedContent`); it is
+// carried opaquely, next to the older `redactedReasoning.data` shape, and is
+// never decoded or renamed because the provider replays it byte-for-byte.
+const thinking = z
+  .object({
+    signature: text.optional(),
+    redactedData: text.optional(),
+    redactedContent: text.optional(),
+  })
+  .strict();
 export const managedThinkingMetadataSchema = z
   .object({
     anthropic: thinking.optional(),

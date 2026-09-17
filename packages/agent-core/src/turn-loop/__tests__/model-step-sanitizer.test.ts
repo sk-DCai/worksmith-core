@@ -579,3 +579,58 @@ it('preserves only signed reasoning continuity in private replay while public me
     'providerOptions'
   );
 });
+
+// Bedrock returns Sol's encrypted reasoning as the documented opaque
+// `redactedContent` (surfaced by @ai-sdk/amazon-bedrock 5.0.59 under both the
+// `amazonBedrock` and `bedrock` namespaces). Private replay must hand it back
+// byte-for-byte under its own name — the provider serialises it as
+// `reasoningContent.redactedContent`, so renaming it to the legacy
+// `redactedData` would replay the wrong request shape — while the public pass
+// and the visible text never carry it.
+describe('opaque redactedContent continuity', () => {
+  const opaque = 'SYNTHETIC_REDACTED_CONTENT_NOT_REAL_BYTES==';
+  const part = {
+    type: 'reasoning',
+    text: '',
+    providerMetadata: {
+      amazonBedrock: { redactedContent: opaque, cacheCreation: 1 },
+      bedrock: { redactedContent: opaque, apiKey: 'never-keep' },
+      gateway: { redactedContent: opaque },
+    },
+  };
+
+  it('preserves the exact value under its own name in both namespaces and strips the rest', () => {
+    expect(sanitizeDurableModelValue(part)).toEqual({
+      type: 'reasoning',
+      text: '',
+      providerMetadata: {
+        amazonBedrock: { redactedContent: opaque },
+        bedrock: { redactedContent: opaque },
+      },
+    });
+  });
+
+  it('keeps legacy redactedData and a signature working beside it', () => {
+    const legacy = {
+      type: 'reasoning',
+      text: 'signed text',
+      providerOptions: {
+        bedrock: { signature: 'sig', redactedData: 'legacy-blob', redactedContent: opaque },
+      },
+    };
+    expect(sanitizeDurableModelValue(legacy)).toEqual(legacy);
+  });
+
+  it('never projects the opaque value as visible text or lets it through the public pass', () => {
+    const durable = JSON.stringify(sanitizeDurableModelValue(part));
+    expect(durable).not.toContain('never-keep');
+    expect(durable).not.toContain('gateway');
+    const publicPart = sanitizePublicModelValue(part);
+    expect(publicPart).not.toHaveProperty('providerMetadata');
+    expect(JSON.stringify(publicPart)).not.toContain(opaque);
+    expect((sanitizeDurableModelValue(part) as { text: string }).text).toBe('');
+    expect(sanitizeDurableModelValue({ ...part, type: 'text' })).not.toHaveProperty(
+      'providerMetadata'
+    );
+  });
+});

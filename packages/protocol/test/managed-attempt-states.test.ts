@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MANAGED_ATTEMPT_MAX_BYTES,
   managedAttemptDiagnosticSchema,
   managedAttemptErrorSchema,
   managedAttemptEventSchema,
+  managedModelPartSchema,
+  managedPromptSchema,
+  managedThinkingMetadataSchema,
 } from '../src/entities/managed-attempt.js';
 
 const diagnostic = {
@@ -60,5 +64,48 @@ describe('managed attempt outcome states', () => {
         diagnostic,
       }).diagnostic?.failure
     ).toBe('provider_refused');
+  });
+});
+
+// The strict thinking metadata carries exactly three opaque continuity fields
+// per provider namespace. `redactedContent` is the documented Bedrock member
+// (Sol returns its encrypted reasoning there); it rides beside the legacy
+// `redactedData` and is never a door for arbitrary provider options.
+describe('managed thinking metadata', () => {
+  const opaque = 'SYNTHETIC_REDACTED_CONTENT_NOT_REAL_BYTES';
+  it('accepts redactedContent exactly, beside signature and legacy redactedData', () => {
+    const value = {
+      amazonBedrock: { redactedContent: opaque },
+      bedrock: { redactedContent: opaque, signature: 'sig' },
+      anthropic: { redactedData: 'legacy', signature: 'sig' },
+    };
+    expect(managedThinkingMetadataSchema.parse(value)).toEqual(value);
+    const part = { type: 'reasoning-end', id: '0', providerMetadata: value } as const;
+    expect(managedModelPartSchema.parse(part)).toEqual(part);
+    const prompt = [
+      {
+        role: 'assistant',
+        content: [{ type: 'reasoning', text: '', providerOptions: value }],
+      },
+    ] as const;
+    expect(managedPromptSchema.parse(prompt)).toEqual(prompt);
+  });
+  it('still rejects arbitrary metadata, wrong types and oversized opaque values', () => {
+    for (const invalid of [
+      { bedrock: { redactedContent: opaque, cacheControl: { type: 'ephemeral' } } },
+      { bedrock: { redacted_content: opaque } },
+      { gateway: { redactedContent: opaque } },
+      { bedrock: { redactedContent: 42 } },
+      { bedrock: { redactedContent: ['a'] } },
+      { bedrock: { redactedContent: 'x'.repeat(MANAGED_ATTEMPT_MAX_BYTES + 1) } },
+    ])
+      expect(managedThinkingMetadataSchema.safeParse(invalid).success).toBe(false);
+    expect(
+      managedModelPartSchema.safeParse({
+        type: 'reasoning-end',
+        id: '0',
+        providerMetadata: { bedrock: { redactedContent: opaque, apiKey: 'never' } },
+      }).success
+    ).toBe(false);
   });
 });
