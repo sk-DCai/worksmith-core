@@ -412,6 +412,11 @@ describe('append-key vocabulary (C-15)', () => {
       transcriptAppendKey.runtimeAssistant({ runId: 'run-1', uiMessageId: 'ui-1' }),
       'run:run-1:msg:ui-1',
     ],
+    [
+      'model remap',
+      transcriptAppendKey.modelRemap('runtime-run-1'),
+      'run:runtime-run-1:model-remap',
+    ],
     ['composer', transcriptAppendKey.composer('req-1'), 'client:req-1'],
     [
       'routine',

@@ -39,9 +39,10 @@ export type TranscriptAuthorKind = z.infer<typeof transcriptAuthorKindSchema>;
  * junk drawer that the export and the model context must both interpret; day and
  * session dividers are derived from the window rendered, never stored as rows.
  */
+export const TRANSCRIPT_WORK_UNIT_AUTHOR_ID = 'system:work-unit';
 export const TRANSCRIPT_SYSTEM_AUTHOR_IDS = [
   'system:migration',
-  'system:work-unit',
+  TRANSCRIPT_WORK_UNIT_AUTHOR_ID,
   'system:compaction',
   'system:crash-repair',
   'system:capability-epoch',
@@ -475,6 +476,8 @@ export const transcriptAppendKey = {
   /** The runtime's own assistant message, keyed by the run and the UI message. */
   runtimeAssistant: (input: { readonly runId: string; readonly uiMessageId: string }): string =>
     `run:${input.runId}:msg:${input.uiMessageId}`,
+  /** One durable managed-model substitution notice per admitted runtime run. */
+  modelRemap: (runtimeRunId: string): string => `run:${runtimeRunId}:model-remap`,
   /** A composer send, keyed by the client request that carried it. */
   composer: (clientRequestId: string): string => `client:${clientRequestId}`,
   /** One user-requested model-context reset; replaying the request is a no-op. */
