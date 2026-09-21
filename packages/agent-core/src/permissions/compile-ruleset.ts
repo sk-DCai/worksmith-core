@@ -99,11 +99,11 @@ export interface FolderGrantRow {
  * One connected-app TOOL's effective decision for this agent (D-A10).
  *
  * Already collapsed by `AppsCatalogStore.listAgentToolDecisions`: per-tool
- * override, else the bucket its label inherits from the agent's key, else `deny`
- * when the agent has no key for that app at all. The collapse happens in the
- * store because that is the same join the Apps matrix renders — computing it a
- * second time here is how the screen and the gate come to disagree about what
- * the user set.
+ * override, else the class its label inherits from the agent's key, else `ask`
+ * when the agent has no key for that app (never `allow`). The collapse happens
+ * in the store because that is the same join the Apps matrix renders — computing
+ * it a second time here is how the screen and the gate come to disagree about
+ * what the user set.
  */
 export interface CapabilityToolDecisionRow {
   /** The vendor's tool slug, e.g. `GMAIL_SEND_EMAIL`. */

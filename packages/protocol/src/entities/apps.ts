@@ -16,12 +16,19 @@ import { connectionStatusSchema, vendorAccountIdSchema } from './connection.js';
  */
 
 /**
- * The three buckets the Apps matrix groups tools into (2a). They map onto the
- * existing capability classes: `read` → read, `write_edit` → write,
- * `destructive` → send + delete (the stricter of the two wins, because a bucket
- * that says "auto" while `delete` says "block" would be a lie).
+ * The four labels a tool carries, one per capability class on the agent's key:
+ * `read` → read, `write_edit` → write, `send` → send, `destructive` → delete.
+ *
+ * `send` is its own label rather than a member of `destructive` (F-R15-7). The
+ * two used to share a bucket that took the STRICTER of send and delete, so a
+ * person who set send to "ask" and delete to "block" — the ordinary careful
+ * grant — had an agent that could never send: every send tool computed `deny`
+ * and no card was ever raised. A label that maps to exactly one class cannot
+ * misreport the grant it inherits. The Apps matrix may still DISPLAY send and
+ * delete under one heading; that grouping is the renderer's and never feeds the
+ * gate.
  */
-export const appToolLabelSchema = z.enum(['read', 'write_edit', 'destructive']);
+export const appToolLabelSchema = z.enum(['read', 'write_edit', 'send', 'destructive']);
 export type AppToolLabel = z.infer<typeof appToolLabelSchema>;
 
 /**
