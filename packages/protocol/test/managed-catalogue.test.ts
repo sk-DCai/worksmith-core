@@ -143,6 +143,8 @@ describe('managed catalogue public boundary', () => {
     ).toBe(true);
     for (const pricingRecheckDue of [
       [],
+      // Two reviewed prices exist, so a third entry is a malformed payload, not a new price.
+      [due('display'), due('route'), due('display')],
       [due('bedrock')],
       [{ price: 'display', recheckAfter: 'soon' }],
       [{ ...due('display'), rate: '0.000002' }],
