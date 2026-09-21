@@ -283,6 +283,30 @@ export function taskAwaitsAnswer(task: Pick<Task, 'awaitingAnswer'>): boolean {
   return task.awaitingAnswer === true;
 }
 
+/**
+ * The line a task carries when its newest run was admitted but NEVER STARTED
+ * (D-4, 2026-09-17): the product `runs` row was written and no runtime run ever
+ * followed it — the app stopped in the gap. Written by the runtime's startup
+ * reconciliation onto `tasks.error_message`; read by the transcript, which
+ * shows it on the ordinary failed-start card with its retry rather than as a
+ * run failure. One string in one place so the two processes cannot drift; read
+ * it through {@link taskFailedToStart}, never by comparing prose elsewhere.
+ *
+ * Voice: plain English, no machinery named, ends with what to do — the same
+ * rules as every other failure note.
+ */
+export const TASK_START_FAILURE_NOTE =
+  'This run never started — the app stopped before it could begin. Nothing more will happen on its own.';
+
+/**
+ * Did this task's newest run fail to START? True only for a failed row carrying
+ * {@link TASK_START_FAILURE_NOTE}; a run that started and then failed is a
+ * different fact and keeps its own words.
+ */
+export function taskFailedToStart(task: Pick<Task, 'status' | 'errorMessage'>): boolean {
+  return task.status === 'failed' && task.errorMessage === TASK_START_FAILURE_NOTE;
+}
+
 /** The origin a task row and its log entries are labelled with. */
 export function taskOrigin(task: Pick<Task, 'origin' | 'howStarted'>): TaskOrigin {
   return task.origin ?? taskOriginForHowStarted(task.howStarted);
