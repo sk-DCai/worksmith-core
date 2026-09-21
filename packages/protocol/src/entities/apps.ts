@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { capabilityGrantsSchema } from './agent-key.js';
+import {
+  type CapabilityAction,
+  type CapabilityGrants,
+  capabilityGrantsSchema,
+} from './agent-key.js';
 import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 import { connectionStatusSchema, vendorAccountIdSchema } from './connection.js';
 
@@ -30,6 +34,54 @@ import { connectionStatusSchema, vendorAccountIdSchema } from './connection.js';
  */
 export const appToolLabelSchema = z.enum(['read', 'write_edit', 'send', 'destructive']);
 export type AppToolLabel = z.infer<typeof appToolLabelSchema>;
+
+/** Which class of the agent's key each label inherits — one each, no merging. */
+export const APP_TOOL_LABEL_CLASS: Readonly<Record<AppToolLabel, keyof CapabilityGrants>> = {
+  read: 'read',
+  write_edit: 'write',
+  send: 'send',
+  destructive: 'delete',
+};
+
+/**
+ * What a call to a tool of a CONNECTED app the agent holds no key for does: it
+ * asks. The person is put the ordinary card (Allow once · Always allow · Deny),
+ * exactly as for a folder the agent has no grant on, and their answer is the
+ * decision. Never `allow` — a missing key is not a grant — and not `deny`
+ * (F-R15-5): a silent refusal settled as "You didn’t approve this" about a
+ * question nobody was asked.
+ */
+export const NO_KEY_TOOL_MODE: AppToolPolicyMode = 'ask';
+
+/** The capability-class vocabulary in the matrix's words (`block` is `deny`). */
+export const CAPABILITY_ACTION_MODE: Readonly<Record<CapabilityAction, AppToolPolicyMode>> = {
+  allow: 'allow',
+  ask: 'ask',
+  block: 'deny',
+};
+
+/**
+ * THE POLICY COLLAPSE for one tool (D-A10): what its label inherits from the
+ * agent's key on a connection. ONE function, in the protocol, because three
+ * things read it — the ruleset compiler's input (`listAgentToolDecisions`), the
+ * Apps matrix the store answers, and the renderer's card tallies and group
+ * pills — and a second copy is how the screen and the gate came to disagree
+ * (review of #302: the renderer still said no key → Never and destructive =
+ * stricter of send/delete after the store had moved on).
+ *
+ * Read-only mode pins every non-read label to `deny`. A missing key asks for
+ * everything; see {@link NO_KEY_TOOL_MODE}.
+ */
+export function appToolBucketModeFor(
+  label: AppToolLabel,
+  capabilities: CapabilityGrants | null,
+  readOnlyMode: boolean
+): AppToolPolicyMode {
+  if (capabilities === null) return NO_KEY_TOOL_MODE;
+  if (label === 'read') return CAPABILITY_ACTION_MODE[capabilities.read];
+  if (readOnlyMode) return 'deny';
+  return CAPABILITY_ACTION_MODE[capabilities[APP_TOOL_LABEL_CLASS[label]]];
+}
 
 /**
  * Where a tool's label came from, carried so the UI can be honest about a

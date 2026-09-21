@@ -10,5 +10,6 @@ export * from './run-contract.js';
 export * from './run-stream-state.js';
 export * from './safe-tool-error.js';
 export * from './start-run-contract.js';
+export * from './tool-receipt-reasons.js';
 export * from './ui-message-chunk.js';
 export * from './ui-message-lifecycle.js';
