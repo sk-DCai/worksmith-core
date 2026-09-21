@@ -123,6 +123,110 @@ describe('buildCapabilityCatalog', () => {
     ]);
   });
 
+  /*
+   * The vendor's real shape (Composio Gmail, 2026-09-21): every composing tool
+   * carries `attachment: { anyOf: [object, array] }` with no `type`, and it is
+   * optional. Excluding the whole tool for that one argument meant no Gmail
+   * send, reply or draft ever reached the model — five searches and no card.
+   */
+  it('drops an OPTIONAL argument it cannot type and keeps the capability', () => {
+    const catalog = buildCapabilityCatalog({
+      sources: [
+        {
+          sourceId: 'composio',
+          sourceName: 'Connected apps',
+          capabilities: [
+            {
+              id: 'GMAIL_SEND_EMAIL',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  recipient_email: { type: 'string' },
+                  body: { type: 'string' },
+                  attachment: { anyOf: [{ type: 'object' }, { type: 'array' }] },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(catalog.excluded).toEqual([]);
+    const descriptor = catalog.descriptors[0];
+    expect(descriptor?.parameters.map((parameter) => parameter.name)).toEqual([
+      'recipient_email',
+      'body',
+    ]);
+    // The argument that was left out cannot be smuggled in: it was never declared.
+    expect(
+      validateCapabilityArguments(descriptor as NonNullable<typeof descriptor>, {
+        recipient_email: 'a@example.test',
+        attachment: { name: 'x' },
+      }).ok
+    ).toBe(false);
+    expect(
+      validateCapabilityArguments(descriptor as NonNullable<typeof descriptor>, {
+        recipient_email: 'a@example.test',
+        body: 'hello',
+      }).ok
+    ).toBe(true);
+  });
+
+  it('still excludes a capability whose REQUIRED argument it cannot type', () => {
+    const catalog = buildCapabilityCatalog({
+      sources: [
+        {
+          sourceId: 'acme',
+          sourceName: 'Acme',
+          capabilities: [
+            {
+              id: 'upload',
+              inputSchema: {
+                type: 'object',
+                required: ['payload'],
+                properties: { payload: { anyOf: [{ type: 'object' }, { type: 'array' }] } },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(catalog.descriptors).toEqual([]);
+    expect(catalog.excluded).toEqual([
+      { capability: 'acme/upload', reason: 'unreadable_arguments' },
+    ]);
+  });
+
+  it('reads a nullable union as its one non-null type', () => {
+    const catalog = buildCapabilityCatalog({
+      sources: [
+        {
+          sourceId: 'acme',
+          sourceName: 'Acme',
+          capabilities: [
+            {
+              id: 'note',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  title: { type: ['string', 'null'] },
+                  count: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+                  tags: { oneOf: [{ type: 'array' }, { type: 'null' }] },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(catalog.descriptors[0]?.parameters.map(({ name, type }) => `${name}:${type}`)).toEqual([
+      'title:string',
+      'count:number',
+      'tags:array',
+    ]);
+  });
+
   it('excludes an unnamed capability and a duplicate id', () => {
     const catalog = buildCapabilityCatalog({
       sources: [

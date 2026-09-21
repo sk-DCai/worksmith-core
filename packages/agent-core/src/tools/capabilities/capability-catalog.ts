@@ -185,6 +185,35 @@ function parameterType(value: unknown): CapabilityParameterType | null {
   }
 }
 
+/**
+ * The one type a property declares, read through the two union spellings JSON
+ * Schema allows — `type: ['string', 'null']` and `anyOf`/`oneOf` over members
+ * whose non-null types all agree. Null when the members disagree (Composio's
+ * Gmail `attachment` is `anyOf: [object, array]`) or when there is no type at
+ * all: the caller decides what an untypeable property costs.
+ */
+function declaredType(property: Readonly<Record<string, unknown>>): CapabilityParameterType | null {
+  const direct = parameterType(property.type);
+  if (direct !== null) return direct;
+  const members = Array.isArray(property.type)
+    ? property.type.map((type) => ({ type }))
+    : Array.isArray(property.anyOf)
+      ? property.anyOf
+      : Array.isArray(property.oneOf)
+        ? property.oneOf
+        : [];
+  const types = new Set<CapabilityParameterType>();
+  for (const member of members) {
+    const record = readRecord(member);
+    if (record === null) return null;
+    if (record.type === 'null') continue;
+    const type = parameterType(record.type);
+    if (type === null) return null;
+    types.add(type);
+  }
+  return types.size === 1 ? ([...types][0] ?? null) : null;
+}
+
 function allowedValuesOf(schema: Readonly<Record<string, unknown>>): readonly string[] | null {
   const values = schema.enum;
   if (!Array.isArray(values) || values.length === 0) return null;
@@ -196,9 +225,18 @@ function allowedValuesOf(schema: Readonly<Record<string, unknown>>): readonly st
  * Read a JSON-Schema-shaped argument declaration into the parameter list.
  *
  * Returns null when the shape cannot be read — a non-object schema, or a
- * property whose type we cannot name. That is an EXCLUSION and not a
+ * REQUIRED property whose type we cannot name. That is an EXCLUSION and not a
  * best-effort partial: a half-described capability puts the model back to
  * guessing, which is the one thing this whole file exists to prevent.
+ *
+ * An OPTIONAL property we cannot name is left out of the declaration instead.
+ * The model then cannot pass it — `validateCapabilityArguments` rejects an
+ * argument that was never declared — and everything else about the capability
+ * is exactly as declared. This is the line between "cannot describe one
+ * attachment argument" and "cannot send email at all": Composio's every Gmail
+ * composing tool carries an untyped `attachment`, and excluding them put the
+ * model in a loop of searches that never found a way to send (R22b, F-R15-7's
+ * second half). Fail-closed on the argument, not on the capability.
  *
  * A capability with no arguments at all is perfectly readable and returns `[]`.
  */
@@ -224,8 +262,11 @@ function readParameters(inputSchema: unknown): readonly CapabilityParameter[] | 
   for (const [name, rawProperty] of Object.entries(properties).slice(0, MAX_PARAMETERS)) {
     const property = readRecord(rawProperty);
     if (property === null) return null;
-    const type = parameterType(property.type);
-    if (type === null) return null;
+    const type = declaredType(property);
+    if (type === null) {
+      if (required.has(name)) return null;
+      continue;
+    }
     const description = normalizeUntrustedText(property.description, CAPABILITY_SUMMARY_MAX_CHARS);
     const allowedValues = type === 'string' ? allowedValuesOf(property) : null;
     parameters.push({
