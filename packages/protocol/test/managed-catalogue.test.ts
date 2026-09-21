@@ -129,4 +129,26 @@ describe('managed catalogue public boundary', () => {
       }).success
     ).toBe(false);
   });
+  it('carries an overdue price recheck only as a named, dated, additive marker', () => {
+    const due = (price: string) => ({ price, recheckAfter: '2026-10-16T00:00:00.000Z' });
+    expect(
+      managedCatalogueSchema.safeParse({ ...catalogue, pricingRecheckDue: [due('display')] })
+        .success
+    ).toBe(true);
+    expect(
+      managedCatalogueSchema.safeParse({
+        ...catalogue,
+        pricingRecheckDue: [due('display'), due('route')],
+      }).success
+    ).toBe(true);
+    for (const pricingRecheckDue of [
+      [],
+      [due('bedrock')],
+      [{ price: 'display', recheckAfter: 'soon' }],
+      [{ ...due('display'), rate: '0.000002' }],
+    ])
+      expect(managedCatalogueSchema.safeParse({ ...catalogue, pricingRecheckDue }).success).toBe(
+        false
+      );
+  });
 });

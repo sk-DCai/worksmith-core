@@ -116,6 +116,19 @@ export const managedCatalogueSchema = z
       })
       .strict(),
     models: z.array(managedCatalogueModelSchema).max(8),
+    /**
+     * Present only when a reviewed price is overdue for its recheck: `display` is
+     * the shown list price, `route` the service's private route cost. Prices
+     * stay listed and readiness stays ready; this is a staleness signal, not a
+     * withdrawal.
+     */
+    pricingRecheckDue: z
+      .array(
+        z.object({ price: z.enum(['display', 'route']), recheckAfter: isoTimestampSchema }).strict()
+      )
+      .min(1)
+      .max(2)
+      .optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
