@@ -341,6 +341,36 @@ describe('redactProviderErrorMessage', () => {
     expect(redacted).toBe('refused […] at [url] for InternalServerException');
   });
 
+  it.each([
+    [
+      'AWS access key id, letters only',
+      'auth failed for AKIAABCDEFGHIJKLMNOP on bedrock',
+      'auth failed for […] on bedrock',
+    ],
+    [
+      'OpenAI sk- key, letters only',
+      'Incorrect API key provided: sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz',
+      'Incorrect API key provided: […]',
+    ],
+    [
+      'Composio ak_ key, letters only',
+      'Composio refused ak_qZxLmPqRtYuIoPaSdFgHjKl rejected',
+      'Composio refused […] rejected',
+    ],
+    [
+      'Composio ask_ key, letters only',
+      'Composio refused ask_qZxLmPqRtYuIoPaSdFgHjKl rejected',
+      'Composio refused […] rejected',
+    ],
+    [
+      'JWT, letters only',
+      'bad token eyJhbGciOiJIUzI.eyJzdWIiOiJhYmMi.SflKxwRJSMeKKFtwo rejected',
+      'bad token […] rejected',
+    ],
+  ])('redacts a %s without a label or a digit', (_shape, raw, expected) => {
+    expect(redactProviderErrorMessage(raw)).toBe(expected);
+  });
+
   it('masks a JSON body the provider cut off before its closing brace', () => {
     // An SDK type-validation message quotes the offending value, and a body
     // truncated mid-way has no `}` for the balanced rule to find.

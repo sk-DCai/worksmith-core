@@ -63,6 +63,13 @@ const SECRET_KV =
   /\b([A-Za-z0-9_-]*(?:authorization|api[-_]?key|token|secret|password|credential|cookie)[A-Za-z0-9_-]*)\s*[:=]\s*[^\s,;"']+/gi;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const URL = /https?:\/\/\S+/gi;
+/**
+ * Credential shapes known by their prefix, digits or not: an AWS access key id,
+ * an OpenAI/Anthropic `sk-` key, a Composio `ak_`/`ask_` key.
+ */
+const KNOWN_KEY = /\b(?:AKIA[A-Z0-9]{16}|sk-[A-Za-z0-9_-]{20,}|(?:ak|ask|sk)_[A-Za-z0-9]{16,})\b/g;
+/** Three dot-separated base64url segments: a JWT, whatever its alphabet. */
+const JWT = /\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 /** ≥20 chars of token alphabet holding a digit, `+` or `/`: a key, never an error class or label. */
 const OPAQUE_TOKEN = /(?=[A-Za-z0-9_\-+/=]*[0-9+/])[A-Za-z0-9_\-+/=]{20,}/g;
 
@@ -79,6 +86,8 @@ export function redactProviderErrorMessage(raw: string): string {
     .replace(SECRET_KV, `$1=${REDACTED}`)
     .replace(EMAIL, '[email]')
     .replace(URL, '[url]')
+    .replace(KNOWN_KEY, REDACTED)
+    .replace(JWT, REDACTED)
     .replace(OPAQUE_TOKEN, REDACTED)
     .trim();
   return bounded(redacted, MAX_MESSAGE_CHARS);
