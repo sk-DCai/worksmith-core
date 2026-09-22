@@ -24,6 +24,7 @@ import {
   ModelDispatchError,
   withInterruption,
 } from './model-dispatch-error.js';
+import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
@@ -466,20 +467,12 @@ export async function runAgentTurn(
           certainty: modelFailure.certainty,
           billing: modelFailure.billing,
         };
-        // For the developer watching a run live; production composes this
-        // logger as a no-op, so the durable reason above is the record that
-        // survives. It says exactly what the reason says: the residual is
-        // silent (it would speak over a refusal the precedence describes
-        // better), and so is a cancellation, which a stall can race — the
-        // attempt is recorded as cancelled, so the log must not call it a stall.
-        if (interruptionCause !== 'stream_error' && !duringCallCancellation) {
-          ports.logger.warn('model attempt interrupted', {
-            runId,
-            attemptId: attempt.attemptId,
-            certainty: modelFailure.certainty,
-            ...safeLogContext(`model_interrupted_${interruptionCause}`),
-          });
-        }
+        reportModelInterruption(ports.logger, {
+          runId,
+          attemptId: attempt.attemptId,
+          failure: modelFailure,
+          duringCallCancellation: duringCallCancellation !== null,
+        });
         if (streamStalled && !duringCallCancellation) {
           await ports.turnDurability.failModelAttemptAndRun({
             ...interruption,
@@ -535,6 +528,13 @@ export async function runAgentTurn(
           return err(safeTurnError(ATTEMPT_SPEND_REFUSAL_TURN_ERROR[spendRefusal]));
         }
         if (!isSafeToRetry(modelFailure.certainty)) {
+          // R21: the one redacted line that says WHY a run ended unknown.
+          reportProviderStreamFailure(ports.logger, {
+            runId,
+            attemptId: attempt.attemptId,
+            provider: dispatchProvider,
+            failure: modelFailure,
+          });
           return err(safeTurnError('model_outcome_unknown'));
         }
         // §3.2-3: the recovery classifier decides WITHIN what `isSafeToRetry`

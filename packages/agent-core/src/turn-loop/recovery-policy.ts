@@ -355,7 +355,7 @@ function isTransportFailure(cause: unknown): boolean {
  * `APICallError` actually carries: a parsed `data.error.{type,code}`, or the
  * same shape inside `responseBody` when the provider left it as a string.
  */
-function providerErrorCode(cause: unknown): string | undefined {
+export function providerErrorCode(cause: unknown): string | undefined {
   let current = cause;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
     if (typeof current !== 'object' || current === null) return undefined;
@@ -404,7 +404,7 @@ function parseJsonOrUndefined(raw: string): unknown {
  * structurally, not by `instanceof`: the provider packages are duplicated
  * across the workspace module graph.
  */
-function apiCallStatusCode(cause: unknown): number | undefined {
+export function apiCallStatusCode(cause: unknown): number | undefined {
   let current = cause;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
     if (typeof current !== 'object' || current === null) return undefined;
