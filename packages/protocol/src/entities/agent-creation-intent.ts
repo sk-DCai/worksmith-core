@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { runtimeIdSchema } from '../runtime/limits.js';
+import { publicErrorSchema } from '../runtime/public-error.js';
 import { startRunRequestSchema } from '../runtime/start-run-contract.js';
 import { agentDescriptionSchema, agentNameSchema, agentPersonaSchema } from './agent.js';
 import { modelPinSchema } from './agent-model-pin.js';
@@ -112,11 +113,24 @@ export const agentCreationIntentSchema = z
         'cancelled',
       ])
       .nullable(),
+    /**
+     * Why the first start was REFUSED (D-4 / D-R24), kept with the record so a
+     * relaunch still says it. Present exactly while `interruption` is
+     * `run_failed` at the `agent_created` checkpoint; cleared by the start
+     * that succeeds.
+     */
+    startRefusal: publicErrorSchema.optional(),
     createdAt: isoTimestampSchema,
     updatedAt: isoTimestampSchema,
   })
   .strict()
   .superRefine((intent, context) => {
+    if (intent.startRefusal !== undefined && intent.interruption !== 'run_failed')
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['startRefusal'],
+        message: 'A start refusal is recorded only with the run_failed interruption',
+      });
     if (intent.checkpoint !== 'captured') {
       for (const field of ['model', 'configuration'] as const) {
         if (intent[field] === null)
