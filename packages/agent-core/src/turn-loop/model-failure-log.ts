@@ -48,6 +48,8 @@ const REDACTED = '[…]';
 // then addresses and URLs; and finally any long opaque token that survived —
 // a bare bearer token pasted into a message has no label to match on.
 const JSON_BODY = /\{[\s\S]*\}/g;
+/** A body the provider or SDK cut off mid-way has no closing brace; it is a body all the same. */
+const UNCLOSED_JSON_BODY = /\{[^}]*$/;
 const BEARER = /\bbearer\s+[^\s,;"']+/gi;
 const SECRET_KV =
   /\b([A-Za-z0-9_-]*(?:authorization|api[-_]?key|token|secret|password|credential|cookie)[A-Za-z0-9_-]*)\s*[:=]\s*[^\s,;"']+/gi;
@@ -64,6 +66,7 @@ export function redactProviderErrorMessage(raw: string): string {
   const redacted = raw
     .replace(/\s+/g, ' ')
     .replace(JSON_BODY, `{${ELLIPSIS}}`)
+    .replace(UNCLOSED_JSON_BODY, `{${ELLIPSIS}`)
     .replace(BEARER, `Bearer ${REDACTED}`)
     .replace(SECRET_KV, `$1=${REDACTED}`)
     .replace(EMAIL, '[email]')

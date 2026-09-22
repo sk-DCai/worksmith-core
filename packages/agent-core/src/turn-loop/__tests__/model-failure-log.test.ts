@@ -340,6 +340,15 @@ describe('redactProviderErrorMessage', () => {
     expect(redacted).toBe('refused […] at [url] for InternalServerException');
   });
 
+  it('masks a JSON body the provider cut off before its closing brace', () => {
+    // An SDK type-validation message quotes the offending value, and a body
+    // truncated mid-way has no `}` for the balanced rule to find.
+    const redacted = redactProviderErrorMessage(
+      'Type validation failed: Value: {"messages":[{"role":"user","content":"my private prompt text'
+    );
+    expect(redacted).toBe('Type validation failed: Value: {…');
+  });
+
   it('truncates to ~200 characters after redaction', () => {
     const redacted = redactProviderErrorMessage('word '.repeat(100));
     expect(redacted).toHaveLength(200);
