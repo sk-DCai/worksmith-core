@@ -373,8 +373,18 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     return unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
   }
 
-  /** Median of nine, after warm-up: robust to a single GC pause. */
-  function medianCostMs(text: string): number {
+  /**
+   * Fastest of nine, after warm-up — not the median.
+   *
+   * Both estimate the same thing on an idle box, but the gate runs ten package
+   * suites at once and a median is dragged an order of magnitude by CPU another
+   * suite took for the length of the sampling window. That is how the ratio
+   * below went red at 18x while the true ratio is under 2x. The minimum reports
+   * the cost when the work actually ran, and a quadratic regression is slow in
+   * EVERY sample, so it cannot hide here. The path-saturated test further down
+   * already sampled this way; this one had been left on the median.
+   */
+  function bestCostMs(text: string): number {
     for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
     const samples: number[] = [];
     for (let index = 0; index < 9; index += 1) {
@@ -383,7 +393,7 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
       samples.push(performance.now() - started);
     }
     samples.sort((left, right) => left - right);
-    return samples[4] ?? Number.POSITIVE_INFINITY;
+    return samples[0] ?? Number.POSITIVE_INFINITY;
   }
 
   it('costs no more on a BEGIN-saturated block than on prose of the same size', () => {
@@ -394,8 +404,8 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     expect(containsSensitiveData(hostile).matched).not.toContain('pem_private_key');
     expect(containsSensitiveData(benign).hit).toBe(false);
 
-    const benignMs = medianCostMs(benign);
-    const hostileMs = medianCostMs(hostile);
+    const benignMs = bestCostMs(benign);
+    const hostileMs = bestCostMs(hostile);
     // Quadratic measures ~80x. Linear measures well under 1x (the guard skips
     // the pattern outright). 8x is the widest band that still separates them.
     expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 8);
