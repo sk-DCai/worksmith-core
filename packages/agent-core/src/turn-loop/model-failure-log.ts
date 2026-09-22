@@ -8,8 +8,6 @@
 // error) took a day to attribute for exactly that reason. It now leaves one
 // bounded, redacted line.
 
-import { RUNTIME_LIMITS } from '@worksmith/protocol';
-
 import type { ModelDispatchError } from './model-dispatch-error.js';
 import { apiCallStatusCode, providerErrorCode } from './recovery-policy.js';
 import { safeLogContext } from './safe-errors.js';
@@ -34,12 +32,22 @@ export interface ProviderStreamDiagnostic {
   readonly message: string;
 }
 
-/** Runtime ids are already bounded by the protocol; the same bound applies here. */
-const MAX_ID_CHARS = RUNTIME_LIMITS.idCharacters;
+/**
+ * Protocol ids may run to 128 chars, but a `runtime-run-<32 hex>` run id and
+ * the `<runId>:step:N:attempt:M` derived from it are the realistic shapes; 64
+ * keeps both whole, and a longer id keeps its head and tail (the distinguishing
+ * suffix) rather than starving the message of its budget.
+ */
+const MAX_ID_CHARS = 64;
+const ID_TAIL_CHARS = 23;
 const MAX_NAME_CHARS = 48;
 const MAX_MESSAGE_CHARS = 200;
-/** The whole formatted line, ids and all, never exceeds this. */
-export const MAX_PROVIDER_STREAM_LINE_CHARS = 400;
+/**
+ * The whole formatted line, ids and all, never exceeds this. Sized so a
+ * realistic prefix (~255 chars) leaves the full 200-char message intact;
+ * `utility-diagnostic-stream.ts` admits the line under the same bound.
+ */
+export const MAX_PROVIDER_STREAM_LINE_CHARS = 512;
 const ELLIPSIS = '…';
 const REDACTED = '[…]';
 
@@ -83,7 +91,9 @@ function bounded(value: string, max: number): string {
 /** Only identifier characters, so an id or class name cannot smuggle a line break. */
 function identifier(value: string, max: number): string {
   const clean = value.replace(/[^A-Za-z0-9_.:/-]/g, '');
-  return clean.length === 0 ? 'unknown' : clean.slice(0, max);
+  if (clean.length === 0) return 'unknown';
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - ID_TAIL_CHARS - 1)}${ELLIPSIS}${clean.slice(-ID_TAIL_CHARS)}`;
 }
 
 /**

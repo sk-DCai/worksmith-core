@@ -14,6 +14,7 @@ import {
   MAX_PROVIDER_STREAM_LINE_CHARS,
   PROVIDER_STREAM_DIAGNOSTIC_MESSAGE,
   type ProviderStreamDiagnostic,
+  providerStreamDiagnostic,
   redactProviderErrorMessage,
 } from '../model-failure-log.js';
 import { runAgentTurn } from '../run-agent-turn.js';
@@ -357,17 +358,38 @@ describe('redactProviderErrorMessage', () => {
 });
 
 describe('formatProviderStreamDiagnostic', () => {
-  it('is one bounded line even with overlong identifiers and no status', () => {
+  const REALISTIC_RUN_ID = `runtime-run-${'a'.repeat(32)}`;
+
+  it('keeps the whole 200-char message behind a realistic prefix', () => {
+    const message = 'M'.repeat(200);
     const formatted = formatProviderStreamDiagnostic({
-      runId: 'r'.repeat(128),
-      attemptId: 'a'.repeat(128),
-      providerId: 'p'.repeat(128),
-      modelId: 'm'.repeat(128),
-      errorName: 'E'.repeat(48),
-      providerCode: 'c'.repeat(48),
-      message: 'x'.repeat(200),
+      runId: REALISTIC_RUN_ID,
+      attemptId: `${REALISTIC_RUN_ID}:step:0:attempt:1`,
+      providerId: 'bedrock',
+      modelId: 'us.openai.gpt-5.6-sol',
+      errorName: 'AI_TypeValidationError',
+      statusCode: 500,
+      providerCode: 'internal_server_error',
+      message,
     });
+    expect(formatted.endsWith(`message="${message}"`)).toBe(true);
+    expect(formatted).toContain(` attempt=${REALISTIC_RUN_ID}:step:0:attempt:1 `);
+    expect(formatted.length).toBeLessThanOrEqual(MAX_PROVIDER_STREAM_LINE_CHARS);
+  });
+
+  it('is one bounded line even with 128-char identifiers, which keep head and tail', () => {
+    const line = providerStreamDiagnostic({
+      runId: `${'r'.repeat(100)}-distinct-suffix-0001`,
+      attemptId: 'a'.repeat(128),
+      provider: { providerId: 'bedrock', modelId: 'm'.repeat(128) },
+      failure: new ModelDispatchError('unknown', 'x'.repeat(200)),
+    });
+    expect(line.runId).toHaveLength(64);
+    expect(line.runId.endsWith('-distinct-suffix-0001')).toBe(true);
+    expect(line.runId.startsWith('rrrr')).toBe(true);
+    const formatted = formatProviderStreamDiagnostic(line);
     expect(formatted).not.toContain('\n');
+    expect(formatted).toContain(' status=none ');
     expect(formatted.length).toBeLessThanOrEqual(MAX_PROVIDER_STREAM_LINE_CHARS);
   });
 
