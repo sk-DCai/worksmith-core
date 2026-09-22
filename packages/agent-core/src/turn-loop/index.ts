@@ -151,6 +151,15 @@ export {
   ModelDispatchError,
   ModelStreamStallError,
 } from './model-dispatch-error.js';
+export {
+  formatProviderStreamDiagnostic,
+  isProviderStreamDiagnostic,
+  MAX_PROVIDER_STREAM_LINE_CHARS,
+  PROVIDER_STREAM_DIAGNOSTIC_MESSAGE,
+  type ProviderStreamDiagnostic,
+  providerStreamDiagnostic,
+  redactProviderErrorMessage,
+} from './model-failure-log.js';
 export { DEFAULT_MAX_OUTPUT_TOKENS, resolveMaxOutputTokens } from './model-output-limits.js';
 export {
   SAFE_DURABLE_MODEL_ERROR_TEXT,

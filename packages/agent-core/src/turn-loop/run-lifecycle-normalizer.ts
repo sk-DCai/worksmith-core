@@ -150,6 +150,11 @@ export function normalizeRunLifecycleChunk(
   }
   if (chunk.type === 'finish-step' && state.pendingApprovalIds.size > 0) return [];
   if (chunk.type === 'finish' && chunk.finishReason === 'tool-calls') return [];
+  // The SDK still closes its step after the terminal `error` it emits for a
+  // stream failure. The durable lifecycle refuses anything past a terminal
+  // chunk, and that refusal used to be recorded as what happened to the run
+  // (`durable_chunk_refused`) in place of the provider error that caused it.
+  if (state.terminal && (chunk.type === 'finish-step' || chunk.type === 'finish')) return [];
   if (chunk.type === 'finish' || chunk.type === 'error' || chunk.type === 'abort') {
     state.terminal = true;
     // A run that ends without adding a part after the gate keeps the suspended
