@@ -183,14 +183,33 @@ describe('the R21 line: a run that settles outcome_unknown says why, once, redac
   });
 
   it('does not log the line for a 4xx: that is a typed pre-acceptance refusal with its own surface', async () => {
+    // The one outcome this PR changes over a durable writer: before the
+    // normaliser absorbed the SDK's trailing finish-step, a 4xx before output
+    // settled outcome_unknown as `durable_chunk_refused` and never reached the
+    // typed refusal. The 400 fixture's `overloaded_error` code makes the
+    // recovery policy retry once, so two refused attempts settle the turn.
     const logger = recordingLogger();
+    const durability = createInMemoryTurnDurability();
     const result = await runAgentTurn(
       turnInput,
-      ports({ logger, modelStepRunner: scriptedStreamErrorRunner(apiCallError(400)) })
+      ports({
+        logger,
+        turnDurability: durability,
+        modelStepRunner: scriptedStreamErrorRunner(apiCallError(400)),
+      })
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).not.toBe('model_outcome_unknown');
+    if (!result.ok) expect(result.error.kind).toBe('model_stream_failed');
+    expect(durability.attempts.length).toBeGreaterThan(0);
+    for (const attempt of durability.attempts) {
+      expect(attempt).toMatchObject({
+        status: 'interrupted',
+        certainty: 'pre_acceptance',
+        reason: 'model provider rejected the request before generation',
+        billing: { status: 'none' },
+      });
+    }
     expect(logger.lines).toEqual([]);
   });
 
