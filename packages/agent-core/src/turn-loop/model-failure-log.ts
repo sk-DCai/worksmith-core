@@ -211,6 +211,8 @@ export function reportModelInterruption(
   }
 ): void {
   const interruption = input.failure.interruption;
+  // `undefined` is the type's, not the loop's: the loop tags every failure it
+  // catches through `withInterruption` before it reaches here.
   if (
     interruption === undefined ||
     interruption === 'stream_error' ||
