@@ -478,6 +478,8 @@ export const transcriptAppendKey = {
     `run:${input.runId}:msg:${input.uiMessageId}`,
   /** One durable managed-model substitution notice per admitted runtime run. */
   modelRemap: (runtimeRunId: string): string => `run:${runtimeRunId}:model-remap`,
+  /** One durable own-key override notice per admitted runtime run (D-2 / B14c). */
+  providerOverride: (runtimeRunId: string): string => `run:${runtimeRunId}:provider-override`,
   /** A composer send, keyed by the client request that carried it. */
   composer: (clientRequestId: string): string => `client:${clientRequestId}`,
   /** One user-requested model-context reset; replaying the request is a no-op. */
