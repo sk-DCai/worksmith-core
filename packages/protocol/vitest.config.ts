@@ -15,10 +15,14 @@ import { defineConfig } from 'vitest/config';
  * still went red, because a loaded box does not only slow a test in proportion
  * to its work — it deschedules the whole worker for seconds at a time. No
  * multiple of 16 ms would have helped; a floor does.
+ *
+ * `hookTimeout` stays at vitest's 10 s default. A hook timeout is paid PER TEST
+ * rather than once (a `beforeEach` that never resolves costs 10 s x the tests in
+ * the file), and no file in this package uses `beforeEach` at all, so there is
+ * nothing here for a larger hook budget to buy.
  */
 export default defineConfig({
   test: {
     testTimeout: 30_000,
-    hookTimeout: 30_000,
   },
 });
