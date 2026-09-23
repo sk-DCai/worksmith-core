@@ -7,6 +7,8 @@ export const accountChannels = {
   catalogue: defineChannel({ request: z.undefined(), response: managedCatalogueSchema.nullable() }),
   signIn: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
   signOut: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
+  /** Takes back an unfinished sign-in, as closing its window does. Never a sign-out. */
+  withdrawSignIn: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
 } as const;
 
 /** Keep the large base declaration and account namespace as named type references. */
