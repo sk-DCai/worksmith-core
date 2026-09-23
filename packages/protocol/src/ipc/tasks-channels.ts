@@ -1,0 +1,67 @@
+import { z } from 'zod';
+import {
+  appendTaskTurnRequestSchema,
+  archivedTaskListSchema,
+  setTaskArchivedRequestSchema,
+  TASK_TURN_LIMITS,
+  taskLifecycleUpdateRequestSchema,
+  taskSchema,
+  taskTurnSchema,
+} from '../entities/index.js';
+import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
+import { defineChannel } from './channel.js';
+import { requestCap } from './channel-schemas.js';
+
+/**
+ * Task lifecycle mutations stay utility-owned and independently validated.
+ *
+ * `list`, `listTurns`, and `appendTurn` are the DURABLE task read path. The
+ * renderer used to re-seed its task list from the recorded fixtures on every
+ * boot, so a live task disappeared on restart and deep-linking its id landed
+ * on "This task can't be opened right now" even though the run was durable
+ * (live E2E 2026-07-31). These read the same utility-owned tables every other
+ * surface reads; main only proxies (ADDENDUM #7).
+ */
+const tasksChannelDefinitions = {
+  updateLifecycle: defineChannel({
+    request: requestCap(taskLifecycleUpdateRequestSchema, 'Task-lifecycle request'),
+    response: publicResponseSchema(z.object({ task: taskSchema }).strict()),
+  }),
+  list: defineChannel({
+    request: requestCap(
+      z.object({ projectId: runtimeIdSchema.nullable() }).strict(),
+      'Task-list request'
+    ),
+    response: publicResponseSchema(z.object({ tasks: z.array(taskSchema).max(1_000) }).strict()),
+  }),
+  listTurns: defineChannel({
+    request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-turn-list request'),
+    response: publicResponseSchema(
+      z.object({ turns: z.array(taskTurnSchema).max(TASK_TURN_LIMITS.turnsPerTask) }).strict()
+    ),
+  }),
+  appendTurn: defineChannel({
+    request: requestCap(appendTaskTurnRequestSchema, 'Task-turn-append request'),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+  /**
+   * Archive or restore one task, and read the archive back.
+   *
+   * "Archive task" was offered from four places — the sidebar hover icon, two
+   * task-header menus and the project menu — and every one of them was a
+   * silent no-op with nothing behind it (F-17). These are the missing far
+   * side. Both answer with the WHOLE archive set so the renderer's hidden-ids
+   * state matches the server after a mutation without a second round trip.
+   */
+  setArchived: defineChannel({
+    request: requestCap(setTaskArchivedRequestSchema, 'Task-archive request'),
+    response: publicResponseSchema(archivedTaskListSchema),
+  }),
+  listArchived: defineChannel({
+    request: z.undefined(),
+    response: publicResponseSchema(archivedTaskListSchema),
+  }),
+} as const;
+
+// Name the domain so declaration emit references it instead of expanding every schema.
+export const tasksChannels: Readonly<typeof tasksChannelDefinitions> = tasksChannelDefinitions;
