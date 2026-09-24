@@ -38,6 +38,7 @@ import {
 } from './model-dispatch-error.js';
 import { sanitizeModelStepResult, sanitizePublicModelValue } from './model-step-sanitizer.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
+import { createModelUsageObservationMiddleware } from './model-usage-observation.js';
 import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
@@ -596,6 +597,9 @@ async function dispatchModelStep(
   // until the loop commits it and checks the same failure budget as a live step.
   if (typeof model !== 'string' && dispatchOptions.suppressGeneration) {
     model = wrapLanguageModel({ model, middleware: suppressedGenerationMiddleware() });
+  }
+  if (typeof model !== 'string' && !dispatchOptions.suppressGeneration && input.observeUsage) {
+    model = wrapLanguageModel({ model, middleware: createModelUsageObservationMiddleware(input) });
   }
   const tools = attachIdentityContext(input.tools, dispatchSignal);
   let resetApprovalPrefix: readonly UIMessageChunk[] = [];

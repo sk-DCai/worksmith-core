@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
 import { err, ok } from '../../shared/result.js';
-import { canonicalSha256Hex } from '../canonical-hash.js';
+import { canonicalHash, canonicalSha256Hex } from '../canonical-hash.js';
 import { createInMemoryApprovalResolution } from '../in-memory-approval-resolution.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
@@ -286,6 +286,13 @@ describe('runAgentTurn resumable coordinator', () => {
         turnDurability: durability,
         toolLifecycle: lifecycle,
         toolRegistry,
+        promptBuilder: {
+          build: () => 'frozen instructions',
+          buildWithFragments: () => ({
+            instructions: 'frozen instructions',
+            fragments: [{ name: 'rules', text: 'frozen instructions' }],
+          }),
+        },
       }),
       { maxModelAttempts: 1, maxOutputTokens: 111 }
     );
@@ -298,9 +305,13 @@ describe('runAgentTurn resumable coordinator', () => {
       result: { finishReason: 'tool-calls' },
     });
 
+    const frozenFragments = [{ name: 'rules', hash: await canonicalHash('frozen instructions') }];
+    expect(durability.checkpoints.at(-1)?.instructionFragments).toEqual(frozenFragments);
     const resumed = runner((input) => {
       expect(input.stepIndex).toBe(1);
       expect(input.maxOutputTokens).toBe(111);
+      expect(input.instructions).toBe('frozen instructions');
+      expect(input.instructionFragments).toEqual(frozenFragments);
       return stepResult({ text: 'resumed' });
     });
     const second = await runAgentTurn(
@@ -310,12 +321,14 @@ describe('runAgentTurn resumable coordinator', () => {
         turnDurability: durability,
         toolLifecycle: lifecycle,
         toolRegistry,
+        promptBuilder: { build: () => 'new preparation must not replace checkpoint provenance' },
       }),
       { maxOutputTokens: 999 }
     );
     expect(second.ok).toBe(true);
     expect(firstCalls).toBe(2);
     expect(resumed.calls).toHaveLength(1);
+    expect(durability.checkpoints.at(-1)?.instructionFragments).toEqual(frozenFragments);
     expect(effects).toBe(1);
     expect(durability.resets).toEqual([
       { runId: 'run-1', generation: 1, reason: 'interrupted_generation' },

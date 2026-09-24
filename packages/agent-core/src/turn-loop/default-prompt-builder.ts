@@ -2,7 +2,7 @@
 import { buildRuntimeIdentityContext } from '../agents/identity-context.js';
 import { REDACTION_SENTINEL, redactSensitiveDetailed } from '../memory/redact-sensitive.js';
 import { extractPersistableTeachCandidates, type TeachCandidate } from '../memory/teach-signal.js';
-import { buildSystemPrompt } from '../prompts/build-system-prompt.js';
+import { buildSystemPromptWithFragments } from '../prompts/build-system-prompt.js';
 import {
   buildAgentPersonaFragment,
   buildCurrentTimeFragment,
@@ -19,7 +19,7 @@ import {
   type PromptFragmentKind,
 } from '../prompts/prompt-fragment.js';
 import { DEFAULT_AGENT_TEMPLATE } from '../prompts/prompt-registry.js';
-import type { PromptBuilder, PromptBuilderInput } from './types.js';
+import type { BuiltPrompt, PromptBuilder, PromptBuilderInput } from './types.js';
 
 const DEFAULT_MEMORY_LIMIT = 5;
 // F-27: this used to end "Discover deferred tools through tool_search and
@@ -101,65 +101,67 @@ export function createDefaultPromptBuilder(
   const durableLimit = options.durableMemoryLimit ?? DEFAULT_MEMORY_LIMIT;
   const evidenceLimit = options.evidenceMemoryLimit ?? DEFAULT_MEMORY_LIMIT;
 
+  const buildWithFragments = (input: PromptBuilderInput): BuiltPrompt => {
+    const identity = buildRuntimeIdentityContext({
+      agentId: input.agentId,
+      conversationId: input.conversationId,
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+    });
+    const memoryBlock = renderMemoryContextPrompt({
+      snippets: input.digestSnippets,
+      options: {
+        durableLimit,
+        evidenceLimit,
+      },
+    });
+    const persistableTeaches = extractPersistableTeachCandidates(input.userPrompt);
+    const teachNote =
+      persistableTeaches.length > 0
+        ? `\n\n${explicitTeachSystemNote(
+            persistableTeaches.length,
+            teachRedactionPatterns(persistableTeaches)
+          )}`
+        : '';
+    const fragments: Record<PromptFragmentKind, PromptFragment | null> = {
+      system_rules: buildSystemRulesFragment(
+        `${systemRules}${teachNote}\n\nAgent: ${input.agentId}.\nConversation: ${input.conversationId}.`
+      ),
+      agent_persona: buildAgentPersonaFragment(input.agentPersona),
+      // D-64: unconditional, and deliberately not a function of the model, the
+      // agent or the turn. The template decides where it lands (directly after
+      // the persona); this decides only that it always lands.
+      messaging_voice: buildMessagingVoiceFragment(),
+      // The clock, stated once per turn from the instant and zone the loop
+      // resolved. Per-turn text, like the memory digest below it — which is
+      // exactly why it is safe: the capability epoch is computed from the
+      // agent's capability surface, never from this prompt.
+      current_time: buildCurrentTimeFragment({
+        nowMs: input.nowMs,
+        timeZone: input.timeZone,
+      }),
+      design_system: buildDesignSystemFragment(input.designSystem),
+      memory_digest:
+        memoryBlock.length > 0
+          ? {
+              kind: 'memory_digest',
+              text: memoryBlock.slice(0, PROMPT_FRAGMENT_TEXT_MAX_CHARS),
+              itemCount: 0,
+            }
+          : null,
+      // F-60: a slot like every other section, so `DEFAULT_AGENT_TEMPLATE`
+      // decides where it lands. It used to bypass the template entirely.
+      skill_context: input.verifiedSkillContext
+        ? buildVerifiedSkillContextFragment(input.verifiedSkillContext)
+        : buildSkillContextFragment(input.skillContextSection),
+    };
+    return buildSystemPromptWithFragments({
+      identity,
+      template: DEFAULT_AGENT_TEMPLATE,
+      fragments,
+    });
+  };
   return {
-    build(input: PromptBuilderInput): string {
-      const identity = buildRuntimeIdentityContext({
-        agentId: input.agentId,
-        conversationId: input.conversationId,
-        ...(input.taskId ? { taskId: input.taskId } : {}),
-      });
-      const memoryBlock = renderMemoryContextPrompt({
-        snippets: input.digestSnippets,
-        options: {
-          durableLimit,
-          evidenceLimit,
-        },
-      });
-      const persistableTeaches = extractPersistableTeachCandidates(input.userPrompt);
-      const teachNote =
-        persistableTeaches.length > 0
-          ? `\n\n${explicitTeachSystemNote(
-              persistableTeaches.length,
-              teachRedactionPatterns(persistableTeaches)
-            )}`
-          : '';
-      const fragments: Record<PromptFragmentKind, PromptFragment | null> = {
-        system_rules: buildSystemRulesFragment(
-          `${systemRules}${teachNote}\n\nAgent: ${input.agentId}.\nConversation: ${input.conversationId}.`
-        ),
-        agent_persona: buildAgentPersonaFragment(input.agentPersona),
-        // D-64: unconditional, and deliberately not a function of the model, the
-        // agent or the turn. The template decides where it lands (directly after
-        // the persona); this decides only that it always lands.
-        messaging_voice: buildMessagingVoiceFragment(),
-        // The clock, stated once per turn from the instant and zone the loop
-        // resolved. Per-turn text, like the memory digest below it — which is
-        // exactly why it is safe: the capability epoch is computed from the
-        // agent's capability surface, never from this prompt.
-        current_time: buildCurrentTimeFragment({
-          nowMs: input.nowMs,
-          timeZone: input.timeZone,
-        }),
-        design_system: buildDesignSystemFragment(input.designSystem),
-        memory_digest:
-          memoryBlock.length > 0
-            ? {
-                kind: 'memory_digest',
-                text: memoryBlock.slice(0, PROMPT_FRAGMENT_TEXT_MAX_CHARS),
-                itemCount: 0,
-              }
-            : null,
-        // F-60: a slot like every other section, so `DEFAULT_AGENT_TEMPLATE`
-        // decides where it lands. It used to bypass the template entirely.
-        skill_context: input.verifiedSkillContext
-          ? buildVerifiedSkillContextFragment(input.verifiedSkillContext)
-          : buildSkillContextFragment(input.skillContextSection),
-      };
-      return buildSystemPrompt({
-        identity,
-        template: DEFAULT_AGENT_TEMPLATE,
-        fragments,
-      });
-    },
+    build: (input) => buildWithFragments(input).instructions,
+    buildWithFragments,
   };
 }

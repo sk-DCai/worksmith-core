@@ -31,9 +31,18 @@ function removeControlCharacters(value: string): string {
 }
 
 export function buildSystemPrompt(input: BuildSystemPromptInput): string {
+  return buildSystemPromptWithFragments(input).instructions;
+}
+
+/** Metadata spans partition the rendered bytes, including separators and final trimming. */
+export function buildSystemPromptWithFragments(input: BuildSystemPromptInput): {
+  readonly instructions: string;
+  readonly fragments: readonly { readonly name: string; readonly text: string }[];
+} {
   RuntimeIdentityContextSchema.parse(input.identity);
   const template = PromptTemplateSchema.parse(input.template);
   const parts: string[] = [];
+  const names: string[] = [];
   for (const slot of template.slots) {
     const fragment = input.fragments[slot];
     if (!fragment) continue;
@@ -42,6 +51,21 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
       throw new Error(`fragment kind ${parsed.kind} does not match slot ${slot}`);
     }
     parts.push(parsed.text);
+    names.push(slot);
   }
-  return removeControlCharacters(parts.join('\n\n')).trim();
+  const joined = removeControlCharacters(parts.join('\n\n'));
+  const instructions = joined.trim();
+  const rendered = parts.map((part, index) =>
+    removeControlCharacters(`${index ? '\n\n' : ''}${part}`)
+  );
+  const start = joined.length - joined.trimStart().length;
+  const end = start + instructions.length;
+  let offset = 0;
+  const fragments = rendered.map((text, index) => {
+    const from = Math.max(0, start - offset);
+    const to = Math.max(from, Math.min(text.length, end - offset));
+    offset += text.length;
+    return { name: names[index] ?? 'instructions (opaque)', text: text.slice(from, to) };
+  });
+  return { instructions, fragments };
 }

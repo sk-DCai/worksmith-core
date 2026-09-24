@@ -3,6 +3,7 @@
 import {
   type LoadedSkillContext,
   type ProviderDescriptor,
+  type RunUsageTokens,
   TRANSCRIPT_LIMITS,
 } from '@worksmith/protocol';
 import type { FinishReason, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
@@ -330,6 +331,9 @@ export interface ModelStepInput {
   readonly attemptId: string;
   readonly provider: ProviderDescriptor;
   readonly instructions: string;
+  readonly instructionFragments?: readonly InstructionFragmentHash[];
+  readonly toolDefinitionHash?: string;
+  readonly observeUsage?: (observation: ModelUsageObservation) => Promise<void>;
   readonly messages: readonly ModelMessage[];
   readonly tools: ToolSet;
   readonly activeTools: readonly string[];
@@ -417,6 +421,7 @@ export interface TurnCheckpoint {
   readonly inputHash: string;
   readonly provider: ProviderDescriptor;
   readonly instructions: string;
+  readonly instructionFragments?: readonly InstructionFragmentHash[];
   readonly runtimeContext: RuntimeIdentityContext;
   readonly toolDefinitionHash: string;
   readonly maxOutputTokens: number;
@@ -512,6 +517,7 @@ export interface TurnDurabilityPort {
   }): Promise<ModelAttempt>;
   /** Durable provider-boundary marker. Adapter injects lease/fence/time metadata. */
   recordModelDispatch(attemptId: string, dispatch: ModelDispatchRecord): Promise<void>;
+  observeModelUsage?(attemptId: string, observation: ModelUsageObservation): Promise<void>;
   /** One transaction: attempt output + billing + next immutable checkpoint. */
   commitModelAttempt(input: {
     readonly attemptId: string;
@@ -702,6 +708,36 @@ export interface Logger {
 
 export interface PromptBuilder {
   build(input: PromptBuilderInput): string | Promise<string>;
+  /** Optional provenance from the same render; custom string-only builders remain opaque. */
+  buildWithFragments?(input: PromptBuilderInput): BuiltPrompt | Promise<BuiltPrompt>;
+}
+
+export interface InstructionFragmentHash {
+  readonly name: string;
+  readonly hash: string;
+}
+
+/** Private, content-free measurements at the SDK provider boundary. */
+export type ModelUsageObservation =
+  | {
+      readonly phase: 'dispatch';
+      readonly startedAt: string;
+      readonly fragments: readonly InstructionFragmentHash[];
+      readonly historyHashes: readonly string[];
+      readonly historyPrefixHash: string;
+      readonly toolDefinitionHash?: string;
+    }
+  | {
+      readonly phase: 'finish';
+      readonly finishedAt: string;
+      readonly tokens: RunUsageTokens;
+      readonly usageReported: boolean;
+      readonly responseSucceeded: boolean;
+    };
+
+export interface BuiltPrompt {
+  readonly instructions: string;
+  readonly fragments: readonly { readonly name: string; readonly text: string }[];
 }
 
 export interface PromptBuilderInput {

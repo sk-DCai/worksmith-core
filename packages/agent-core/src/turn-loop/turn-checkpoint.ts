@@ -39,6 +39,7 @@ export async function buildCheckpoint(input: {
   readonly stepIndex: number;
   readonly provider: ProviderDescriptor;
   readonly instructions: string;
+  readonly instructionFragments?: TurnCheckpoint['instructionFragments'];
   readonly runtimeContext: TurnCheckpoint['runtimeContext'];
   readonly toolDefinitionHash: string;
   readonly maxOutputTokens: number;
@@ -97,6 +98,7 @@ export async function buildCheckpoint(input: {
       stepIndex: input.stepIndex,
       provider: input.provider,
       instructions: input.instructions,
+      ...(input.instructionFragments ? { instructionFragments: input.instructionFragments } : {}),
       runtimeContext: input.runtimeContext,
       toolDefinitionHash: input.toolDefinitionHash,
       maxOutputTokens: input.maxOutputTokens,

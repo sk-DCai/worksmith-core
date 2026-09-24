@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { simulateReadableStream, streamText, tool, wrapLanguageModel } from 'ai';
+import { z } from 'zod';
+import { MockLanguageModelV4 } from 'ai/test';
+import { createAiSdkModelStepRunner } from '../ai-sdk-model-step-runner.js';
+import { canonicalHash } from '../canonical-hash.js';
+import { createModelUsageObservationMiddleware } from '../model-usage-observation.js';
+import type { ModelStepInput, ModelUsageObservation } from '../types.js';
+
+function input(observations: ModelUsageObservation[]): ModelStepInput {
+  return {
+    runId: 'run-1', generation: 0, stepIndex: 0, attemptId: 'attempt-1',
+    provider: { providerId: 'openai', modelId: 'mock/model', keyReference: 'keychain:test', options: {} },
+    instructions: 'rules', messages: [{ role: 'user', content: 'question' }],
+    tools: {}, activeTools: [], maxOutputTokens: 128,
+    runtimeContext: { agentId: 'agent-1', userId: 'user-1', conversationId: 'conversation-1' },
+    toolsContext: {}, abortSignal: new AbortController().signal,
+    observeUsage: async (observation) => { observations.push(observation); },
+  };
+}
+
+const reported = {
+  inputTokens: { total: 70, noCache: 10, cacheRead: 40, cacheWrite: 20 },
+  outputTokens: { total: 9, text: 6, reasoning: 3 },
+};
+
+function model(usage = reported) {
+  return new MockLanguageModelV4({
+    doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+      { type: 'text-start', id: 'text' }, { type: 'text-delta', id: 'text', delta: 'answer' },
+      { type: 'text-end', id: 'text' },
+      { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+    ] }) }),
+  });
+}
+
+describe('actual SDK dispatch usage observation', () => {
+  it('records provider finish while its tool is still running', async () => {
+    const observations: ModelUsageObservation[] = [];
+    let releaseTool!: () => void;
+    const toolWork = new Promise<void>((resolve) => { releaseTool = resolve; });
+    let observedFinish!: () => void;
+    const finished = new Promise<void>((resolve) => { observedFinish = resolve; });
+    const stepInput = { ...input(observations), observeUsage: async (observation: ModelUsageObservation) => {
+      observations.push(observation);
+      if (observation.phase === 'finish') observedFinish();
+    } };
+    const mock = new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+      { type: 'tool-call', toolCallId: 'slow-1', toolName: 'slow', input: '{}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage: reported },
+    ] }) }) });
+    const wrapped = wrapLanguageModel({ model: mock,
+      middleware: createModelUsageObservationMiddleware(stepInput) });
+    let settled = false;
+    const completion = streamText({ model: wrapped, instructions: 'rules', prompt: 'question',
+      tools: { slow: tool({ inputSchema: z.object({}), execute: async () => {
+        await toolWork; return 'finished tool';
+      } }) },
+    }).consumeStream().then(() => { settled = true; });
+    try {
+      await finished;
+      expect(settled).toBe(false);
+      expect(observations[1]).toMatchObject({ phase: 'finish', tokens: { cacheRead: 40 } });
+    } finally {
+      releaseTool();
+      await completion;
+    }
+  });
+
+  it('preserves provider bytes and records the category split before the result is returned', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = model();
+    const stepInput = input(observations);
+    const ruleHash = await canonicalHash('rules');
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => mock });
+    const result = await runner.runModelStep({ ...stepInput,
+      instructionFragments: [{ name: 'rules', hash: ruleHash }] });
+    expect(result.step.usage).toMatchObject({
+      inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 40, cacheWriteTokens: 20 },
+      outputTokenDetails: { reasoningTokens: 3 },
+    });
+    expect(observations).toHaveLength(2);
+    expect(observations[0]).toMatchObject({ phase: 'dispatch', fragments: [
+      { name: 'rules', hash: ruleHash }, { name: 'tools', hash: expect.stringMatching(/^sha256:/u) },
+    ] });
+    expect(observations[1]).toMatchObject({ phase: 'finish', usageReported: true,
+      responseSucceeded: true, tokens: { uncached: 10, cacheRead: 40, cacheWrite: 20, output: 9, reasoning: 3 } });
+    expect(mock.doStreamCalls[0]?.prompt).toEqual([
+      { role: 'system', content: 'rules' },
+      { role: 'user', content: [{ type: 'text', text: 'question' }] },
+    ]);
+  });
+
+  it('distinguishes explicit zero from provider fields left unreported', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+      { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage: {
+        inputTokens: { total: 0, noCache: undefined, cacheRead: 0, cacheWrite: undefined },
+        outputTokens: { total: 0, text: 0, reasoning: undefined },
+      } },
+    ] }) }) });
+    const wrapped = wrapLanguageModel({ model: mock,
+      middleware: createModelUsageObservationMiddleware(input(observations)) });
+    await streamText({ model: wrapped, instructions: 'rules', prompt: 'question' }).consumeStream();
+    expect(observations[1]).toMatchObject({ tokens: {
+      uncached: 'not-reported', cacheRead: 0, cacheWrite: 'not-reported', output: 0, reasoning: 'not-reported',
+    } });
+  });
+
+  it('does not observe client-resolution failures as dispatched calls', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => { throw new Error('offline'); } });
+    await expect(runner.runModelStep(input(observations))).rejects.toThrow();
+    expect(observations).toEqual([]);
+  });
+
+  it('retains reported usage even when a provider ends with an error finish', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+      { type: 'finish', finishReason: { unified: 'error', raw: undefined }, usage: reported },
+    ] }) }) });
+    const wrapped = wrapLanguageModel({ model: mock,
+      middleware: createModelUsageObservationMiddleware(input(observations)) });
+    await streamText({ model: wrapped, instructions: 'rules', prompt: 'question' }).consumeStream();
+    expect(observations[1]).toMatchObject({ responseSucceeded: false, usageReported: true,
+      tokens: { cacheRead: 40, cacheWrite: 20 } });
+  });
+});

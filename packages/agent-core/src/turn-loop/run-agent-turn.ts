@@ -268,6 +268,7 @@ export async function runAgentTurn(
       stepIndex: 0,
       provider: describedProvider,
       instructions: prepared.value.instructions,
+      instructionFragments: prepared.value.instructionFragments,
       runtimeContext: prepared.value.identity,
       toolDefinitionHash,
       // Per-model, resolved once and frozen into the checkpoint so a resumed run
@@ -361,6 +362,14 @@ export async function runAgentTurn(
             attemptId: attempt.attemptId,
             provider: dispatchProvider,
             instructions: currentCheckpoint.instructions,
+            toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
+            ...(ports.turnDurability.observeModelUsage ? {
+              observeUsage: (observation) => ports.turnDurability.observeModelUsage!(
+                attempt.attemptId, observation
+              ),
+            } : {}),
+            ...(currentCheckpoint.instructionFragments
+              ? { instructionFragments: currentCheckpoint.instructionFragments } : {}),
             messages: currentCheckpoint.messages,
             priorSteps: currentCheckpoint.steps,
             maxSteps: currentCheckpoint.maxSteps,
@@ -772,6 +781,8 @@ export async function runAgentTurn(
       stepIndex: currentCheckpoint.stepIndex + 1,
       provider: dispatchProvider,
       instructions: currentCheckpoint.instructions,
+      ...(currentCheckpoint.instructionFragments
+        ? { instructionFragments: currentCheckpoint.instructionFragments } : {}),
       runtimeContext: currentCheckpoint.runtimeContext,
       toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
       maxOutputTokens: currentCheckpoint.maxOutputTokens,

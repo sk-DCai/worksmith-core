@@ -10,6 +10,7 @@ import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.
 import { createToolResultSpill } from '../spill/policy.js';
 import { getGatedToolMetadata } from '../tools/tool-metadata.js';
 import { assembleUserContent } from './attachment-parts.js';
+import { canonicalHash } from './canonical-hash.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
@@ -35,6 +36,7 @@ export interface PreparedAgentTurn {
   readonly userContent: UserContent;
   readonly modelId: string;
   readonly instructions: string;
+  readonly instructionFragments: readonly { readonly name: string; readonly hash: string }[];
   readonly tools: ToolSet;
   readonly identity: ReturnType<typeof buildRuntimeIdentityContext>;
   /**
@@ -140,7 +142,7 @@ export async function prepareAgentTurn(input: {
     digestLimit: input.digestLimit,
     inventory: toolsResult.value.inventory,
   });
-  const instructions = await resolvePrompt(input.ports.promptBuilder, {
+  const prompt = await resolvePrompt(input.ports.promptBuilder, {
     agentId: input.turn.agentId,
     conversationId: input.turn.conversationId,
     ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
@@ -165,7 +167,8 @@ export async function prepareAgentTurn(input: {
       history: historyResult.value,
       userContent,
       modelId,
-      instructions,
+      instructions: prompt.instructions,
+      instructionFragments: prompt.instructionFragments,
       tools: toolsResult.value.tools,
       identity: buildRuntimeIdentityContext({
         agentId: input.turn.agentId,
@@ -484,6 +487,27 @@ async function captureEvidence(input: {
 async function resolvePrompt(
   builder: PromptBuilder | undefined,
   promptInput: PromptBuilderInput
-): Promise<string> {
-  return Promise.resolve((builder ?? DEFAULT_PROMPT_BUILDER).build(promptInput));
+): Promise<Pick<PreparedAgentTurn, 'instructions' | 'instructionFragments'>> {
+  const selected = builder ?? DEFAULT_PROMPT_BUILDER;
+  const rendered = selected.buildWithFragments
+    ? await selected.buildWithFragments(promptInput)
+    : { instructions: await selected.build(promptInput), fragments: [] };
+  // Reject misleading provenance while preserving the builder's exact prompt.
+  const validFragments = rendered.fragments.length > 0 &&
+    rendered.fragments.map((fragment) => fragment.text).join('') === rendered.instructions &&
+    rendered.fragments.every((fragment) => fragment.name.length > 0 && fragment.name.length <= 120 && fragment.name !== 'tools') &&
+    new Set(rendered.fragments.map((fragment) => fragment.name)).size === rendered.fragments.length &&
+    // At most 32 layers including tools, so a complete replacement still fits
+    // RunUsage's 64 changed-fragment names (removed plus added).
+    rendered.fragments.length <= 31;
+  const fragments = validFragments
+    ? rendered.fragments
+    : [{ name: 'instructions (opaque)', text: rendered.instructions }];
+  return {
+    instructions: rendered.instructions,
+    instructionFragments: await Promise.all(fragments.map(async (fragment) => ({
+      name: fragment.name,
+      hash: await canonicalHash(fragment.text),
+    }))),
+  };
 }
