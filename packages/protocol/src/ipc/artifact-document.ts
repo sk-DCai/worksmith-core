@@ -537,7 +537,8 @@ export const artifactOpenRequestSchema = z
 
 /**
  * L5-2: a site version's private preview address. The version is the newest
- * one when omitted. Main answers `http://127.0.0.1:<port>/<token>/`, the same
+ * one when omitted. Main answers `http://<token>.localhost:<port>/` (one origin per
+ * site), the same
  * address "Open in browser" uses, valid while the app runs.
  */
 export const artifactPreviewSiteRequestSchema = z
@@ -551,7 +552,7 @@ export const artifactPreviewSiteSchema = z
     url: z
       .string()
       .max(256)
-      .regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9_-]{43}\/$/u),
+      .regex(/^http:\/\/[0-9a-f]{48}\.localhost:\d{1,5}\/$/u),
   })
   .strict();
 export type ArtifactPreviewSiteRequest = z.infer<typeof artifactPreviewSiteRequestSchema>;

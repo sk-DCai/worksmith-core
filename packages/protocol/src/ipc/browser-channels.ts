@@ -41,4 +41,12 @@ export const browserChannels = {
     ),
     response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
   }),
+  /** The person's answer to a previewed site's request to open something outside. */
+  resolveExternal: defineChannel({
+    request: requestCap(
+      z.object({ requestId: z.string().regex(/^[0-9a-f]{32}$/u), open: z.boolean() }).strict(),
+      'Browser-external request'
+    ),
+    response: publicResponseSchema(z.object({ opened: z.boolean() }).strict()),
+  }),
 } as const;

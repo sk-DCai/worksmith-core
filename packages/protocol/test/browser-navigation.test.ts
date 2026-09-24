@@ -157,10 +157,26 @@ describe('browserGuestNavigationEventSchema', () => {
 });
 
 describe('channelMap.browser', () => {
-  it('declares the navigate and setViewport invoke channels', () => {
-    expect(Object.keys(channelMap.browser).sort()).toEqual(['navigate', 'setViewport']);
+  it('declares the navigate, setViewport and resolveExternal invoke channels', () => {
+    expect(Object.keys(channelMap.browser).sort()).toEqual([
+      'navigate',
+      'resolveExternal',
+      'setViewport',
+    ]);
     expect(channelMap.browser.navigate.kind).toBe('invoke');
     expect(channelMap.browser.setViewport.kind).toBe('invoke');
+    expect(channelMap.browser.resolveExternal.kind).toBe('invoke');
+  });
+
+  it('answers an external-open question only by a request id, and carries no URL back', () => {
+    const request = channelMap.browser.resolveExternal.request;
+    expect(request.safeParse({ requestId: 'a'.repeat(32), open: true }).success).toBe(true);
+    expect(request.safeParse({ requestId: 'https://evil.example/', open: true }).success).toBe(
+      false
+    );
+    expect(
+      request.safeParse({ requestId: 'a'.repeat(32), open: true, url: 'https://x/' }).success
+    ).toBe(false);
   });
 
   it('accepts only the raw url string on navigate (strict)', () => {

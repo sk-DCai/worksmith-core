@@ -15,6 +15,23 @@ export const BROWSER_URL_MAX_LENGTH = 2_048;
 /** Narrow main→preload event used to mirror committed guest navigation state. */
 export const BROWSER_NAVIGATION_EVENT_CHANNEL = 'browser:navigation-state';
 
+/**
+ * Main→preload event: a previewed site asked to open something outside the
+ * panel (a web page, or a mailto:, tel: or sms: link). Nothing opens until the
+ * person answers it in the panel (`browser.resolveExternal`), so a page cannot
+ * launch the OS browser or another app on load or in a loop (L5-2, CL-263).
+ */
+export const BROWSER_EXTERNAL_REQUEST_CHANNEL = 'browser:external-request';
+
+export const browserExternalRequestSchema = z
+  .object({
+    requestId: z.string().regex(/^[0-9a-f]{32}$/u),
+    /** What the person is asked about: a host name, or the address of a contact link. */
+    destination: z.string().min(1).max(256),
+  })
+  .strict();
+export type BrowserExternalRequest = z.infer<typeof browserExternalRequestSchema>;
+
 export const browserNavigationBlockReasonSchema = z.enum(['invalid-url', 'unsupported-scheme']);
 export type BrowserNavigationBlockReason = z.infer<typeof browserNavigationBlockReasonSchema>;
 
