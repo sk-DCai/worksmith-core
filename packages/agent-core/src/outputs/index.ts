@@ -1,6 +1,6 @@
+import type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
 import type { JobAttemptId, JobId, OperationIntentId } from '../jobs/index.js';
 
-import type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
 export type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
 
 /** C1 supplies these already-admitted, already-claimed execution facts. */

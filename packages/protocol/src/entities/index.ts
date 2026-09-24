@@ -32,6 +32,7 @@ export * from './managed-catalogue.js';
 export * from './media-signatures.js';
 export * from './memory-provenance.js';
 export * from './model-sources.js';
+export * from './output-registration.js';
 export * from './permission-shadow.js';
 export * from './plugin-install.js';
 export * from './private-test-account.js';
@@ -56,5 +57,3 @@ export * from './transcript-model-remap.js';
 export * from './transcript-provider-override.js';
 export * from './workspace-settings.js';
 export * from './workspace-suspensions.js';
-
-export * from './output-registration.js';
