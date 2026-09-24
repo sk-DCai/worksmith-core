@@ -45,6 +45,7 @@ export * from './skill-pack.js';
 export * from './skill-settings.js';
 export * from './spend-status.js';
 export * from './task.js';
+export * from './task-step.js';
 export * from './task-turn.js';
 export * from './transcript-attachment-resource.js';
 export * from './transcript-crash-repair.js';
