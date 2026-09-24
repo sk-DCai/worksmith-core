@@ -77,9 +77,11 @@ function failure(error: unknown, operation: 'run' | 'publish') {
       note:
         error.reason === 'publication_not_applied'
           ? 'Publication was not applied. A new admitted attempt may retry.'
-          : operation === 'run'
-            ? 'Code execution was refused. No successful execution is claimed.'
-            : 'Publication was refused. No publication success is claimed.',
+          : error.reason === 'protected_input'
+            ? 'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.'
+            : operation === 'run'
+              ? 'Code execution was refused. No successful execution is claimed.'
+              : 'Publication was refused. No publication success is claimed.',
     };
   if (error instanceof z.ZodError)
     return {

@@ -230,6 +230,22 @@ describe('code tools stay off until explicitly enabled', () => {
       })
     ).toMatchObject({ note: 'The excerpt is trimmed. Read fullOutputPath for the full output.' });
   });
+  it('tells the model plainly when a granted folder holds a protected file', async () => {
+    const context = fixture();
+    vi.mocked(context.port.run).mockRejectedValueOnce(new CodeRunRefusedError('protected_input'));
+    await expect(
+      execute(buildCodeTools({ ...context, enabled: true }), 'code.run', {
+        language: 'python',
+        script: '1',
+      })
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: 'refused',
+      refusal: 'protected_input',
+      retryAllowed: false,
+      note: 'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.',
+    });
+  });
   it('surfaces trusted uncertainty separately from a refused request', async () => {
     const context = fixture();
     vi.mocked(context.port.publish).mockRejectedValueOnce(new CodeOutcomeUnknownError());

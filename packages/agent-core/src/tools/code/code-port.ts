@@ -19,6 +19,9 @@ export class CodeRunRefusedError extends Error {
       | 'not_a_scratch_file'
       | 'too_many_files'
       | 'publication_not_applied'
+      // A granted file is another name (a hard link) for a protected file, or the
+      // check could not finish: the job does not start (L3-2, C3 CX-039).
+      | 'protected_input'
   ) {
     super(`Code operation refused: ${reason}`);
     this.name = 'CodeRunRefusedError';
