@@ -54,11 +54,14 @@ const receipt = outputVersionReferenceSchema
   .strict();
 export const outputRegistrationReceiptSchema = z.union([
   receipt.extend({ kind: z.literal('file').optional() }).strict(),
-  receipt.extend({
-    kind: z.literal('folder'), entry: folderRelativePathSchema,
-    sizeBytes: nonnegativeSafeIntegerSchema.max(FOLDER_OUTPUT_LIMITS.totalBytes),
-    history: z.object({ kind: z.literal('retained') }).strict(),
-  }).strict(),
+  receipt
+    .extend({
+      kind: z.literal('folder'),
+      entry: folderRelativePathSchema,
+      sizeBytes: nonnegativeSafeIntegerSchema.max(FOLDER_OUTPUT_LIMITS.totalBytes),
+      history: z.object({ kind: z.literal('retained') }).strict(),
+    })
+    .strict(),
 ]);
 export const outputPublishPolicySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('versioned-publish') }).strict(),
@@ -80,11 +83,13 @@ const publicationInput = z
   .strict();
 export const outputPublicationInputSchema = z.union([
   publicationInput.extend({ kind: z.literal('file').optional() }).strict(),
-  publicationInput.extend({
-    kind: z.literal('folder'),
-    entry: folderRelativePathSchema,
-    sourceSizeBytes: nonnegativeSafeIntegerSchema.max(FOLDER_OUTPUT_LIMITS.totalBytes),
-  }).strict(),
+  publicationInput
+    .extend({
+      kind: z.literal('folder'),
+      entry: folderRelativePathSchema,
+      sourceSizeBytes: nonnegativeSafeIntegerSchema.max(FOLDER_OUTPUT_LIMITS.totalBytes),
+    })
+    .strict(),
 ]);
 /** Frozen before exclusive creation; completion is attached once to this attempt. */
 export const outputFileStagePlanSchema = z
@@ -165,33 +170,46 @@ export const outputDirectoryIdentitySchema = z.object({ device: decimal, inode: 
 const folderStage = canonicalPath.refine((value) =>
   /\/folder-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pending$/u.test(value)
 );
-const folderSnapshot = z.string().regex(
-  /^snapshots\/folder-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.folder$/u
-);
+const folderSnapshot = z
+  .string()
+  .regex(
+    /^snapshots\/folder-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.folder$/u
+  );
 /** Compact immutable evidence only: the manifest never enters a C1/preparation row. */
-export const outputFolderStagePlanSchema = z.object({
-  type: z.literal('output-folder-stage-plan-v1'),
-  producerAgentId: idSchema,
-  productRunId: idSchema,
-  canonicalPath,
-  parent: outputDirectoryIdentitySchema,
-  stagePath: folderStage,
-  predecessor: z.null(),
-  priorVersion: outputVersionReferenceSchema.nullable(),
-  contentHash: contentHashSchema,
-  sizeBytes: nonnegativeSafeIntegerSchema.max(FOLDER_OUTPUT_LIMITS.totalBytes),
-  mimeType: z.string().min(1).max(255).nullable(),
-  entry: folderRelativePathSchema,
-  snapshotPath: folderSnapshot,
-  mode: z.never().optional(),
-}).strict();
-export const outputFolderPreparationSchema = outputFolderStagePlanSchema.omit({ mode: true }).extend({
-  type: z.literal('output-folder-preparation-v1'),
-  stageIdentity: outputDirectoryIdentitySchema,
-  history: z.object({ kind: z.literal('retained') }).strict(),
-}).strict();
-export const outputStagePlanSchema = z.union([outputFileStagePlanSchema, outputFolderStagePlanSchema]);
-export const outputPreparationSchema = z.union([outputFilePreparationSchema, outputFolderPreparationSchema]);
+export const outputFolderStagePlanSchema = z
+  .object({
+    type: z.literal('output-folder-stage-plan-v1'),
+    producerAgentId: idSchema,
+    productRunId: idSchema,
+    canonicalPath,
+    parent: outputDirectoryIdentitySchema,
+    stagePath: folderStage,
+    predecessor: z.null(),
+    priorVersion: outputVersionReferenceSchema.nullable(),
+    contentHash: contentHashSchema,
+    sizeBytes: nonnegativeSafeIntegerSchema.max(FOLDER_OUTPUT_LIMITS.totalBytes),
+    mimeType: z.string().min(1).max(255).nullable(),
+    entry: folderRelativePathSchema,
+    snapshotPath: folderSnapshot,
+    mode: z.never().optional(),
+  })
+  .strict();
+export const outputFolderPreparationSchema = outputFolderStagePlanSchema
+  .omit({ mode: true })
+  .extend({
+    type: z.literal('output-folder-preparation-v1'),
+    stageIdentity: outputDirectoryIdentitySchema,
+    history: z.object({ kind: z.literal('retained') }).strict(),
+  })
+  .strict();
+export const outputStagePlanSchema = z.union([
+  outputFileStagePlanSchema,
+  outputFolderStagePlanSchema,
+]);
+export const outputPreparationSchema = z.union([
+  outputFilePreparationSchema,
+  outputFolderPreparationSchema,
+]);
 export type OutputStagePlan = z.infer<typeof outputStagePlanSchema>;
 export type OutputFilePreparation = z.infer<typeof outputFilePreparationSchema>;
 export type OutputFolderStagePlan = z.infer<typeof outputFolderStagePlanSchema>;

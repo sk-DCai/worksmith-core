@@ -493,7 +493,10 @@ export const artifactLedgerEntrySchema = z
   .strict()
   .superRefine((value, context) => {
     if ((value.kind === 'folder') !== (value.entry !== undefined))
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Folder entry requires folder kind' });
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Folder entry requires folder kind',
+      });
   });
 export type ArtifactLedgerEntryWire = z.infer<typeof artifactLedgerEntrySchema>;
 
