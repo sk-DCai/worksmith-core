@@ -28,6 +28,8 @@ import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-err
 import { runAgentTurn } from '../run-agent-turn.js';
 import { wrapToolsWithToolFinishCallback } from '../tool-evidence-runtime.js';
 import { toolOperationId } from '../tool-operation-identity.js';
+import { approvalResumeUiMessage, resumeApprovalIfResolved } from '../turn-approval-resume.js';
+import { buildCheckpoint } from '../turn-checkpoint.js';
 import type { ModelStepInput, RunAgentTurnPorts, ToolLifecyclePort } from '../types.js';
 
 const MODEL_ID = 'mock/model';
@@ -1203,6 +1205,16 @@ describe('SDK settled-denial replay compatibility', () => {
     expect(denials).toHaveLength(settled ? 0 : 1);
     if (settled) {
       expect(model.doStreamCalls).toHaveLength(1);
+      expect(model.doStreamCalls[0]?.prompt).toContainEqual({
+        role: 'tool',
+        content: expect.arrayContaining([
+          expect.objectContaining({
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            output: { type: 'execution-denied', reason: 'User declined' },
+          }),
+        ]),
+      });
       expect(result.uiMessages[0]?.parts).toContainEqual(
         expect.objectContaining({ type: 'text', text: 'Understood.' })
       );
@@ -1282,6 +1294,166 @@ describe('SDK settled-denial replay compatibility', () => {
         expect.objectContaining({ toolCallId, state: 'output-denied' })
       );
     }
+  });
+
+  it.each([
+    true,
+    false,
+  ])('round-trips a checkpoint and appends only the unresolved sibling (approved: %s)', async (approved) => {
+    const messages = deniedHistory(true);
+    const assistant = messages[1];
+    if (assistant?.role !== 'assistant' || !Array.isArray(assistant.content)) {
+      throw new Error('Invalid synthetic checkpoint');
+    }
+    assistant.content.push(
+      { type: 'tool-call', toolCallId: 'call-2', toolName: 'lookup', input: { query: 'other' } },
+      { type: 'tool-approval-request', approvalId: 'approval-2', toolCallId: 'call-2' }
+    );
+    const durability = createInMemoryTurnDurability();
+    const writeChunk = durability.writeChunk;
+    if (!writeChunk) throw new Error('Test durability must validate persisted chunks');
+    const ports = turnPorts({
+      turnDurability: durability,
+      approvalResolution: {
+        getResolution: async () => ({
+          resolutionId: 'resolution-2',
+          approvalId: 'approval-2',
+          toolCallId: 'call-2',
+          approved,
+        }),
+      },
+    });
+    const input = baseStepInput();
+    const built = await buildCheckpoint({
+      ports,
+      runId: input.runId,
+      inputMessageId: 'input-1',
+      revision: 0,
+      generation: input.generation,
+      stepIndex: input.stepIndex,
+      provider: input.provider,
+      instructions: input.instructions,
+      runtimeContext: input.runtimeContext,
+      toolDefinitionHash: 'test-tool-definition',
+      maxOutputTokens: input.maxOutputTokens,
+      maxSteps: 4,
+      messages,
+      steps: [],
+      uiMessages: [],
+      privateUiMessage: {
+        id: 'assistant-before-restart',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-lookup',
+            toolCallId: 'call-1',
+            state: 'output-denied',
+            input: { query: 'acme' },
+            approval: { id: 'approval-1', approved: false },
+          },
+          {
+            type: 'tool-lookup',
+            toolCallId: 'call-2',
+            state: 'approval-requested',
+            input: { query: 'other' },
+            approval: { id: 'approval-2' },
+          },
+        ],
+      },
+      availableToolNames: ['lookup'],
+      terminalSuspension: {
+        kind: 'approval',
+        toolName: 'lookup',
+        toolCallId: 'call-2',
+        approvalId: 'approval-2',
+      },
+      skipAssembly: true,
+    });
+    if (!built.ok) throw new Error('Checkpoint assembly failed');
+    await durability.saveInitialCheckpoint(built.value);
+    const priorChunks: UIMessageChunk[] = [
+      { type: 'start', messageId: 'assistant-before-restart' },
+      { type: 'start-step' },
+      { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'lookup' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-1',
+        toolName: 'lookup',
+        input: { query: 'acme' },
+      },
+      { type: 'tool-approval-request', approvalId: 'approval-1', toolCallId: 'call-1' },
+      { type: 'tool-approval-response', approvalId: 'approval-1', approved: false },
+      { type: 'tool-output-denied', toolCallId: 'call-1' },
+      { type: 'tool-input-start', toolCallId: 'call-2', toolName: 'lookup' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-2',
+        toolName: 'lookup',
+        input: { query: 'other' },
+      },
+      { type: 'tool-approval-request', approvalId: 'approval-2', toolCallId: 'call-2' },
+    ];
+    for (const chunk of priorChunks) {
+      await writeChunk({
+        runId: input.runId,
+        generation: input.generation,
+        attemptId: 'before-restart',
+        chunk,
+      });
+    }
+    const saved = (await durability.resumeRun(input.runId)).checkpoint;
+    if (!saved) throw new Error('Persisted checkpoint missing');
+    const resumed = await resumeApprovalIfResolved(
+      JSON.parse(JSON.stringify(saved)) as typeof saved,
+      ports
+    );
+    if (!resumed.ok) throw new Error('Approval checkpoint resume failed');
+    expect(resumed.value.revision).toBe(saved.revision + 1);
+    expect(resumed.value.inputHash).not.toBe(saved.inputHash);
+    expect(durability.approvalResolutions).toHaveLength(1);
+    const reloaded = (await durability.resumeRun(input.runId)).checkpoint;
+    if (!reloaded) throw new Error('Resolved checkpoint missing');
+    const checkpoint = JSON.parse(JSON.stringify(reloaded)) as typeof reloaded;
+    const execute = vi.fn(async (_input: { query: string }) => ({ found: true }));
+    const chunks: UIMessageChunk[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: textStream('Understood.', 'reply') }),
+    });
+    const result = await runner.runModelStep(
+      baseStepInput({
+        messages: checkpoint.messages,
+        tools: { lookup: tool({ inputSchema: z.object({ query: z.string() }), execute }) },
+        activeTools: ['lookup'],
+        toolsContext: { lookup: input.runtimeContext },
+        resumeUiMessage: approvalResumeUiMessage(checkpoint),
+        resumeStreamMode: 'continue',
+        persistChunk: async (chunk) => {
+          chunks.push(chunk);
+          await writeChunk({
+            runId: input.runId,
+            generation: input.generation,
+            attemptId: input.attemptId,
+            chunk,
+          });
+        },
+      })
+    );
+    expect(execute.mock.calls.map(([args]) => args)).toEqual(approved ? [{ query: 'other' }] : []);
+    expect(chunks.filter((chunk) => chunk.type === 'tool-output-denied')).toEqual(
+      approved ? [] : [{ type: 'tool-output-denied', toolCallId: 'call-2' }]
+    );
+    expect(result.uiMessages[0]?.parts).toContainEqual(
+      expect.objectContaining({ toolCallId: 'call-1', state: 'output-denied' })
+    );
+    expect(result.uiMessages[0]?.parts).toContainEqual(
+      expect.objectContaining({
+        toolCallId: 'call-2',
+        state: approved ? 'output-available' : 'output-denied',
+      })
+    );
+    expect(
+      uiMessageChunkSequenceSchema.safeParse(durability.chunks.map(({ chunk }) => chunk)).success
+    ).toBe(true);
   });
 
   it('keeps the new denial when the model reuses a previously settled call id', async () => {
