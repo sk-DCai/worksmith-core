@@ -2,6 +2,7 @@ import type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksm
 import type { JobAttemptId, JobId, OperationIntentId } from '../jobs/index.js';
 
 export type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
+export * from './folder-manifest.js';
 
 /** C1 supplies these already-admitted, already-claimed execution facts. */
 export interface AdmittedOutputExecution {

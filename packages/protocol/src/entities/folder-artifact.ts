@@ -104,6 +104,9 @@ export const folderSelectionSchema = z
   .superRefine((selection, context) => {
     if (
       new Set(selection.includeDotfiles).size !== selection.includeDotfiles.length ||
+      selection.includeDotfiles.some(
+        (path) => !path.split('/').some((part) => part.startsWith('.'))
+      ) ||
       [selection.entry, ...selection.includeDotfiles].some((path) =>
         path.split('/').some(isAlwaysExcludedFolderName)
       )
@@ -129,7 +132,10 @@ export type FolderSelection = z.infer<typeof folderSelectionSchema>;
 export type FolderVersionMetadata = z.infer<typeof folderVersionMetadataSchema>;
 
 /** The shared C4 wire encoding; callers use their platform SHA-256, not a second serializer. */
-export function encodeFolderManifest(entry: string, manifest: readonly FolderManifestEntry[]): string {
+export function encodeFolderManifest(
+  entry: string,
+  manifest: readonly FolderManifestEntry[]
+): string {
   return JSON.stringify([
     'worksmith.folder.v1',
     entry,

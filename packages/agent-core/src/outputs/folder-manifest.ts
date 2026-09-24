@@ -33,7 +33,8 @@ export function buildFolderManifest(
   entries: readonly FolderManifestEntry[],
   rawSelection: unknown = {}
 ): FolderVersionMetadata {
-  if (entries.length > FOLDER_OUTPUT_LIMITS.files) throw new TypeError('Folder file limit exceeded');
+  if (entries.length > FOLDER_OUTPUT_LIMITS.files)
+    throw new TypeError('Folder file limit exceeded');
   const selection = folderSelectionSchema.parse(rawSelection);
   const rows = entries.map((entry) => folderManifestEntrySchema.parse(entry));
   rows.sort((left, right) => compareFolderPaths(left.path, right.path));
