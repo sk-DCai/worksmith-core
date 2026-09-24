@@ -139,6 +139,70 @@ describe('run usage summary', () => {
     expect(summarizeRunUsage([]).hitRate).toBe('not-reported');
   });
 
+  it('lets an unconfirmed price have no amount, but never a confirmed one, and never an amount when not reported', () => {
+    const cost = (
+      microcents: number | null,
+      priceStatus: 'confirmed' | 'unconfirmed' | 'not-reported'
+    ) => runUsageStepSchema.safeParse(step(1, { cost: { microcents, priceStatus } })).success;
+    expect(cost(null, 'unconfirmed')).toBe(true);
+    expect(cost(90_000, 'unconfirmed')).toBe(true);
+    expect(cost(null, 'confirmed')).toBe(false);
+    expect(cost(90_000, 'not-reported')).toBe(false);
+  });
+
+  it('summarises a run with no steps as not reported throughout', () => {
+    const summary = summarizeRunUsage([]);
+    expect(summary).toEqual({
+      steps: 0,
+      totals: {
+        uncached: 'not-reported',
+        cacheRead: 'not-reported',
+        cacheWrite: 'not-reported',
+        output: 'not-reported',
+        reasoning: 'not-reported',
+      },
+      stepsNotFullyReported: 0,
+      hitRate: 'not-reported',
+      cacheWrites: 0,
+      breaks: {
+        'history-rewritten': 0,
+        'fragment-changed': 0,
+        'provider-side-miss': 0,
+        'not-reported': 0,
+      },
+      cost: { microcents: null, priceStatus: 'not-reported' },
+      unpricedSteps: 0,
+    });
+    expect(runUsageSchema.safeParse({ runId: 'run-empty', steps: [], summary }).success).toBe(true);
+  });
+
+  it('keeps an estimate mixed with an unknown rate unconfirmed, summing the known amount as a floor', () => {
+    const estimate = step(0, { cost: { microcents: 100_000, priceStatus: 'unconfirmed' } });
+    const unknown = step(1, { cost: { microcents: null, priceStatus: 'unconfirmed' } });
+    expect(summarizeRunUsage([estimate, unknown])).toMatchObject({
+      cost: { microcents: 100_000, priceStatus: 'unconfirmed' },
+      unpricedSteps: 1,
+    });
+    expect(summarizeRunUsage([unknown]).cost).toEqual({
+      microcents: null,
+      priceStatus: 'unconfirmed',
+    });
+  });
+
+  it('lets not reported win a mixed run, and counts every step without an amount', () => {
+    const steps = [
+      step(0),
+      step(1, { cost: { microcents: null, priceStatus: 'unconfirmed' } }),
+      step(2, { cost: { microcents: null, priceStatus: 'not-reported' } }),
+    ];
+    const summary = summarizeRunUsage(steps);
+    expect(summary).toMatchObject({
+      cost: { microcents: 250_000, priceStatus: 'not-reported' },
+      unpricedSteps: 2,
+    });
+    expect(runUsageSchema.safeParse({ runId: 'run-mixed', steps, summary }).success).toBe(true);
+  });
+
   it('refuses a summary that does not match its steps', () => {
     const steps = [step(0), step(1)];
     const summary = { ...summarizeRunUsage(steps), cacheWrites: 5 };

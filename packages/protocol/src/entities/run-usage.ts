@@ -40,16 +40,32 @@ export type RunUsageTokens = z.infer<typeof runUsageTokensSchema>;
 export const priceStatusSchema = z.enum(['confirmed', 'unconfirmed', 'not-reported']);
 export type PriceStatus = z.infer<typeof priceStatusSchema>;
 
-/** A cost in microcents (1 USD = 100,000,000); null exactly when the price status is not-reported. */
+/**
+ * A cost in microcents (1 USD = 100,000,000). A confirmed price always has an
+ * amount and a not-reported one never does; an unconfirmed price has an
+ * estimate, or null when even the rate is unknown (CL-072).
+ */
 export const runUsageCostSchema = z
   .object({
     microcents: nonnegativeSafeIntegerSchema.nullable(),
     priceStatus: priceStatusSchema,
   })
   .strict()
-  .refine((cost) => (cost.microcents === null) === (cost.priceStatus === 'not-reported'), {
-    message: 'microcents is null exactly when priceStatus is not-reported',
-    path: ['microcents'],
+  .superRefine((cost, ctx) => {
+    if (cost.priceStatus === 'confirmed' && cost.microcents === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['microcents'],
+        message: 'a confirmed price has an amount',
+      });
+    }
+    if (cost.priceStatus === 'not-reported' && cost.microcents !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['microcents'],
+        message: 'a not-reported price has no amount',
+      });
+    }
   });
 export type RunUsageCost = z.infer<typeof runUsageCostSchema>;
 
@@ -179,17 +195,22 @@ export const runUsageSummarySchema = z
       })
       .strict(),
     /**
-     * The summed cost of the priced steps; null when no step is priced. Its
-     * status is the weakest step's: not-reported if any step is unpriced (the
-     * sum is then a floor), else unconfirmed if any step is, else confirmed.
+     * The known amounts summed, a floor when any step has no amount; null when
+     * no step has one (and for a run with no steps). Its status is the weakest
+     * step's: not-reported if any step is (or the run has no steps), else
+     * unconfirmed if any step is, else confirmed.
      */
     cost: z
       .object({
         microcents: nonnegativeSafeIntegerSchema.nullable(),
         priceStatus: priceStatusSchema,
       })
-      .strict(),
-    /** Steps with no cost (their price status is not-reported). */
+      .strict()
+      .refine((cost) => cost.priceStatus !== 'confirmed' || cost.microcents !== null, {
+        message: 'a confirmed cost has an amount',
+        path: ['microcents'],
+      }),
+    /** Steps with no amount: not reported, or an unconfirmed price whose rate is unknown. */
     unpricedSteps: nonnegativeSafeIntegerSchema,
   })
   .strict();
@@ -249,10 +270,12 @@ export function summarizeRunUsage(steps: readonly RunUsageStep[]): RunUsageSumma
   const priced = steps.filter((step) => step.cost.microcents !== null);
   const unpricedSteps = steps.length - priced.length;
   const microcents = priced.reduce((sum, step) => sum + (step.cost.microcents ?? 0), 0);
+  const status = (priceStatus: PriceStatus) =>
+    steps.some((step) => step.cost.priceStatus === priceStatus);
   const priceStatus: PriceStatus =
-    unpricedSteps > 0
+    steps.length === 0 || status('not-reported')
       ? 'not-reported'
-      : steps.some((step) => step.cost.priceStatus === 'unconfirmed')
+      : status('unconfirmed')
         ? 'unconfirmed'
         : 'confirmed';
   return {
