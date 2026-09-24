@@ -10,6 +10,7 @@ export { type WorkspaceAccess, workspaceAccessSchema } from './folder-access-cha
 export * from './memory-channel-schemas.js';
 export * from './notification-channels.js';
 export * from './notification-settings-link.js';
+export * from './page-render.js';
 export * from './transcript-channels.js';
 export * from './transcript-external-link.js';
 export * from './transcript-read-model-stages.js';
