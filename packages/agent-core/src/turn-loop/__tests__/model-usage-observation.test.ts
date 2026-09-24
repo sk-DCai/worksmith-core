@@ -1,4 +1,10 @@
-import { simulateReadableStream, streamText, tool, wrapLanguageModel } from 'ai';
+import {
+  type LanguageModelUsage,
+  simulateReadableStream,
+  streamText,
+  tool,
+  wrapLanguageModel,
+} from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -54,6 +60,80 @@ function model(usage = reported) {
 }
 
 describe('actual SDK dispatch usage observation', () => {
+  it.each<{ label: string; raw: LanguageModelUsage['raw'] }>([
+    { label: 'missing raw', raw: undefined },
+    { label: 'unknown object', raw: { unknown: true } },
+    { label: 'string counter', raw: { cacheReadInputTokens: '0', cacheWriteInputTokens: 1 } },
+    { label: 'negative counter', raw: { cacheReadInputTokens: -1, cacheWriteInputTokens: 1 } },
+    { label: 'fractional counter', raw: { cacheReadInputTokens: 0, cacheWriteInputTokens: 0.5 } },
+    { label: 'unsafe counter', raw: { cacheReadInputTokens: Number.MAX_SAFE_INTEGER + 1 } },
+  ])('keeps Bedrock $label unreported despite SDK-normalized zeros', async ({ raw }) => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'amazon-bedrock',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 2, text: 2, reasoning: undefined },
+                raw,
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    const wrapped = wrapLanguageModel({
+      model: mock,
+      // Deliberately retains the input's openai route; actual SDK identity wins.
+      middleware: createModelUsageObservationMiddleware(input(observations)),
+    });
+    await streamText({ model: wrapped, instructions: 'rules', prompt: 'question' }).consumeStream();
+    expect(observations[1]).toMatchObject({
+      tokens: { uncached: 10, cacheRead: 'not-reported', cacheWrite: 'not-reported', output: 2 },
+    });
+  });
+
+  it('keeps other adapters on normalized SDK counts even with a Bedrock route and raw shape', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'other-adapter',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                ...reported,
+                raw: { cacheReadInputTokens: 900, cacheWriteInputTokens: 800 },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    const stepInput = input(observations);
+    const wrapped = wrapLanguageModel({
+      model: mock,
+      middleware: createModelUsageObservationMiddleware({
+        ...stepInput,
+        provider: {
+          providerId: 'bedrock',
+          modelId: 'us.openai.gpt-6-sol',
+          keyReference: 'keychain:provider:bedrock',
+          options: {},
+        },
+      }),
+    });
+    await streamText({ model: wrapped, instructions: 'rules', prompt: 'question' }).consumeStream();
+    expect(observations[1]).toMatchObject({ tokens: { cacheRead: 40, cacheWrite: 20 } });
+  });
+
   it.each([
     true,
     false,

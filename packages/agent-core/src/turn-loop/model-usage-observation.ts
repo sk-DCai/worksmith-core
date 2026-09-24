@@ -45,6 +45,39 @@ function count(value: number | undefined): number | 'not-reported' {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : 'not-reported';
 }
 
+function isOptionalRawCount(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+  );
+}
+
+/** Validate only the two counters; unrelated Bedrock usage metadata is never read. */
+function isBedrockCacheUsage(value: unknown): value is {
+  readonly cacheReadInputTokens?: number | null;
+  readonly cacheWriteInputTokens?: number | null;
+} {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (!('cacheReadInputTokens' in value) || isOptionalRawCount(value.cacheReadInputTokens)) &&
+    (!('cacheWriteInputTokens' in value) || isOptionalRawCount(value.cacheWriteInputTokens))
+  );
+}
+
+function bedrockCacheCounts(raw: unknown): Pick<RunUsageTokens, 'cacheRead' | 'cacheWrite'> {
+  // The adapter normalizes absent raw counters to zero. Preserve provider
+  // presence here without changing the SDK's usage or billing calculations.
+  return isBedrockCacheUsage(raw)
+    ? {
+        cacheRead: count(raw.cacheReadInputTokens ?? undefined),
+        cacheWrite: count(raw.cacheWriteInputTokens ?? undefined),
+      }
+    : { cacheRead: 'not-reported', cacheWrite: 'not-reported' };
+}
+
 /** Hash SDK-normalized content, including binary attachments, without retaining content. */
 async function wireHash(value: unknown): Promise<string> {
   return canonicalHash(
@@ -66,7 +99,7 @@ export function createModelUsageObservationMiddleware(
   if (observe === undefined) throw new Error('Usage middleware requires an observer');
   return {
     specificationVersion: 'v4',
-    wrapStream: async ({ params, doStream }) => {
+    wrapStream: async ({ params, doStream, model }) => {
       const system = params.prompt.filter((message) => message.role === 'system');
       const history = params.prompt.filter((message) => message.role !== 'system');
       const instructionsMatch = system.length === 1 && system[0]?.content === input.instructions;
@@ -137,8 +170,12 @@ export function createModelUsageObservationMiddleware(
                 await finish(
                   {
                     uncached: count(chunk.usage.inputTokens.noCache),
-                    cacheRead: count(chunk.usage.inputTokens.cacheRead),
-                    cacheWrite: count(chunk.usage.inputTokens.cacheWrite),
+                    ...(model.provider === 'amazon-bedrock'
+                      ? bedrockCacheCounts(chunk.usage.raw)
+                      : {
+                          cacheRead: count(chunk.usage.inputTokens.cacheRead),
+                          cacheWrite: count(chunk.usage.inputTokens.cacheWrite),
+                        }),
                     output: count(chunk.usage.outputTokens.total),
                     reasoning: count(chunk.usage.outputTokens.reasoning),
                   },
