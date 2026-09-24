@@ -4,7 +4,6 @@ import {
   type LoadedSkillContext,
   type ModelUsageObservationInput,
   type ProviderDescriptor,
-  type RunOrigin,
   TRANSCRIPT_LIMITS,
   type UsageFragments,
 } from '@worksmith/protocol';
@@ -24,6 +23,7 @@ import type { Result } from '../shared/result.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import type { PromptBuilder } from './prompt-builder-types.js';
+import type { RunOriginPort } from './run-origin-port.js';
 
 export type { BuiltPrompt, PromptBuilder, PromptBuilderInput } from './prompt-builder-types.js';
 
@@ -778,17 +778,10 @@ export interface RunAgentTurnPorts {
    */
   readonly sourceFailover?: SourceFailoverPort;
   /**
-   * S-1: who started this run, read from the trusted run record. Only a run the
-   * person started (`user`) can teach durable memory from its input
-   * (`person-authored-input.ts`). Optional so hermetic compositions keep today's
-   * behaviour; production names it through the `Required<…>` port manifest.
+   * S-1: the run's trusted origin (`run-origin-port.ts`). Optional so hermetic
+   * compositions keep today's behaviour; production names it via the manifest.
    */
   readonly runOrigin?: RunOriginPort;
-}
-
-/** The trusted origin of a run, keyed by its runtime run id (`turn.agentRunId`). */
-export interface RunOriginPort {
-  originOf(agentRunId: string): RunOrigin;
 }
 
 // The memory port family moved to its own module at the ceiling; re-exported so
