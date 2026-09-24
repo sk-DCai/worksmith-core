@@ -53,6 +53,7 @@ import {
   fingerprintTools,
   positiveOption,
 } from './turn-checkpoint.js';
+import { forcedToolForDispatch, withRoutingHint } from './routing-directive.js';
 import { createTurnCompactionHooks } from './turn-compaction.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';
@@ -247,7 +248,7 @@ export async function runAgentTurn(
   if (!checkpoint) {
     const initialMessages: readonly ModelMessage[] = [
       ...prepared.value.history,
-      { role: 'user', content: prepared.value.userContent },
+      { role: 'user', content: withRoutingHint(prepared.value.userContent, turn.routingHint) },
     ];
     const built = await buildCheckpoint({
       ports,
@@ -368,6 +369,11 @@ export async function runAgentTurn(
             messages: currentCheckpoint.messages,
             priorSteps: currentCheckpoint.steps,
             maxSteps: currentCheckpoint.maxSteps,
+            ...forcedToolForDispatch({
+              firstStepTool: turn.firstStepTool,
+              sealedModelSteps: modelStepCount(currentCheckpoint.steps),
+              resuming: resumeUiMessage !== undefined,
+            }),
             tools,
             activeTools: currentCheckpoint.activeTools,
             maxOutputTokens: currentCheckpoint.maxOutputTokens,

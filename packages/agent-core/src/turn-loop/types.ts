@@ -22,6 +22,7 @@ import type { Result } from '../shared/result.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import type { PromptBuilder } from './prompt-builder-types.js';
+import { type ForcedToolStep, routingDirectiveInputShape } from './routing-directive.js';
 import type { RunOriginPort } from './run-origin-port.js';
 import type { SkillContextProvider } from './skill-context-port.js';
 
@@ -61,6 +62,7 @@ export const RunAgentTurnInputSchema = z
     agentRunId: z.string().min(1),
     /** Trusted runtime ceiling; public start input cannot set this. */
     maxSteps: z.number().int().min(1).max(120).optional(),
+    ...routingDirectiveInputShape,
   })
   .strict();
 export type RunAgentTurnInput = z.infer<typeof RunAgentTurnInputSchema>;
@@ -334,7 +336,7 @@ export interface ModelResolutionRequest {
   readonly conversationId?: string | undefined;
 }
 
-export interface ModelStepInput {
+export interface ModelStepInput extends ForcedToolStep {
   /** Completed/suspended snapshots used by the durable tool-failure guard. */
   readonly priorSteps?: readonly StepSnapshot[];
   /** Model-step budget, independent of the durable attempt coordinate. */

@@ -679,6 +679,11 @@ async function dispatchModelStep(
     messages: mergeTrailingToolMessages(input.messages) as ModelMessage[],
     tools,
     activeTools: [...input.activeTools],
+    // L1-1: a routed first step must call this tool; a tool the step cannot
+    // offer is never forced (the SDK would refuse the whole request).
+    ...(input.forcedToolName !== undefined && input.activeTools.includes(input.forcedToolName)
+      ? { toolChoice: { type: 'tool' as const, toolName: input.forcedToolName } }
+      : {}),
     ...(toolApproval ? { toolApproval } : {}),
     toolsContext: Object.fromEntries(
       Object.keys(tools).map((toolName) => [

@@ -2292,3 +2292,108 @@ describe('resolveMaxOutputTokens', () => {
     expect(resolveMaxOutputTokens({ providerId: 'ollama', modelId: 'qwen2.5-coder' })).toBe(8_192);
   });
 });
+
+describe('runAgentTurn — the L1-1 routing directive', () => {
+  const startTaskTool = {
+    buildTools: async () => ({
+      start_task: tool({
+        description: 'start a task',
+        inputSchema: z.object({ brief: z.string() }).strict(),
+        execute: async () => ({ ok: true }),
+      }),
+    }),
+  };
+  const HINT = 'Routing note: this is a substantial job; start a task for it.';
+  const lastUserParts = (input: ModelStepInput | undefined) => {
+    const user = input?.messages.findLast((message) => message.role === 'user');
+    return Array.isArray(user?.content) ? user.content : [];
+  };
+
+  it('forces start_task on the first step only and appends the hint after the person text', async () => {
+    const model = runner((input) =>
+      input.forcedToolName === 'start_task'
+        ? stepResult({
+            finishReason: 'tool-calls',
+            toolCalls: [{ toolCallId: 'call-1' }],
+            toolResults: [{ toolCallId: 'call-1', output: 'queued' }],
+          })
+        : stepResult({ text: 'Started it.' })
+    );
+    const result = await runAgentTurn(
+      baseInput({ routingHint: HINT, firstStepTool: 'start_task' }),
+      basePorts({ modelStepRunner: model, toolRegistry: startTaskTool })
+    );
+    expect(result.ok).toBe(true);
+    expect(model.calls.map((call) => call.forcedToolName)).toEqual(['start_task', undefined]);
+    expect(lastUserParts(model.calls[0]).at(-1)).toEqual({ type: 'text', text: HINT });
+    expect(JSON.stringify(model.calls[0]?.instructions)).not.toContain(HINT);
+  });
+
+  it('re-applies the directive when the first step is re-dispatched before it is sealed', async () => {
+    let calls = 0;
+    const model = runner(() => {
+      calls += 1;
+      if (calls === 1) throw new ModelDispatchError('pre_acceptance', 'connection dropped');
+      return stepResult();
+    });
+    await runAgentTurn(
+      baseInput({ firstStepTool: 'start_task' }),
+      basePorts({ modelStepRunner: model, toolRegistry: startTaskTool })
+    );
+    expect(model.calls.map((call) => call.forcedToolName)).toEqual(['start_task', 'start_task']);
+  });
+
+  it('never re-applies the directive on an approval resume after the first step sealed', async () => {
+    const durability = createInMemoryTurnDurability();
+    const approvalResolution = createInMemoryApprovalResolution();
+    const call = { toolCallId: 'start-call', toolName: 'start_task', input: { brief: 'b' } };
+    const suspending = runner(() => ({
+      ...stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [call],
+        responseMessages: [
+          { role: 'assistant', content: [{ type: 'tool-call', ...call }] },
+        ] as ModelMessage[],
+      }),
+      suspension: {
+        kind: 'approval' as const,
+        approvalId: APPROVAL_ID,
+        toolName: 'start_task',
+        toolCallId: 'start-call',
+      },
+    }));
+    const input = baseInput({ routingHint: HINT, firstStepTool: 'start_task' });
+    await runAgentTurn(
+      input,
+      basePorts({ modelStepRunner: suspending, turnDurability: durability, toolRegistry: startTaskTool })
+    );
+    approvalResolution.setResolution({
+      resolutionId: 'resolution-yes',
+      approvalId: APPROVAL_ID,
+      toolCallId: 'start-call',
+      approved: true,
+    });
+    const resumed = runner(() => stepResult({ text: 'Started.' }));
+    await runAgentTurn(
+      input,
+      basePorts({
+        modelStepRunner: resumed,
+        turnDurability: durability,
+        toolRegistry: startTaskTool,
+        approvalResolution,
+      })
+    );
+    expect(suspending.calls.map((c) => c.forcedToolName)).toEqual(['start_task']);
+    expect(resumed.calls.length).toBeGreaterThan(0);
+    expect(resumed.calls.every((c) => c.forcedToolName === undefined)).toBe(true);
+  });
+
+  it('leaves an unrouted turn exactly as it was', async () => {
+    const model = runner(() => stepResult());
+    await runAgentTurn(baseInput(), basePorts({ modelStepRunner: model }));
+    expect(model.calls[0]?.forcedToolName).toBeUndefined();
+    expect(lastUserParts(model.calls[0]).some((part) => JSON.stringify(part).includes('Routing'))).toBe(
+      false
+    );
+  });
+});
