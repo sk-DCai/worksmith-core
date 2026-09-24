@@ -37,7 +37,17 @@ export interface AgentMessageProvenance {
  * be handed over; the delivery refuses anything else.
  */
 export type AgentMessageAttachmentRequest =
-  | { readonly path: string }
+  | {
+      readonly path: string;
+      /**
+       * What THIS run last wrote or read at `path` (the content hash its file
+       * receipts hold), bound from trusted gate state and never from tool
+       * input; null when the run holds no receipt. The delivery refuses a file
+       * whose bytes no longer match: someone else's edit is never pinned as the
+       * sender's version.
+       */
+      readonly expectedContentHash: string | null;
+    }
   | { readonly artifactId: string; readonly version: number };
 
 /** A fully-validated send. Nothing here is re-validated downstream. */

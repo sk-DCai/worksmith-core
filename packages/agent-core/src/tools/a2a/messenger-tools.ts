@@ -113,6 +113,12 @@ export interface AgentMessageSender {
   readonly provenance?: () => AgentMessageProvenance | null;
   /** Trusted runtime-run scope used with the SDK tool-call id for retries. */
   readonly deliveryScope?: () => string | null;
+  /**
+   * What this run last observed at a path (its file receipts), for handing a
+   * file over (L5-5). A function for F-13's reason: it must answer for the call
+   * being executed, not for the moment the tool set was built.
+   */
+  readonly observedContent?: (path: string) => string | null | undefined;
 }
 
 /** Runtime-only context threaded into {@link buildAgentMessengerTools}. */
@@ -191,7 +197,16 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
         provenance: ctx.sender.provenance?.() ?? null,
         ...(input.attachments === undefined || input.attachments.length === 0
           ? {}
-          : { attachments: input.attachments }),
+          : {
+              attachments: input.attachments.map((attachment) =>
+                'path' in attachment
+                  ? {
+                      path: attachment.path,
+                      expectedContentHash: ctx.sender.observedContent?.(attachment.path) ?? null,
+                    }
+                  : attachment
+              ),
+            }),
       });
       if (!outcome.delivered) {
         return {

@@ -41,7 +41,11 @@ function tools(answer?: HandoverReadResult) {
   };
   const built = buildAgentMessengerTools({
     messenger,
-    sender: { agentId: 'agent-atlas', deliveryScope: () => 'runtime-1' },
+    sender: {
+      agentId: 'agent-atlas',
+      deliveryScope: () => 'runtime-1',
+      observedContent: (path) => (path === '/work/price-list.xlsx' ? 'hash-written' : undefined),
+    },
     handover,
   });
   return {
@@ -165,9 +169,22 @@ describe('message_agent hands files over', () => {
       },
       { toolCallId: 'call-1' }
     );
+    // The expected bytes come from this run's own file receipts, never from
+    // the model: a path the run never wrote or read carries null.
     expect(harness.sends[0]?.attachments).toEqual([
-      { path: '/work/price-list.xlsx' },
+      { path: '/work/price-list.xlsx', expectedContentHash: 'hash-written' },
       { artifactId: 'artifact-1', version: 2 },
+    ]);
+  });
+
+  it('carries null when this run holds no receipt for the path', async () => {
+    const harness = tools();
+    await harness.send.execute(
+      { toAgent: 'Ops', message: 'm', attachments: [{ path: '/work/other.csv' }] },
+      { toolCallId: 'call-1' }
+    );
+    expect(harness.sends[0]?.attachments).toEqual([
+      { path: '/work/other.csv', expectedContentHash: null },
     ]);
   });
 
