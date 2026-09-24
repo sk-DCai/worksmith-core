@@ -25,6 +25,8 @@ export const A2A_LIMITS = {
   messagesPerThread: 500,
   /** A single message body. Agents brief each other; they do not paste files. */
   bodyCharacters: 8_000,
+  /** Files handed over with one message (L5-5): read grants, not copies. */
+  attachmentsPerMessage: 8,
   /** The optional human label the pair thread carries. */
   topicCharacters: 200,
   /**
@@ -124,6 +126,24 @@ export const agentThreadSchema = z
 export type AgentThread = z.infer<typeof agentThreadSchema>;
 
 /**
+ * One version handed over with a pair-thread message (L5-5). The message
+ * carries a READ GRANT on exactly this version for the recipient, never a copy
+ * and never access to the sender's folder; `contentHash` pins the bytes, so a
+ * later version of the same file is a different hand-over. `name` is the file's
+ * name as the sender's path spelled it, for the card, and is not trusted text.
+ */
+export const threadMessageAttachmentSchema = z
+  .object({
+    artifactId: idSchema,
+    version: z.number().int().positive(),
+    contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+    name: z.string().min(1).max(255),
+    mimeType: z.string().min(1).max(255).nullable(),
+  })
+  .strict();
+export type ThreadMessageAttachment = z.infer<typeof threadMessageAttachmentSchema>;
+
+/**
  * One message inside a pair thread. `taskId`/`runId` are ADVISORY provenance —
  * they name where the message came from so a transcript pill can deep-link, and
  * they are nullable because a message can outlive the run that sent it. No
@@ -139,6 +159,12 @@ export const agentThreadMessageSchema = z
     taskId: idSchema.nullable(),
     runId: idSchema.nullable(),
     createdAt: isoTimestampSchema,
+    /** Versions handed over with the message (L5-5); absent when there are none. */
+    attachments: z
+      .array(threadMessageAttachmentSchema)
+      .min(1)
+      .max(A2A_LIMITS.attachmentsPerMessage)
+      .optional(),
   })
   .strict();
 export type AgentThreadMessage = z.infer<typeof agentThreadMessageSchema>;
