@@ -32,6 +32,7 @@ import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-accep
 import { classifyRecovery } from './recovery-policy.js';
 import { takeRelayedMessages } from './relayed-messages.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
+import { forcedToolForDispatch, withRoutingHint } from './routing-directive.js';
 import {
   DEFAULT_DIGEST_LIMIT,
   DEFAULT_MAX_MODEL_ATTEMPTS,
@@ -53,7 +54,6 @@ import {
   fingerprintTools,
   positiveOption,
 } from './turn-checkpoint.js';
-import { forcedToolForDispatch, withRoutingHint } from './routing-directive.js';
 import { createTurnCompactionHooks } from './turn-compaction.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';

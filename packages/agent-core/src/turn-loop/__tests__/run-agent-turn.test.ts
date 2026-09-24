@@ -2365,7 +2365,11 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
     const input = baseInput({ routingHint: HINT, firstStepTool: 'start_task' });
     await runAgentTurn(
       input,
-      basePorts({ modelStepRunner: suspending, turnDurability: durability, toolRegistry: startTaskTool })
+      basePorts({
+        modelStepRunner: suspending,
+        turnDurability: durability,
+        toolRegistry: startTaskTool,
+      })
     );
     approvalResolution.setResolution({
       resolutionId: 'resolution-yes',
@@ -2392,8 +2396,8 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
     const model = runner(() => stepResult());
     await runAgentTurn(baseInput(), basePorts({ modelStepRunner: model }));
     expect(model.calls[0]?.forcedToolName).toBeUndefined();
-    expect(lastUserParts(model.calls[0]).some((part) => JSON.stringify(part).includes('Routing'))).toBe(
-      false
-    );
+    expect(
+      lastUserParts(model.calls[0]).some((part) => JSON.stringify(part).includes('Routing'))
+    ).toBe(false);
   });
 });
