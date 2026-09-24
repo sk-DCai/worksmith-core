@@ -1,7 +1,7 @@
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
-import { CodeOutcomeUnknownError, type CodeToolPort } from './code-port.js';
+import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
 import { CODE_PUBLISH_PERMISSION_KEY, CODE_RUN_PERMISSION_KEY } from './permission-keys.js';
 
 export const scratchRelativePathSchema = z
@@ -49,7 +49,7 @@ export const codePublishInputSchema = z
 export interface CodeToolContext {
   readonly port?: CodeToolPort;
   /** Trusted composition only. No env switch or model input can enable this. */
-  readonly enabledForL3_5Tests?: boolean;
+  readonly enabled?: boolean;
   readonly posture: () => string;
   /** Supplied from C3's wall-time limit, not chosen by the script. */
   readonly maximumSeconds: number;
@@ -60,25 +60,40 @@ const unavailable = () => ({
   reason: 'unavailable' as const,
   note: 'Code execution is not available for this job.',
 });
-const refused = () => ({
-  ok: false as const,
-  reason: 'refused' as const,
-  note: 'The operation could not be confirmed. No publication success is claimed.',
-});
-const failure = (error: unknown) =>
-  error instanceof CodeOutcomeUnknownError
-    ? {
-        ok: false as const,
-        reason: 'outcome_unknown' as const,
-        note: 'The publication outcome is uncertain. Resolve it before publishing again.',
-      }
-    : refused();
+function failure(error: unknown, operation: 'run' | 'publish') {
+  if (error instanceof CodeOutcomeUnknownError)
+    return {
+      ok: false as const,
+      reason: 'outcome_unknown' as const,
+      note: 'The publication outcome is uncertain. Resolve it before publishing again.',
+    };
+  if (error instanceof CodeRunRefusedError)
+    return {
+      ok: false as const,
+      reason: 'refused' as const,
+      refusal: error.reason,
+      retryAllowed: error.reason === 'publication_not_applied',
+      note:
+        error.reason === 'publication_not_applied'
+          ? 'Publication was not applied. A new admitted attempt may retry.'
+          : operation === 'run'
+            ? 'Code execution was refused. No successful execution is claimed.'
+            : 'Publication was refused. No publication success is claimed.',
+    };
+  if (error instanceof z.ZodError)
+    return {
+      ok: false as const,
+      reason: 'invalid_arguments' as const,
+      note: 'The code tool arguments are invalid.',
+    };
+  // Let the existing turn-loop boundary log and sanitize unexpected failures.
+  throw error;
+}
 
 /** Default OFF. The production launcher remains unwired until the L3-5 proof. */
 export function buildCodeTools(context: CodeToolContext): ToolSet {
   const port = context.port;
-  if (context.enabledForL3_5Tests !== true || !port || context.posture() !== 'full-access')
-    return {};
+  if (context.enabled !== true || !port || context.posture() !== 'full-access') return {};
   return {
     'code.run': attachGatedToolMetadata(
       tool({
@@ -93,7 +108,7 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
               ...(await port.run(codeRunInputSchema(context.maximumSeconds).parse(input), control)),
             };
           } catch (error) {
-            return failure(error);
+            return failure(error, 'run');
           }
         },
       }),
@@ -101,12 +116,16 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
         permissionKey: CODE_RUN_PERMISSION_KEY,
         riskProfile: 'high',
         targetKind: 'capability',
-        summarize: () => ({
-          question: 'Run code in this job’s private workspace?',
-          redactedArgs: {},
-          riskProfile: 'high',
-          target: 'job-scratch',
-        }),
+        summarize: (input) => {
+          const request = codeRunInputSchema(context.maximumSeconds).parse(input);
+          const scriptName = request.path ?? 'inline script';
+          return {
+            question: `Run ${request.language} ${scriptName} in this job’s private workspace?`,
+            redactedArgs: { language: request.language, scriptName },
+            riskProfile: 'high',
+            target: 'job-scratch',
+          };
+        },
       }
     ),
     'code.publish': attachGatedToolMetadata(
@@ -122,7 +141,7 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
               receipt: await port.publish(codePublishInputSchema.parse(input), control),
             };
           } catch (error) {
-            return failure(error);
+            return failure(error, 'publish');
           }
         },
       }),
@@ -130,12 +149,15 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
         permissionKey: CODE_PUBLISH_PERMISSION_KEY,
         riskProfile: 'high',
         targetKind: 'capability',
-        summarize: () => ({
-          question: 'Publish this job’s completed output as a new version?',
-          redactedArgs: {},
-          riskProfile: 'high',
-          target: 'job-publication',
-        }),
+        summarize: (input) => {
+          const request = codePublishInputSchema.parse(input);
+          return {
+            question: `Publish ${request.path} to ${request.target} as a new version?`,
+            redactedArgs: { path: request.path, target: request.target },
+            riskProfile: 'high',
+            target: 'job-publication',
+          };
+        },
       }
     ),
   };

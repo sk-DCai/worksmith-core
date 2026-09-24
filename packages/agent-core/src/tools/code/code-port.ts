@@ -9,6 +9,22 @@ export class CodeOutcomeUnknownError extends Error {
   }
 }
 
+/** Fixed trusted refusal codes; never carry arbitrary adapter exception text. */
+export class CodeRunRefusedError extends Error {
+  constructor(
+    readonly reason:
+      | 'runner_unavailable'
+      | 'tree_unconfirmed'
+      | 'inputs_revoked'
+      | 'not_a_scratch_file'
+      | 'too_many_files'
+      | 'publication_not_applied'
+  ) {
+    super(`Code operation refused: ${reason}`);
+    this.name = 'CodeRunRefusedError';
+  }
+}
+
 export interface CodeRunInput {
   readonly language: 'python' | 'node';
   readonly script?: string;
@@ -23,6 +39,11 @@ export interface CodeRunResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly fullOutputPath: string;
+  /** The model excerpt omits output retained in the scratch log. */
+  readonly truncated: boolean;
+  readonly logTruncated: boolean;
+  /** Raw output payload bytes omitted from the capped log; excludes stream labels. */
+  readonly droppedBytes: number;
   readonly filesChanged: readonly string[];
   readonly stopped: boolean;
 }

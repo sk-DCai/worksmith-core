@@ -1,7 +1,8 @@
 import type { ToolSet } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
+import { sanitizeDurableModelValue } from '../../turn-loop/model-step-sanitizer.js';
 import { getGatedToolMetadata } from '../tool-metadata.js';
-import { CodeOutcomeUnknownError, type CodeToolPort } from './code-port.js';
+import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
 import { buildCodeTools, codeRunInputSchema } from './code-tools.js';
 
 function fixture() {
@@ -11,6 +12,9 @@ function fixture() {
       stdout: '',
       stderr: '',
       fullOutputPath: '/scratch/output.log',
+      truncated: false,
+      logTruncated: false,
+      droppedBytes: 0,
       filesChanged: [],
       stopped: false,
     })),
@@ -26,21 +30,21 @@ function execute(tools: ToolSet, name: string, input: unknown) {
   return fn(input, { toolCallId: 'trusted-call', messages: [], context: undefined });
 }
 
-describe('code tools stay off until the escape-test flag', () => {
+describe('code tools stay off until explicitly enabled', () => {
   it('registers nothing by default, without a port, or outside Full access', () => {
     const context = fixture();
     expect(buildCodeTools(context)).toEqual({});
     expect(
-      buildCodeTools({ maximumSeconds: 600, posture: context.posture, enabledForL3_5Tests: true })
+      buildCodeTools({ maximumSeconds: 600, posture: context.posture, enabled: true })
     ).toEqual({});
     expect(
-      buildCodeTools({ ...context, posture: () => 'ask-before-changes', enabledForL3_5Tests: true })
+      buildCodeTools({ ...context, posture: () => 'ask-before-changes', enabled: true })
     ).toEqual({});
   });
   it('carries distinct high-risk metadata and rechecks posture at dispatch', async () => {
     const context = fixture();
     let posture = 'full-access';
-    const tools = buildCodeTools({ ...context, posture: () => posture, enabledForL3_5Tests: true });
+    const tools = buildCodeTools({ ...context, posture: () => posture, enabled: true });
     for (const name of ['code.run', 'code.publish'])
       expect(getGatedToolMetadata(tools[name])).toMatchObject({
         permissionKey: name,
@@ -60,7 +64,7 @@ describe('code tools stay off until the escape-test flag', () => {
     'authority',
   ])('rejects model-supplied %s even on direct execution', async (field) => {
     const context = fixture();
-    const tools = buildCodeTools({ ...context, enabledForL3_5Tests: true });
+    const tools = buildCodeTools({ ...context, enabled: true });
     await expect(
       execute(tools, 'code.publish', {
         path: 'book.xlsx',
@@ -89,20 +93,66 @@ describe('code tools stay off until the escape-test flag', () => {
       schema.safeParse({ language: 'node', path: 'scripts/build.js', timeoutSeconds: 600 }).success
     ).toBe(true);
   });
-  it('does not expose raw adapter errors or claim publication success', async () => {
+  it('rethrows unexpected failures to the existing safe turn-loop boundary', async () => {
     const context = fixture();
-    const tools = buildCodeTools({ ...context, enabledForL3_5Tests: true });
-    const result = await execute(tools, 'code.publish', {
-      path: 'book.xlsx',
-      target: '/granted/book.xlsx',
-    });
-    expect(result).toMatchObject({ ok: false });
+    const error = new Error('Private exception must stay private');
+    vi.mocked(context.port.publish).mockRejectedValueOnce(error);
+    const tools = buildCodeTools({ ...context, enabled: true });
+    let caught: unknown;
+    try {
+      await execute(tools, 'code.publish', { path: 'book.xlsx', target: '/granted/book.xlsx' });
+    } catch (value) {
+      caught = value;
+    }
+    expect(caught).toBe(error);
+    const result = sanitizeDurableModelValue({ type: 'tool-error', error: caught });
     expect(JSON.stringify(result)).not.toContain('Private exception');
+  });
+  it.each([
+    'code.run',
+    'code.publish',
+  ])('maps only named refusals and schemas for %s', async (name) => {
+    const context = fixture();
+    vi.mocked(context.port.run).mockRejectedValueOnce(
+      new CodeRunRefusedError('runner_unavailable')
+    );
+    vi.mocked(context.port.publish).mockRejectedValueOnce(
+      new CodeRunRefusedError('publication_not_applied')
+    );
+    const tools = buildCodeTools({ ...context, enabled: true });
+    await expect(execute(tools, name, {})).resolves.toMatchObject({ reason: 'invalid_arguments' });
+    const result = await execute(
+      tools,
+      name,
+      name === 'code.run'
+        ? { language: 'node', script: '1' }
+        : { path: 'book.xlsx', target: '/granted/book.xlsx' }
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'refused',
+      retryAllowed: name === 'code.publish',
+    });
+    if (name === 'code.run') expect(JSON.stringify(result)).not.toContain('publication');
+  });
+  it('shows script and publication destinations without inline code in approval summaries', () => {
+    const tools = buildCodeTools({ ...fixture(), enabled: true });
+    const run = getGatedToolMetadata(tools['code.run']);
+    const publish = getGatedToolMetadata(tools['code.publish']);
+    expect(run?.summarize({ language: 'python', path: 'scripts/report.py' }).question).toContain(
+      'scripts/report.py'
+    );
+    expect(
+      JSON.stringify(run?.summarize({ language: 'node', script: 'private inline contents' }))
+    ).not.toContain('private inline contents');
+    expect(
+      publish?.summarize({ path: 'book.xlsx', target: '/granted/book.xlsx' }).redactedArgs
+    ).toEqual({ path: 'book.xlsx', target: '/granted/book.xlsx' });
   });
   it('surfaces trusted uncertainty separately from a refused request', async () => {
     const context = fixture();
     vi.mocked(context.port.publish).mockRejectedValueOnce(new CodeOutcomeUnknownError());
-    const tools = buildCodeTools({ ...context, enabledForL3_5Tests: true });
+    const tools = buildCodeTools({ ...context, enabled: true });
     await expect(
       execute(tools, 'code.publish', { path: 'book.xlsx', target: '/granted/book.xlsx' })
     ).resolves.toMatchObject({ ok: false, reason: 'outcome_unknown' });
