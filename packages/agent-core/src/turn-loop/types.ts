@@ -4,6 +4,7 @@ import {
   type LoadedSkillContext,
   type ModelUsageObservationInput,
   type ProviderDescriptor,
+  type RunOrigin,
   TRANSCRIPT_LIMITS,
   type UsageFragments,
 } from '@worksmith/protocol';
@@ -776,6 +777,18 @@ export interface RunAgentTurnPorts {
    * recovery decision alone.
    */
   readonly sourceFailover?: SourceFailoverPort;
+  /**
+   * S-1: who started this run, read from the trusted run record. Only a run the
+   * person started (`user`) can teach durable memory from its input
+   * (`person-authored-input.ts`). Optional so hermetic compositions keep today's
+   * behaviour; production names it through the `Required<…>` port manifest.
+   */
+  readonly runOrigin?: RunOriginPort;
+}
+
+/** The trusted origin of a run, keyed by its runtime run id (`turn.agentRunId`). */
+export interface RunOriginPort {
+  originOf(agentRunId: string): RunOrigin;
 }
 
 // The memory port family moved to its own module at the ceiling; re-exported so

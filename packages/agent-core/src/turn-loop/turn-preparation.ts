@@ -16,6 +16,7 @@ import { getGatedToolMetadata } from '../tools/tool-metadata.js';
 import { assembleUserContent } from './attachment-parts.js';
 import { canonicalHash } from './canonical-hash.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
+import { personAuthoredPrompt } from './person-authored-input.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
 import {
@@ -151,7 +152,9 @@ export async function prepareAgentTurn(input: {
     conversationId: input.turn.conversationId,
     ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
     ...(input.turn.projectId ? { projectId: input.turn.projectId } : {}),
-    userPrompt: input.turn.prompt,
+    // Read only by the explicit-teach disclosure: empty unless the person wrote
+    // this run's input (S-1), so the model is never told a peer's line is saved.
+    userPrompt: personAuthoredPrompt(input.turn, input.ports) ?? '',
     digestSnippets: promptContext.digestHits,
     designSystem: promptContext.designSystem,
     skillContextSection: promptContext.skillContextSection,
@@ -199,6 +202,10 @@ export async function captureUserEvidence(input: {
   readonly runId: string;
   readonly now: number;
 }): Promise<void> {
+  // "User said" evidence is the person's own turn (`taught`, rendered unfenced,
+  // promoted by curation). A run the person did not start has no such turn (S-1).
+  const prompt = personAuthoredPrompt(input.turn, input.ports);
+  if (prompt === null) return;
   await captureEvidence({
     port: input.ports.evidenceCapture,
     logger: input.ports.logger,
@@ -208,7 +215,7 @@ export async function captureUserEvidence(input: {
       conversationId: input.turn.conversationId,
       ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
       messageId: input.turn.inputMessageId,
-      prompt: input.turn.prompt,
+      prompt,
       hasAttachments: input.turn.hasAttachments,
       createdAt: input.now,
     }),

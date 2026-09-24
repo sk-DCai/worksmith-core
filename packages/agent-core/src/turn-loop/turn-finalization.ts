@@ -11,6 +11,7 @@ import { ok, type Result } from '../shared/result.js';
 import { extractArtifactCandidates } from './artifact-candidates.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import { splitAssistantUiMessages } from './message-break-messages.js';
+import { personAuthoredPrompt } from './person-authored-input.js';
 import { safeLogContext } from './safe-errors.js';
 import { uiMessageId, uiMessagesText, uiMessageText } from './turn-helpers.js';
 import type {
@@ -351,8 +352,11 @@ async function writeMemories(input: FinalizationInput): Promise<void> {
   // against active same-namespace items (no direct-to-store bypass).
   // `extractPersistableTeachCandidates` is the SAME capped predicate the
   // prompt builder uses for the explicit-teach disclosure, so the model is only
-  // ever told about writes this path will actually attempt.
-  const candidates = extractPersistableTeachCandidates(input.turn.prompt);
+  // ever told about writes this path will actually attempt. Only the person's
+  // own input can teach (S-1): a peer's `Remember:` line never becomes one.
+  const candidates = extractPersistableTeachCandidates(
+    personAuthoredPrompt(input.turn, input.ports) ?? ''
+  );
   for (const candidate of candidates) {
     const draft = teachCandidateDraft(candidate, input);
     try {
