@@ -16,10 +16,13 @@ import type {
   FileStat,
   FileWorkspaceError,
   FileWorkspacePort,
-  WriteFileOutcome,
 } from '../file-workspace-port.js';
 import { buildFsTools, MAX_SHEET_CELLS } from '../fs-tools.js';
-import type { SpreadsheetAuthorPort, SpreadsheetWorkbook } from '../spreadsheet-author-port.js';
+import type {
+  SpreadsheetAuthorPort,
+  SpreadsheetWorkbook,
+  SpreadsheetWriteOutcome,
+} from '../spreadsheet-author-port.js';
 
 const HOME = '/Users/casey';
 const GRANT: FolderGrant = {
@@ -63,7 +66,7 @@ interface RecordedCall {
 
 /** A fake author that records what it was asked to write and answers a canned outcome. */
 function makeAuthor(
-  outcome: Result<WriteFileOutcome, FileWorkspaceError> = {
+  outcome: Result<SpreadsheetWriteOutcome, FileWorkspaceError> = {
     ok: true,
     value: {
       created: true,
@@ -357,5 +360,66 @@ describe('fs.write_sheet — the result survives the transcript sanitizer', () =
     };
     expect(sanitized.output.data).toBe('[REDACTED]');
     expect(sanitized.output.format).toBe('xlsx');
+  });
+});
+
+describe('fs.write_sheet — presentation and calculation notice', () => {
+  it('passes sheet-local presentation and exposes the missing-calculation notice through sanitization', async () => {
+    const notice =
+      "values will calculate when the file is opened; Worksmith couldn't recalculate it";
+    const author = makeAuthor({
+      ok: true,
+      value: {
+        created: true,
+        bytesWritten: 12,
+        contentHash: 'final-hash',
+        previousContents: null,
+        notice,
+      },
+    });
+    const presentation = {
+      styles: [{ bold: true }],
+      cellStyles: [[0]],
+      columnWidths: [20],
+      frozen: { rows: 1, columns: 0 },
+    };
+    const result = await sheetTool(author.port).tool?.execute({
+      path: '/Users/casey/Work/budget.xlsx',
+      rows: [[1]],
+      ...presentation,
+    });
+    expect(author.calls[0]?.workbook.sheets[0]).toMatchObject(presentation);
+    expect(result).toMatchObject({ ok: true, notice });
+    expect(sanitizePublicModelValue(result)).toMatchObject({ notice });
+    expect(sanitizeDurableModelValue(result)).toMatchObject({ notice });
+  });
+
+  it.each([
+    { rows: [[1]], cellStyles: [[0]] },
+    { rows: [[1]], styles: [{}], cellStyles: [[1]] },
+    { rows: [[1]], frozen: { rows: 2, columns: 0 } },
+    { sheets: [{ rows: [[1]] }], styles: [{}] },
+  ])('returns the canonical refusal for an invalid layout before calling the author', async (layout) => {
+    const author = makeAuthor();
+    const result = await sheetTool(author.port).tool?.execute({
+      path: '/Users/casey/Work/budget.xlsx',
+      ...layout,
+    });
+    expect(result).toEqual({ ok: false, error: createSafeToolError('spreadsheet_layout_invalid') });
+    expect(author.calls).toEqual([]);
+  });
+
+  it('explicitly refuses 1904 through the execute path before calling the author', async () => {
+    const author = makeAuthor();
+    const result = await sheetTool(author.port).tool?.execute({
+      path: '/Users/casey/Work/dates.xlsx',
+      rows: [[1]],
+      date1904: true,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: createSafeToolError('spreadsheet_epoch_unsupported'),
+    });
+    expect(author.calls).toEqual([]);
   });
 });

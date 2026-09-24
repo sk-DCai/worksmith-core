@@ -37,12 +37,21 @@ import type {
  */
 export type SpreadsheetCell = string | number | boolean | null | { readonly formula: string };
 
+export interface SpreadsheetCellStyle {
+  readonly numberFormat?: string;
+  readonly bold?: boolean;
+}
+
 /** One authored sheet: an optional tab name and its rows of cells. */
 export interface SpreadsheetSheet {
   /** The tab name. Absent means the writer's default. */
   readonly name?: string;
   /** Row-major cells. A shorter row simply has fewer trailing cells. */
   readonly rows: readonly (readonly SpreadsheetCell[])[];
+  readonly styles?: readonly SpreadsheetCellStyle[];
+  readonly cellStyles?: readonly (readonly number[])[];
+  readonly columnWidths?: readonly (number | null)[];
+  readonly frozen?: { readonly rows: number; readonly columns: number };
 }
 
 /**
@@ -58,6 +67,13 @@ export interface SpreadsheetSheet {
  */
 export interface SpreadsheetWorkbook {
   readonly sheets: readonly SpreadsheetSheet[];
+  /** Only the 1900 date system can be authored; true is explicitly refused. */
+  readonly date1904?: boolean;
+}
+
+export interface SpreadsheetWriteOutcome extends WriteFileOutcome {
+  /** Visible when LibreOffice is absent and cached values could not be calculated. */
+  readonly notice?: string;
 }
 
 /**
@@ -76,5 +92,5 @@ export interface SpreadsheetAuthorPort {
     path: string,
     workbook: SpreadsheetWorkbook,
     options?: WriteFileOptions
-  ): Promise<Result<WriteFileOutcome, FileWorkspaceError>>;
+  ): Promise<Result<SpreadsheetWriteOutcome, FileWorkspaceError>>;
 }

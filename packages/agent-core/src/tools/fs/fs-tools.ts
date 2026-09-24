@@ -27,7 +27,7 @@ import {
   looksLikeARegex,
   matchesGlob,
 } from './search-matching.js';
-import type { SpreadsheetAuthorPort, SpreadsheetWorkbook } from './spreadsheet-author-port.js';
+import type { SpreadsheetAuthorPort } from './spreadsheet-author-port.js';
 import {
   type FsSearchSummaryInput,
   summarizeEdit,
@@ -37,34 +37,30 @@ import {
   summarizeWrite,
   summarizeWriteSheet,
 } from './summaries.js';
+import {
+  hasMisplacedSheetLayout,
+  hasValidSheetLayout,
+  MAX_SHEET_CELLS,
+  sheetWorkbook,
+  type WriteSheetInput,
+  writeSheetInputSchema,
+} from './write-sheet-schema.js';
 
 export type { FsPermissionKey } from './permission-keys.js';
+export {
+  MAX_CELL_TEXT,
+  MAX_FORMULA_LENGTH,
+  MAX_SHEET_CELLS,
+  MAX_SHEET_COLUMNS,
+  MAX_SHEET_NAME,
+  MAX_SHEET_ROWS,
+  MAX_SHEET_TABS,
+} from './write-sheet-schema.js';
 
 const MAX_PATH_LENGTH = 4_096;
 const MAX_CONTENTS_BYTES = 1_000_000;
 const POSIX_SEP = '/';
 
-/**
- * The bounds on ONE `fs.write_sheet` call. A spreadsheet's cost is not named by
- * a single byte count the way a text write's is — it is rows × columns of
- * structured cells — so each dimension that can run away is capped, and the
- * multiplicative bound ({@link MAX_SHEET_CELLS}) is the one that actually stops
- * a small row count with an enormous width, or the reverse. Everything past a
- * cap is REFUSED with an authored sentence, never silently trimmed into a sheet
- * that looks whole.
- */
-export const MAX_SHEET_ROWS = 100_000;
-export const MAX_SHEET_COLUMNS = 1_000;
-/** Total cells one sheet may hold; bounds serialization work regardless of shape. */
-export const MAX_SHEET_CELLS = 200_000;
-/** Most tabs one authored workbook may carry. */
-export const MAX_SHEET_TABS = 64;
-/** Excel's own hard limit on the characters in one cell. */
-export const MAX_CELL_TEXT = 32_767;
-/** A formula expression, without its leading `=`. */
-export const MAX_FORMULA_LENGTH = 8_192;
-/** Excel's own hard limit on a sheet-tab name. */
-export const MAX_SHEET_NAME = 31;
 /** The one extension this tool may write — see the honesty note on the tool. */
 const XLSX_EXTENSION = '.xlsx';
 
@@ -154,78 +150,11 @@ const searchInputSchema = z
   })
   .strict();
 
-/**
- * One cell the model emits. The JSON type IS the cell type — a number stays a
- * number, a string stays a string, so `"007"` is text and `7` is a number and
- * nothing is inferred from the shape of the text. `null` is an empty cell. A
- * formula is `{ formula: "SUM(B2:B6)" }` WITHOUT its leading `=`, which the sheet
- * re-computes when opened rather than freezing a value the model guessed.
- */
-const sheetCellSchema = z.union([
-  z.string().max(MAX_CELL_TEXT, 'A cell holds more text than a spreadsheet cell allows.'),
-  z.number().finite(),
-  z.boolean(),
-  z.null(),
-  z.object({ formula: z.string().min(1).max(MAX_FORMULA_LENGTH) }).strict(),
-]);
-const sheetRowSchema = z
-  .array(sheetCellSchema)
-  .max(MAX_SHEET_COLUMNS, 'A row has too many columns.');
-/**
- * ONE call may carry either the single-sheet form (`rows` + optional
- * `sheetName`) or the multi-sheet form (`sheets`), and W6 added the second.
- *
- * Both were kept rather than replacing the first, for a reason that is about
- * the model rather than about us: the overwhelmingly common request is "make me
- * a spreadsheet", and a schema that requires a `sheets` array for that makes
- * every simple case carry ceremony it does not need. The multi-sheet form
- * exists so a ROUND TRIP is expressible at all — read a workbook, change one
- * cell, write it back — which the single-sheet shape made impossible without
- * dropping every other tab.
- *
- * THE EXCLUSIVITY IS ENFORCED IN `execute`, NOT HERE, and that is a hard
- * constraint rather than a preference. A `.refine()` turns a `ZodObject` into a
- * `ZodEffects`, and a tool input schema that is not a plain object breaks this
- * runtime's tool-set construction — observed as the live W3 permission-gate
- * vertical timing out after its first approval, with no error naming the cause.
- * Every gated tool's `inputSchema` must therefore stay a `ZodObject`, which
- * `__tests__/tool-schema-shape.test.ts` now pins. Enforcing it in `execute` is
- * also the better answer for the model: it gets an authored sentence saying what
- * to do instead of an opaque validation failure.
- */
-const writeSheetInputSchema = z
-  .object({
-    path: pathSchema,
-    sheetName: z.string().min(1).max(MAX_SHEET_NAME).optional(),
-    rows: z
-      .array(sheetRowSchema)
-      .min(1, 'Give at least one row of cells.')
-      .max(MAX_SHEET_ROWS, 'The spreadsheet has too many rows.')
-      .optional(),
-    sheets: z
-      .array(
-        z
-          .object({
-            name: z.string().min(1).max(MAX_SHEET_NAME).optional(),
-            rows: z
-              .array(sheetRowSchema)
-              .min(1, 'Give at least one row of cells.')
-              .max(MAX_SHEET_ROWS, 'The spreadsheet has too many rows.'),
-          })
-          .strict()
-      )
-      .min(1)
-      .max(MAX_SHEET_TABS)
-      .optional(),
-  })
-  .strict();
-
 type ReadInput = z.infer<typeof readInputSchema>;
 type WriteInput = z.infer<typeof writeInputSchema>;
 type EditInput = z.infer<typeof editInputSchema>;
 type ListInput = z.infer<typeof listInputSchema>;
 type SearchInput = z.infer<typeof searchInputSchema>;
-type WriteSheetInput = z.infer<typeof writeSheetInputSchema>;
 
 /** True when a path names an `.xlsx` file (case-insensitive). */
 export function hasXlsxExtension(path: string): boolean {
@@ -584,7 +513,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       ? undefined
       : tool({
           description:
-            'Create a spreadsheet file (.xlsx) inside a granted folder. Provide an absolute path ending in .xlsx and EITHER `rows` for a single sheet — an array of rows, each an array of cell values (text, numbers, true/false, or null for an empty cell) — OR `sheets` for several, each {name?, rows}. For a live calculation, give a cell as {"formula":"SUM(B2:B6)"} with no leading "=". Overwrites the whole file, so when editing an existing workbook read it with sheet.read first and send back EVERY sheet, or the ones you omit are lost. This is the only way to produce a real .xlsx; fs.write only writes text.',
+            'Create a spreadsheet file (.xlsx) inside a granted folder. Provide an absolute path ending in .xlsx and EITHER `rows` for a single sheet — an array of rows, each an array of cell values (text, numbers, true/false, or null for an empty cell) — OR `sheets` for several, each {name?, rows}. Optional per-sheet styles are {numberFormat?, bold?}; cellStyles is a grid of zero-based indexes into that sheet’s styles. Use bold styles for headers, columnWidths in character units, and frozen {rows, columns}. For one sheet these options go beside rows; for multiple sheets they go inside each sheet. Only the 1900 date system is supported; date1904:true is refused. For a live calculation, give a cell as {"formula":"SUM(B2:B6)"} with no leading "=". Overwrites the whole file, so when editing an existing workbook read it with sheet.read first and send back EVERY sheet, or the ones you omit are lost. This is the only way to produce a real .xlsx; fs.write only writes text.',
           inputSchema: writeSheetInputSchema,
           async execute(input: WriteSheetInput, control: ExecutionAbortOptions = {}) {
             // Both checks read no disk and disclose nothing, so they run before the
@@ -610,26 +539,25 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
             if (totalCells > MAX_SHEET_CELLS) {
               return { ok: false as const, error: createSafeToolError('spreadsheet_too_large') };
             }
+            if (input.date1904 === true) {
+              return {
+                ok: false as const,
+                error: createSafeToolError('spreadsheet_epoch_unsupported'),
+              };
+            }
+            const workbook = sheetWorkbook(input);
+            if (hasMisplacedSheetLayout(input) || !workbook.sheets.every(hasValidSheetLayout)) {
+              return {
+                ok: false as const,
+                error: createSafeToolError('spreadsheet_layout_invalid'),
+              };
+            }
             const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
             if (resolved === null) return OUT_OF_GRANT;
             // W6: `sheets` is the multi-tab form and `rows` the single-tab one.
             // Both build the SAME multi-sheet workbook, so there is one write
             // path — which is what keeps a round trip (read a workbook, change a
             // cell, write it back) from dropping every tab but the first.
-            const workbook: SpreadsheetWorkbook = {
-              sheets:
-                input.sheets === undefined
-                  ? [
-                      {
-                        rows: input.rows ?? [],
-                        ...(input.sheetName === undefined ? {} : { name: input.sheetName }),
-                      },
-                    ]
-                  : input.sheets.map((sheet) => ({
-                      rows: sheet.rows,
-                      ...(sheet.name === undefined ? {} : { name: sheet.name }),
-                    })),
-            };
             const result = await spreadsheetAuthor.writeXlsx(
               resolved,
               workbook,
@@ -650,6 +578,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
               created: result.value.created,
               bytesWritten: result.value.bytesWritten,
               format: 'xlsx' as const,
+              ...(result.value.notice === undefined ? {} : { notice: result.value.notice }),
             };
           },
         });

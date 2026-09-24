@@ -307,6 +307,14 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     code: 'io_error',
     message: 'The spreadsheet could not be created.',
   },
+  spreadsheet_layout_invalid: {
+    code: 'invalid_input',
+    message: "The spreadsheet's styles or layout don't match its rows and columns.",
+  },
+  spreadsheet_epoch_unsupported: {
+    code: 'invalid_input',
+    message: 'This tool only writes workbooks that use the 1900 date system.',
+  },
   // W6's document operations. Each one names a DIFFERENT next move, which is the
   // whole reason they are separate reasons rather than one `document_failed`:
   // rename the file, open it in the app that owns it, or stop.
