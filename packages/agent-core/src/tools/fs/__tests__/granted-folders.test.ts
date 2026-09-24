@@ -6,7 +6,7 @@
 import type { FolderGrant } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
 import {
-  fsWriteDescription,
+  FS_WRITE_DESCRIPTION,
   grantedFoldersNote,
   MAX_LISTED_GRANTED_FOLDERS,
 } from '../granted-folders.js';
@@ -48,36 +48,33 @@ describe('grantedFoldersNote', () => {
   });
 });
 
-describe('fsWriteDescription', () => {
-  // The live failure: the prompt named `haiku.md` and no folder, and the only
-  // place the granted path could have reached the model was this description.
-  it('carries the granted folder, so a file asked for by name alone has somewhere to land', () => {
-    const description = fsWriteDescription([grant('/Users/sam/agent-files', true)], '/Users/sam');
-    expect(description).toContain('Save a new file');
-    expect(description).toContain('~/agent-files (read and write)');
+describe('FS_WRITE_DESCRIPTION', () => {
+  // L2-3: live grants in a tool description broke the cached prompt prefix on
+  // every grant change, so the description is fixed and points at the turn's
+  // context, where `grantedFoldersNote` now carries the folders.
+  it('is fixed text that points the model at the turn context', () => {
+    expect(FS_WRITE_DESCRIPTION).toContain('Save a new file');
+    expect(FS_WRITE_DESCRIPTION).toContain('Worksmith context for this turn');
+    expect(FS_WRITE_DESCRIPTION).not.toContain('~/');
   });
 
-  // A grant path may be 4 096 characters and this description crosses the
-  // provider boundary, where OpenAI caps a function description at 1 024.
-  // Naming eight long paths would trade "the agent cannot find the folder" for
-  // "the provider rejects the whole toolset".
-  it('stays inside a provider-legal description even with very long paths', () => {
+  // A grant path may be 4 096 characters. The note no longer crosses the
+  // provider's 1 024-character description cap, but it is still bounded so one
+  // unusual agent cannot crowd the turn context.
+  it('keeps the folder note bounded even with very long paths', () => {
     const long = `/Users/sam/${'nested-folder/'.repeat(30)}work`;
-    const description = fsWriteDescription([grant(long, true), grant(long, true)]);
-    expect(description).toContain(long);
-    expect(description).toContain('and 1 more');
-    expect(description.length).toBeLessThan(1_024);
+    const note = grantedFoldersNote([grant(long, true), grant(long, true)]);
+    expect(note).toContain(long);
+    expect(note).toContain('and 1 more');
+    expect(note.length).toBeLessThan(1_024);
   });
 
-  // The always-named FIRST folder is no exception: one near-limit path must be
-  // middle-elided rather than pushed past the vendor cap, because a vendor 400
-  // on the description kills the whole toolset, not just this hint.
-  it('elides a single enormous first path instead of blowing the cap', () => {
+  it('elides a single enormous first path', () => {
     const enormous = `/Users/sam/${'deep-directory-name/'.repeat(44)}work`;
-    const description = fsWriteDescription([grant(enormous, true)]);
-    expect(description.length).toBeLessThan(1_024);
-    expect(description).toContain('…');
-    expect(description).toContain(enormous.slice(0, 120));
-    expect(description).toContain(`${enormous.slice(-120)} (read and write)`);
+    const note = grantedFoldersNote([grant(enormous, true)]);
+    expect(note.length).toBeLessThan(1_024);
+    expect(note).toContain('…');
+    expect(note).toContain(enormous.slice(0, 120));
+    expect(note).toContain(`${enormous.slice(-120)} (read and write)`);
   });
 });

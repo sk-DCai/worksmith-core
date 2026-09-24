@@ -51,8 +51,6 @@ describe('durable delegation tool', () => {
     expect(
       selectTaskActiveToolNames({
         availableToolNames: [...mechanism, ...Object.keys(harness().tools)],
-        stepNumber: 0,
-        priorToolNames: [],
       })
     ).toContain('start_task');
   });

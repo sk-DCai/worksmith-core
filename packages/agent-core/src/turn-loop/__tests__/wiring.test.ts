@@ -165,15 +165,29 @@ describe('default prompt builder', () => {
   it('puts the base rules first and file-authored context last', async () => {
     const prompt = await buildFull();
     expect(prompt).toContain('You are an AI agent assisting a user inside Worksmith');
-    expect(prompt).toContain('Agent: agent-1.');
-    expect(prompt).toContain('Conversation: conv-1.');
-    expect(prompt).toContain('Acme prefers spreadsheets');
+    // L2-3: ids and recalled memory change per turn, so they ride the volatile block.
+    const builder = createDefaultPromptBuilder();
+    const built = await builder.buildWithFragments?.({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      userPrompt: 'hi',
+      digestSnippets: [{ text: 'Acme prefers spreadsheets', score: 0.9 }],
+      designSystem: null,
+      skillContextSection: null,
+      agentPersona: null,
+      nowMs: Date.parse('2026-09-14T15:32:00Z'),
+      timeZone: 'Europe/London',
+    });
+    expect(built?.volatileContext).toContain('Agent: agent-1.');
+    expect(built?.volatileContext).toContain('Conversation: conv-1.');
+    expect(built?.volatileContext).toContain('Acme prefers spreadsheets');
+    expect(prompt).not.toContain('Conversation: conv-1.');
+    expect(prompt).not.toContain('Acme prefers spreadsheets');
 
     const positions = [
       'You are an AI agent',
       'Answer like a research analyst.',
       'Spacing is a 4px grid.',
-      'Acme prefers spreadsheets',
       'Available skills:',
     ].map((needle) => prompt.indexOf(needle));
     expect(positions.some((index) => index < 0)).toBe(false);
@@ -234,9 +248,11 @@ describe('default prompt builder', () => {
   // the model, told nothing about that behavior, claimed it could not guarantee
   // persistence. The disclosure is scoped to turns that actually carry an
   // eligible explicit teach — it never advertises a general memory-writing tool.
+  // L2-3: the disclosure is per-turn text, so it rides the volatile block and
+  // never the cached instructions. `build` returns what the turn appends.
   describe('explicit-teach disclosure', () => {
-    const build = (userPrompt: string) =>
-      createDefaultPromptBuilder().build({
+    const build = async (userPrompt: string) => {
+      const built = await createDefaultPromptBuilder().buildWithFragments?.({
         agentId: 'agent-1',
         conversationId: 'conv-1',
         userPrompt,
@@ -247,6 +263,9 @@ describe('default prompt builder', () => {
         nowMs: Date.parse('2026-09-14T15:32:00Z'),
         timeZone: 'Europe/London',
       });
+      expect(built?.instructions).not.toContain('Worksmith will attempt');
+      return built?.volatileContext ?? '';
+    };
 
     it('discloses deterministic persistence when the turn carries an eligible teach', async () => {
       const prompt = await build(

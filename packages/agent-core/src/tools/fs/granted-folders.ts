@@ -1,5 +1,5 @@
 // The one sentence that tells the MODEL which folders it may work in, and the
-// `fs.write` description that carries it.
+// fixed `fs.write` description that points at it.
 //
 // WHY THIS EXISTS (F-GRANT-1, live drive 2026-09-01). A user granted a folder
 // through the rendered Settings form and then asked for a file by name with no
@@ -20,10 +20,12 @@
 // revoked mid-run stops the very next call even though the sentence the model
 // read at the start of the turn still names it. Nothing here can widen a run.
 //
-// SAID ONCE. The model receives every tool description in the same list, so the
-// folder list is stated on `fs.write` alone rather than repeated on all seven
-// file tools — one statement teaches every one of them, and repeating it would
-// spend the context it is meant to save.
+// SAID ONCE, IN THE TURN'S VOLATILE BLOCK (L2-3). The list used to ride the
+// `fs.write` description, which put live data inside the tool definitions and
+// broke the provider's cached prompt prefix every time a folder was granted. It
+// now reaches the model through `fs.write`'s gate metadata (`turnContext`), read
+// once per turn into the context appended to the newest user message; the
+// description itself is a constant that says where to look.
 
 import type { FolderGrant } from '@worksmith/protocol';
 import { friendlyPath } from './summaries.js';
@@ -88,12 +90,9 @@ export function grantedFoldersNote(grants: readonly FolderGrant[], homeDir?: str
 }
 
 /**
- * `fs.write`'s description, composed with the folder list above.
- *
- * It lives here rather than inline in `fs-tools.ts` because it is the one file
- * tool description built from runtime data: the grants are read when the tool
- * set is built, so the sentence names the folders this run actually holds.
+ * `fs.write`'s description: fixed text, so granting a folder never changes the
+ * tool definitions the provider caches. The folders themselves are named by
+ * {@link grantedFoldersNote} in the turn's Worksmith context.
  */
-export function fsWriteDescription(grants: readonly FolderGrant[], homeDir?: string): string {
-  return `Save a new file (or overwrite an existing one) inside a granted folder. Provide an absolute path and the full file contents. ${grantedFoldersNote(grants, homeDir)}`;
-}
+export const FS_WRITE_DESCRIPTION =
+  'Save a new file (or overwrite an existing one) inside a granted folder. Provide an absolute path and the full file contents. The folders this agent may use are listed in the Worksmith context for this turn; every other path is refused.';

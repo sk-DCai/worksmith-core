@@ -16,6 +16,7 @@ import type { MediaPermissionKey } from './media/permission-keys.js';
 import type { NotifyPermissionKey } from './notify/permission-keys.js';
 import type { SchedulePermissionKey } from './schedules/permission-keys.js';
 import type { ShellPermissionKey } from './shell/permission-keys.js';
+import type { SkillPermissionKey } from './skills/permission-keys.js';
 
 /**
  * Every key a gated tool call can be judged under. The union is closed on
@@ -34,7 +35,8 @@ export type ToolPermissionKey =
   | AskUserPermissionKey
   | MediaPermissionKey
   | SchedulePermissionKey
-  | NotifyPermissionKey;
+  | NotifyPermissionKey
+  | SkillPermissionKey;
 
 /**
  * What KIND of thing a gated tool's target names, and therefore which of the
@@ -107,6 +109,13 @@ export interface GatedToolMetadata {
    * so an un-probed caller keeps the input-only wording.
    */
   summarize(input: unknown, facts?: FsTargetFacts): ToolSummary;
+  /**
+   * Live, model-facing context this tool contributes to a turn (L2-3), such as
+   * the granted-folder list. Read once when the turn is prepared and placed in
+   * the volatile block, never in the description: live data in a description
+   * moves the cached prompt prefix on every change.
+   */
+  readonly turnContext?: () => string | null;
 }
 
 const TOOL_METADATA_PROPERTY = Symbol.for('worksmith.tool.fs-metadata');

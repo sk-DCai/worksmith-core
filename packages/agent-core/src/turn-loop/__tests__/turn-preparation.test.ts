@@ -84,6 +84,14 @@ async function prepareAt(nowMs: number) {
   return result.value;
 }
 
+/** The text the model reads in this turn's user message, volatile block included. */
+function userText(prepared: Awaited<ReturnType<typeof prepareAt>>): string {
+  const content = prepared.userContent;
+  return typeof content === 'string'
+    ? content
+    : content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+}
+
 /** The epoch as `runAgentTurn` computes it: the prepared surface plus the tools. */
 function epochOf(surface: Awaited<ReturnType<typeof prepareAt>>['capabilitySurface']) {
   return computeCapabilityEpoch({
@@ -94,14 +102,12 @@ function epochOf(surface: Awaited<ReturnType<typeof prepareAt>>['capabilitySurfa
 }
 
 describe('the prompt states the time', () => {
-  it('attributes clock drift to the actual clock fragment alone', async () => {
+  // L2-3: the clock rides the volatile block, so clock drift moves no fragment
+  // of the cached stable block at all.
+  it('moves no stable fragment when the clock drifts', async () => {
     const early = await prepareAt(MONDAY_AFTERNOON);
     const later = await prepareAt(MONDAY_AFTERNOON + 60_000);
-    expect(
-      later.instructionFragments
-        .filter((fragment, index) => fragment.hash !== early.instructionFragments[index]?.hash)
-        .map((fragment) => fragment.name)
-    ).toEqual(['current_time']);
+    expect(later.instructionFragments).toEqual(early.instructionFragments);
   });
 
   it('records a custom string-only prompt as opaque, preserving every byte', async () => {
@@ -121,20 +127,22 @@ describe('the prompt states the time', () => {
     ]);
   });
 
-  it('renders the turn clock, in the host zone, into the instructions', async () => {
+  it('renders the turn clock, in the host zone, into the turn’s volatile block', async () => {
     const prepared = await prepareAt(MONDAY_AFTERNOON);
     // The zone is the machine's, so the expectation is built from the same two
     // inputs the turn passes down rather than hard-coded to one timezone. What
     // is pinned is that the INSTANT is the loop's injected clock — not
-    // `Date.now()` — and that the sentence reaches the system prompt.
+    // `Date.now()` — and that the sentence reaches the model in the user
+    // message's volatile block, never the cached instructions (L2-3).
     const expected = buildCurrentTimeFragment({
       nowMs: MONDAY_AFTERNOON,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     expect(expected).not.toBeNull();
-    expect(prepared.instructions).toContain(expected?.text);
+    expect(userText(prepared)).toContain(expected?.text);
+    expect(prepared.instructions).not.toContain(expected?.text);
     // One plain sentence, and it says day, clock and zone.
-    expect(prepared.instructions).toMatch(
+    expect(userText(prepared)).toMatch(
       /Today is \w+ \d{1,2} \w+ 2026, and it was \d{2}:\d{2} \([\w/+-]+\) on the user's computer when this turn started\./u
     );
   });
@@ -143,8 +151,9 @@ describe('the prompt states the time', () => {
     const early = await prepareAt(MONDAY_AFTERNOON);
     const later = await prepareAt(MONDAY_AFTERNOON + 60_000);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    expect(early.instructions).not.toBe(later.instructions);
-    expect(later.instructions).toContain(
+    expect(userText(early)).not.toBe(userText(later));
+    expect(early.instructions).toBe(later.instructions);
+    expect(userText(later)).toContain(
       buildCurrentTimeFragment({ nowMs: MONDAY_AFTERNOON + 60_000, timeZone: zone })?.text
     );
   });

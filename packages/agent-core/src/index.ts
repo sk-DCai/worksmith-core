@@ -58,5 +58,6 @@ export * from './tools/media/index.js';
 export * from './tools/notify/index.js';
 export * from './tools/schedules/index.js';
 export * from './tools/shell/index.js';
+export * from './tools/skills/index.js';
 export * from './tools/tool-metadata.js';
 export * from './turn-loop/index.js';

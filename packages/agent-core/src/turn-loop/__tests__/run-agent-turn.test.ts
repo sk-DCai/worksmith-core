@@ -13,6 +13,7 @@ import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-err
 import { DEFAULT_MAX_OUTPUT_TOKENS, resolveMaxOutputTokens } from '../model-output-limits.js';
 import { ModelUsageFragmentLimitError } from '../model-usage-observation.js';
 import { runAgentTurn } from '../run-agent-turn.js';
+import { SUSPENDED_TOOL_REFUSAL } from '../suspension-refusal.js';
 import { toolOperationId } from '../tool-operation-identity.js';
 import type {
   Cancellation,
@@ -1511,9 +1512,16 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(written.map((w) => w.question)).toEqual([false, true]);
   });
 
-  it('empties active tools when the turn is already suspended', async () => {
-    const model = runner((input) => {
-      expect(input.activeTools).toEqual([]);
+  // L2-3: suspension no longer empties the tool list (that changed the bytes a
+  // step sent); the definitions stay and a call is refused at execution.
+  it('keeps the tool list when the turn is already suspended and refuses the call', async () => {
+    const model = runner(async (input) => {
+      expect(input.activeTools).toEqual(['read']);
+      const read = input.tools.read;
+      if (read?.execute === undefined) throw new Error('Expected the read tool');
+      expect(await read.execute({}, { toolCallId: 'call-1', messages: [], context: {} })).toEqual(
+        SUSPENDED_TOOL_REFUSAL
+      );
       return stepResult();
     });
     const result = await runAgentTurn(
@@ -1829,11 +1837,13 @@ describe('runAgentTurn resumable coordinator', () => {
 
   it('keeps the pre-write model disclosure conditional when persistence later fails', async () => {
     const model = runner((input) => {
-      expect(input.instructions).toContain('Worksmith will attempt');
-      expect(input.instructions).toContain('Persistence can fail');
-      expect(input.instructions).toContain('receipt is the authority');
-      expect(input.instructions).not.toContain('will be remembered');
-      expect(input.instructions).not.toContain('confirms the save');
+      // L2-3: the disclosure rides the volatile block on the newest user message.
+      const told = JSON.stringify(input.messages.at(-1)?.content);
+      expect(told).toContain('Worksmith will attempt');
+      expect(told).toContain('Persistence can fail');
+      expect(told).toContain('receipt is the authority');
+      expect(told).not.toContain('will be remembered');
+      expect(told).not.toContain('confirms the save');
       return stepResult({ text: 'I have noted your request; check the task receipt.' });
     });
     const result = await runAgentTurn(

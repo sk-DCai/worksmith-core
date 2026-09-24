@@ -411,10 +411,14 @@ describe('what survives (J2)', () => {
     // writes memory, so the digest is a fact about the store, not about the
     // surface, and no number of compactions can touch it.
     expect(recallDigest).toHaveBeenCalledTimes(1);
-    // The taught fact rode in `instructions`, which the summarization call
-    // replays byte-identically and which is not part of `messages` at all.
-    expect(requests[0]).toContain('Saad prefers pnpm over npm.');
-    expect(runner.dispatches[0]?.instructions).toContain('Saad prefers pnpm over npm.');
+    // L2-3: the digest rides this turn's volatile block, on the NEWEST user
+    // message — in the retained tail, never in the compressed region — and the
+    // persona rides `instructions`, which the summarization call replays
+    // byte-identically.
+    expect(requests[0]).toBe(runner.dispatches[0]?.instructions);
+    const newest = runner.dispatches[0]?.messages.at(-1);
+    expect(newest?.role).toBe('user');
+    expect(JSON.stringify(newest?.content)).toContain('Saad prefers pnpm over npm.');
   });
 });
 

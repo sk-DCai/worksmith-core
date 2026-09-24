@@ -19,6 +19,8 @@ import {
   type PromptFragmentKind,
 } from '../prompts/prompt-fragment.js';
 import { DEFAULT_AGENT_TEMPLATE } from '../prompts/prompt-registry.js';
+import { renderStableSkillIndex } from '../prompts/stable-skill-index.js';
+import { renderVolatileTurnContext } from '../prompts/volatile-context.js';
 import type { BuiltPrompt, PromptBuilder, PromptBuilderInput } from './types.js';
 
 const DEFAULT_MEMORY_LIMIT = 5;
@@ -69,6 +71,15 @@ function explicitTeachSystemNote(
   return lines.join(' ');
 }
 
+/** The stable skill slot: the attached-skill index, or a legacy provider's string section. */
+function stableSkillFragment(input: PromptBuilderInput): PromptFragment | null {
+  if (input.skillIndex && input.skillIndex.length > 0) {
+    const text = renderStableSkillIndex(input.skillIndex);
+    return text ? { kind: 'skill_context', text } : null;
+  }
+  return buildSkillContextFragment(input.skillContextSection);
+}
+
 /**
  * The pattern kinds the write authority will mask across the disclosed
  * candidates — the SAME masker over the SAME capped candidate set the finalizer
@@ -101,6 +112,12 @@ export function createDefaultPromptBuilder(
   const durableLimit = options.durableMemoryLimit ?? DEFAULT_MEMORY_LIMIT;
   const evidenceLimit = options.evidenceMemoryLimit ?? DEFAULT_MEMORY_LIMIT;
 
+  // L2-3: two blocks. The STABLE block (the template below) holds only what is
+  // the same from turn to turn, so the provider's automatic prefix cache hits
+  // from the second turn. Everything per-turn — identity, clock, teach note,
+  // granted folders, recalled memory, a mentioned skill's body — is the
+  // VOLATILE block, which turn preparation appends to the newest user message.
+  // The content is what the model was always told; only where it sits moved.
   const buildWithFragments = (input: PromptBuilderInput): BuiltPrompt => {
     const identity = buildRuntimeIdentityContext({
       agentId: input.agentId,
@@ -114,51 +131,46 @@ export function createDefaultPromptBuilder(
         evidenceLimit,
       },
     });
+    // Driven by `userPrompt` alone: empty unless the person wrote this run's input (S-1).
     const persistableTeaches = extractPersistableTeachCandidates(input.userPrompt);
     const teachNote =
       persistableTeaches.length > 0
-        ? `\n\n${explicitTeachSystemNote(
+        ? explicitTeachSystemNote(
             persistableTeaches.length,
             teachRedactionPatterns(persistableTeaches)
-          )}`
-        : '';
+          )
+        : null;
     const fragments: Record<PromptFragmentKind, PromptFragment | null> = {
-      system_rules: buildSystemRulesFragment(
-        `${systemRules}${teachNote}\n\nAgent: ${input.agentId}.\nConversation: ${input.conversationId}.`
-      ),
+      system_rules: buildSystemRulesFragment(systemRules),
       agent_persona: buildAgentPersonaFragment(input.agentPersona),
       // D-64: unconditional, and deliberately not a function of the model, the
       // agent or the turn. The template decides where it lands (directly after
       // the persona); this decides only that it always lands.
       messaging_voice: buildMessagingVoiceFragment(),
-      // The clock, stated once per turn from the instant and zone the loop
-      // resolved. Per-turn text, like the memory digest below it — which is
-      // exactly why it is safe: the capability epoch is computed from the
-      // agent's capability surface, never from this prompt.
-      current_time: buildCurrentTimeFragment({
-        nowMs: input.nowMs,
-        timeZone: input.timeZone,
-      }),
+      current_time: null,
       design_system: buildDesignSystemFragment(input.designSystem),
-      memory_digest:
-        memoryBlock.length > 0
-          ? {
-              kind: 'memory_digest',
-              text: memoryBlock.slice(0, PROMPT_FRAGMENT_TEXT_MAX_CHARS),
-              itemCount: 0,
-            }
-          : null,
+      memory_digest: null,
       // F-60: a slot like every other section, so `DEFAULT_AGENT_TEMPLATE`
       // decides where it lands. It used to bypass the template entirely.
-      skill_context: input.verifiedSkillContext
-        ? buildVerifiedSkillContextFragment(input.verifiedSkillContext)
-        : buildSkillContextFragment(input.skillContextSection),
+      skill_context: stableSkillFragment(input),
     };
-    return buildSystemPromptWithFragments({
+    const stable = buildSystemPromptWithFragments({
       identity,
       template: DEFAULT_AGENT_TEMPLATE,
       fragments,
     });
+    const volatileContext = renderVolatileTurnContext([
+      `Agent: ${input.agentId}.\nConversation: ${input.conversationId}.`,
+      // The clock, stated once per turn from the instant and zone the loop
+      // resolved. Never part of the capability epoch, which is computed from the
+      // agent's capability surface rather than from this text.
+      buildCurrentTimeFragment({ nowMs: input.nowMs, timeZone: input.timeZone })?.text,
+      teachNote,
+      ...(input.turnContextNotes ?? []),
+      memoryBlock.slice(0, PROMPT_FRAGMENT_TEXT_MAX_CHARS),
+      buildVerifiedSkillContextFragment(input.verifiedSkillContext)?.text,
+    ]);
+    return { ...stable, volatileContext };
   };
   return {
     build: (input) => buildWithFragments(input).instructions,

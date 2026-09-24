@@ -239,6 +239,11 @@ describe('prepareAgentTurn design system', () => {
 });
 
 describe('prepareAgentTurn inbound attachments', () => {
+  // L2-3: the turn's volatile block rides last, after every part the person sent.
+  const VOLATILE_TAIL = {
+    type: 'text',
+    text: expect.stringContaining('<WORKSMITH_TURN_CONTEXT>'),
+  };
   // Owned bytes, because that is the only way an attachment reaches a model in a
   // local desktop app: there is no file host, and the encoder no longer carries
   // the revsmith-era signed-URL branch that nothing here ever populated.
@@ -291,6 +296,7 @@ describe('prepareAgentTurn inbound attachments', () => {
       { type: 'text', text: 'hello' },
       expect.objectContaining({ type: 'image', image: Uint8Array.from([1, 2, 3]) }),
       { type: 'text', text: 'Attached file notes.txt:\nowned attachment words' },
+      VOLATILE_TAIL,
     ]);
   });
 
@@ -320,6 +326,7 @@ describe('prepareAgentTurn inbound attachments', () => {
         type: 'text',
         text: 'Attached file voice.ogg:\nVoice note transcript:\nPlease ship the report.',
       },
+      VOLATILE_TAIL,
     ]);
   });
 
@@ -346,6 +353,7 @@ describe('prepareAgentTurn inbound attachments', () => {
     expect(result.value.userContent).toEqual([
       { type: 'text', text: 'hello' },
       expect.objectContaining({ type: 'file', filename: 'brief.pdf' }),
+      VOLATILE_TAIL,
     ]);
   });
 
@@ -361,6 +369,7 @@ describe('prepareAgentTurn inbound attachments', () => {
     expect(result.value.userContent).toEqual([
       { type: 'text', text: 'hello' },
       { type: 'text', text: 'A file is attached: brief.pdf (fileId: file-1).' },
+      VOLATILE_TAIL,
     ]);
   });
 
@@ -389,6 +398,7 @@ describe('prepareAgentTurn inbound attachments', () => {
     expect(result.value.userContent).toEqual([
       { type: 'text', text: 'hello' },
       { type: 'text', text: 'A file is attached: brief.pdf (fileId: file-1).' },
+      VOLATILE_TAIL,
     ]);
   });
 
@@ -457,17 +467,21 @@ describe('verified first-party instruction context', () => {
     ],
   };
 
-  it('retains a complete body beyond the legacy budget and records its identity in the capability surface', async () => {
+  // L2-3: complete bodies are per-turn context, so they ride the volatile block
+  // and stay out of both the cached stable block and the capability epoch.
+  it('carries a complete body beyond the legacy budget in the turn’s volatile block', async () => {
     const result = await prepare({
       ports: ports({ skillContext: { loadAvailableSkillsContext: async () => context } }),
     });
     if (!result.ok) throw new Error('preparation failed');
-    expect(result.value.instructions).toContain(context.skills[0]?.body);
-    expect(result.value.instructions).toContain('worksmith:planning');
-    expect(result.value.instructions).toContain(context.skills[0]?.contentHash);
-    expect(result.value.instructions).toContain('VERIFIED_FIRST_PARTY_SKILLS');
+    const userText = JSON.stringify(result.value.userContent);
+    expect(userText).toContain('FINAL WORKFLOW STEP');
+    expect(userText).toContain('worksmith:planning');
+    expect(userText).toContain(context.skills[0]?.contentHash);
+    expect(userText).toContain('VERIFIED_FIRST_PARTY_SKILLS');
+    expect(result.value.instructions).not.toContain('FINAL WORKFLOW STEP');
     expect(result.value.instructions).not.toContain('UNTRUSTED_SKILL_CONTEXT');
-    expect(result.value.capabilitySurface.skillIndex).toContain('FINAL WORKFLOW STEP');
+    expect(result.value.capabilitySurface.skillIndex).toBeNull();
   });
 
   it('builds the actual tools once before reading context and keeps non-enumerable capability metadata', async () => {

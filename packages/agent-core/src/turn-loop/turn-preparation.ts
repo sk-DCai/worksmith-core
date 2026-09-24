@@ -10,9 +10,11 @@ import {
   projectToolFinishEvidence,
   projectUserMessageEvidence,
 } from '../memory/evidence-capture.js';
-import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.js';
+import { renderStableSkillIndex } from '../prompts/stable-skill-index.js';
+import { appendVolatileUserContext } from '../prompts/volatile-context.js';
 import { createToolResultSpill } from '../spill/policy.js';
 import { DelegationUpgradeRefusal } from '../tools/delegation/delegation-upgrade-refusal.js';
+import { type SkillIndexEntry, skillIndexSchema } from '../tools/skills/catalogue-port.js';
 import { getGatedToolMetadata } from '../tools/tool-metadata.js';
 import { assembleUserContent } from './attachment-parts.js';
 import { canonicalHash } from './canonical-hash.js';
@@ -20,6 +22,9 @@ import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import { personAuthoredPrompt } from './person-authored-input.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
+import type { SkillContextResult } from './skill-context-port.js';
+import { loadMentionedSkills, mentionedSkillNames } from './skill-mentions.js';
+import { refuseToolsWhileSuspended } from './suspension-refusal.js';
 import {
   summarizeToolResultForEvidence,
   wrapToolsWithToolFinishCallback,
@@ -39,8 +44,10 @@ const DEFAULT_PROMPT_BUILDER = createDefaultPromptBuilder();
 
 export interface PreparedAgentTurn {
   readonly history: readonly ModelMessage[];
+  /** The person's shaped content, then the volatile block (L2-3) appended once. */
   readonly userContent: UserContent;
   readonly modelId: string;
+  /** The stable block (L2-3): byte-identical from turn to turn for an unchanged agent. */
   readonly instructions: string;
   readonly instructionFragments: readonly { readonly name: string; readonly hash: string }[];
   readonly tools: ToolSet;
@@ -142,11 +149,14 @@ export async function prepareAgentTurn(input: {
   });
   if (!toolsResult.ok) return toolsResult;
 
+  // S-1: only the person's own words teach, or load a skill by mention.
+  const personPrompt = personAuthoredPrompt(input.turn, input.ports);
   const promptContext = await loadPromptContext({
     turn: input.turn,
     ports: input.ports,
     digestLimit: input.digestLimit,
     inventory: toolsResult.value.inventory,
+    personPrompt,
   });
   const prompt = await resolvePrompt(input.ports.promptBuilder, {
     agentId: input.turn.agentId,
@@ -155,11 +165,13 @@ export async function prepareAgentTurn(input: {
     ...(input.turn.projectId ? { projectId: input.turn.projectId } : {}),
     // Read only by the explicit-teach disclosure: empty unless the person wrote
     // this run's input (S-1), so the model is never told a peer's line is saved.
-    userPrompt: personAuthoredPrompt(input.turn, input.ports) ?? '',
+    userPrompt: personPrompt ?? '',
     digestSnippets: promptContext.digestHits,
     designSystem: promptContext.designSystem,
     skillContextSection: promptContext.skillContextSection,
     verifiedSkillContext: promptContext.verifiedSkillContext,
+    skillIndex: promptContext.skillIndex,
+    turnContextNotes: toolsResult.value.turnContextNotes,
     agentPersona: agentPersona(agentSnapshot),
     // The clock the prompt states. Read from the loop's injected `now`, not from
     // `Date.now()`, so a test can prepare two turns an hour apart; and kept out
@@ -173,7 +185,7 @@ export async function prepareAgentTurn(input: {
     ok: true,
     value: {
       history: historyResult.value,
-      userContent,
+      userContent: appendVolatileUserContext(userContent, prompt.volatileContext),
       modelId,
       instructions: prompt.instructions,
       instructionFragments: prompt.instructionFragments,
@@ -188,8 +200,9 @@ export async function prepareAgentTurn(input: {
         persona: agentPersona(agentSnapshot),
         title: agentTitle(agentSnapshot),
         description: null,
-        skillIndex: promptContext.verifiedSkillContext
-          ? (buildVerifiedSkillContextFragment(promptContext.verifiedSkillContext)?.text ?? null)
+        // The index, never bodies: a mentioned skill's body is per-turn text.
+        skillIndex: promptContext.skillIndex
+          ? renderStableSkillIndex(promptContext.skillIndex)
           : promptContext.skillContextSection,
         rulesText: promptContext.designSystem,
       },
@@ -314,9 +327,11 @@ async function loadPromptContext(input: {
     readonly tools: readonly string[];
     readonly capabilities: readonly string[];
   };
+  readonly personPrompt: string | null;
 }): Promise<{
   readonly skillContextSection: string | null;
   readonly verifiedSkillContext: LoadedSkillContext | null;
+  readonly skillIndex: readonly SkillIndexEntry[] | null;
   readonly designSystem: string | null;
   readonly digestHits: readonly MemoryRecallSnippet[];
 }> {
@@ -346,12 +361,42 @@ async function loadPromptContext(input: {
     ),
   ]);
   const verified = loadedSkillContextSchema.safeParse(skillContextSection);
+  const skillIndex = attachedSkillIndex(skillContextSection, ports.logger);
+  const personPrompt = input.personPrompt;
+  const mentioned =
+    skillIndex && personPrompt
+      ? await safeCall(ports.logger, 'skillContext.readAttachedSkill', () =>
+          loadMentionedSkills(
+            ports.skillContext,
+            { ...shared, inventory: input.inventory },
+            mentionedSkillNames(personPrompt, skillIndex)
+          )
+        )
+      : null;
   return {
     skillContextSection: typeof skillContextSection === 'string' ? skillContextSection : null,
-    verifiedSkillContext: verified.success ? verified.data : null,
+    verifiedSkillContext: verified.success ? verified.data : mentioned,
+    skillIndex,
     designSystem: designSystem ?? null,
     digestHits: digestHits ?? [],
   };
+}
+
+/** A provider's attached-skill index, validated at the boundary; an invalid one is dropped loudly. */
+function attachedSkillIndex(
+  value: SkillContextResult,
+  logger: RunAgentTurnPorts['logger']
+): readonly SkillIndexEntry[] | null {
+  if (value === null || typeof value === 'string' || value.kind !== 'attached-skill-index') {
+    return null;
+  }
+  const parsed = skillIndexSchema.safeParse(value.entries);
+  if (parsed.success) return parsed.data.length > 0 ? parsed.data : null;
+  logger.warn(
+    'skillContext returned an invalid skill index',
+    safeLogContext('skill_index_invalid')
+  );
+  return null;
 }
 
 async function buildTools(input: {
@@ -370,6 +415,7 @@ async function buildTools(input: {
           readonly tools: readonly string[];
           readonly capabilities: readonly string[];
         };
+        readonly turnContextNotes: readonly string[];
       };
     }
   | { readonly ok: false; readonly error: PrepareAgentTurnError }
@@ -388,9 +434,12 @@ async function buildTools(input: {
         ? { localFileWorkspaceGrantId: input.turn.localFileWorkspaceGrantId }
         : {}),
     });
-    const tools = input.extendTools
+    const extended = input.extendTools
       ? input.extendTools(registeredTools, input.modelId)
       : registeredTools;
+    const tools = input.ports.suspension
+      ? refuseToolsWhileSuspended(extended, input.ports.suspension)
+      : extended;
     const callback = createToolFinishCallback({
       turn: input.turn,
       ports: input.ports,
@@ -401,6 +450,7 @@ async function buildTools(input: {
     return {
       ok: true,
       value: {
+        turnContextNotes: turnContextNotes(tools, input.ports.logger),
         inventory: {
           tools: Object.keys(tools),
           capabilities: [
@@ -436,6 +486,25 @@ async function buildTools(input: {
           : safeTurnError('tool_registry_failed'),
     };
   }
+}
+
+/**
+ * Live tool context for the volatile block (L2-3), in registry order. Read from
+ * gate metadata before the lifecycle wrap, which does not carry it. A note that
+ * fails to read is left out; the tool itself still enforces live grants.
+ */
+function turnContextNotes(tools: ToolSet, logger: RunAgentTurnPorts['logger']): string[] {
+  return Object.values(tools).flatMap((definition) => {
+    const read = getGatedToolMetadata(definition)?.turnContext;
+    if (read === undefined) return [];
+    try {
+      const note = read();
+      return note ? [note] : [];
+    } catch {
+      logger.warn('tool turn context failed', safeLogContext('tool_turn_context_failed'));
+      return [];
+    }
+  });
 }
 
 function createToolFinishCallback(input: {
@@ -502,7 +571,11 @@ async function captureEvidence(input: {
 async function resolvePrompt(
   builder: PromptBuilder | undefined,
   promptInput: PromptBuilderInput
-): Promise<Pick<PreparedAgentTurn, 'instructions' | 'instructionFragments'>> {
+): Promise<
+  Pick<PreparedAgentTurn, 'instructions' | 'instructionFragments'> & {
+    readonly volatileContext: string | null;
+  }
+> {
   const selected = builder ?? DEFAULT_PROMPT_BUILDER;
   const rendered = selected.buildWithFragments
     ? await selected.buildWithFragments(promptInput)
@@ -525,6 +598,7 @@ async function resolvePrompt(
     : [{ name: 'instructions (opaque)', text: rendered.instructions }];
   return {
     instructions: rendered.instructions,
+    volatileContext: 'volatileContext' in rendered ? (rendered.volatileContext ?? null) : null,
     instructionFragments: await Promise.all(
       fragments.map(async (fragment) => ({
         name: fragment.name,

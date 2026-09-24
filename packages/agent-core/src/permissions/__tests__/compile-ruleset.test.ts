@@ -874,6 +874,32 @@ describe('compileRulesetForAgent', () => {
     });
   });
 
+  // L2-3 (CL-182): without this defaults entry the key falls through to `ask`,
+  // and the promised "no approval card" for reading an attached skill fails.
+  describe('reading an attached skill is its own permission (skill.read)', () => {
+    const read = { permission: 'skill.read', target: 'skill:attached' };
+
+    it('allows by default, stated as a visible rule rather than assumed', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:skill.read',
+            permission: 'skill.read',
+            pattern: '**',
+            action: 'allow',
+          },
+        ])
+      );
+      expect(evaluatePermission(read, ruleset)).toMatchObject({ effect: 'allow' });
+    });
+
+    it('a folder-grant pattern can never match the skill target', () => {
+      expect(matchesPattern(grantSubtreePattern('/Users/jo/Design'), read.target)).toBe(false);
+      expect(matchesPattern('/**', read.target)).toBe(false);
+    });
+  });
+
   /*
    * Durable rule ids (plan §7 W0b item 7, §5 specificity row). The compiler is
    * the only place a product row's primary key can enter the permission system —

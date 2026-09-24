@@ -126,6 +126,7 @@ describe('standingGrantExpressible', () => {
       'schedule.set_enabled',
       'schedule.update',
       'notify.user',
+      'skill.read',
     ]);
   });
 });

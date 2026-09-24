@@ -53,7 +53,9 @@ function harness(runOrigin?: RunAgentTurnPorts['runOrigin']): {
     timelineProjection: { writeMessageTimeline: async () => ok(undefined) },
     modelStepRunner: {
       async runModelStep(input: ModelStepInput) {
-        sinks.instructions.push(input.instructions);
+        // Everything the model is told: the teach note rides the volatile block
+        // in the newest user message since L2-3, not the instructions.
+        sinks.instructions.push(input.instructions, JSON.stringify(input.messages));
         return {
           uiMessages: [
             { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'ok' }] },

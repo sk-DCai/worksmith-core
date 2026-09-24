@@ -280,6 +280,65 @@ async function suspendApprovedWrite(
   };
 }
 
+/**
+ * L2-3 (card v1.1): `activeTools` changes the tool definitions the SDK sends,
+ * and a changed definition list breaks the provider's cached prompt prefix. These
+ * compare what the PROVIDER received — the mock model's recorded call options —
+ * rather than any fingerprint of the registry.
+ */
+describe('the same tool definitions on every step (L2-3)', () => {
+  it('sends identical tools and prompt start on consecutive steps of one turn', async () => {
+    const gate = createGateStub();
+    gate.approved.add('call-write-1');
+    const harness = createWriteHarness();
+    let generation = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        generation += 1;
+        return generation === 1 ? suspendingWriteStream() : textStream('Saved.');
+      },
+    });
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: createAiSdkModelStepRunner({
+          resolveModel: () => model,
+          toolApproval: gate.resolver,
+        }),
+        toolRegistry: { buildTools: async () => harness.tools },
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(harness.written).toEqual([WRITE_INPUT]);
+    const [first, second] = model.doStreamCalls;
+    expect(second).toBeDefined();
+    expect(JSON.stringify(second?.tools)).toBe(JSON.stringify(first?.tools));
+    // The system prompt and the first user message (with its volatile tail).
+    expect(JSON.stringify(second?.prompt.slice(0, 2))).toBe(
+      JSON.stringify(first?.prompt.slice(0, 2))
+    );
+  });
+
+  it('sends identical tools and prompt start after an approval suspension resumes', async () => {
+    const run = await suspendApprovedWrite();
+    run.approvalResolution.setResolution({
+      resolutionId: 'resolution-l2-3',
+      approvalId: run.approvalId,
+      toolCallId: run.toolCallId,
+      approved: true,
+    });
+    run.gate.approved.add(run.toolCallId);
+    expect(await runAgentTurn(baseInput(), run.ports())).toMatchObject({ ok: true });
+    const [suspended, resumed] = run.model.doStreamCalls;
+    expect(resumed).toBeDefined();
+    expect(JSON.stringify(suspended?.tools)).toContain('fs.write');
+    expect(JSON.stringify(resumed?.tools)).toBe(JSON.stringify(suspended?.tools));
+    expect(JSON.stringify(resumed?.prompt.slice(0, 2))).toBe(
+      JSON.stringify(suspended?.prompt.slice(0, 2))
+    );
+  });
+});
+
 describe('approved fs.write replay through the real SDK resume surface', () => {
   it('reserves both model steps for an approved write and its final answer', async () => {
     const run = await suspendApprovedWrite({ maxSteps: 2 });

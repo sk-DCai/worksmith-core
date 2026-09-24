@@ -27,8 +27,9 @@
 //
 // WHY TAUGHT MEMORY IS SAFE, STATED PRECISELY. `prepareAgentTurn` calls
 // `ports.memoryRead.recallDigest(...)` on every turn and folds the result into
-// `instructions` (see `loadPromptContext` and `default-prompt-builder`'s
-// `memory_digest` section). Compaction's only inputs are `messages`, and its
+// that turn's volatile block on the newest user message (L2-3; see
+// `loadPromptContext` and `default-prompt-builder`), so every turn re-reads it
+// from the store. Compaction's only inputs are `messages`, and its
 // only durable write is `transcript_summaries`. There is no path from a
 // compaction to `memory_items`: not a delete, not an update, not a read. A fact
 // taught in turn 3 is recalled in turn 300 from the store, not from the surface,
@@ -68,7 +69,7 @@ export const COMPACTION_SURVIVAL_POLICY: readonly SurvivalRule[] = [
   {
     content: 'memory digests and user-pinned facts',
     tier: 'outside_context',
-    enforcedAt: 'default-prompt-builder.ts memory_digest section',
+    enforcedAt: 'default-prompt-builder.ts volatile block, re-recalled every turn',
   },
   {
     content: 'agent instructions and persona',

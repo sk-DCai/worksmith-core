@@ -444,22 +444,14 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
-    // Messaging another agent in THIS workspace allows — the one non-filesystem
-    // key that does, and the exception is argued rather than assumed (D-A5).
-    // The three keys above all leave the machine: a program can do anything the
-    // user can, an app call reaches a third party under the user's own
-    // credentials, and a fetch tells a stranger the user is looking. A message
-    // to a peer leaves nothing and confers nothing: the recipient is an agent
-    // the user created and scoped, and every step it then takes is judged
-    // against ITS own posture, rules and folder grants at the moment it takes
-    // them. Asking here would put a card in front of "tell Ops about this" while
-    // changing nothing about what Ops may do — consent fatigue bought for no
-    // authority.
-    //
-    // Stated rather than left to the evaluator's fallthrough, which would make
-    // it `ask`. A rule the user can see is also a rule the user can override:
-    // a `deny a2a.message **` in a later layer wins, which is the whole reason
-    // the tool carries gate metadata instead of being registered ungated.
+    // Messaging another agent in THIS workspace allows (D-A5). Commands, app calls
+    // and fetches leave the machine; a message to a peer leaves nothing and confers
+    // nothing — the recipient is an agent the user created and scoped, and every
+    // step it takes is judged against ITS own posture, rules and grants. Asking
+    // would put a card in front of "tell Ops about this" for no authority. Stated
+    // rather than left to the evaluator's `ask` fallthrough, so a user's
+    // `deny a2a.message **` in a later layer wins — the reason the tool carries
+    // gate metadata instead of being registered ungated.
     {
       id: builtinRuleId('defaults', 'a2a.message'),
       permission: 'a2a.message',
@@ -494,6 +486,14 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
     {
       id: builtinRuleId('defaults', 'notify.user'),
       permission: 'notify.user',
+      pattern: '**',
+      action: 'allow',
+    },
+    // Reading a skill already attached to this agent reaches nothing and changes
+    // nothing (L2-3, CL-182); a user's `deny skill.read **` still wins.
+    {
+      id: builtinRuleId('defaults', 'skill.read'),
+      permission: 'skill.read',
       pattern: '**',
       action: 'allow',
     },

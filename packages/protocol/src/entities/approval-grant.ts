@@ -172,6 +172,9 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // durable category describes "may show me a banner". An "Always allow" here
   // would mint a row claiming consent about a folder.
   'notify.user',
+  // Reading an attached skill (L2-3): allowed outright by default, and no
+  // durable category describes it, so the same F-59 pair applies.
+  'skill.read',
 ];
 
 /**

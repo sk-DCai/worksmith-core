@@ -2,180 +2,29 @@ import { type ModelMessage, pruneMessages } from 'ai';
 
 import { estimateMessageTokens } from './token-estimate.js';
 
-const INITIAL_READ_TOOL_NAMES = new Set([
-  'tool_search',
-  'tool_load',
-  'COMPOSIO_MANAGE_CONNECTIONS',
-  'COMPOSIO_WAIT_FOR_CONNECTIONS',
-  'COMPOSIO_SEARCH_TOOLS',
-  'COMPOSIO_GET_TOOL_SCHEMAS',
-  'COMPOSIO_MULTI_EXECUTE_TOOL',
-  'COMPOSIO_LIST_TRIGGER_TYPES',
-  'COMPOSIO_LIST_TRIGGERS',
-  'COMPOSIO_LIST_ACTIVE_TRIGGERS',
-  'COMPOSIO_CREATE_TRIGGER',
-  'COMPOSIO_ENABLE_TRIGGER',
-  'ls',
-  'glob',
-  'grep',
-  'read',
-  'stat',
-  'preview',
-  'memory_search',
-  'memory_read',
-  'digest_search',
-  'messages_search',
-  'result_read',
-  'load_skill',
-  'skill_file_read',
-  'request_user_approval',
-  'request_user_input',
-  'start_task',
-]);
-
-/**
- * W3: the tools the local composition builds are ALWAYS active. Their use is
- * governed by the permission gate (evaluate → allow/ask/deny at the tool
- * lifecycle), not by progressive tool disclosure — and the production W3
- * composition ships ONLY these tools, with no tool_search/tool_load wired, so
- * filtering them out would expose an empty active-tool set to a live model and
- * make a gated write unreachable (caught by the S8 live drive).
- *
- * `shell.run` and `web.fetch` belong here for the same reason and not because
- * they are safe: being gated hard is not the same as being reachable, and a
- * tool the composition builds but this list omits is one the model never sees
- * at all.
- *
- * The two capability tools carry the most weight of any name in this set: they
- * are the ENTIRE model-facing surface of every connected app, so omitting them
- * would make every connected app unreachable at once, silently, with the
- * catalog and the permission gate both working perfectly behind them.
- *
- * F-76: this list is no longer what makes a local tool reachable — see
- * {@link DEFERRAL_MECHANISM_TOOL_NAMES}. It survives because it is still the
- * correct INITIAL set for a composition that does ship the mechanism, and the
- * fix must not decide that question by deleting it.
- */
-const INITIAL_LOCAL_TOOL_NAMES = new Set([
-  'fs.read',
-  'fs.write',
-  'fs.edit',
-  'fs.list',
-  'fs.search',
-  'fs.write_sheet',
-  // W6's document operations. They carry the same `fs.read` / `fs.write`
-  // permission keys the tools above do — reading a `.docx` is reading a file —
-  // so they add reach, never a new door.
-  'sheet.read',
-  'doc.read',
-  'doc.create',
-  'pdf.read_text',
-  'pdf.create',
-  'shell.run',
-  'web.fetch',
-  'search_capabilities',
-  'execute_capability',
-]);
-
-/**
- * The only two tools that can ever hand a withheld tool over mid-run, and the
- * precondition for calling any of this "deferral" at all.
- *
- * F-76 — THE CLASS, seventh sighting. Everything above is a ported mechanism:
- * progressive tool disclosure, where a large catalog is kept out of the model's
- * schema until `tool_search` finds a tool and `tool_load` activates it. Neither
- * tool has ever been built in this codebase (F-27; the system prompt now says
- * outright that the listed tools are the only ones that exist), so in THIS
- * product the filter had exactly one direction: it could remove a name from the
- * model's schema and nothing could ever put one back. A list of names that can
- * only subtract, maintained separately from the registry it subtracts from, is
- * a silent-omission machine — and it duly omitted `fs.write_sheet`, which
- * shipped implemented, wired, gated, unit-covered and uncallable.
- *
- * So the allow-lists now apply only where they can mean what they say: when the
- * composition ships the mechanism that can undo them. Nothing is weakened —
- * with `tool_search`/`tool_load` wired the gating is byte-for-byte what it was,
- * and the permission gate, which is what actually guards these tools, is not
- * involved here at all and never was. What changes is that a composition with
- * no way to un-defer a tool can no longer defer one forever by accident, which
- * makes the NEXT tool reachable by construction rather than by someone
- * remembering to edit this file.
- */
-const DEFERRAL_MECHANISM_TOOL_NAMES = new Set(['tool_search', 'tool_load']);
-
-const REPEAT_HOOK_TOOL_NAMES = new Set(['request_user_approval', 'request_user_input']);
 const DEPRECATED_TOOL_NAMES = new Set(['COMPOSIO_CONNECT_APP']);
 const DEFAULT_MAX_MESSAGES = 32;
 const DEFAULT_HEAD_MESSAGES = 4;
 const DEFAULT_TAIL_MESSAGES = 18;
 const DEFAULT_TOOL_RETENTION_MESSAGES = 18;
 
+/**
+ * The tool names a turn offers the model: every registered tool except the
+ * deprecated ones, and the SAME list on every step of the turn (L2-3).
+ *
+ * `activeTools` changes the tool definitions the SDK sends, so a list that
+ * moved between steps broke the provider's cached prompt prefix mid-turn. This
+ * used to be step-dependent: a progressive-disclosure filter (withhold a tool
+ * until `tool_load` handed it over) and a hook that hid `request_user_*` after
+ * first use. Neither mechanism exists in this product — `tool_search` and
+ * `tool_load` were never built (F-27, F-76) and the real question tool is
+ * `ask_user` — so both only ever subtracted. A future disclosure mechanism must
+ * keep the definitions constant and refuse at execution instead.
+ */
 export function selectTaskActiveToolNames(input: {
   readonly availableToolNames: readonly string[];
-  readonly stepNumber: number;
-  readonly priorToolNames: readonly string[];
-  readonly loadedToolNames?: readonly string[];
 }): string[] {
-  const prior = new Set(input.priorToolNames);
-  const loaded = new Set(input.loadedToolNames ?? []);
-  // Withholding a tool is DEFERRAL only if something can later hand it over.
-  // Where the mechanism is absent the same code is deletion, and a registered
-  // tool missing from the lists below is one the model can never call (F-76).
-  const deferralIsPossible = input.availableToolNames.some((name) =>
-    DEFERRAL_MECHANISM_TOOL_NAMES.has(name)
-  );
-  return input.availableToolNames.filter((name) => {
-    if (DEPRECATED_TOOL_NAMES.has(name)) return false;
-    if (
-      deferralIsPossible &&
-      !INITIAL_READ_TOOL_NAMES.has(name) &&
-      !INITIAL_LOCAL_TOOL_NAMES.has(name) &&
-      !loaded.has(name)
-    ) {
-      return false;
-    }
-    if (REPEAT_HOOK_TOOL_NAMES.has(name) && prior.has(name)) return false;
-    return true;
-  });
-}
-
-export function loadedToolNamesFromSteps(steps: readonly unknown[]): string[] {
-  const loaded = new Set<string>();
-  for (const step of steps) {
-    if (step === null || typeof step !== 'object') continue;
-    const record = step as Record<string, unknown>;
-    const candidates = [record.toolResults, record.toolCalls].filter(Array.isArray);
-    for (const item of candidates.flat()) {
-      if (!isToolLoadItem(item)) continue;
-      collectLoadedToolNames(item, loaded);
-    }
-  }
-  return [...loaded];
-}
-
-function isToolLoadItem(item: unknown): boolean {
-  if (item === null || typeof item !== 'object') return false;
-  const record = item as Record<string, unknown>;
-  const nested =
-    record.toolCall !== null && typeof record.toolCall === 'object'
-      ? (record.toolCall as Record<string, unknown>).toolName
-      : undefined;
-  return (record.toolName ?? nested) === 'tool_load';
-}
-
-function collectLoadedToolNames(value: unknown, loaded: Set<string>, depth = 0): void {
-  if (depth > 5 || value === null || typeof value !== 'object') return;
-  if (Array.isArray(value)) {
-    for (const item of value) collectLoadedToolNames(item, loaded, depth + 1);
-    return;
-  }
-  const record = value as Record<string, unknown>;
-  if (typeof record.name === 'string' && record.name.length > 0) {
-    loaded.add(record.name);
-  }
-  for (const key of ['output', 'result', 'data', 'tools', 'modelVisible', 'descriptors']) {
-    collectLoadedToolNames(record[key], loaded, depth + 1);
-  }
+  return input.availableToolNames.filter((name) => !DEPRECATED_TOOL_NAMES.has(name));
 }
 
 /**

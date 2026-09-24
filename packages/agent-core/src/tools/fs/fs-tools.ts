@@ -18,7 +18,7 @@ import type {
   FolderGrantsSource,
   WriteFileOptions,
 } from './file-workspace-port.js';
-import { fsWriteDescription } from './granted-folders.js';
+import { FS_WRITE_DESCRIPTION, grantedFoldersNote } from './granted-folders.js';
 import { createInMemoryFileReadReceipts, type FileReadReceipts } from './read-receipts.js';
 import {
   findMatchingLines,
@@ -294,7 +294,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   });
 
   const writeTool = tool({
-    description: fsWriteDescription(grantsNow(), ctx.homeDir),
+    description: FS_WRITE_DESCRIPTION,
     inputSchema: writeInputSchema,
     async execute(input: WriteInput, control: ExecutionAbortOptions = {}) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
@@ -568,10 +568,9 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
             // disk, not against a sheet that never landed.
             if (!result.ok) return { ok: false as const, error: result.error };
             receipts.observed(resolved, result.value.contentHash);
-            // NONE of these field names is a bulk-content key the public sanitizer
-            // blanks (`body`/`contents`/`data`/`raw`), so the outcome renders in the
-            // transcript instead of reading as [REDACTED] (the trap the fs.search
-            // result hit). `bytesWritten` is the size, never the bytes themselves.
+            // NONE of these names is a bulk-content key the public sanitizer blanks
+            // (`body`/`contents`/`data`/`raw`), so the outcome renders instead of
+            // [REDACTED] (the fs.search trap). `bytesWritten` is the size, not bytes.
             return {
               ok: true as const,
               path: input.path,
@@ -594,6 +593,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
       summarize: (input, facts) => summarizeWrite(coercePath(input), ctx, facts),
+      turnContext: () => grantedFoldersNote(grantsNow(), ctx.homeDir),
     }),
     'fs.edit': attachGatedToolMetadata(editTool, {
       permissionKey: 'fs.edit',

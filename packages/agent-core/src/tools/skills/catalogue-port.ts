@@ -1,0 +1,34 @@
+import { type LoadedSkillContext, skillDefinitionSchema } from '@worksmith/protocol';
+import { z } from 'zod';
+
+/** The callable name is the canonical catalogue id, never a filesystem path. */
+export const skillIndexEntrySchema = z
+  .object({
+    name: skillDefinitionSchema.shape.id.max(128),
+    description: skillDefinitionSchema.shape.description,
+  })
+  .strict();
+export type SkillIndexEntry = z.infer<typeof skillIndexEntrySchema>;
+
+export const skillIndexSchema = z
+  .array(skillIndexEntrySchema)
+  .refine((entries) => new Set(entries.map((entry) => entry.name)).size === entries.length);
+
+/** Supplied by trusted composition; these fields are not skill.read arguments. */
+export interface SkillCatalogueScope {
+  readonly agentId: string;
+  readonly inventory: {
+    readonly tools: readonly string[];
+    readonly capabilities: readonly string[];
+  };
+}
+
+export type SkillCatalogueRead =
+  | { readonly status: 'available'; readonly skill: LoadedSkillContext['skills'][number] }
+  | { readonly status: 'unavailable' };
+
+/** Recheck attachment, enablement, requirements and verified content on every read. */
+export interface SkillCataloguePort {
+  listAttached(scope: SkillCatalogueScope): Promise<readonly SkillIndexEntry[]>;
+  readAttached(input: SkillCatalogueScope & { readonly name: string }): Promise<SkillCatalogueRead>;
+}

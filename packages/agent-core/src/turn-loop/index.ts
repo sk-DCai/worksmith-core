@@ -167,11 +167,7 @@ export {
   sanitizeModelStepResult,
   sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
-export {
-  loadedToolNamesFromSteps,
-  prepareStepMessages,
-  selectTaskActiveToolNames,
-} from './prepare-task-step.js';
+export { prepareStepMessages, selectTaskActiveToolNames } from './prepare-task-step.js';
 export {
   createRateLimitObservationMiddleware,
   isEmptyRateLimitObservation,
@@ -198,6 +194,11 @@ export {
 } from './resolve-turn-model.js';
 export { type RunAgentTurnOptions, runAgentTurn } from './run-agent-turn.js';
 export { runtimeIdentityFromContext } from './runtime-identity.js';
+export type {
+  AttachedSkillIndex,
+  SkillContextRequest,
+  SkillContextResult,
+} from './skill-context-port.js';
 export {
   appendDispatchRef,
   type ConsultSourceFailoverInput,
@@ -208,6 +209,7 @@ export {
   sourceFailoverEligibility,
   sourceFailoverLogReason,
 } from './source-failover.js';
+export { SUSPENDED_TOOL_REFUSAL } from './suspension-refusal.js';
 export { estimateMessageTokens } from './token-estimate.js';
 export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
 export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';

@@ -1,7 +1,6 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
 
 import {
-  type LoadedSkillContext,
   type ModelUsageObservationInput,
   type ProviderDescriptor,
   TRANSCRIPT_LIMITS,
@@ -24,6 +23,7 @@ import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import type { PromptBuilder } from './prompt-builder-types.js';
 import type { RunOriginPort } from './run-origin-port.js';
+import type { SkillContextProvider } from './skill-context-port.js';
 
 export type { BuiltPrompt, PromptBuilder, PromptBuilderInput } from './prompt-builder-types.js';
 
@@ -629,19 +629,7 @@ export interface Suspension {
   getSuspension(): Promise<SuspensionInfo | null>;
 }
 
-export interface SkillContextProvider {
-  loadAvailableSkillsContext(input: {
-    /** Actual registered tool implementations, not grants or catalogue claims. */
-    readonly inventory?: {
-      readonly tools: readonly string[];
-      readonly capabilities: readonly string[];
-    };
-    readonly agentId: string;
-    readonly conversationId: string;
-    readonly taskId?: string;
-    readonly projectId?: string;
-  }): Promise<string | LoadedSkillContext | null>;
-}
+export type { SkillContextProvider } from './skill-context-port.js';
 
 export interface AgentProvider {
   loadAgentRuntimeConfig(input: { readonly agentId: string }): Promise<AgentRuntimeSnapshot>;

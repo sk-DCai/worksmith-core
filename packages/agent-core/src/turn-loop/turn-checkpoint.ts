@@ -6,11 +6,7 @@ import { err, ok, type Result } from '../shared/result.js';
 import { canonicalHash } from './canonical-hash.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import { assembleStepContext } from './context-compaction.js';
-import {
-  loadedToolNamesFromSteps,
-  prepareStepMessages,
-  selectTaskActiveToolNames,
-} from './prepare-task-step.js';
+import { prepareStepMessages, selectTaskActiveToolNames } from './prepare-task-step.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   opaqueToolSchemaInstanceIdentity,
@@ -18,7 +14,6 @@ import {
   toolSchemaSemanticIdentity,
 } from './tool-definition-fingerprint.js';
 import { isToolError, toolStepOutcome } from './tool-step-outcome.js';
-import { stepToolNames } from './turn-helpers.js';
 import type {
   ModelStepResult,
   ProviderDescriptor,
@@ -82,14 +77,11 @@ export async function buildCheckpoint(input: {
     const messages = input.skipAssembly
       ? assembled.messages
       : prepareStepMessages<ModelMessage>(assembled.messages);
-    const activeTools = (await input.ports.suspension?.isSuspended())
-      ? []
-      : selectTaskActiveToolNames({
-          availableToolNames: input.availableToolNames,
-          stepNumber: input.stepIndex,
-          priorToolNames: input.steps.flatMap(stepToolNames),
-          loadedToolNames: loadedToolNamesFromSteps(input.steps),
-        });
+    // L2-3: one tool list for every step, suspended or resumed. Emptying it
+    // while suspended changed the bytes a resumed step sent (and on Bedrock an
+    // empty tool list is not a safe way to stop tool calls, CL-201); a
+    // suspended run is refused at execution instead (suspension-refusal.ts).
+    const activeTools = selectTaskActiveToolNames({ availableToolNames: input.availableToolNames });
     return ok({
       runId: input.runId,
       inputMessageId: input.inputMessageId,
