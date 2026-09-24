@@ -535,6 +535,27 @@ export const artifactOpenRequestSchema = z
   })
   .strict();
 
+/**
+ * L5-2: a site version's private preview address. The version is the newest
+ * one when omitted. Main answers `http://127.0.0.1:<port>/<token>/`, the same
+ * address "Open in browser" uses, valid while the app runs.
+ */
+export const artifactPreviewSiteRequestSchema = z
+  .object({
+    artifactId: z.string().min(1).max(RUNTIME_LIMITS.idCharacters),
+    version: z.number().int().positive().optional(),
+  })
+  .strict();
+export const artifactPreviewSiteSchema = z
+  .object({
+    url: z
+      .string()
+      .max(256)
+      .regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9_-]{43}\/$/u),
+  })
+  .strict();
+export type ArtifactPreviewSiteRequest = z.infer<typeof artifactPreviewSiteRequestSchema>;
+
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
   withSerializedByteCap(schema, RUNTIME_LIMITS.responseBytes, label);
 const requestCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -586,6 +607,11 @@ export const artifactChannels = {
   open: defineChannel({
     request: requestCap(artifactOpenRequestSchema, 'Artifact-open request'),
     response: publicResponseSchema(artifactOpenOutcomeSchema),
+  }),
+  /** L5-2's site preview — see `main/site-preview/site-preview-server.ts`. */
+  previewSite: defineChannel({
+    request: requestCap(artifactPreviewSiteRequestSchema, 'Site-preview request'),
+    response: publicResponseSchema(artifactPreviewSiteSchema),
   }),
   /** The 409 edit commit — see `agent/documents/document-edit.ts`. */
   write: defineChannel({
