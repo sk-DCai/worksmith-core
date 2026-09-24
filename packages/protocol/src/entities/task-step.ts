@@ -161,6 +161,11 @@ export const taskAttemptStepSchema = z
     reason: taskStepAttemptReasonSchema,
     /** The checkpoint this episode started from; null for the first. */
     fromCheckpointKey: stepIdSchema.nullable(),
+    /**
+     * The run this episode executes, whose usage (RunUsage.runId) belongs to it;
+     * null while no run has been admitted for the episode yet.
+     */
+    runId: stepIdSchema.nullable(),
   })
   .strict();
 

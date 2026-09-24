@@ -17,6 +17,7 @@ const examples = {
     attempt: 1,
     reason: 'started',
     fromCheckpointKey: null,
+    runId: 'run-1',
   },
   model: {
     id: 'model-step:a1',
@@ -94,6 +95,19 @@ describe('TaskStep', () => {
       false
     );
     expect(taskStepSchema.safeParse({ ...examples.tool, extra: true }).success).toBe(false);
+  });
+
+  it('names the run of each attempt, or null before one is admitted', () => {
+    expect(taskStepSchema.safeParse({ ...examples.attempt, runId: null }).success).toBe(true);
+    const { runId: _runId, ...withoutRun } = examples.attempt;
+    expect(taskStepSchema.safeParse(withoutRun).success).toBe(false);
+    expect(taskStepSchema.safeParse({ ...examples.attempt, runId: '' }).success).toBe(false);
+    expect(
+      taskStepSchema.safeParse({
+        ...examples.attempt,
+        runId: 'r'.repeat(TASK_STEP_LIMITS.idCharacters + 1),
+      }).success
+    ).toBe(false);
   });
 
   it('bounds attempts, strings and arrays', () => {
