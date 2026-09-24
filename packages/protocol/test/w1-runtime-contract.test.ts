@@ -1519,6 +1519,15 @@ describe('W1 response parsing', () => {
     expect(schema.safeParse({ ...response, extra: true }).success).toBe(false);
   });
 
+  it('carries the product settlement marker beside the run, never inside it (S-4)', () => {
+    const read = (value: unknown) => getRunResponseSchema.safeParse({ ok: true, value });
+    expect(read({ run, productSettledAt: timestamp }).success).toBe(true);
+    expect(read({ run, productSettledAt: null }).success).toBe(true);
+    expect(read({ run }).success).toBe(true);
+    expect(read({ run, productSettledAt: 'after the finaliser' }).success).toBe(false);
+    expect(read({ run: { ...run, productSettledAt: timestamp } }).success).toBe(false);
+  });
+
   it('parses only redacted typed public errors', () => {
     expect(startRunResponseSchema.safeParse({ ok: false, error }).success).toBe(true);
     for (const unsafeError of [
