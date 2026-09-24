@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BEDROCK_SOL_REASONING_EFFORTS } from './effort-capability.js';
 import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
 
 /** Credential authority is LOCKED in docs/contracts/w1-runtime.md §5. */
@@ -89,6 +90,13 @@ export const openAIProviderOptionsSchema = commonProviderOptionsSchema
   })
   .strict();
 
+/** Only the GPT-6 Sol Bedrock route accepts this model-specific option. */
+export const bedrockSolProviderOptionsSchema = commonProviderOptionsSchema
+  .extend({
+    reasoningEffort: z.enum(BEDROCK_SOL_REASONING_EFFORTS).optional(),
+  })
+  .strict();
+
 export const googleProviderOptionsSchema = commonProviderOptionsSchema
   .extend({
     topK: z.number().int().positive().max(500).optional(),
@@ -109,6 +117,7 @@ export const localProviderOptionsSchema = commonProviderOptionsSchema
  */
 export const providerOptionsSchema = withSerializedByteCap(
   z.union([
+    bedrockSolProviderOptionsSchema,
     anthropicProviderOptionsSchema,
     openAIProviderOptionsSchema,
     googleProviderOptionsSchema,
@@ -127,7 +136,12 @@ const managedProviderOptionsSchema = z
   })
   .strict();
 
-const providerOptionProfile = (providerId: RuntimeProviderId) => {
+const providerOptionProfile = (providerId: RuntimeProviderId, modelId: string) => {
+  if (
+    providerId === 'bedrock' &&
+    (modelId === 'us.openai.gpt-6-sol' || modelId === 'global.openai.gpt-6-sol')
+  )
+    return bedrockSolProviderOptionsSchema;
   if (providerId === 'worksmith-managed') return managedProviderOptionsSchema;
   if (providerId === 'anthropic') return anthropicProviderOptionsSchema;
   // Both OpenAI seats take the same option profile: the Responses API reads the
@@ -144,10 +158,11 @@ const providerOptionProfile = (providerId: RuntimeProviderId) => {
 
 const addProviderOptionIssues = (
   providerId: RuntimeProviderId,
+  modelId: string,
   options: ProviderOptions,
   context: z.RefinementCtx
 ): void => {
-  const result = providerOptionProfile(providerId).safeParse(options);
+  const result = providerOptionProfile(providerId, modelId).safeParse(options);
   if (result.success) return;
   result.error.issues.forEach((issue) => {
     context.addIssue({
@@ -166,8 +181,8 @@ export const providerSelectionSchema = z
     options: providerOptionsSchema,
   })
   .strict()
-  .superRefine(({ options, providerId }, context) => {
-    addProviderOptionIssues(providerId, options, context);
+  .superRefine(({ options, providerId, modelId }, context) => {
+    addProviderOptionIssues(providerId, modelId, options, context);
   });
 export type ProviderSelection = z.infer<typeof providerSelectionSchema>;
 
@@ -236,8 +251,8 @@ export const providerDescriptorSchema = z
       })
       .strict(),
   ])
-  .superRefine(({ options, providerId }, context) => {
-    addProviderOptionIssues(providerId, options, context);
+  .superRefine(({ options, providerId, modelId }, context) => {
+    addProviderOptionIssues(providerId, modelId, options, context);
   });
 export type ProviderDescriptor = z.infer<typeof providerDescriptorSchema>;
 export type PersonalProviderDescriptor = Exclude<

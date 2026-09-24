@@ -220,7 +220,7 @@ describe('authority and state boundary checks', () => {
         kind: 'personal' as const,
         pin: {
           sourceId: 'bedrock-source',
-          modelId: 'us.openai.gpt-5.6-sol',
+          modelId: 'us.openai.gpt-6-sol',
           effort: null,
         },
       },

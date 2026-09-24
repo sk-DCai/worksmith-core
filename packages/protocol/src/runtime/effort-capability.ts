@@ -30,6 +30,7 @@ export type EffortId = z.infer<typeof effortIdSchema>;
 export const REASONING_CONTROLS = [
   'none',
   'openai-effort',
+  'bedrock-openai-effort',
   'anthropic-budget',
   'gemini-budget',
 ] as const;
@@ -39,6 +40,24 @@ export type ReasoningControl = z.infer<typeof reasoningControlSchema>;
 /** OpenAI's 4-level reasoning effort, mirroring openAIProviderOptionsSchema. */
 export type OpenAiReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
 
+/** GPT-6 Sol Converse efforts, verified live on Bedrock 2026-09-24. */
+export const BEDROCK_SOL_REASONING_EFFORTS = [
+  'none',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+export type BedrockSolReasoningEffort = (typeof BEDROCK_SOL_REASONING_EFFORTS)[number];
+const BEDROCK_SOL_EFFORT_BY_ID: Readonly<Record<EffortId, BedrockSolReasoningEffort>> = {
+  light: 'low',
+  medium: 'medium',
+  high: 'high',
+  'extra-high': 'xhigh',
+  ultra: 'max',
+};
+
 /**
  * The per-family option produced from a renderer effort. Exactly one field is
  * populated, matching the control's provider-option shape; `none` yields an
@@ -46,7 +65,7 @@ export type OpenAiReasoningEffort = 'minimal' | 'low' | 'medium' | 'high';
  */
 export type EffortProviderOption =
   | Record<string, never>
-  | { readonly reasoningEffort: OpenAiReasoningEffort }
+  | { readonly reasoningEffort: OpenAiReasoningEffort | BedrockSolReasoningEffort }
   | { readonly reasoningBudgetTokens: number }
   | { readonly thinkingBudget: number };
 
@@ -81,6 +100,8 @@ export function mapEffortToProviderOption(
   control: ReasoningControl
 ): EffortProviderOption {
   switch (control) {
+    case 'bedrock-openai-effort':
+      return { reasoningEffort: BEDROCK_SOL_EFFORT_BY_ID[effort] };
     case 'openai-effort':
       return { reasoningEffort: OPENAI_EFFORT_BY_ID[effort] };
     case 'anthropic-budget':

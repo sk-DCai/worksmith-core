@@ -45,6 +45,8 @@ export const modelCatalogEntrySchema = z
     image: z.boolean(),
     file: z.boolean(),
     audio: z.boolean(),
+    /** Explicitly unpriced routes must never borrow another provider’s rate. */
+    pricingStatus: z.literal('price-unconfirmed').optional(),
   })
   .strict()
   .superRefine((entry, context) => {
@@ -157,6 +159,21 @@ const modelCatalogData = [
     audio: false,
   },
   {
+    // AWS GPT-6 Sol pricing remains unconfirmed after checking its published
+    // pages on 2026-09-24. Never substitute OpenRouter's rate for Bedrock.
+    providerId: 'bedrock',
+    modelId: 'us.openai.gpt-6-sol',
+    displayName: 'GPT-6 Sol (Bedrock)',
+    contextLimit: 1_050_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'bedrock-openai-effort',
+    allowedEfforts: ALL_EFFORTS,
+    image: true,
+    file: false,
+    audio: false,
+    pricingStatus: 'price-unconfirmed',
+  },
+  {
     // US Geo inference profile on Bedrock Runtime. Effort is intentionally not
     // picker-controlled: Bedrock's shared provider option schema has no
     // per-model reasoning field, so Sol's required high effort is trusted
@@ -173,7 +190,7 @@ const modelCatalogData = [
     audio: false,
   },
   {
-    // The only OpenAI-family chat models on Bedrock are the gpt-oss weights.
+    // The separately served open-weight OpenAI family.
     providerId: 'bedrock',
     modelId: 'openai.gpt-oss-120b-1:0',
     displayName: 'GPT-OSS 120B (Bedrock)',
@@ -364,6 +381,18 @@ const modelCatalogData = [
     displayName: 'Claude Sonnet 4.5 (OpenRouter)',
     contextLimit: 200_000,
     maxOutputTokens: 64_000,
+    reasoningControl: 'none',
+    allowedEfforts: [],
+    image: true,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-6-sol',
+    displayName: 'GPT-6 Sol (OpenRouter)',
+    contextLimit: 1_050_000,
+    maxOutputTokens: 128_000,
     reasoningControl: 'none',
     allowedEfforts: [],
     image: true,

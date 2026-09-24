@@ -16,8 +16,11 @@ import { TRANSCRIPT_BODY_VERSION, type TranscriptBody } from './transcript-messa
  * WHICH connection the run used, not merely which provider.
  */
 export const TRANSCRIPT_PROVIDER_OVERRIDE_PART_TYPE = 'provider-override';
-export const TRANSCRIPT_PROVIDER_OVERRIDE_TEXT =
+const LEGACY_MODEL_ID = 'us.openai.gpt-5.6-sol';
+const LEGACY_OVERRIDE_TEXT =
   'This run uses GPT-5.6 Sol on your AWS Bedrock key because you are not signed in to Worksmith.';
+export const TRANSCRIPT_PROVIDER_OVERRIDE_TEXT =
+  'This run uses GPT-6 Sol on your AWS Bedrock key because you are not signed in to Worksmith.';
 export const PROVIDER_OVERRIDE_REASON = 'own_key_unattended';
 
 export const transcriptProviderOverridePartSchema = z
@@ -27,7 +30,7 @@ export const transcriptProviderOverridePartSchema = z
     fromProviderId: z.literal('worksmith-managed'),
     fromModelId: z.string().min(1),
     toProviderId: z.literal('bedrock'),
-    toModelId: z.literal(FIRST_USE_PERSONAL_BEDROCK_MODEL_ID),
+    toModelId: z.enum([FIRST_USE_PERSONAL_BEDROCK_MODEL_ID, LEGACY_MODEL_ID]),
     sourceId: z.string().min(1),
     sourceRevision: z.string().regex(/^[a-f0-9]{64}$/u),
   })
@@ -38,9 +41,16 @@ export const transcriptProviderOverrideBodySchema = z
   .object({
     v: z.literal(TRANSCRIPT_BODY_VERSION),
     parts: z.tuple([transcriptProviderOverridePartSchema]),
-    text: z.literal(TRANSCRIPT_PROVIDER_OVERRIDE_TEXT),
+    text: z.enum([TRANSCRIPT_PROVIDER_OVERRIDE_TEXT, LEGACY_OVERRIDE_TEXT]),
   })
-  .strict();
+  .strict()
+  .refine((body) => body.text === overrideText(body.parts[0].toModelId), {
+    message: 'Override text must name the recorded model',
+  });
+
+function overrideText(modelId: TranscriptProviderOverridePart['toModelId']): string {
+  return modelId === LEGACY_MODEL_ID ? LEGACY_OVERRIDE_TEXT : TRANSCRIPT_PROVIDER_OVERRIDE_TEXT;
+}
 export type TranscriptProviderOverrideBody = z.infer<typeof transcriptProviderOverrideBodySchema>;
 
 /** Build the closed durable body for one admitted own-key override. */
@@ -50,7 +60,7 @@ export function createTranscriptProviderOverrideBody(
   return transcriptProviderOverrideBodySchema.parse({
     v: TRANSCRIPT_BODY_VERSION,
     parts: [{ type: TRANSCRIPT_PROVIDER_OVERRIDE_PART_TYPE, ...part }],
-    text: TRANSCRIPT_PROVIDER_OVERRIDE_TEXT,
+    text: overrideText(part.toModelId),
   });
 }
 

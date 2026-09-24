@@ -13,6 +13,23 @@ import {
 
 const MICROCENTS_PER_USD = 100_000_000;
 
+it('keeps GPT-6 Sol Bedrock unpriced and records the OpenRouter cache-read rate', () => {
+  expect(modelPrice('bedrock', 'us.openai.gpt-6-sol')).toBeUndefined();
+  expect(modelPrice('openrouter', 'openai/gpt-6-sol')?.cacheReadMicrocentsPerMillionTokens).toBe(
+    20_000_000
+  );
+});
+
+it('applies the GPT-6 Sol long-context rate to all tokens only above 272K', () => {
+  const price = modelPrice('openrouter', 'openai/gpt-6-sol');
+  expect(price).toBeDefined();
+  if (!price) throw new Error('missing Sol price');
+  expect(modelPriceMicrocents(price, { inputTokens: 272_000, outputTokens: 100 })).toBe(54_500_000);
+  expect(modelPriceMicrocents(price, { inputTokens: 272_001, outputTokens: 100 })).toBe(
+    108_950_400
+  );
+});
+
 describe('model price table', () => {
   it('dates itself and expires, so a stale table announces itself', () => {
     expect(MODEL_PRICES_AS_OF).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
@@ -67,6 +84,7 @@ describe('model price table', () => {
       'openrouter/anthropic/claude-sonnet-4.5',
       'openrouter/openai/gpt-5',
       'openrouter/openai/gpt-5.6-sol',
+      'openrouter/openai/gpt-6-sol',
     ]);
   });
 
@@ -92,6 +110,7 @@ describe('model price table', () => {
     // NOT OpenAI's $4/$20 list for the same model — see the divergence noted
     // on the openrouter block in `model-prices.ts`.
     ['openrouter', 'openai/gpt-5.6-sol', 2, 10],
+    ['openrouter', 'openai/gpt-6-sol', 2, 10],
     ['openrouter', 'anthropic/claude-opus-5', 5, 25],
   ])('prices %s/%s at $%s in / $%s out per million tokens', (providerId, modelId, input, output) => {
     const price = modelPrice(providerId, modelId);

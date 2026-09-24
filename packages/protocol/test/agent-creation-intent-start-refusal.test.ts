@@ -13,7 +13,7 @@ const created = {
   goal: 'Plan my balcony garden',
   model: {
     kind: 'personal',
-    pin: { sourceId: 'bedrock-source', modelId: 'us.openai.gpt-5.6-sol', effort: null },
+    pin: { sourceId: 'bedrock-source', modelId: 'us.openai.gpt-6-sol', effort: null },
   },
   configuration: { name: 'Planner', description: 'Plans', persona: 'Plan', requirements: [] },
   work: { agentId: 'goal-agent', taskId: 'goal-task' },
@@ -25,7 +25,7 @@ const created = {
       projectId: null,
       inputMessageId: 'goal-message',
       content: 'Plan my balcony garden',
-      provider: { providerId: 'bedrock', modelId: 'us.openai.gpt-5.6-sol', options: {} },
+      provider: { providerId: 'bedrock', modelId: 'us.openai.gpt-6-sol', options: {} },
       acknowledgeSensitiveContent: false,
     },
     receipt: null,

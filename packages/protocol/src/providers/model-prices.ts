@@ -21,6 +21,18 @@ export const modelPriceSchema = z
     modelId: runtimeModelIdSchema,
     inputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
     outputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
+    cacheReadMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
+    cacheWriteMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
+    longContext: z
+      .object({
+        aboveInputTokens: nonnegativeSafeIntegerSchema,
+        inputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
+        outputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
+        cacheReadMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
+        cacheWriteMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
+      })
+      .strict()
+      .optional(),
     source: z.string().url(),
   })
   .strict();
@@ -30,6 +42,7 @@ export type ModelPrice = z.infer<typeof modelPriceSchema>;
 export interface ModelPriceRates {
   readonly inputMicrocentsPerMillionTokens: number;
   readonly outputMicrocentsPerMillionTokens: number;
+  readonly longContext?: ModelPrice['longContext'];
 }
 
 /** $1.00, in microcents. Every rate below is a whole number of these. */
@@ -222,6 +235,24 @@ const modelPriceData = [
     source: OPENROUTER_SOURCE,
   },
   {
+    // OpenRouter's route-specific rate, verified 2026-09-24. Cache accounting
+    // consumes the cache metadata in L2-2; aggregate pricing observes the tier.
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-6-sol',
+    inputMicrocentsPerMillionTokens: 2 * USD,
+    outputMicrocentsPerMillionTokens: 10 * USD,
+    cacheReadMicrocentsPerMillionTokens: 20_000_000,
+    cacheWriteMicrocentsPerMillionTokens: 250_000_000,
+    longContext: {
+      aboveInputTokens: 272_000,
+      inputMicrocentsPerMillionTokens: 4 * USD,
+      outputMicrocentsPerMillionTokens: 15 * USD,
+      cacheReadMicrocentsPerMillionTokens: 40_000_000,
+      cacheWriteMicrocentsPerMillionTokens: 5 * USD,
+    },
+    source: OPENROUTER_SOURCE,
+  },
+  {
     providerId: 'openrouter',
     modelId: 'openai/gpt-5.6-sol',
     inputMicrocentsPerMillionTokens: 2 * USD,
@@ -302,9 +333,13 @@ export function modelPriceMicrocents(
   if (inputTokens === null || outputTokens === null) return null;
   if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(outputTokens)) return null;
   if (inputTokens < 0 || outputTokens < 0) return null;
+  const rates =
+    price.longContext && inputTokens > price.longContext.aboveInputTokens
+      ? price.longContext
+      : price;
   const scaled =
-    BigInt(inputTokens) * BigInt(price.inputMicrocentsPerMillionTokens) +
-    BigInt(outputTokens) * BigInt(price.outputMicrocentsPerMillionTokens);
+    BigInt(inputTokens) * BigInt(rates.inputMicrocentsPerMillionTokens) +
+    BigInt(outputTokens) * BigInt(rates.outputMicrocentsPerMillionTokens);
   const microcents = (scaled + TOKENS_PER_QUOTE / 2n) / TOKENS_PER_QUOTE;
   return microcents > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(microcents);
 }

@@ -87,6 +87,27 @@ describe('MODEL_CATALOG', () => {
     expect(shared).toEqual(['gpt-5.6-sol']);
   });
 
+  it('offers GPT-6 Sol on Bedrock and OpenRouter without replacing the previous model', () => {
+    for (const [providerId, modelId] of [
+      ['bedrock', 'us.openai.gpt-6-sol'],
+      ['openrouter', 'openai/gpt-6-sol'],
+    ]) {
+      expect(
+        MODEL_CATALOG.find((row) => row.providerId === providerId && row.modelId === modelId)
+      ).toMatchObject({ contextLimit: 1_050_000, maxOutputTokens: 128_000 });
+      expect(
+        MODEL_CATALOG.some(
+          (row) =>
+            row.providerId === providerId &&
+            row.modelId === modelId?.replace('gpt-6-sol', 'gpt-5.6-sol')
+        )
+      ).toBe(true);
+    }
+    expect(MODEL_CATALOG.find((row) => row.modelId === 'us.openai.gpt-6-sol')?.pricingStatus).toBe(
+      'price-unconfirmed'
+    );
+  });
+
   it('catalogues the Bedrock US Geo Sol route with its provider limits and modalities', () => {
     const sol = MODEL_CATALOG.find(
       (entry) => entry.providerId === 'bedrock' && entry.modelId === 'us.openai.gpt-5.6-sol'

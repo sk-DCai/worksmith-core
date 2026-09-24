@@ -26,11 +26,15 @@ export const creationModelSelectionSchema = z.discriminatedUnion('kind', [
 ]);
 export type CreationModelSelection = z.infer<typeof creationModelSelectionSchema>;
 
-export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'us.openai.gpt-5.6-sol';
+export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'us.openai.gpt-6-sol';
+// Recovery must retain the model and paid-attempt identity captured by older builds.
+export function isFirstUsePersonalBedrockModel(modelId: string): boolean {
+  return modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID || modelId === 'us.openai.gpt-5.6-sol';
+}
 export function isUnboundFirstUseModelSelection(selection: CreationModelSelection | null): boolean {
   return (
     selection?.kind === 'personal' &&
-    selection.pin.modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID &&
+    isFirstUsePersonalBedrockModel(selection.pin.modelId) &&
     selection.pin.effort === null
   );
 }
