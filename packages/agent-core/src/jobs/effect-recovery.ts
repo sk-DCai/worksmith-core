@@ -32,10 +32,18 @@ export interface AdmittedEffectForRecovery {
   readonly state: IntentState;
   readonly denied: boolean;
   readonly receiptJson: string | null;
+  readonly recoveryPolicy?: 'manual' | 'reconcile' | 'provider-idempotent' | 'confined-scratch';
+  readonly providerIdempotencyKey?: string | null;
+  readonly providerIdempotencyScope?: string | null;
+  readonly providerIdempotencyExpiresAt?: string | null;
+  /** Trusted adapter outcome for this fence, not an assumption from a missing receipt. */
+  readonly reconciliation?: 'unavailable' | 'inconclusive';
 }
 
 /** Describes recovery only; the runtime must settle every entry before sealing a step. */
-export function planEffectRecovery(admitted: readonly AdmittedEffectForRecovery[]) {
+export function planEffectRecovery(admitted: readonly AdmittedEffectForRecovery[], now: string) {
+  if (!Number.isFinite(Date.parse(now)) || new Date(now).toISOString() !== now)
+    throw new TypeError('Recovery requires a canonical observation time');
   const ordered = [...admitted].sort((left, right) => left.ordinal - right.ordinal);
   const ordinals = new Set<number>();
   const intents = new Set<string>();
@@ -82,6 +90,28 @@ export function planEffectRecovery(admitted: readonly AdmittedEffectForRecovery[
         intentId: intent.intentId,
         ordinal: intent.ordinal,
         action: 'reuse-failure' as const,
+      };
+    const expiresAt = intent.providerIdempotencyExpiresAt;
+    if (
+      intent.recoveryPolicy === 'provider-idempotent' &&
+      intent.providerIdempotencyKey &&
+      intent.providerIdempotencyScope &&
+      expiresAt &&
+      Number.isFinite(Date.parse(expiresAt)) &&
+      new Date(expiresAt).toISOString() === expiresAt &&
+      expiresAt > now
+    )
+      return {
+        intentId: intent.intentId,
+        ordinal: intent.ordinal,
+        action: 'provider-idempotent-reentry' as const,
+      };
+    if (intent.reconciliation === undefined)
+      return {
+        intentId: intent.intentId,
+        ordinal: intent.ordinal,
+        action: 'reconcile' as const,
+        rule: effectRecoveryRules[intent.kind],
       };
     return {
       intentId: intent.intentId,

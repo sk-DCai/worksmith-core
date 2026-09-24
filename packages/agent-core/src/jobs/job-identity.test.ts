@@ -91,9 +91,9 @@ describe('job effect identity', () => {
       checkpointKey: checkpointKeySchema.parse('checkpoint'),
       inputHash: (await hashEffectJson(null)).hash,
     };
-    expect(await effectKey({ ...base, toolIdentity: 'a:b', normalizedTarget: 'c' })).not.toBe(
-      await effectKey({ ...base, toolIdentity: 'a', normalizedTarget: 'b:c' })
-    );
+    expect(
+      await effectKey({ ...base, toolIdentity: 'message:a:b', normalizedTarget: 'c' })
+    ).not.toBe(await effectKey({ ...base, toolIdentity: 'message:a', normalizedTarget: 'b:c' }));
   });
 });
 
@@ -186,6 +186,7 @@ describe('trusted normalization facts (no OS resolution claim)', () => {
 });
 
 describe('unsealed plan recovery', () => {
+  const now = '2026-09-24T10:00:00.000Z';
   const intent = {
     intentId: operationIntentIdSchema.parse('intent-1'),
     ordinal: 0,
@@ -196,33 +197,37 @@ describe('unsealed plan recovery', () => {
   };
 
   it('keeps identical occurrences as ordered slots and never authorizes a denied call', () => {
-    const plan = planEffectRecovery([
-      {
-        ...intent,
-        ordinal: 1,
-        intentId: operationIntentIdSchema.parse('intent-2'),
-        state: 'allocated',
-        denied: true,
-      },
-      intent,
-    ]);
+    const plan = planEffectRecovery(
+      [
+        {
+          ...intent,
+          ordinal: 1,
+          intentId: operationIntentIdSchema.parse('intent-2'),
+          state: 'allocated',
+          denied: true,
+        },
+        intent,
+      ],
+      now
+    );
     expect(plan.mode).toBe('rebuild-recorded-step');
     expect(plan.actions.map((action) => action.action)).toEqual([
       'reuse-receipt',
       'preserve-denial',
     ]);
     expect(plan.actions.map((action) => action.ordinal)).toEqual([0, 1]);
-    expect(planEffectRecovery([]).mode).toBe('own-key-model-redispatch');
-    expect(() => planEffectRecovery([intent, intent])).toThrow();
+    expect(planEffectRecovery([], now).mode).toBe('own-key-model-redispatch');
+    expect(() => planEffectRecovery([intent, intent], now)).toThrow();
   });
 
   it('requires kind-specific reconciliation or truthful uncertainty, never blind retry', () => {
-    expect(planEffectRecovery([{ ...intent, state: 'executing' }]).actions[0]?.action).toBe(
+    expect(planEffectRecovery([{ ...intent, state: 'executing' }], now).actions[0]?.action).toBe(
       'reconcile'
     );
-    expect(planEffectRecovery([{ ...intent, state: 'uncertain' }]).actions[0]?.action).toBe(
-      'surface-uncertain'
-    );
+    expect(
+      planEffectRecovery([{ ...intent, state: 'uncertain', reconciliation: 'inconclusive' }], now)
+        .actions[0]?.action
+    ).toBe('surface-uncertain');
     expect(Object.values(effectRecoveryRules).every((rule) => !rule.blindRetry)).toBe(true);
     expect(canTransitionIntent('uncertain', 'executing')).toBe(false);
     expect(canTransitionIntent('uncertain', 'allocated')).toBe(false);

@@ -1,3 +1,4 @@
+import { encodeEffectKeyTuple } from '@worksmith/protocol';
 import { configure } from 'safe-stable-stringify';
 import { z } from 'zod';
 
@@ -116,22 +117,7 @@ export async function hashEffectJson(
 }
 
 export async function effectKey(input: JobEffectIdentity): Promise<string> {
-  jobIdSchema.parse(input.jobId);
-  checkpointKeySchema.parse(input.checkpointKey);
-  if (!/^[0-9a-f]{64}$/u.test(input.inputHash)) throw new TypeError('Invalid effect input hash');
-  const tuple = [
-    input.jobId,
-    input.checkpointKey,
-    input.toolIdentity,
-    input.normalizedTarget,
-    input.inputHash,
-  ];
-  for (const value of tuple) {
-    if (!value || value.length > 8192 || /[\uD800-\uDFFF]/u.test(value) || c0Controls.test(value))
-      throw new TypeError('Invalid effect identity component');
-  }
-  const encoded = tuple.map((value) => `${encoder.encode(value).length}:${value}`).join('');
-  return `effect:v1:${await sha256Text(`effect:v1:${encoded}`)}`;
+  return `effect:v1:${await sha256Text(encodeEffectKeyTuple(input))}`;
 }
 
 async function sha256Text(value: string): Promise<string> {

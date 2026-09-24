@@ -58,7 +58,14 @@ export function normalizeEffectTarget(facts: TrustedEffectTargetFacts): string {
     requireText(path);
     if (facts.targetKind === 'file' && path.endsWith('/'))
       throw new TypeError('A file target cannot have a trailing separator');
-    if (!path.startsWith('/') || path.split('/').some((part) => part === '.' || part === '..')) {
+    const segments = (facts.targetKind === 'directory' ? path.replace(/\/+$/u, '') : path)
+      .split('/')
+      .slice(1);
+    if (
+      !path.startsWith('/') ||
+      path.startsWith('//') ||
+      segments.some((part) => !part || part === '.' || part === '..')
+    ) {
       throw new TypeError('Target path must already be resolved');
     }
   }
