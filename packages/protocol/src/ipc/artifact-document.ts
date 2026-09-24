@@ -40,6 +40,12 @@ export const ARTIFACT_SHEET_MAX_CELLS = 20_000;
 export const ARTIFACT_CELL_MAX_CHARS = 512;
 /** Most formula entries one sheet reports. A sheet is readable without more. */
 export const ARTIFACT_SHEET_MAX_FORMULAS = 4_096;
+/** Most distinct cell styles one sheet carries; cells past it paint unstyled. */
+export const ARTIFACT_SHEET_MAX_STYLES = 256;
+/** Longest number-format code carried — Excel's own limit. */
+export const ARTIFACT_NUMBER_FORMAT_MAX_CHARS = 255;
+/** Widest column, in Excel character units — Excel's own limit. */
+export const ARTIFACT_COLUMN_MAX_WIDTH = 255;
 /** Prose bounds: blocks in the structure, characters in the flat projection. */
 export const ARTIFACT_PROSE_MAX_BLOCKS = 4_000;
 export const ARTIFACT_PROSE_MAX_CHARS = 200_000;
@@ -76,6 +82,23 @@ export const artifactSheetCellSchema = z.union([
 ]);
 export type ArtifactSheetCell = z.infer<typeof artifactSheetCellSchema>;
 
+/**
+ * How a cell is PRESENTED: its number-format code and whether it is bold.
+ *
+ * The code travels, not a pre-formatted string, because the renderer needs the
+ * raw value too — the grid shows `25%` while the formula bar shows `0.25`, the
+ * way a spreadsheet does. Formatting a number is pure arithmetic on data the
+ * renderer already holds; nothing here is executed or re-parsed as markup.
+ */
+export const artifactCellStyleSchema = z
+  .object({
+    /** An Excel number-format code (`#,##0.00`, `0%`, `d-mmm-yy`). Absent = General. */
+    numberFormat: z.string().min(1).max(ARTIFACT_NUMBER_FORMAT_MAX_CHARS).optional(),
+    bold: z.literal(true).optional(),
+  })
+  .strict();
+export type ArtifactCellStyle = z.infer<typeof artifactCellStyleSchema>;
+
 export const artifactWorkbookSheetSchema = z
   .object({
     name: z.string().min(1).max(255),
@@ -96,6 +119,40 @@ export const artifactWorkbookSheetSchema = z
     totalColumns: nonnegativeSafeIntegerSchema,
     /** True when a ceiling cut this sheet short. Never inferred by the viewer. */
     truncated: z.boolean(),
+    /**
+     * PRESENTATION, all optional (L5-1u). A sheet without them paints exactly as
+     * it always has. `styles` is this sheet's own compact table — index 0 is
+     * the unstyled default — and `cellStyles` indexes it, one entry per cell of
+     * `rows`, so a million-format workbook still sends at most a few hundred.
+     */
+    styles: z.array(artifactCellStyleSchema).max(ARTIFACT_SHEET_MAX_STYLES).optional(),
+    cellStyles: z
+      .array(
+        z
+          .array(
+            z
+              .number()
+              .int()
+              .min(0)
+              .max(ARTIFACT_SHEET_MAX_STYLES - 1)
+          )
+          .max(ARTIFACT_SHEET_MAX_COLUMNS)
+      )
+      .max(ARTIFACT_SHEET_MAX_ROWS)
+      .optional(),
+    /** Each column's width in Excel character units; `null` = the default. */
+    columnWidths: z
+      .array(z.number().min(0).max(ARTIFACT_COLUMN_MAX_WIDTH).nullable())
+      .max(ARTIFACT_SHEET_MAX_COLUMNS)
+      .optional(),
+    /** Rows frozen at the top and columns frozen at the left. */
+    frozen: z
+      .object({
+        rows: z.number().int().min(0).max(ARTIFACT_SHEET_MAX_ROWS),
+        columns: z.number().int().min(0).max(ARTIFACT_SHEET_MAX_COLUMNS),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 /**
@@ -158,6 +215,11 @@ export const artifactDocumentSchema = z.discriminatedUnion('kind', [
       sheets: z.array(artifactWorkbookSheetSchema).min(1).max(ARTIFACT_SHEET_MAX_SHEETS),
       /** True when sheets themselves were dropped, not just rows within one. */
       truncated: z.boolean(),
+      /**
+       * True when the workbook counts dates from 1904 (older Mac files). The
+       * viewer needs it to turn a date serial into the right day.
+       */
+      date1904: z.boolean().optional(),
     })
     .strict(),
   z
