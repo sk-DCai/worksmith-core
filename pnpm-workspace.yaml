@@ -12,6 +12,10 @@ overrides:
   ai: "7.0.113"
   # Clerk wallet types pull Node 12 globals into the Electron 43 type graph.
   "@types/node": "24.13.3"
+  # streamdown → mermaid pins dompurify 3.4.11, inside advisories up to 3.4.12
+  # (GHSA-55q2-fjhq-7xh7 and others). The side panel's Word sanitiser (L5-3)
+  # needs one DOMPurify, past all of them.
+  dompurify: ">=3.4.16"
 allowBuilds:
   better-sqlite3: true
   browser-tabs-lock: false
