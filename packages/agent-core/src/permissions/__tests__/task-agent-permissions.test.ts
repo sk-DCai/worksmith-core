@@ -26,15 +26,19 @@ describe('task agent permission', () => {
       { posture: 'full-access' } as const,
       { permissionTier: 'full-access' } as const,
     ]) {
-      expect(evaluatePermission(call, compileRulesetForAgent(input(override))).effect).toBe('allow');
+      expect(evaluatePermission(call, compileRulesetForAgent(input(override))).effect).toBe(
+        'allow'
+      );
     }
   });
 
   it('does not broaden approve-in-granted into authority to start another task', () => {
-    const compiled = compileRulesetForAgent(input({
-      posture: 'approve-in-granted',
-      folderGrants: [{ id: 'folder-1', path: '/work', read: true, write: true }],
-    }));
+    const compiled = compileRulesetForAgent(
+      input({
+        posture: 'approve-in-granted',
+        folderGrants: [{ id: 'folder-1', path: '/work', read: true, write: true }],
+      })
+    );
     expect(evaluatePermission(call, compiled).effect).toBe('ask');
   });
 });

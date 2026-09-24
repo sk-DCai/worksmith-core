@@ -83,8 +83,7 @@ export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): 
         // app-authored `instructions: 'rewritten (not shown on cards)'` line
         // the schedule cards carry.
         const preview =
-          (parsed.success ? echoToolArgument(parsed.data.brief, 160) : null) ??
-          'Delegated work';
+          (parsed.success ? echoToolArgument(parsed.data.brief, 160) : null) ?? 'Delegated work';
         return {
           question: 'Allow the agent to start a task agent?',
           redactedArgs: { task: preview },

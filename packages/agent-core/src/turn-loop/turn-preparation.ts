@@ -430,9 +430,10 @@ async function buildTools(input: {
   } catch (cause) {
     return {
       ok: false,
-      error: cause instanceof DelegationUpgradeRefusal
-        ? new DelegationUpgradeRefusal()
-        : safeTurnError('tool_registry_failed'),
+      error:
+        cause instanceof DelegationUpgradeRefusal
+          ? new DelegationUpgradeRefusal()
+          : safeTurnError('tool_registry_failed'),
     };
   }
 }

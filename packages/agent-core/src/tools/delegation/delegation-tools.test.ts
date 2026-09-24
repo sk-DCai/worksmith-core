@@ -1,7 +1,7 @@
 import { asSchema } from 'ai';
+import { describe, expect, it } from 'vitest';
 import { selectTaskActiveToolNames } from '../../turn-loop/prepare-task-step.js';
 import { fingerprintTools } from '../../turn-loop/turn-checkpoint.js';
-import { describe, expect, it } from 'vitest';
 import { getGatedToolMetadata, hasFilesystemTarget } from '../tool-metadata.js';
 import type { DurableDelegationRequest } from './delegation-port.js';
 import { buildDurableDelegationTools } from './delegation-tools.js';
@@ -44,27 +44,37 @@ async function call(tools: ReturnType<typeof buildDurableDelegationTools>) {
 }
 
 describe('durable delegation tool', () => {
-  it.each([[], ['tool_search', 'tool_load']])('exposes start_task with disclosure tools %j', (mechanism) => {
-    expect(selectTaskActiveToolNames({
-      availableToolNames: [...mechanism, ...Object.keys(harness().tools)],
-      stepNumber: 0, priorToolNames: [],
-    })).toContain('start_task');
+  it.each([
+    { mechanism: [] },
+    { mechanism: ['tool_search', 'tool_load'] },
+  ])('exposes start_task with disclosure tools $mechanism', ({ mechanism }) => {
+    expect(
+      selectTaskActiveToolNames({
+        availableToolNames: [...mechanism, ...Object.keys(harness().tools)],
+        stepNumber: 0,
+        priorToolNames: [],
+      })
+    ).toContain('start_task');
   });
 
   it('offers only start_task with a bounded strict brief schema', async () => {
     const { tools } = harness();
     expect(Object.keys(tools)).toEqual(['start_task']);
+    if (tools.start_task === undefined) throw new Error('Missing start_task');
     const schema = asSchema(tools.start_task.inputSchema);
     expect(await schema.validate?.({ brief: 'a'.repeat(8_000) })).toMatchObject({ success: true });
     for (const input of [
-      { brief: 'a'.repeat(8_001) }, { brief: '   ' },
+      { brief: 'a'.repeat(8_001) },
+      { brief: '   ' },
       { instructions: 'Legacy shape must not execute as a new task' },
       { brief: 'Work', parentTaskId: 'forged' },
-    ]) expect(await schema.validate?.(input)).toMatchObject({ success: false });
+    ])
+      expect(await schema.validate?.(input)).toMatchObject({ success: false });
   });
 
   it('changes the checkpoint fingerprint rather than silently aliasing the legacy tool', async () => {
     const { tools } = harness();
+    if (tools.start_task === undefined) throw new Error('Missing start_task');
     const before = await fingerprintTools({ spawn_subagent: tools.start_task });
     const after = await fingerprintTools(tools);
     expect(after).not.toBe(before);
