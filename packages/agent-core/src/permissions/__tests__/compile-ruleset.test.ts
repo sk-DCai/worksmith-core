@@ -485,6 +485,18 @@ describe('compileRulesetForAgent', () => {
           });
     });
 
+    it('ignores a stray remembered grant, so code stays refused below Full access', () => {
+      const ruleset = compileRulesetForAgent(
+        baseInput({
+          approvalGrants: [
+            { id: 'stray-grant', permissionKey: 'code.run', pattern: '**', expiresAt: null },
+          ],
+        })
+      );
+      const run = { permission: 'code.run', target: 'job-scratch' };
+      expect(evaluatePermission(run, ruleset)).toMatchObject({ effect: 'deny' });
+    });
+
     it('adds no unmatchable code rules to the path-shaped hardline blocklist', () => {
       const ruleset = compileRulesetForAgent(
         baseInput({ hardlineWritePatterns: ['/app-data/**'] })

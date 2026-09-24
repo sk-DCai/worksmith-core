@@ -43,12 +43,13 @@
 // for `~/Design` can never allow `~/DesignEvil` (the compiler appends `/**`
 // correctly so the S2 matcher's `**`-across-`/` semantics stay grant-scoped).
 
-import type {
-  ApprovalPosture,
-  CompiledRuleset,
-  HardlineRule,
-  PermissionRule,
-  RulesetLayer,
+import {
+  type ApprovalPosture,
+  type CompiledRuleset,
+  type HardlineRule,
+  NON_GRANTABLE_PERMISSION_KEYS,
+  type PermissionRule,
+  type RulesetLayer,
 } from '@worksmith/protocol';
 
 import {
@@ -735,6 +736,8 @@ function compileSessionLayer(approvalGrants: readonly ApprovalGrantRow[]): Permi
   for (const grant of approvalGrants) {
     if (grant.expiresAt !== null) continue;
     const permission = CATEGORY_PERMISSION[grant.permissionKey] ?? grant.permissionKey;
+    // Never-rememberable stays so even against a stray row (grant creation refuses them).
+    if (NON_GRANTABLE_PERMISSION_KEYS.includes(permission)) continue;
     rules.push({ id: grant.id, permission, pattern: grant.pattern, action: 'allow' });
   }
   return rules;
