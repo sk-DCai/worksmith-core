@@ -7,11 +7,15 @@ describe('usage metadata preserves dispatched prompt bytes', () => {
   it('matches the existing messaging-voice fixture byte for byte', async () => {
     const builder = createDefaultPromptBuilder();
     const input = {
-      agentId: 'agent-sol', conversationId: 'conv-1',
-      userPrompt: 'what did the sync say?', digestSnippets: [],
-      designSystem: null, skillContextSection: null,
+      agentId: 'agent-sol',
+      conversationId: 'conv-1',
+      userPrompt: 'what did the sync say?',
+      digestSnippets: [],
+      designSystem: null,
+      skillContextSection: null,
       agentPersona: 'You are Sol. Dry, direct, allergic to filler.',
-      nowMs: Date.parse('2026-09-14T15:32:00Z'), timeZone: 'Europe/London',
+      nowMs: Date.parse('2026-09-14T15:32:00Z'),
+      timeZone: 'Europe/London',
     };
     // Frozen pre-metadata layout from the existing messaging-voice fixture.
     const golden = [
@@ -24,12 +28,18 @@ describe('usage metadata preserves dispatched prompt bytes', () => {
       MESSAGING_VOICE_SECTION,
       "Today is Monday 14 September 2026, and it was 16:32 (Europe/London) on the user's computer when this turn started.",
     ].join('\n\n');
-    const rendered = await builder.buildWithFragments!(input);
-    expect(new TextEncoder().encode(rendered.instructions)).toEqual(new TextEncoder().encode(golden));
+    if (builder.buildWithFragments === undefined) throw new Error('Expected fragment builder');
+    const rendered = await builder.buildWithFragments(input);
+    expect(new TextEncoder().encode(rendered.instructions)).toEqual(
+      new TextEncoder().encode(golden)
+    );
     expect(await builder.build(input)).toBe(golden);
     expect(rendered.fragments.map((fragment) => fragment.text).join('')).toBe(golden);
     expect(rendered.fragments.map((fragment) => fragment.name)).toEqual([
-      'system_rules', 'agent_persona', 'messaging_voice', 'current_time',
+      'system_rules',
+      'agent_persona',
+      'messaging_voice',
+      'current_time',
     ]);
   });
 
@@ -44,8 +54,11 @@ describe('usage metadata preserves dispatched prompt bytes', () => {
       fragments: {
         system_rules: { kind: 'system_rules', text: rules },
         agent_persona: { kind: 'agent_persona', text: persona },
-        messaging_voice: null, current_time: null, design_system: null,
-        memory_digest: null, skill_context: null,
+        messaging_voice: null,
+        current_time: null,
+        design_system: null,
+        memory_digest: null,
+        skill_context: null,
       },
     });
     expect(rendered.instructions).toBe(golden);

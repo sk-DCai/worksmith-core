@@ -1,4 +1,8 @@
-import { type LoadedSkillContext, loadedSkillContextSchema } from '@worksmith/protocol';
+import {
+  type LoadedSkillContext,
+  loadedSkillContextSchema,
+  MODEL_USAGE_FRAGMENT_LIMIT,
+} from '@worksmith/protocol';
 import type { ModelMessage, ToolSet, UserContent } from 'ai';
 import { buildRuntimeIdentityContext } from '../agents/identity-context.js';
 import {
@@ -493,21 +497,28 @@ async function resolvePrompt(
     ? await selected.buildWithFragments(promptInput)
     : { instructions: await selected.build(promptInput), fragments: [] };
   // Reject misleading provenance while preserving the builder's exact prompt.
-  const validFragments = rendered.fragments.length > 0 &&
+  const validFragments =
+    rendered.fragments.length > 0 &&
     rendered.fragments.map((fragment) => fragment.text).join('') === rendered.instructions &&
-    rendered.fragments.every((fragment) => fragment.name.length > 0 && fragment.name.length <= 120 && fragment.name !== 'tools') &&
-    new Set(rendered.fragments.map((fragment) => fragment.name)).size === rendered.fragments.length &&
+    rendered.fragments.every(
+      (fragment) =>
+        fragment.name.length > 0 && fragment.name.length <= 120 && fragment.name !== 'tools'
+    ) &&
+    new Set(rendered.fragments.map((fragment) => fragment.name)).size ===
+      rendered.fragments.length &&
     // At most 32 layers including tools, so a complete replacement still fits
     // RunUsage's 64 changed-fragment names (removed plus added).
-    rendered.fragments.length <= 31;
+    rendered.fragments.length <= MODEL_USAGE_FRAGMENT_LIMIT - 1;
   const fragments = validFragments
     ? rendered.fragments
     : [{ name: 'instructions (opaque)', text: rendered.instructions }];
   return {
     instructions: rendered.instructions,
-    instructionFragments: await Promise.all(fragments.map(async (fragment) => ({
-      name: fragment.name,
-      hash: await canonicalHash(fragment.text),
-    }))),
+    instructionFragments: await Promise.all(
+      fragments.map(async (fragment) => ({
+        name: fragment.name,
+        hash: await canonicalHash(fragment.text),
+      }))
+    ),
   };
 }

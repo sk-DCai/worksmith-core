@@ -41,9 +41,16 @@ const agentChannelDefinitions = {
     response: getRunResponseSchema,
   }),
   getRunUsage: defineChannel({
-    request: withSerializedByteCap(z.object({ runId: runtimeIdSchema,
-      cursor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional() }).strict(),
-      RUNTIME_LIMITS.requestBytes, 'Get-run-usage request'),
+    request: withSerializedByteCap(
+      z
+        .object({
+          runId: runtimeIdSchema,
+          cursor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+        })
+        .strict(),
+      RUNTIME_LIMITS.requestBytes,
+      'Get-run-usage request'
+    ),
     response: publicResponseSchema(z.object({ usage: runUsagePageSchema }).strict()),
   }),
   stopRun: defineChannel({

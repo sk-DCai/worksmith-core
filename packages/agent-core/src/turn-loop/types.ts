@@ -2,9 +2,10 @@
 
 import {
   type LoadedSkillContext,
+  type ModelUsageObservationInput,
   type ProviderDescriptor,
-  type RunUsageTokens,
   TRANSCRIPT_LIMITS,
+  type UsageFragments,
 } from '@worksmith/protocol';
 import type { FinishReason, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { z } from 'zod';
@@ -115,6 +116,7 @@ export type RunAgentTurnErrorKind =
   | 'tool_lifecycle_failed'
   | 'model_outcome_unknown'
   | 'model_stream_failed'
+  | 'model_usage_fragment_limit'
   | 'tool_calls_unresolved'
   | 'tool_failures_exceeded'
   | 'content_filtered'
@@ -141,6 +143,13 @@ export interface RunAgentTurnError {
   readonly kind: RunAgentTurnErrorKind;
   readonly message: string;
   readonly correlationId?: string;
+  /** Trusted local diagnostics; never included in the public error envelope. */
+  readonly fragmentLimit?: {
+    readonly limit: number;
+    readonly instructionCount: number;
+    readonly toolCount: 1;
+    readonly totalCount: number;
+  };
 }
 
 export interface HistoryProvider {
@@ -712,28 +721,10 @@ export interface PromptBuilder {
   buildWithFragments?(input: PromptBuilderInput): BuiltPrompt | Promise<BuiltPrompt>;
 }
 
-export interface InstructionFragmentHash {
-  readonly name: string;
-  readonly hash: string;
-}
+export type InstructionFragmentHash = Readonly<UsageFragments[number]>;
 
 /** Private, content-free measurements at the SDK provider boundary. */
-export type ModelUsageObservation =
-  | {
-      readonly phase: 'dispatch';
-      readonly startedAt: string;
-      readonly fragments: readonly InstructionFragmentHash[];
-      readonly historyHashes: readonly string[];
-      readonly historyPrefixHash: string;
-      readonly toolDefinitionHash?: string;
-    }
-  | {
-      readonly phase: 'finish';
-      readonly finishedAt: string;
-      readonly tokens: RunUsageTokens;
-      readonly usageReported: boolean;
-      readonly responseSucceeded: boolean;
-    };
+export type ModelUsageObservation = ModelUsageObservationInput;
 
 export interface BuiltPrompt {
   readonly instructions: string;

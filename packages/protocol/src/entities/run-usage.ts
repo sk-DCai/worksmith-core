@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { withSerializedByteCap } from '../runtime/limits.js';
 import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
 /**
@@ -232,6 +233,57 @@ export const runUsageSchema = z
     }
   );
 export type RunUsage = z.infer<typeof runUsageSchema>;
+
+export const RUN_USAGE_PAGE_LIMITS = {
+  steps: 1_000,
+  bytes: 262_144,
+} as const;
+
+/**
+ * An ordinal page of immutable completed steps, with the summary of ALL
+ * completed steps at read time. Keep the newest page's summary as a run grows.
+ * fromIndex/nextCursor count completed rows, not model step indexes (which
+ * retries can share). A partial page is deliberately not a RunUsage.
+ */
+export const runUsagePageSchema = withSerializedByteCap(
+  z
+    .object({
+      runId: idSchema,
+      summary: runUsageSummarySchema,
+      fromIndex: nonnegativeSafeIntegerSchema,
+      steps: z.array(runUsageStepSchema).max(RUN_USAGE_PAGE_LIMITS.steps),
+      nextCursor: nonnegativeSafeIntegerSchema.nullable(),
+    })
+    .strict()
+    .superRefine((page, ctx) => {
+      if (page.steps.length === 0 && page.summary.steps !== 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['steps'],
+          message: 'only an empty run has an empty usage page',
+        });
+      }
+      const end = page.fromIndex + page.steps.length;
+      if (end > page.summary.steps) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['fromIndex'],
+          message: 'usage page is outside the completed steps',
+        });
+      }
+      const nextCursor = end < page.summary.steps ? end : null;
+      if (page.nextCursor !== nextCursor) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['nextCursor'],
+          message: 'nextCursor must follow the page, or be null at the end',
+        });
+      }
+    }),
+  RUN_USAGE_PAGE_LIMITS.bytes,
+  'Run-usage page'
+);
+export type RunUsagePage = z.infer<typeof runUsagePageSchema>;
 
 const TOKEN_FIELDS = ['uncached', 'cacheRead', 'cacheWrite', 'output', 'reasoning'] as const;
 const count = (value: ReportedCount) => (value === 'not-reported' ? undefined : value);

@@ -1,4 +1,4 @@
-import { runtimeIdSchema } from '@worksmith/protocol';
+import { MODEL_USAGE_FRAGMENT_LIMIT, runtimeIdSchema } from '@worksmith/protocol';
 
 import type { RunAgentTurnError, RunAgentTurnErrorKind } from './types.js';
 
@@ -9,6 +9,7 @@ const TURN_ERROR_MESSAGES = {
   tool_lifecycle_failed: 'A tool could not be completed safely.',
   model_outcome_unknown: 'The model result could not be confirmed.',
   model_stream_failed: 'The model stream did not complete.',
+  model_usage_fragment_limit: `Model usage supports at most ${MODEL_USAGE_FRAGMENT_LIMIT} total fragments, including tools.`,
   tool_calls_unresolved: 'A tool call did not return a settled result.',
   tool_failures_exceeded: 'Tools failed three consecutive steps and the turn was stopped.',
   content_filtered: 'The model’s safety filter blocked the reply.',

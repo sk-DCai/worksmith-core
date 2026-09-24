@@ -10,8 +10,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildCurrentTimeFragment } from '../../prompts/fragment-builders.js';
-import { computeCapabilityEpoch } from '../capability-epoch.js';
 import { canonicalHash } from '../canonical-hash.js';
+import { computeCapabilityEpoch } from '../capability-epoch.js';
 import { prepareAgentTurn } from '../turn-preparation.js';
 import type { RunAgentTurnInput, RunAgentTurnPorts } from '../types.js';
 
@@ -97,16 +97,21 @@ describe('the prompt states the time', () => {
   it('attributes clock drift to the actual clock fragment alone', async () => {
     const early = await prepareAt(MONDAY_AFTERNOON);
     const later = await prepareAt(MONDAY_AFTERNOON + 60_000);
-    expect(later.instructionFragments.filter((fragment, index) =>
-      fragment.hash !== early.instructionFragments[index]?.hash
-    ).map((fragment) => fragment.name)).toEqual(['current_time']);
+    expect(
+      later.instructionFragments
+        .filter((fragment, index) => fragment.hash !== early.instructionFragments[index]?.hash)
+        .map((fragment) => fragment.name)
+    ).toEqual(['current_time']);
   });
 
   it('records a custom string-only prompt as opaque, preserving every byte', async () => {
     const instructions = '  custom\n\nbytes  ';
     const result = await prepareAgentTurn({
-      turn: turn(), ports: ports({ promptBuilder: { build: () => instructions } }),
-      digestLimit: 5, runId: 'run-1', now: () => MONDAY_AFTERNOON,
+      turn: turn(),
+      ports: ports({ promptBuilder: { build: () => instructions } }),
+      digestLimit: 5,
+      runId: 'run-1',
+      now: () => MONDAY_AFTERNOON,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;

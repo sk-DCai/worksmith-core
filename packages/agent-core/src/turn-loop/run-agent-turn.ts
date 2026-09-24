@@ -27,6 +27,7 @@ import {
 import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
+import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
 import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
@@ -363,13 +364,17 @@ export async function runAgentTurn(
             provider: dispatchProvider,
             instructions: currentCheckpoint.instructions,
             toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
-            ...(ports.turnDurability.observeModelUsage ? {
-              observeUsage: (observation) => ports.turnDurability.observeModelUsage!(
-                attempt.attemptId, observation
-              ),
-            } : {}),
+            ...(ports.turnDurability.observeModelUsage
+              ? {
+                  observeUsage: ports.turnDurability.observeModelUsage.bind(
+                    ports.turnDurability,
+                    attempt.attemptId
+                  ),
+                }
+              : {}),
             ...(currentCheckpoint.instructionFragments
-              ? { instructionFragments: currentCheckpoint.instructionFragments } : {}),
+              ? { instructionFragments: currentCheckpoint.instructionFragments }
+              : {}),
             messages: currentCheckpoint.messages,
             priorSteps: currentCheckpoint.steps,
             maxSteps: currentCheckpoint.maxSteps,
@@ -410,6 +415,21 @@ export async function runAgentTurn(
         completedAttempt = attempt;
         break;
       } catch (cause) {
+        // Only our local guard can take this path. A provider exception with
+        // the same name or message must never supply trusted diagnostics.
+        if (cause instanceof ModelUsageFragmentLimitError) {
+          const error: RunAgentTurnError = {
+            ...safeTurnError('model_usage_fragment_limit'),
+            fragmentLimit: cause.diagnostics,
+          };
+          await ports.turnDurability.interruptModelAttempt({
+            attemptId: attempt.attemptId,
+            reason: error.message,
+            certainty: 'pre_acceptance',
+            billing: { status: 'none' },
+          });
+          return err(error);
+        }
         const duringCallCancellation = await checkCancellation(ports);
         const interruptedDelivery = cause instanceof InterruptedToolDeliveryError;
         const lifecycleFailure =
@@ -782,7 +802,8 @@ export async function runAgentTurn(
       provider: dispatchProvider,
       instructions: currentCheckpoint.instructions,
       ...(currentCheckpoint.instructionFragments
-        ? { instructionFragments: currentCheckpoint.instructionFragments } : {}),
+        ? { instructionFragments: currentCheckpoint.instructionFragments }
+        : {}),
       runtimeContext: currentCheckpoint.runtimeContext,
       toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
       maxOutputTokens: currentCheckpoint.maxOutputTokens,

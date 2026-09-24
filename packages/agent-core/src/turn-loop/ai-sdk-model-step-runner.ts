@@ -37,8 +37,11 @@ import {
   ModelStreamStallError,
 } from './model-dispatch-error.js';
 import { sanitizeModelStepResult, sanitizePublicModelValue } from './model-step-sanitizer.js';
+import {
+  assertModelUsageFragmentLimit,
+  createModelUsageObservationMiddleware,
+} from './model-usage-observation.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
-import { createModelUsageObservationMiddleware } from './model-usage-observation.js';
 import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
@@ -509,6 +512,7 @@ export function createAiSdkModelStepRunner(
           suppressGeneration,
         });
       }
+      assertModelUsageFragmentLimit(input);
       // The spend checkpoint brackets the DISPATCH and nothing else, so one
       // dispatch is one liability row on every exit path — including the
       // throwing ones. The deferred-approval return above never reaches it,

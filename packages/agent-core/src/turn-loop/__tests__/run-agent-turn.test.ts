@@ -11,6 +11,7 @@ import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { ModelDispatchError, ModelStreamStallError } from '../model-dispatch-error.js';
 import { DEFAULT_MAX_OUTPUT_TOKENS, resolveMaxOutputTokens } from '../model-output-limits.js';
+import { ModelUsageFragmentLimitError } from '../model-usage-observation.js';
 import { runAgentTurn } from '../run-agent-turn.js';
 import { toolOperationId } from '../tool-operation-identity.js';
 import type {
@@ -158,6 +159,54 @@ async function executeTool(
 }
 
 describe('runAgentTurn resumable coordinator', () => {
+  it('stops a branded fragment-limit refusal after one local attempt without retry or backoff', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner(() => {
+      throw new ModelUsageFragmentLimitError(33);
+    });
+    const timeout = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const result = await runAgentTurn(
+        baseInput(),
+        basePorts({ modelStepRunner: model, turnDurability: durability })
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          kind: 'model_usage_fragment_limit',
+          message: expect.stringContaining('32'),
+          fragmentLimit: { limit: 32, instructionCount: 32, toolCount: 1, totalCount: 33 },
+        },
+      });
+      expect(model.calls).toHaveLength(1);
+      expect(durability.attempts).toMatchObject([
+        { status: 'interrupted', certainty: 'pre_acceptance', billing: { status: 'none' } },
+      ]);
+      expect(durability.resets).toEqual([]);
+      expect(timeout).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('does not trust a provider exception imitating the fragment-limit name and diagnostics', async () => {
+    const model = runner(() => {
+      throw Object.assign(new Error('untrusted fragment details'), {
+        name: 'ModelUsageFragmentLimitError',
+        diagnostics: { limit: 999, instructionCount: 998, toolCount: 1, totalCount: 999 },
+      });
+    });
+    const result = await runAgentTurn(baseInput(), basePorts({ modelStepRunner: model }));
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: 'model_outcome_unknown',
+        message: 'The model result could not be confirmed.',
+      },
+    });
+    expect(model.calls).toHaveLength(1);
+  });
+
   it('runs one generation at a time and checkpoints the immutable provider input', async () => {
     const durability = createInMemoryTurnDurability();
     const model = runner(() => stepResult());
