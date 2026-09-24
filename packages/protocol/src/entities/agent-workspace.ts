@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { runtimeIdSchema } from '../runtime/limits.js';
-import { artifactRefSchema } from './artifact-ref.js';
+import { strictArtifactRefSchema } from './artifact-ref.js';
 import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
 /** Read projection of trusted desktop provisioning; never accepts a renderer-supplied root. */
@@ -43,7 +43,7 @@ export const taskOutputManifestSchema = z
     runId: runtimeIdSchema,
     chatScopeId: runtimeIdSchema,
     /** Empty outputs are valid for text-only work. This manifest does not declare task success. */
-    outputs: z.array(artifactRefSchema.strict()).max(128),
+    outputs: z.array(strictArtifactRefSchema).max(128),
     updatedAt: isoTimestampSchema,
   })
   .strict()

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { nonnegativeSafeIntegerSchema } from '../entities/common.js';
+import { folderRelativePathSchema } from '../entities/folder-artifact.js';
 import { publicResponseSchema, RUNTIME_LIMITS, withSerializedByteCap } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
 
@@ -484,10 +485,16 @@ export const artifactLedgerEntrySchema = z
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
     version: nonnegativeSafeIntegerSchema,
     versionCount: nonnegativeSafeIntegerSchema,
+    kind: z.enum(['file', 'folder']).optional(),
+    entry: folderRelativePathSchema.optional(),
     createdAt: z.string().min(1).max(64),
     updatedAt: z.string().min(1).max(64),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if ((value.kind === 'folder') !== (value.entry !== undefined))
+      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Folder entry requires folder kind' });
+  });
 export type ArtifactLedgerEntryWire = z.infer<typeof artifactLedgerEntrySchema>;
 
 export const artifactLedgerPageSchema = z

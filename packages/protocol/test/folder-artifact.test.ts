@@ -10,10 +10,43 @@ import {
   folderSelectionSchema,
   folderVersionMetadataSchema,
 } from '../src/entities/folder-artifact.js';
+import { outputPreparationSchema, outputPublicationInputSchema, outputRegistrationReceiptSchema, outputStagePlanSchema } from '../src/entities/output-registration.js';
 
 const member = (path: string, size = 1) => ({ path, size, contentHash: 'a'.repeat(64) });
 
 describe('C4 protocol', () => {
+  it('accepts compact folder preparations while refusing manifests and unavailable folder receipts', () => {
+    const base = {
+      producerAgentId: 'producer', productRunId: 'run', canonicalPath: '/granted/site',
+      parent: { device: '1', inode: '2' },
+      stagePath: '/private/output-registry/snapshots/folder-00000000-0000-0000-0000-000000000001.pending',
+      predecessor: null, priorVersion: null, contentHash: 'a'.repeat(64), sizeBytes: 1,
+      mimeType: 'text/html', entry: 'index.html',
+      snapshotPath: 'snapshots/folder-00000000-0000-0000-0000-000000000001.folder',
+    };
+    const plan = { ...base, type: 'output-folder-stage-plan-v1' };
+    const preparation = {
+      ...base, type: 'output-folder-preparation-v1', stageIdentity: { device: '1', inode: '3' },
+      history: { kind: 'retained' },
+    };
+    expect(outputStagePlanSchema.parse(plan)).toEqual(plan);
+    expect(outputPreparationSchema.parse(preparation)).toEqual(preparation);
+    expect(outputPreparationSchema.safeParse({ ...preparation, manifest: [member('index.html')] }).success).toBe(false);
+    const input = {
+      type: 'output-publication-v1', kind: 'folder', entry: 'index.html', completionId: 'completion',
+      targetPath: '/granted/site', sourceContentHash: base.contentHash, sourceSizeBytes: 1,
+      mimeType: 'text/html', policy: { kind: 'create-only' },
+    };
+    expect(outputPublicationInputSchema.parse(input)).toEqual(input);
+    const receipt = {
+      kind: 'folder', entry: 'index.html', artifactId: 'artifact', taskId: 'task', version: 1,
+      contentHash: base.contentHash, sizeBytes: 1, path: input.targetPath, mimeType: 'text/html',
+      disposition: 'registered', history: { kind: 'retained' },
+    };
+    expect(outputRegistrationReceiptSchema.parse(receipt)).toEqual(receipt);
+    expect(outputRegistrationReceiptSchema.safeParse({ ...receipt, manifest: [member('index.html')] }).success).toBe(false);
+    expect(outputRegistrationReceiptSchema.safeParse({ ...receipt, history: { kind: 'unavailable', reason: 'snapshot-size-limit' } }).success).toBe(false);
+  });
   it.each([
     '',
     '/index.html',

@@ -1,4 +1,4 @@
-import type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
+import type { FolderVersionMetadata, OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
 import type { JobAttemptId, JobId, OperationIntentId } from '../jobs/index.js';
 
 export type { OutputRegistrationReceipt, RegisteredOutputVersion } from '@worksmith/protocol';
@@ -15,6 +15,7 @@ export interface AdmittedOutputExecution {
 
 export type OutputReadResult =
   | { readonly kind: 'bytes'; readonly bytes: Uint8Array; readonly mimeType: string | null }
+  | ({ readonly kind: 'folder'; readonly root: string } & FolderVersionMetadata)
   | {
       readonly kind: 'unavailable';
       readonly reason:
@@ -43,6 +44,10 @@ export interface OutputRegistrationPort {
     | { readonly kind: 'uncertain' }
   >;
   readVersion(version: RegisteredOutputVersion): Promise<OutputReadResult>;
+  /** Exact manifest membership and a live version grant are checked on each call. */
+  readFolderMember(input: { readonly version: RegisteredOutputVersion; readonly path: string }): Promise<OutputReadResult>;
+  /** Owning composition clears its bounded manifest cache when the port is discarded. */
+  dispose(): void;
   /** Producer or trusted person only; recipients cannot forward their grants. */
   grantRead(input: {
     readonly version: RegisteredOutputVersion;
