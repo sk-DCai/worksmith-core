@@ -1,4 +1,4 @@
-import { encodeEffectKeyTuple } from '@worksmith/protocol';
+import { type EffectKind, effectKinds, encodeEffectKeyTuple } from '@worksmith/protocol';
 import { configure } from 'safe-stable-stringify';
 import { z } from 'zod';
 
@@ -19,14 +19,8 @@ export type JobAttemptId = z.infer<typeof jobAttemptIdSchema>;
 export type CheckpointKey = z.infer<typeof checkpointKeySchema>;
 export type OperationIntentId = z.infer<typeof operationIntentIdSchema>;
 
-export const effectKinds = [
-  'file-write',
-  'code-execution',
-  'publication',
-  'app-call',
-  'message',
-] as const;
-export type EffectKind = (typeof effectKinds)[number];
+// The kind list is protocol's single typed source (C1.1 N1); re-exported for core callers.
+export { type EffectKind, effectKinds };
 export const intentStates = ['allocated', 'executing', 'succeeded', 'failed', 'uncertain'] as const;
 export type IntentState = (typeof intentStates)[number];
 

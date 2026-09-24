@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  effectKinds,
   encodeEffectKeyTuple,
   requireEffectToolIdentity,
 } from '../src/jobs/effect-key-encoding.js';
@@ -23,6 +24,17 @@ describe('effect key framing', () => {
       expect(() => encodeEffectKeyTuple({ ...golden, toolIdentity })).toThrow();
     expect(() => requireEffectToolIdentity('publication:x', 'message')).toThrow();
     expect(() => requireEffectToolIdentity('publication:x', 'publication')).not.toThrow();
+  });
+  it('accepts exactly the single typed kind list as tool prefixes', () => {
+    expect(effectKinds).toEqual([
+      'file-write',
+      'code-execution',
+      'publication',
+      'app-call',
+      'message',
+    ]);
+    for (const kind of effectKinds)
+      expect(() => requireEffectToolIdentity(`${kind}:tool`, kind)).not.toThrow();
   });
   it('rejects malformed or oversized components before hashing', () => {
     for (const normalizedTarget of ['', '\ud800', 'a\u0000b', 'x'.repeat(8193)])

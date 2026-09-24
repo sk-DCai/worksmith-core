@@ -9,7 +9,22 @@ export interface EffectKeyTuple {
   readonly inputHash: string;
 }
 
-const kinds = ['file-write', 'code-execution', 'publication', 'app-call', 'message'];
+/**
+ * The C1 effect kinds: the single typed source (C1.1 review N1). Core
+ * (`job-identity.ts`) and the DB schema (`job-effect-intents.ts`) import this
+ * list, so a kind cannot exist in one layer and be refused by another.
+ */
+export const effectKinds = [
+  'file-write',
+  'code-execution',
+  'publication',
+  'app-call',
+  'message',
+] as const;
+export type EffectKind = (typeof effectKinds)[number];
+
+const isEffectKind = (value: string): value is EffectKind =>
+  (effectKinds as readonly string[]).includes(value);
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Durable identities reject C0 controls.
 const c0Controls = /[\u0000-\u001f]/u;
 
@@ -20,7 +35,7 @@ export function requireEffectToolIdentity(toolIdentity: string, expectedKind?: s
   if (
     separator < 1 ||
     separator === toolIdentity.length - 1 ||
-    !kinds.includes(kind) ||
+    !isEffectKind(kind) ||
     (expectedKind !== undefined && kind !== expectedKind)
   )
     throw new TypeError('Invalid effect tool kind prefix');
