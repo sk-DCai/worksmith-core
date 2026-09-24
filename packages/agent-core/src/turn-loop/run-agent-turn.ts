@@ -50,8 +50,6 @@ import {
   buildCheckpoint,
   describeProvider,
   fingerprintTools,
-  finishReasonError,
-  liveToolStepHasFailure,
   positiveOption,
 } from './turn-checkpoint.js';
 import { createTurnCompactionHooks } from './turn-compaction.js';
@@ -66,7 +64,8 @@ import {
 } from './turn-outcomes.js';
 import { compactForOverflow } from './turn-overflow-recovery.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
-import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
+import { classifyCompletedStep } from './turn-step-outcome.js';
+import { resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
   ModelAttempt,
   ModelAttemptBilling,
@@ -730,47 +729,15 @@ export async function runAgentTurn(
     // Re-read after replay: only a genuine question result yields. A settled
     // error instead returns to the model after the shared guard and commit.
     const resumeYieldSettled = resumeYieldArmed && resumeYieldsTurnToUser(messages);
-    const unresolvedToolFailure = !pendingSuspension && liveToolStepHasFailure(stepResult);
-    // A resolved `ask_user` call is a deliberate yield to the user
-    // (turn-yield.ts): the turn is COMPLETE, not mid-flight, so it is exempt
-    // from the step limit below and its checkpoint records finish reason
-    // `stop`. Only a healthy step yields — a suspended or failed call produced
-    // no card and keeps its ordinary outcome. The yield arrives one of two
-    // ways: LIVE, visible in the step's own resolved calls — the SAME predicate
-    // the runner has already sealed the run's message from, so the durable
-    // terminal this checkpoint asks for is legal — or on an APPROVAL RESUME,
-    // where the approved call settled into prior history during the SDK's
-    // replay, the runner suppressed the provider generation, and the step comes
-    // back as a replay-only tool step this classification makes terminal.
-    const yieldedToUser =
-      !pendingSuspension &&
-      !unresolvedToolFailure &&
-      (stepResult.approvalReplay
-        ? resumeYieldSettled
-        : stepResult.finishReason === 'tool-calls'
-          ? liveStepYieldsTurnToUser(stepResult)
-          : stepResult.finishReason === 'stop' && resumeYieldSettled);
-    const reachedStepLimit =
-      stepResult.finishReason === 'tool-calls' &&
-      !pendingSuspension &&
-      !unresolvedToolFailure &&
-      !yieldedToUser &&
-      modelStepCount(steps) >= currentCheckpoint.maxSteps;
-    // Not consulted for a step that is already terminal for another reason: a
-    // suspended approval reports no text and calls nothing, and reading it as
-    // "the model said nothing" would log the wrong cause for a healthy pause.
-    // A yielded step is exempt the same way: the turn is deliberately over, so
-    // there is no continuation for the guards to protect — and a yielding
-    // RESUME is empty BY DESIGN (the runner suppressed the generation), which
-    // the empty-response guard must not misread as a stuck model.
-    const guardTrip =
-      pendingSuspension || unresolvedToolFailure || yieldedToUser
-        ? null
-        : turnGuards.observe(
-            stepResult,
-            `${dispatchProvider.modelId}|${stepResult.finishReason}`,
-            steps
-          );
+    const { yieldedToUser, guardTrip, durableStepError } = classifyCompletedStep({
+      stepResult,
+      steps,
+      pendingSuspension,
+      resumeYieldSettled,
+      maxSteps: currentCheckpoint.maxSteps,
+      modelId: dispatchProvider.modelId,
+      turnGuards,
+    });
     if (guardTrip) {
       ports.logger.warn('turn guard tripped', {
         runId,
@@ -778,20 +745,6 @@ export async function runAgentTurn(
         ...safeLogContext(guardTrip.reasonCode),
       });
     }
-    // Every reason this step is terminal-and-bad, decided BEFORE the commit.
-    // A suspension is not a failure, so it wins over the finish reason; the two
-    // tool-calls shapes keep their more specific kinds. What must never happen
-    // again is a failing finish reason reaching the commit as a plain terminal
-    // finish, because that writes the run `completed` (F-22).
-    const durableStepError: RunAgentTurnError | undefined = unresolvedToolFailure
-      ? safeTurnError('tool_calls_unresolved')
-      : reachedStepLimit && guardTrip?.kind !== 'tool_failures_exceeded'
-        ? safeTurnError('step_limit_exceeded')
-        : pendingSuspension
-          ? undefined
-          : guardTrip
-            ? safeTurnError(guardTrip.kind)
-            : (finishReasonError(stepResult.finishReason) ?? undefined);
     const next = await buildCheckpoint({
       ports,
       runId,
