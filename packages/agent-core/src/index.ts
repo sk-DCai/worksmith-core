@@ -13,6 +13,7 @@ export * from './credentials/credential-type.js';
 export * from './credentials/in-memory-credential-broker.js';
 export * from './groups/group-room-context.js';
 export * from './guards/index.js';
+export * from './jobs/index.js';
 export * from './memory/consolidation-budget.js';
 export * from './memory/content-quality.js';
 export * from './memory/curation.js';
