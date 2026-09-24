@@ -200,11 +200,7 @@ const DESTRUCTIVE_KEYS = ['fs.write', 'fs.edit', 'fs.overwrite'] as const;
  * must agree — a key broadened by one and not the other is allowed or asked
  * depending on which control the user happened to use, which is unexplainable.
  *
- * Assembled here rather than spelled out at both call sites because that is
- * exactly how it went wrong: three key classes have now landed in quick
- * succession (files, commands, capabilities, network) and each arrived as a
- * separate `[...A, ...B]` literal that had to be edited in two places. This is
- * the one place a fifth class gets added.
+ * Both broadening surfaces consume this shared list.
  *
  * Deliberately NOT the list the hardline blocklist iterates. That list is
  * absolute PATH patterns, so it covers only the keys whose target is a path;
@@ -216,6 +212,8 @@ const BROADENABLE_KEYS = [
   ...CAPABILITY_EXECUTION_KEYS,
   ...NETWORK_KEYS,
   ...MEDIA_GENERATION_KEYS,
+  // A task agent acts under the same user's authority; Full access carries over.
+  'runtime.delegate',
   ...CODE_KEYS,
 ] as const;
 

@@ -11,7 +11,7 @@ import {
 
 const delegationInputSchema = z
   .object({
-    instructions: z.string().trim().min(1).max(8_000),
+    brief: z.string().trim().min(1).max(8_000),
     expectedOutput: z.string().trim().min(1).max(2_000).optional(),
   })
   .strict();
@@ -34,7 +34,7 @@ const noteForRefusal = {
 export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): ToolSet {
   const definition = tool({
     description:
-      'Queue one bounded child task for this same agent. The child runs asynchronously through normal task, approval, transcript, evidence, and artifact handling. This returns only a queued task handle; it never waits for or returns the child result. A run may create at most one child, and a child cannot create another child.',
+      'Start one task agent for substantial independent work while you keep answering this chat. It uses this same agent, with its own context and up to 120 steps. The child runs asynchronously through normal task, approval, transcript, evidence, and artifact handling. This returns only a queued task handle; it never waits for or returns the child result. A run may create at most one child, and a child cannot create another child.',
     inputSchema: delegationInputSchema,
     async execute(input, execution) {
       const parent = ctx.parent();
@@ -46,7 +46,7 @@ export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): 
         delegationKey: `${scope}\0${execution.toolCallId}`,
         parent,
         toolCallId: execution.toolCallId,
-        instructions: input.instructions,
+        instructions: input.brief,
         expectedOutput: input.expectedOutput ?? null,
       });
       if (!outcome.queued) {
@@ -83,10 +83,10 @@ export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): 
         // app-authored `instructions: 'rewritten (not shown on cards)'` line
         // the schedule cards carry.
         const preview =
-          (parsed.success ? echoToolArgument(parsed.data.instructions, 160) : null) ??
+          (parsed.success ? echoToolArgument(parsed.data.brief, 160) : null) ??
           'Delegated work';
         return {
-          question: 'Allow the agent to queue one bounded child task?',
+          question: 'Allow the agent to start a task agent?',
           redactedArgs: { task: preview },
           riskProfile: 'medium',
           target: DELEGATION_PERMISSION_TARGET,

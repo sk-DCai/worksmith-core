@@ -826,8 +826,8 @@ describe('compileRulesetForAgent', () => {
 
     it('is NOT broadened by full-access: enrolling future unattended work still asks', () => {
       // The tier's sentence is about the agent doing its CURRENT work without
-      // asking — the same reading that keeps `runtime.delegate` out of
-      // BROADENABLE_KEYS. A regression that adds schedule.* there would flip
+      // asking. Task agents share that current work; schedules enroll future
+      // work. A regression that adds schedule.* there would flip
       // this to allow.
       const full = compileRulesetForAgent(
         baseInput({ posture: 'full-access', permissionTier: 'full-access' })

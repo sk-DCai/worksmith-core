@@ -12,6 +12,7 @@ import {
 } from '../memory/evidence-capture.js';
 import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.js';
 import { createToolResultSpill } from '../spill/policy.js';
+import { DelegationUpgradeRefusal } from '../tools/delegation/delegation-upgrade-refusal.js';
 import { getGatedToolMetadata } from '../tools/tool-metadata.js';
 import { assembleUserContent } from './attachment-parts.js';
 import { canonicalHash } from './canonical-hash.js';
@@ -426,10 +427,12 @@ async function buildTools(input: {
         ),
       },
     };
-  } catch {
+  } catch (cause) {
     return {
       ok: false,
-      error: safeTurnError('tool_registry_failed'),
+      error: cause instanceof DelegationUpgradeRefusal
+        ? new DelegationUpgradeRefusal()
+        : safeTurnError('tool_registry_failed'),
     };
   }
 }

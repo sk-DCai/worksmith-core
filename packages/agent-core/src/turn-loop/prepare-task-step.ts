@@ -30,7 +30,7 @@ const INITIAL_READ_TOOL_NAMES = new Set([
   'skill_file_read',
   'request_user_approval',
   'request_user_input',
-  'spawn_subagent',
+  'start_task',
 ]);
 
 /**
