@@ -34,6 +34,7 @@ export * from './managed-catalogue.js';
 export * from './media-signatures.js';
 export * from './memory-provenance.js';
 export * from './model-sources.js';
+export * from './onboarding-card.js';
 export * from './output-registration.js';
 export * from './permission-shadow.js';
 export * from './plugin-install.js';
