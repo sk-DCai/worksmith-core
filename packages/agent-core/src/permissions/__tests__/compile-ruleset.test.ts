@@ -900,6 +900,30 @@ describe('compileRulesetForAgent', () => {
     });
   });
 
+  describe('reading a handed-over version is its own permission (artifact.read)', () => {
+    const read = { permission: 'artifact.read', target: 'artifact:artifact-abc@2' };
+
+    it('allows by default, stated as a visible rule a later layer can override', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:artifact.read',
+            permission: 'artifact.read',
+            pattern: '**',
+            action: 'allow',
+          },
+        ])
+      );
+      expect(evaluatePermission(read, ruleset)).toMatchObject({ effect: 'allow' });
+    });
+
+    it('a folder-grant pattern can never match a version target', () => {
+      expect(matchesPattern(grantSubtreePattern('/Users/jo/Design'), read.target)).toBe(false);
+      expect(matchesPattern('/**', read.target)).toBe(false);
+    });
+  });
+
   /*
    * Durable rule ids (plan §7 W0b item 7, §5 specificity row). The compiler is
    * the only place a product row's primary key can enter the permission system —

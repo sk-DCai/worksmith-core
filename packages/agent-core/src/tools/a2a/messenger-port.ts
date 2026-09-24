@@ -26,6 +26,20 @@ export interface AgentMessageProvenance {
   readonly runId: string;
 }
 
+/**
+ * A file the sender hands over with a message (L5-5). Either a file this
+ * agent's task WROTE (by path: the delivery pins its bytes as a registered
+ * version at send time), or a version already registered to this agent (by
+ * artifact id and version, as a publication receipt names it).
+ *
+ * Handing over is a read grant on that EXACT version, never a copy and never
+ * access to the sender's folders. Only a version the sender itself produced can
+ * be handed over; the delivery refuses anything else.
+ */
+export type AgentMessageAttachmentRequest =
+  | { readonly path: string }
+  | { readonly artifactId: string; readonly version: number };
+
 /** A fully-validated send. Nothing here is re-validated downstream. */
 export interface AgentMessageDeliveryRequest {
   /**
@@ -41,6 +55,8 @@ export interface AgentMessageDeliveryRequest {
   /** Whether the sender wants an answer back in the thread. */
   readonly expectReply: boolean;
   readonly provenance: AgentMessageProvenance | null;
+  /** Files handed over with the message; absent or empty for a plain message. */
+  readonly attachments?: readonly AgentMessageAttachmentRequest[];
 }
 
 /**
@@ -71,6 +87,9 @@ export interface AgentMessageDeliveryRequest {
  *                         next move is a sentence to the user naming the fix.
  *                         Kept apart from `delivery_failed`, which means the
  *                         opposite about the record.
+ * - `attachment_unavailable` — a file named for hand-over is not one this
+ *                         agent produced (or no longer exists), so NOTHING was
+ *                         sent. Only the person can share someone else's file.
  * - `delivery_failed`   — the message is recorded in the pair thread and the
  *                         recipient's run could NOT be started, so nobody will
  *                         act on it. Nothing on the model's side is wrong, and
@@ -84,6 +103,7 @@ export type AgentMessageRefusal =
   | 'recipient_paused'
   | 'recipient_unready'
   | 'hop_limit'
+  | 'attachment_unavailable'
   | 'delivery_failed';
 
 /**

@@ -5,7 +5,7 @@
 // through the permission layer entirely ungated.
 
 import type { RiskProfile } from '@worksmith/protocol';
-import type { A2APermissionKey } from './a2a/permission-keys.js';
+import type { A2APermissionKey, ArtifactPermissionKey } from './a2a/permission-keys.js';
 import type { AskUserPermissionKey } from './ask-user/permission-keys.js';
 import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
 import type { CodePermissionKey } from './code/permission-keys.js';
@@ -34,6 +34,7 @@ export type ToolPermissionKey =
   | TaskRelayPermissionKey
   | FetchPermissionKey
   | A2APermissionKey
+  | ArtifactPermissionKey
   | AskUserPermissionKey
   | MediaPermissionKey
   | SchedulePermissionKey

@@ -180,6 +180,11 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // Reading an attached skill (L2-3): allowed outright by default, and no
   // durable category describes it, so the same F-59 pair applies.
   'skill.read',
+  // Reading a version handed over to this agent (L5-5) is allowed outright by
+  // default, so a card exists only where a rule made one; no durable category
+  // names "one exact version another agent shared", so a minted row would claim
+  // folder consent nobody gave. Same F-59 pair as `a2a.message` above.
+  'artifact.read',
 ];
 
 /**

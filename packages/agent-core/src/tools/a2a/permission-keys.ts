@@ -63,3 +63,27 @@ export const A2A_TARGET_PREFIX = 'agent:';
 export function agentMessageTarget(toAgent: string): string {
   return `${A2A_TARGET_PREFIX}${toAgent.trim()}`;
 }
+
+/**
+ * The key reading a registered artifact version is judged under (L5-5
+ * `read_handover`; L5-6's `inspect_output` shares it).
+ *
+ * ALLOW BY DEFAULT, on `a2a.message`'s reasoning turned around: reading a
+ * version someone handed THIS agent reaches only bytes the producer already
+ * chose to share with it, through a grant C2 checks on every read. It writes
+ * nothing, reaches no folder and leaves the machine not at all. A card in front
+ * of "open the file Tally just sent you" would be consent fatigue bought for no
+ * authority, and a `deny artifact.read **` rule still wins like any other.
+ */
+export type ArtifactPermissionKey = 'artifact.read';
+
+/** The one key in {@link ArtifactPermissionKey}, as a value. */
+export const ARTIFACT_READ_PERMISSION_KEY: ArtifactPermissionKey = 'artifact.read';
+
+/** The tool id a recipient calls to read a version handed over to it. */
+export const READ_HANDOVER_TOOL_NAME = 'read_handover';
+
+/** The permission target for one exact version: `artifact:<id>@<version>`. */
+export function artifactVersionTarget(artifactId: string, version: number): string {
+  return `artifact:${artifactId}@${version}`;
+}

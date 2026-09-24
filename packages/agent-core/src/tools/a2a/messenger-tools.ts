@@ -31,6 +31,8 @@ import { A2A_LIMITS } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
+import type { HandoverReadPort } from './handover-port.js';
+import { buildHandoverReadTools } from './handover-tools.js';
 import type {
   AgentMessageProvenance,
   AgentMessageRefusal,
@@ -38,6 +40,9 @@ import type {
 } from './messenger-port.js';
 import { A2A_MESSAGE_PERMISSION_KEY, MESSAGE_AGENT_TOOL_NAME } from './permission-keys.js';
 import { summarizeAgentMessage } from './summaries.js';
+
+/** The most files one message may hand over. */
+export const A2A_ATTACHMENT_LIMIT = 8;
 
 /**
  * `toAgent`, `message`, and an optional `expectReply`.
@@ -61,6 +66,34 @@ const messageAgentInputSchema = z
      * means yes, because the overwhelmingly common case is a question.
      */
     expectReply: z.boolean().optional(),
+    /**
+     * Files to hand over with the message (L5-5): a file this agent wrote, by
+     * its absolute path, or a version already registered to it, by id. Each
+     * becomes a read grant on that EXACT version for the recipient; nothing is
+     * copied and no folder is shared.
+     */
+    attachments: z
+      .array(
+        z.union([
+          z
+            .object({
+              path: z
+                .string()
+                .min(1)
+                .max(4096)
+                .refine((path) => path.startsWith('/'), { message: 'must be an absolute path' }),
+            })
+            .strict(),
+          z
+            .object({
+              artifactId: z.string().min(1).max(128),
+              version: z.number().int().positive(),
+            })
+            .strict(),
+        ])
+      )
+      .max(A2A_ATTACHMENT_LIMIT)
+      .optional(),
   })
   .strict();
 
@@ -86,6 +119,11 @@ export interface AgentMessageSender {
 export interface AgentMessengerToolContext {
   readonly messenger: AgentMessengerPort;
   readonly sender: AgentMessageSender;
+  /**
+   * Reads versions handed over to THIS run's agent (L5-5). Bound by
+   * composition to the running agent; `read_handover` exists only when wired.
+   */
+  readonly handover?: HandoverReadPort;
 }
 
 /**
@@ -94,7 +132,7 @@ export interface AgentMessengerToolContext {
  * is a subordinate, that it can address itself, and that the peer's words are
  * authoritative — because each wrong assumption costs a whole turn.
  */
-const MESSAGE_AGENT_DESCRIPTION = `Send a message to another agent in this workspace, by its name. The other agent starts its own piece of work to handle it, under its own model and its own permissions — it is a colleague, not a helper you control, and it may refuse. The answer does NOT come back here: this returns as soon as the message is delivered, and the other agent's reply is written into the shared thread between the two of you. That thread is shown to you at the start of your next turn, so the user can ask you later what the other agent said. You cannot message yourself. Use this to ask for something that is genuinely another agent's job, not to split up your own work.`;
+const MESSAGE_AGENT_DESCRIPTION = `Send a message to another agent in this workspace, by its name. The other agent starts its own piece of work to handle it, under its own model and its own permissions — it is a colleague, not a helper you control, and it may refuse. The answer does NOT come back here: this returns as soon as the message is delivered, and the other agent's reply is written into the shared thread between the two of you. That thread is shown to you at the start of your next turn, so the user can ask you later what the other agent said. You cannot message yourself. Use this to ask for something that is genuinely another agent's job, not to split up your own work. To hand over a file you wrote, list it in attachments by its absolute path: the other agent can then read that exact version of it, and nothing else of yours.`;
 
 /**
  * The sentence the model reads for each refusal. Compile-time constants: these
@@ -114,6 +152,8 @@ const REFUSAL_NOTES: Readonly<Record<AgentMessageRefusal, string>> = {
     'That agent is paused, so it would never pick the message up. Nothing was sent — tell the user it needs to be resumed first.',
   recipient_unready:
     'That agent cannot start work right now — its model is not available on this machine — so nothing was sent and nothing was recorded. Do not try again: tell the user which agent it was and that its model needs setting up in that agent’s settings.',
+  attachment_unavailable:
+    'Nothing was sent: a file in attachments is not one this agent made, or it no longer exists. You can only hand over files you wrote yourself. If the user wants someone else’s file shared, ask the user to share it.',
   hop_limit:
     'You and that agent have exchanged too many messages in the last hour, so this one was not sent. Stop here and report what you have; sending again will be refused the same way.',
   delivery_failed:
@@ -149,6 +189,9 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
         body: input.message,
         expectReply,
         provenance: ctx.sender.provenance?.() ?? null,
+        ...(input.attachments === undefined || input.attachments.length === 0
+          ? {}
+          : { attachments: input.attachments }),
       });
       if (!outcome.delivered) {
         return {
@@ -193,6 +236,10 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
       targetKind: 'capability',
       summarize: (toolInput) => summarizeAgentMessage(toolInput),
     }),
+    // Registered with the messenger rather than in its own gate slot: a
+    // hand-over only exists where messaging does, and one registration keeps
+    // the executable set and the classification set one expression.
+    ...(ctx.handover === undefined ? {} : buildHandoverReadTools(ctx.handover)),
   };
 }
 

@@ -59,7 +59,21 @@ export interface ThreadContextPromptInput {
   /** Earlier messages in this pair thread, oldest first. May be empty. */
   readonly history: readonly ThreadContextMessage[];
   readonly expectReply: boolean;
+  /** Versions handed over with this message (L5-5); absent or empty for none. */
+  readonly attachments?: readonly ThreadContextAttachment[];
 }
+
+/** One version handed over with the message, as the recipient reads it back. */
+export interface ThreadContextAttachment {
+  /** Registry identity, minted by Worksmith: trusted. */
+  readonly artifactId: string;
+  readonly version: number;
+  /** The file's name as the sender's path spelled it: NOT trusted, so it is wrapped. */
+  readonly name: string;
+}
+
+/** The longest file name echoed into the prompt; a name longer than this is prose. */
+const MAX_ATTACHMENT_NAME_CHARS = 120;
 
 /**
  * Render the recipient run's input.
@@ -94,12 +108,35 @@ export function buildThreadContextPrompt(input: ThreadContextPromptInput): strin
     }
   }
   lines.push('', `${input.senderName} now says:`, wrapUntrusted(input.message), '');
+  const attachments = input.attachments ?? [];
+  if (attachments.length > 0) {
+    // The ids are Worksmith's and go outside the wrapper, so the recipient can
+    // copy them into `read_handover` exactly; each name is the sender's words
+    // and stays inside it, flattened to one line.
+    lines.push(
+      `${input.senderName} handed you ${attachments.length === 1 ? 'a file' : `${attachments.length} files`} with this message. Read one with read_handover, giving its artifactId and version exactly as listed:`
+    );
+    for (const attachment of attachments) {
+      lines.push(
+        `- artifactId ${attachment.artifactId}, version ${attachment.version}: ${wrapUntrusted(flattenName(attachment.name))}`
+      );
+    }
+    lines.push('');
+  }
   lines.push(
     input.expectReply
       ? `Answer ${input.senderName}. Whatever you say in reply is written back into this thread, so address it to ${input.senderName} directly and keep it to what they asked for.`
       : `${input.senderName} did not ask for an answer. Do whatever this needs on your side; anything you say is still written back into the thread, so keep it short.`
   );
   return lines.join('\n');
+}
+
+/** One line, bounded: a file name is echoed, never rendered as text that runs on. */
+function flattenName(name: string): string {
+  const flat = name.replace(/\s+/gu, ' ').trim();
+  return flat.length <= MAX_ATTACHMENT_NAME_CHARS
+    ? flat
+    : `${flat.slice(0, MAX_ATTACHMENT_NAME_CHARS - 1)}…`;
 }
 
 /**

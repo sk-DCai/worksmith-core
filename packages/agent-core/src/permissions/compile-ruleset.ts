@@ -500,6 +500,18 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'allow',
     },
+    // Reading a version another agent handed THIS agent allows (L5-5; L5-6's
+    // `inspect_output` shares the key). The bytes are ones the producer already
+    // chose to share with exactly this agent, through a grant C2 re-checks on
+    // every read; the read writes nothing, reaches no folder and leaves the
+    // machine not at all. Stated rather than left to the `ask` fallthrough so a
+    // `deny artifact.read **` in a later layer overrides it like any other.
+    {
+      id: builtinRuleId('defaults', 'artifact.read'),
+      permission: 'artifact.read',
+      pattern: '**',
+      action: 'allow',
+    },
   ];
   if (tier === 'full-access') {
     for (const key of BROADENABLE_KEYS) {
