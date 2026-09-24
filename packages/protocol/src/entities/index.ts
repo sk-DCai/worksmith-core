@@ -39,6 +39,7 @@ export * from './project.js';
 export * from './provider-connection.js';
 export * from './ruleset.js';
 export * from './run.js';
+export * from './run-usage.js';
 export * from './schedule-def.js';
 export * from './settings.js';
 export * from './skill-pack.js';
