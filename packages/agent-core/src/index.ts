@@ -48,6 +48,7 @@ export * from './task-promotion/index.js';
 export * from './tools/a2a/index.js';
 export * from './tools/ask-user/index.js';
 export * from './tools/capabilities/index.js';
+export * from './tools/code/index.js';
 export * from './tools/delegation/index.js';
 export * from './tools/documents/index.js';
 export * from './tools/execution-control.js';
