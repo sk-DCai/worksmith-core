@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
 import { CODE_PUBLISH_PERMISSION_KEY, CODE_RUN_PERMISSION_KEY } from './permission-keys.js';
@@ -103,9 +104,18 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
         async execute(input, control) {
           if (context.posture() !== 'full-access') return unavailable();
           try {
+            const result = await port.run(
+              codeRunInputSchema(context.maximumSeconds).parse(input),
+              control
+            );
             return {
               ok: true as const,
-              ...(await port.run(codeRunInputSchema(context.maximumSeconds).parse(input), control)),
+              ...result,
+              ...(result.truncated || result.logTruncated
+                ? {
+                    note: `Output was truncated (${result.droppedBytes} bytes dropped from the log). Read fullOutputPath for retained output.`,
+                  }
+                : {}),
             };
           } catch (error) {
             return failure(error, 'run');
@@ -117,11 +127,15 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
         riskProfile: 'high',
         targetKind: 'capability',
         summarize: (input) => {
-          const request = codeRunInputSchema(context.maximumSeconds).parse(input);
-          const scriptName = request.path ?? 'inline script';
+          const parsed = codeRunInputSchema(context.maximumSeconds).safeParse(input);
+          const scriptName = parsed.success
+            ? (echoToolArgument(parsed.data.path, 160) ?? 'inline script')
+            : 'Code';
           return {
-            question: `Run ${request.language} ${scriptName} in this job’s private workspace?`,
-            redactedArgs: { language: request.language, scriptName },
+            question: parsed.success
+              ? `Run ${parsed.data.language} ${scriptName} in this job’s private workspace?`
+              : 'Review this code execution request?',
+            redactedArgs: parsed.success ? { language: parsed.data.language, scriptName } : {},
             riskProfile: 'high',
             target: 'job-scratch',
           };
@@ -150,10 +164,15 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
         riskProfile: 'high',
         targetKind: 'capability',
         summarize: (input) => {
-          const request = codePublishInputSchema.parse(input);
+          const parsed = codePublishInputSchema.safeParse(input);
+          const path = parsed.success ? echoToolArgument(parsed.data.path, 160) : null;
+          const target = parsed.success ? echoToolArgument(parsed.data.target, 160) : null;
           return {
-            question: `Publish ${request.path} to ${request.target} as a new version?`,
-            redactedArgs: { path: request.path, target: request.target },
+            question:
+              path && target
+                ? `Publish ${path} to ${target} as a new version?`
+                : 'Review this output publication request?',
+            redactedArgs: path && target ? { path, target } : {},
             riskProfile: 'high',
             target: 'job-publication',
           };
