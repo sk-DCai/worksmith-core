@@ -130,6 +130,12 @@ export function chatScopedGrantExpressible(permissionKey: string | null | undefi
  */
 export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   'shell.run',
+  // L3-1 (CL-171): running agent code and publishing what it made are never
+  // remembered. No durable category names "run this script" or "publish from
+  // scratch", and each call is its own high-risk decision, allowed only under
+  // Full access by the compiler (compile-ruleset.ts CODE_KEYS).
+  'code.run',
+  'code.publish',
   'web.fetch',
   'a2a.message',
   // No durable grant category describes a generation (they name files and

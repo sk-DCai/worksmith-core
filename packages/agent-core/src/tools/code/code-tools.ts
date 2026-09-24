@@ -113,7 +113,10 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
               ...result,
               ...(result.truncated || result.logTruncated
                 ? {
-                    note: `Output was truncated (${result.droppedBytes} bytes dropped from the log). Read fullOutputPath for retained output.`,
+                    // Two different facts: a trimmed excerpt loses nothing; a capped log does.
+                    note: result.logTruncated
+                      ? `The excerpt is trimmed and ${result.droppedBytes} bytes were dropped from the log. Read fullOutputPath for the output that was kept.`
+                      : 'The excerpt is trimmed. Read fullOutputPath for the full output.',
                   }
                 : {}),
             };

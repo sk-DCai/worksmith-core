@@ -25,6 +25,13 @@ describe('standingGrantExpressible', () => {
     expect(standingGrantExpressible('shell.run')).toBe(false);
   });
 
+  it('never remembers running agent code or publishing its output (L3-1)', () => {
+    for (const key of ['code.run', 'code.publish']) {
+      expect(standingGrantExpressible(key), key).toBe(false);
+      expect(NON_GRANTABLE_PERMISSION_KEYS, key).toContain(key);
+    }
+  });
+
   it('says yes for the file keys, where a path pattern really is the grant', () => {
     for (const key of ['fs.read', 'fs.write', 'fs.edit', 'fs.overwrite']) {
       expect(standingGrantExpressible(key), key).toBe(true);
@@ -105,6 +112,8 @@ describe('standingGrantExpressible', () => {
     // hardcoded `shell.run` would be wrong again the day that lands.
     expect([...NON_GRANTABLE_PERMISSION_KEYS]).toEqual([
       'shell.run',
+      'code.run',
+      'code.publish',
       'web.fetch',
       'a2a.message',
       'media.generate',

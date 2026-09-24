@@ -273,12 +273,24 @@ const NETWORK_KEYS = ['web.fetch'] as const;
 /** Generation spends quota the way an app call does; full-access broadens it the same way. */
 const MEDIA_GENERATION_KEYS = ['media.generate'] as const;
 
+/**
+ * Running agent code (L3-1). Available ONLY under Full access: the default is a
+ * stated DENY, not an ask, because a script is not a single command a person can
+ * read on a card — it is a program with subprocesses — and the product's copy
+ * for Full access ("works without asking") is the only consent that covers it.
+ * Both Full-access surfaces broaden it. Kept out of the path-shaped hardline
+ * blocklist: the target is a capability, and a path rule would match nothing.
+ * Separately, the tools are not even offered until C3's RUNNER_ENABLED (L3-5).
+ */
+const CODE_KEYS = ['code.run', 'code.publish'] as const;
+
 const BROADENABLE_KEYS = [
   ...DESTRUCTIVE_KEYS,
   ...EXECUTION_KEYS,
   ...CAPABILITY_EXECUTION_KEYS,
   ...NETWORK_KEYS,
   ...MEDIA_GENERATION_KEYS,
+  ...CODE_KEYS,
 ] as const;
 
 /** Category → permission key for a standing approval grant. */
@@ -414,6 +426,17 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
+    // Agent code runs only under Full access (see CODE_KEYS): outside it the
+    // compiler refuses rather than asks. Either Full-access surface appends the
+    // allow below this rule, and the last match wins.
+    ...CODE_KEYS.map(
+      (key): PermissionRule => ({
+        id: builtinRuleId('defaults', key),
+        permission: key,
+        pattern: '**',
+        action: 'deny',
+      })
+    ),
     // Starting another durable run consumes model quota and may later reach
     // ordinary approval-gated effects. It therefore asks explicitly even
     // though the child remains narrowed to this agent's existing authority.

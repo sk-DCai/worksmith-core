@@ -207,10 +207,28 @@ describe('code tools stay off until explicitly enabled', () => {
       script: '1',
     });
     expect(result).toMatchObject({
-      note: 'Output was truncated (37 bytes dropped from the log). Read fullOutputPath for retained output.',
+      note: 'The excerpt is trimmed and 37 bytes were dropped from the log. Read fullOutputPath for the output that was kept.',
       logTruncated: true,
       droppedBytes: 37,
     });
+    vi.mocked(context.port.run).mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: 'long',
+      stderr: '',
+      fullOutputPath: '/scratch/output.log',
+      filesChanged: [],
+      stopped: false,
+      truncated: true,
+      logTruncated: false,
+      droppedBytes: 0,
+    });
+    // A trimmed excerpt loses nothing: it never claims bytes were dropped.
+    expect(
+      await execute(buildCodeTools({ ...context, enabled: true }), 'code.run', {
+        language: 'python',
+        script: '1',
+      })
+    ).toMatchObject({ note: 'The excerpt is trimmed. Read fullOutputPath for the full output.' });
   });
   it('surfaces trusted uncertainty separately from a refused request', async () => {
     const context = fixture();

@@ -442,6 +442,59 @@ describe('compileRulesetForAgent', () => {
    * this computer; no pattern over paths says anything about talking to a third
    * party.
    */
+  describe('agent code runs only under Full access (code.run, code.publish)', () => {
+    const writableGrant = {
+      id: DESIGN_GRANT_ID,
+      path: '/Users/jo/Design',
+      read: true,
+      write: true,
+    };
+    const calls = [
+      { permission: 'code.run', target: 'job-scratch' },
+      { permission: 'code.publish', target: 'job-publication' },
+    ];
+
+    it('is refused, not asked, on every posture and tier short of Full access', () => {
+      const rulesets = [
+        compileRulesetForAgent(baseInput()),
+        compileRulesetForAgent(
+          baseInput({ posture: 'ask-before-changes', folderGrants: [writableGrant] })
+        ),
+        compileRulesetForAgent(
+          baseInput({ posture: 'approve-in-granted', folderGrants: [writableGrant] })
+        ),
+        compileRulesetForAgent(
+          baseInput({ permissionTier: 'auto-review', folderGrants: [writableGrant] })
+        ),
+      ];
+      for (const ruleset of rulesets)
+        for (const call of calls)
+          expect(evaluatePermission(call, ruleset), call.permission).toMatchObject({
+            effect: 'deny',
+          });
+    });
+
+    it('is allowed by either Full-access surface', () => {
+      for (const ruleset of [
+        compileRulesetForAgent(baseInput({ posture: 'full-access' })),
+        compileRulesetForAgent(baseInput({ permissionTier: 'full-access' })),
+      ])
+        for (const call of calls)
+          expect(evaluatePermission(call, ruleset), call.permission).toMatchObject({
+            effect: 'allow',
+          });
+    });
+
+    it('adds no unmatchable code rules to the path-shaped hardline blocklist', () => {
+      const ruleset = compileRulesetForAgent(
+        baseInput({ hardlineWritePatterns: ['/app-data/**'] })
+      );
+      expect(ruleset.hardlineBlocklist.some((rule) => rule.permission.startsWith('code.'))).toBe(
+        false
+      );
+    });
+  });
+
   describe('reaching the network is its own permission (web.fetch)', () => {
     const writableGrant = {
       id: DESIGN_GRANT_ID,
