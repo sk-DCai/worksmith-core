@@ -123,6 +123,37 @@ export function mergeTrailingToolMessages(
 }
 
 /**
+ * SDK 7.0.113 re-emits denied output even when history already holds its result.
+ * That closure belongs to the earlier message, not a fresh UI collector. Derive
+ * suppression from the same trailing tool message the SDK reads, so restarts do
+ * not depend on process-local lifecycle state. Unsettled responses never enter
+ * the set. A new invocation with a reused id must receive its own output.
+ */
+export function createSettledDenialReplayFilter(
+  messages: readonly ModelMessage[]
+): (chunk: UIMessageChunk) => boolean {
+  const settled = new Set<string>();
+  const last = mergeTrailingToolMessages(messages).at(-1);
+  if (last?.role === 'tool') {
+    for (const part of last.content) {
+      if (part.type !== 'tool-result') continue;
+      if (part.output.type === 'execution-denied') settled.add(part.toolCallId);
+      else settled.delete(part.toolCallId);
+    }
+  }
+  return (chunk) => {
+    if (
+      chunk.type === 'tool-input-start' ||
+      chunk.type === 'tool-input-available' ||
+      chunk.type === 'tool-input-error'
+    ) {
+      settled.delete(chunk.toolCallId);
+    }
+    return chunk.type !== 'tool-output-denied' || !settled.has(chunk.toolCallId);
+  };
+}
+
+/**
  * Rebuild the approval/tool prefix a reset stream generation needs before the
  * SDK's resumed tool-output chunk. The collector receives none of these chunks:
  * it already has the suspended UIMessage seed. They exist only to make the new

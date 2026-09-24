@@ -1,11 +1,23 @@
 import type { UIMessageChunk } from 'ai';
 import {
   type AI_SDK_7_UI_MESSAGE_CHUNK_TYPES,
+  type JSONValue,
   type UIMessageChunk as MirrorUIMessageChunk,
+  type ProviderMetadataMirror,
   SAFE_CHUNK_ERROR_TEXT,
 } from '../../src/index.js';
 
-/** One reviewed fixture for every member of ai@7.0.18 UIMessageChunk. */
+/**
+ * Core streamText's supported wire union. reset-step is WorkflowAgent rollback;
+ * ai 7.0.113 core has no producer, including default/explicit stream retry paths.
+ * See reports/W0-3-protocol-audit.md for the exact installed-source audit.
+ */
+type CoreStreamChunk = Exclude<
+  UIMessageChunk<JSONValue, Record<string, JSONValue>>,
+  { type: 'reset-step' }
+>;
+
+/** One reviewed fixture for every supported member of ai@7.0.113 UIMessageChunk. */
 export const aiSdk7UIMessageChunkConformanceFixtures = [
   { type: 'text-start', id: 'text-1', providerMetadata: { provider: { trace: 'safe' } } },
   { type: 'text-delta', id: 'text-1', delta: '' },
@@ -26,7 +38,14 @@ export const aiSdk7UIMessageChunkConformanceFixtures = [
     input: {},
     errorText: SAFE_CHUNK_ERROR_TEXT.toolInput,
   },
-  { type: 'tool-approval-request', approvalId: 'approval-1', toolCallId: 'call-1' },
+  {
+    type: 'tool-approval-request',
+    approvalId: 'approval-1',
+    toolCallId: 'call-1',
+    approvalDescriptor: { action: 'read', paths: ['notes.md'] },
+    inputSchemaInput: { path: 'notes.md' },
+    reason: 'Read the selected note',
+  },
   { type: 'tool-approval-response', approvalId: 'approval-1', approved: true },
   { type: 'tool-output-available', toolCallId: 'call-1', output: { ok: true } },
   {
@@ -81,7 +100,7 @@ type CollapseDataFamily<TChunkType extends string> = TChunkType extends `data-${
   ? 'data-*'
   : TChunkType;
 
-type VendorChunkType = CollapseDataFamily<UIMessageChunk['type']>;
+type VendorChunkType = CollapseDataFamily<CoreStreamChunk['type']>;
 type MirrorChunkType = (typeof AI_SDK_7_UI_MESSAGE_CHUNK_TYPES)[number];
 type FixtureChunkType = CollapseDataFamily<
   (typeof aiSdk7UIMessageChunkConformanceFixtures)[number]['type']
@@ -130,11 +149,11 @@ export type FixtureChunkTypesMissingFromVendor = NoDrift<
  * every chunk look like it dropped all its fields. A mapped type binds `TType`
  * concretely per key, so both sides resolve to the one member being compared.
  */
-type VendorChunkTypeExact = UIMessageChunk['type'];
+type VendorChunkTypeExact = CoreStreamChunk['type'];
 
 type VendorFieldsByChunk = {
   [TType in VendorChunkTypeExact]: Exclude<
-    keyof Extract<UIMessageChunk, { readonly type: TType }>,
+    keyof Extract<CoreStreamChunk, { readonly type: TType }>,
     keyof Extract<MirrorUIMessageChunk, { readonly type: TType }>
   >;
 };
@@ -142,7 +161,7 @@ type VendorFieldsByChunk = {
 type MirrorFieldsByChunk = {
   [TType in VendorChunkTypeExact]: Exclude<
     keyof Extract<MirrorUIMessageChunk, { readonly type: TType }>,
-    keyof Extract<UIMessageChunk, { readonly type: TType }>
+    keyof Extract<CoreStreamChunk, { readonly type: TType }>
   >;
 };
 
@@ -176,3 +195,51 @@ type NotAny<T extends false> = T;
 export type MirrorChunkIsNotAny = NotAny<IsAny<MirrorUIMessageChunk>>;
 /** The same guard for the vendor side, so a broken `ai` import cannot hide drift either. */
 export type VendorChunkIsNotAny = NotAny<IsAny<UIMessageChunk>>;
+
+/**
+ * The named bounded-JSON/safe-error subset of the vendor union we transport.
+ * Unknown tool payloads must be JSON; provider/tool metadata forbids undefined
+ * object values; error and abort prose is replaced with the public safe literal.
+ * Optionality and every other field come directly from the vendor member. Runtime
+ * byte/depth/URL bounds are refinements TypeScript cannot express, and are tested
+ * by w1-runtime-contract.test.ts. This is NOT full-SDK mutual assignability.
+ */
+type PublicErrorText<T extends CoreStreamChunk> = T['type'] extends 'error'
+  ? typeof SAFE_CHUNK_ERROR_TEXT.model
+  : T['type'] extends 'tool-input-error'
+    ? typeof SAFE_CHUNK_ERROR_TEXT.toolInput
+    : typeof SAFE_CHUNK_ERROR_TEXT.toolOutput;
+
+type BoundedChunk<T extends CoreStreamChunk> = T extends CoreStreamChunk
+  ? {
+      [K in keyof T]: K extends 'input' | 'output' | 'approvalDescriptor' | 'inputSchemaInput'
+        ? JSONValue
+        : K extends 'providerMetadata'
+          ? ProviderMetadataMirror
+          : K extends 'toolMetadata'
+            ? { readonly [key: string]: JSONValue }
+            : K extends 'errorText'
+              ? PublicErrorText<T>
+              : K extends 'reason'
+                ? T['type'] extends 'abort'
+                  ? typeof SAFE_CHUNK_ERROR_TEXT.abort
+                  : T[K]
+                : T[K];
+    }
+  : never;
+
+type SupportedBoundedJsonSafeErrorSDKChunk = BoundedChunk<CoreStreamChunk>;
+type Assert<T extends true> = T;
+
+/** Both directions are required: neither widening nor narrowing may hide drift. */
+export type MirrorAssignableToSupportedSDK = Assert<
+  [MirrorUIMessageChunk] extends [SupportedBoundedJsonSafeErrorSDKChunk] ? true : false
+>;
+export type SupportedSDKAssignableToMirror = Assert<
+  [SupportedBoundedJsonSafeErrorSDKChunk] extends [MirrorUIMessageChunk] ? true : false
+>;
+/** The normalized subset must still be legal SDK data, never an invented shape. */
+export type SupportedSubsetAssignableToFullSDK = Assert<
+  [SupportedBoundedJsonSafeErrorSDKChunk] extends [UIMessageChunk] ? true : false
+>;
+export type SupportedSubsetIsNotAny = NotAny<IsAny<SupportedBoundedJsonSafeErrorSDKChunk>>;

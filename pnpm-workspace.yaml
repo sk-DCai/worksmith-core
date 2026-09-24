@@ -9,7 +9,7 @@ packages:
 # runtime with a spec error. The override is here rather than in each manifest
 # because pnpm 11 reads overrides only from this file.
 overrides:
-  ai: "7.0.18"
+  ai: "7.0.113"
   # Clerk wallet types pull Node 12 globals into the Electron 43 type graph.
   "@types/node": "24.13.3"
 allowBuilds:

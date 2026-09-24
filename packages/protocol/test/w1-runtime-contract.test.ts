@@ -425,7 +425,7 @@ describe('W1 strict AI SDK 7 UI chunk mirror', () => {
   // "every union member" is enforced against the *installed* SDK by the type-level
   // drift guard in ./fixtures/ai-sdk-7-ui-message-chunks.ts (typecheck, not runtime);
   // this case only proves the mirror schema accepts each reviewed fixture.
-  it('accepts one conformance fixture for every ai@7.0.18 union member', () => {
+  it('accepts one conformance fixture for every supported ai@7.0.113 union member', () => {
     for (const chunk of aiSdk7UIMessageChunkConformanceFixtures) {
       expect(uiMessageChunkSchema.safeParse(chunk).success, chunk.type).toBe(true);
     }
@@ -433,6 +433,20 @@ describe('W1 strict AI SDK 7 UI chunk mirror', () => {
       type.startsWith('data-') ? 'data-*' : type
     );
     expect(new Set(fixtureTypes)).toEqual(new Set(AI_SDK_7_UI_MESSAGE_CHUNK_TYPES));
+  });
+
+  it('retains reviewed approval fields and rejects unsupported rollback chunks', () => {
+    const approval = aiSdk7UIMessageChunkConformanceFixtures.find(
+      (chunk) => chunk.type === 'tool-approval-request'
+    );
+    expect(uiMessageChunkSchema.parse(approval)).toEqual(approval);
+    expect(uiMessageChunkSchema.safeParse({ type: 'reset-step' }).success).toBe(false);
+    expect(
+      uiMessageChunkSchema.safeParse({ ...approval, approvalDescriptor: new Date() }).success
+    ).toBe(false);
+    expect(
+      uiMessageChunkSchema.safeParse({ ...approval, inputSchemaInput: { bad: undefined } }).success
+    ).toBe(false);
   });
 
   it.each([

@@ -1,7 +1,13 @@
 import { PUBLIC_ERROR_DEFINITIONS, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
-import { simulateReadableStream, type ToolSet, tool, type UIMessageChunk } from 'ai';
+import {
+  type ModelMessage,
+  simulateReadableStream,
+  type ToolSet,
+  tool,
+  type UIMessageChunk,
+} from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
@@ -10,6 +16,7 @@ import {
   createAiSdkModelStepRunner,
   SAFE_UI_CHUNK_ERROR_TEXT,
 } from '../ai-sdk-model-step-runner.js';
+import { createSettledDenialReplayFilter } from '../approval-resume-chunks.js';
 import { canonicalSha256Hex } from '../canonical-hash.js';
 import {
   AmbiguousToolEffectError,
@@ -1118,5 +1125,213 @@ describe('a schema-invalid tool call', () => {
     // been written — the SDK's own finish(tool-calls) is normalized away.
     expect(attempted.at(-1)).toBe('finish');
     expect(attempted).toContain('tool-input-error');
+  });
+});
+
+/** A serialized checkpoint: the runner has no in-memory state from its earlier step. */
+function deniedHistory(settled: boolean): ModelMessage[] {
+  return [
+    { role: 'user', content: 'Look up acme' },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', toolCallId: 'call-1', toolName: 'lookup', input: { query: 'acme' } },
+        { type: 'tool-approval-request', approvalId: 'approval-1', toolCallId: 'call-1' },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-approval-response', approvalId: 'approval-1', approved: false },
+        ...(settled
+          ? [
+              {
+                type: 'tool-result' as const,
+                toolCallId: 'call-1',
+                toolName: 'lookup',
+                output: { type: 'execution-denied' as const, reason: 'User declined' },
+              },
+            ]
+          : []),
+      ],
+    },
+  ];
+}
+
+describe('SDK settled-denial replay compatibility', () => {
+  it.each([
+    true,
+    false,
+  ])('never executes a denied call in a fresh runner (persisted result: %s)', async (settled) => {
+    const execute = vi.fn(async () => ({ found: true }));
+    const model = new MockLanguageModelV4({ doStream: textStream('Understood.', 'reply') });
+    const chunks: UIMessageChunk[] = [];
+    const runner = createAiSdkModelStepRunner({ resolveModel: () => model });
+    const messages = JSON.parse(JSON.stringify(deniedHistory(settled))) as ModelMessage[];
+    const before = structuredClone(messages);
+    const result = await runner.runModelStep(
+      baseStepInput({
+        messages,
+        tools: { lookup: tool({ inputSchema: z.object({ query: z.string() }), execute }) },
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+        persistChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+        ...(!settled
+          ? {
+              resumeUiMessage: {
+                id: 'assistant-before-restart',
+                role: 'assistant' as const,
+                parts: [
+                  {
+                    type: 'tool-lookup' as const,
+                    toolCallId: 'call-1',
+                    state: 'approval-responded' as const,
+                    input: { query: 'acme' },
+                    approval: { id: 'approval-1', approved: false as const },
+                  },
+                ],
+              },
+            }
+          : {}),
+      })
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(messages).toEqual(before);
+    const denials = chunks.filter((chunk) => chunk.type === 'tool-output-denied');
+    expect(denials).toHaveLength(settled ? 0 : 1);
+    if (settled) {
+      expect(model.doStreamCalls).toHaveLength(1);
+      expect(result.uiMessages[0]?.parts).toContainEqual(
+        expect.objectContaining({ type: 'text', text: 'Understood.' })
+      );
+      expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(true);
+    } else {
+      expect(result.uiMessages[0]?.parts).toContainEqual(
+        expect.objectContaining({ toolCallId: 'call-1', state: 'output-denied' })
+      );
+    }
+  });
+
+  it('reconstructs both denied closures when a reset resumes an unresolved sibling', async () => {
+    const messages = deniedHistory(true);
+    const assistant = messages[1];
+    const answer = messages[2];
+    if (
+      assistant?.role !== 'assistant' ||
+      !Array.isArray(assistant.content) ||
+      answer?.role !== 'tool'
+    ) {
+      throw new Error('Invalid synthetic checkpoint');
+    }
+    assistant.content.push(
+      { type: 'tool-call', toolCallId: 'call-2', toolName: 'lookup', input: { query: 'other' } },
+      { type: 'tool-approval-request', approvalId: 'approval-2', toolCallId: 'call-2' }
+    );
+    answer.content.push({
+      type: 'tool-approval-response',
+      approvalId: 'approval-2',
+      approved: false,
+    });
+    const execute = vi.fn(async () => ({ found: true }));
+    const chunks: UIMessageChunk[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: textStream('Understood.', 'reply') }),
+    });
+    const result = await runner.runModelStep(
+      baseStepInput({
+        messages,
+        tools: { lookup: tool({ inputSchema: z.object({ query: z.string() }), execute }) },
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+        persistChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+        resumeStreamMode: 'reset',
+        resumeUiMessage: {
+          id: 'assistant-before-restart',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-lookup',
+              toolCallId: 'call-1',
+              state: 'output-denied',
+              input: { query: 'acme' },
+              approval: { id: 'approval-1', approved: false },
+            },
+            {
+              type: 'tool-lookup',
+              toolCallId: 'call-2',
+              state: 'approval-responded',
+              input: { query: 'other' },
+              approval: { id: 'approval-2', approved: false },
+            },
+          ],
+        },
+      })
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(chunks.filter((chunk) => chunk.type === 'tool-output-denied')).toEqual([
+      { type: 'tool-output-denied', toolCallId: 'call-1' },
+      { type: 'tool-output-denied', toolCallId: 'call-2' },
+    ]);
+    expect(uiMessageChunkSequenceSchema.safeParse(chunks).success).toBe(true);
+    for (const toolCallId of ['call-1', 'call-2']) {
+      expect(result.uiMessages[0]?.parts).toContainEqual(
+        expect.objectContaining({ toolCallId, state: 'output-denied' })
+      );
+    }
+  });
+
+  it('keeps the new denial when the model reuses a previously settled call id', async () => {
+    const execute = vi.fn(async () => ({ found: true }));
+    const chunks: UIMessageChunk[] = [];
+    const model = new MockLanguageModelV4({ doStream: toolCallStream() });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => model,
+      toolApproval: { lookup: 'denied' },
+    });
+    const result = await runner.runModelStep(
+      baseStepInput({
+        messages: deniedHistory(true),
+        tools: { lookup: tool({ inputSchema: z.object({ query: z.string() }), execute }) },
+        activeTools: ['lookup'],
+        toolsContext: { lookup: baseStepInput().runtimeContext },
+        persistChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+      })
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(chunks.filter((chunk) => chunk.type === 'tool-output-denied')).toEqual([
+      { type: 'tool-output-denied', toolCallId: 'call-1' },
+    ]);
+    expect(result.uiMessages[0]?.parts).toContainEqual(
+      expect.objectContaining({ toolCallId: 'call-1', state: 'output-denied' })
+    );
+  });
+
+  it.each([
+    'tool-input-start',
+    'tool-input-available',
+    'tool-input-error',
+  ] as const)('a fresh %s releases only its own persisted denial', (type) => {
+    const keep = createSettledDenialReplayFilter(deniedHistory(true));
+    const denial: UIMessageChunk = { type: 'tool-output-denied', toolCallId: 'call-1' };
+    expect(keep(denial)).toBe(false);
+    expect(keep({ ...denial, toolCallId: 'unresolved-call' })).toBe(true);
+    const input = {
+      type,
+      toolCallId: 'call-1',
+      toolName: 'lookup',
+      input: {},
+      errorText: 'The tool input could not be prepared.',
+    };
+    expect(keep(input)).toBe(true);
+    expect(keep(denial)).toBe(true);
+    // Another fresh instance must independently derive the original settled state.
+    expect(createSettledDenialReplayFilter(deniedHistory(true))(denial)).toBe(false);
+    expect(createSettledDenialReplayFilter(deniedHistory(false))(denial)).toBe(true);
   });
 });

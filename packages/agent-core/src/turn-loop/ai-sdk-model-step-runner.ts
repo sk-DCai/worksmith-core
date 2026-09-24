@@ -18,6 +18,7 @@ import {
 import {
   approvalResetLifecyclePrefix,
   approvalSuspensionFromSdkStep,
+  createSettledDenialReplayFilter,
   mergeTrailingToolMessages,
   nextUnansweredApproval,
 } from './approval-resume-chunks.js';
@@ -241,6 +242,7 @@ function persistBeforeCollection(
    */
   readonly persist: (chunk: UIMessageChunk) => Promise<UIMessageChunk | null>;
 } {
+  const keepDenialReplay = createSettledDenialReplayFilter(input.messages);
   let resetApprovalPrefixPersisted = false;
   const resetApprovalPrefix = approvalResume.resetPrefix;
   const openPublicToolInputs = new Set<string>();
@@ -257,13 +259,9 @@ function persistBeforeCollection(
   // streams drop it; the SDK collector below still receives the raw chunk, so
   // the checkpoint's UI message keeps its `output-error` part.
   const toolInputErrored = new Set<string>();
-  // A refusal the ruleset decided INSIDE this step gets its approval request and
-  // its `approved:false` response from the SDK — and no output chunk at all, so
-  // the tool part never closes: the step cannot finish, the terminal checkpoint
-  // fails `uiMessageChunkSequenceSchema`, and the user is shown no refusal (the
-  // second half of F-62). The SDK only emits `tool-output-denied` for a refusal
-  // it collects from HISTORY on a resume. Synthesize the missing closure from
-  // the same fact the model message already records as `execution-denied`.
+  // Close automatic refusals if the SDK has not already emitted their output.
+  // Settled denials replayed from history are filtered before either the durable
+  // stream or private collector: a fresh collector has no historical tool part.
   const approvalToolCallIds = new Map<string, string>();
   const deniedAwaitingOutput = new Set<string>();
   // D-63: one raw chunk can normalize into SEVERAL — the post-resume message's
@@ -339,6 +337,7 @@ function persistBeforeCollection(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       async transform(rawChunk, controller) {
         onChunkActivity?.(rawChunk);
+        if (!keepDenialReplay(rawChunk)) return;
         if (rawChunk.type === 'tool-approval-request') {
           approvalToolCallIds.set(rawChunk.approvalId, rawChunk.toolCallId);
         }
@@ -370,12 +369,13 @@ function persistBeforeCollection(
           !resetApprovalPrefixPersisted &&
           resetApprovalPrefix.length > 0
         ) {
-          // The SDK collector continues a seeded assistant message and emits
-          // only the resumed call's output. A reset durable generation has no
-          // such seed, so replay the already-resolved call state privately to
-          // the durable/public chunk stream before that output arrives.
+          // Reset generations rebuild tool inputs; their denied closures are
+          // owed again. The private collector already has the suspended seed.
           resetApprovalPrefixPersisted = true;
-          for (const prefixChunk of resetApprovalPrefix) await persist(prefixChunk);
+          for (const prefixChunk of resetApprovalPrefix) {
+            keepDenialReplay(prefixChunk);
+            await persist(prefixChunk);
+          }
           // The SDK may emit its generation-local start-step after the resumed
           // tool output. The synthetic prefix already opened the durable step,
           // so suppress that one later duplicate without suppressing finish-step.

@@ -12,7 +12,8 @@ import {
 /** Stream lifecycle semantics are LOCKED in docs/contracts/w1-runtime.md §3. */
 
 /**
- * Reviewed Zod 3 mirror of the AI SDK 7.0.18 UIMessageChunk subset used by W1.
+ * Reviewed Zod 3 mirror of the AI SDK 7.0.113 UIMessageChunk subset used by W1.
+ * `reset-step` is excluded: core streamText never emits WorkflowAgent rollback chunks.
  * This package intentionally does not import the AI SDK or its Zod 4 runtime.
  */
 
@@ -26,8 +27,8 @@ const isJsonObject = (value: JSONValue): value is { readonly [key: string]: JSON
 
 /**
  * The vendor's `ProviderMetadata` is `Record<string, JSONObject>` — keyed by
- * provider name, with an *object* per provider (ai@7.0.18 `ProviderMetadata` →
- * `SharedV4ProviderMetadata`, @ai-sdk/provider@4.0.2 index.d.ts:100).
+ * provider name, with an *object* per provider (ai@7.0.113 `ProviderMetadata` →
+ * `SharedV4ProviderMetadata`, @ai-sdk/provider@4.0.18).
  *
  * Mirroring it as a bare JSON object accepted one level too few: `{anthropic:
  * null}` and `{anthropic: 3}` both passed, neither of which the vendor can
@@ -226,6 +227,9 @@ const toolApprovalRequestSchema = z
     type: z.literal('tool-approval-request'),
     approvalId: runtimeIdSchema,
     toolCallId: runtimeIdSchema,
+    approvalDescriptor: boundedPayloadSchema.optional(),
+    inputSchemaInput: boundedPayloadSchema.optional(),
+    reason: boundedTextSchema(1_024).optional(),
     isAutomatic: z.boolean().optional(),
     signature: chunkStringSchema(1_024).optional(),
   })
@@ -243,11 +247,16 @@ const toolApprovalResponseSchema = z
 const customSchema = z
   .object({
     type: z.literal('custom'),
+    // The existing regex guarantees the SDK's dotted-kind template type.
     kind: z
       .string()
       .min(3)
       .max(128)
-      .regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/u),
+      .regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/u) as z.ZodType<
+      `${string}.${string}`,
+      z.ZodStringDef,
+      string
+    >,
     providerMetadata: providerMetadataSchema.optional(),
   })
   .strict();
@@ -298,7 +307,7 @@ const reasoningFileSchema = z
  * and `chunk.toolCallId` as missing. The assertion below (sound by the pattern
  * on the same expression, and asserted at runtime by the `data-*` conformance
  * tests) restores the real discriminated union and matches the vendor, which
- * types this member as `` `data-${NAME}` `` (ai@7.0.18 `DataUIMessageChunk`).
+ * types this member as `` `data-${NAME}` `` (ai@7.0.113 `DataUIMessageChunk`).
  *
  * Runtime behaviour is unchanged: this is a type assertion, not a new check.
  */
