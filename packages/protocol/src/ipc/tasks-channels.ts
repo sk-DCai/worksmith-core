@@ -6,6 +6,8 @@ import {
   TASK_TURN_LIMITS,
   taskLifecycleUpdateRequestSchema,
   taskSchema,
+  taskStepListRequestSchema,
+  taskStepPageSchema,
   taskTurnSchema,
 } from '../entities/index.js';
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
@@ -39,6 +41,10 @@ const tasksChannelDefinitions = {
     response: publicResponseSchema(
       z.object({ turns: z.array(taskTurnSchema).max(TASK_TURN_LIMITS.turnsPerTask) }).strict()
     ),
+  }),
+  listSteps: defineChannel({
+    request: requestCap(taskStepListRequestSchema, 'Task-step-list request'),
+    response: publicResponseSchema(taskStepPageSchema),
   }),
   appendTurn: defineChannel({
     request: requestCap(appendTaskTurnRequestSchema, 'Task-turn-append request'),
