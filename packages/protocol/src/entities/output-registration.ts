@@ -69,6 +69,38 @@ export const outputPublicationInputSchema = z
     policy: outputPublishPolicySchema,
   })
   .strict();
+/** Frozen before exclusive creation; completion is attached once to this attempt. */
+export const outputStagePlanSchema = z
+  .object({
+    type: z.literal('output-stage-plan-v1'),
+    producerAgentId: idSchema,
+    productRunId: idSchema,
+    canonicalPath,
+    parent: z.object({ device: decimal, inode: decimal }).strict(),
+    stagePath: canonicalPath.refine((value) =>
+      /\/output-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pending$/u.test(value)
+    ),
+    predecessor: outputFileIdentitySchema.nullable(),
+    priorVersion: outputVersionReferenceSchema.nullable(),
+    contentHash: contentHashSchema,
+    sizeBytes: nonnegativeSafeIntegerSchema,
+    mimeType: z.string().min(1).max(255).nullable(),
+    mode: z.number().int().min(0).max(0o777),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.stagePath.slice(0, value.stagePath.lastIndexOf('/')) !==
+      value.canonicalPath.slice(0, value.canonicalPath.lastIndexOf('/'))
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Stage must share the target directory',
+      });
+    }
+  });
+export type OutputStagePlan = z.infer<typeof outputStagePlanSchema>;
+
 export const outputPreparationSchema = z
   .object({
     type: z.literal('output-preparation-v1'),

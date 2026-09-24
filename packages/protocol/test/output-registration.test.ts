@@ -3,6 +3,7 @@ import {
   outputPreparationSchema,
   outputPublicationInputSchema,
   outputRegistrationReceiptSchema,
+  outputStagePlanSchema,
   outputVersionReferenceSchema,
 } from '../src/entities/output-registration.js';
 
@@ -70,6 +71,32 @@ describe('private output persistence schemas', () => {
         policy: { kind: 'create-only', overwrite: true },
       }).success
     ).toBe(false);
+  });
+
+  it('requires an exact UUID pending name in the frozen target directory before ownership exists', () => {
+    const plan = {
+      type: 'output-stage-plan-v1',
+      producerAgentId: 'agent-1',
+      productRunId: 'run-1',
+      canonicalPath: preparation.canonicalPath,
+      parent: preparation.parent,
+      stagePath: '/grant/output-00000000-0000-0000-0000-000000000001.pending',
+      predecessor: null,
+      priorVersion: null,
+      contentHash: hash,
+      sizeBytes: 3,
+      mimeType: 'text/plain',
+      mode: 0o644,
+    };
+    expect(outputStagePlanSchema.parse(plan)).toEqual(plan);
+    for (const invalid of [
+      { ...plan, stagePath: '/grant/foreign.txt' },
+      { ...plan, stagePath: '/foreign/output-00000000-0000-0000-0000-000000000001.pending' },
+      { ...plan, stagePath: '/grant/output-------------------------------------.pending' },
+      { ...plan, ownership: identity },
+      { ...plan, mode: 0o1000 },
+    ])
+      expect(outputStagePlanSchema.safeParse(invalid).success).toBe(false);
   });
 
   it('binds retained history and staging metadata to the exact published bytes', () => {
