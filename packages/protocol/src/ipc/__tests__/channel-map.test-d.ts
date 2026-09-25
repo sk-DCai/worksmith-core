@@ -206,6 +206,73 @@ const permissionsChannels: PermissionsChannels = permissionsChannelDefinitions;
 interface ModelsChannels extends Readonly<typeof modelsChannelDefinitions> {}
 const modelsChannels: ModelsChannels = modelsChannelDefinitions;
 
+const a2aChannelDefinitions = {
+  listThreads: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema.nullable() }).strict(),
+      'A2A-thread-list request'
+    ),
+    response: publicResponseSchema(
+      z
+        .object({
+          threads: z.array(agentThreadSchema).max(A2A_LIMITS.threadsPerAgent),
+          /*
+           * The pairs on this page that are waiting on a reply RIGHT NOW, at
+           * most one row per pair. Carried beside the threads rather than on
+           * them because it is not a property of the durable row — it is the
+           * state of a run on a hidden task, re-derived on every read (see
+           * `agentThreadPendingReplySchema`).
+           *
+           * Defaulted to empty so a producer that has not been taught to
+           * project it degrades to "nothing is owed" — the reading that claims
+           * the least — instead of failing the whole page at the boundary.
+           */
+          pending: z
+            .array(agentThreadPendingReplySchema)
+            .max(A2A_LIMITS.threadsPerAgent)
+            .default([]),
+        })
+        .strict()
+    ),
+  }),
+  listMessages: defineChannel({
+    request: requestCap(
+      z.object({ threadId: runtimeIdSchema }).strict(),
+      'A2A-message-list request'
+    ),
+    response: publicResponseSchema(
+      z
+        .object({
+          thread: agentThreadSchema,
+          messages: z.array(agentThreadMessageSchema).max(A2A_LIMITS.messagesPerThread),
+          /** This pair's pending reply, or null when nothing is owed. */
+          pending: agentThreadPendingReplySchema.nullable().default(null),
+        })
+        .strict()
+    ),
+  }),
+  readHandedOver: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          messageId: runtimeIdSchema,
+          artifactId: runtimeIdSchema,
+          version: z.number().int().positive(),
+          contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+        })
+        .strict(),
+      'Handed-over read request'
+    ),
+    response: publicResponseSchema(handedOverContentSchema),
+  }),
+} as const;
+
+// Bounded like the models and permissions namespaces: once L1-7b's error code
+// and L5-5b's handed-over read both landed, the base map's inferred type
+// exceeded the compiler's declaration-serialization limit (TS7056).
+interface A2AChannels extends Readonly<typeof a2aChannelDefinitions> {}
+const a2aChannels: A2AChannels = a2aChannelDefinitions;
+
 const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
@@ -489,66 +556,7 @@ const channelMapBase = {
    * `message_agent` tool inside a gated run. A UI that could post into a pair
    * thread would be a second, ungated path into another agent's inbox.
    */
-  a2a: {
-    listThreads: defineChannel({
-      request: requestCap(
-        z.object({ agentId: runtimeIdSchema.nullable() }).strict(),
-        'A2A-thread-list request'
-      ),
-      response: publicResponseSchema(
-        z
-          .object({
-            threads: z.array(agentThreadSchema).max(A2A_LIMITS.threadsPerAgent),
-            /*
-             * The pairs on this page that are waiting on a reply RIGHT NOW, at
-             * most one row per pair. Carried beside the threads rather than on
-             * them because it is not a property of the durable row — it is the
-             * state of a run on a hidden task, re-derived on every read (see
-             * `agentThreadPendingReplySchema`).
-             *
-             * Defaulted to empty so a producer that has not been taught to
-             * project it degrades to "nothing is owed" — the reading that claims
-             * the least — instead of failing the whole page at the boundary.
-             */
-            pending: z
-              .array(agentThreadPendingReplySchema)
-              .max(A2A_LIMITS.threadsPerAgent)
-              .default([]),
-          })
-          .strict()
-      ),
-    }),
-    listMessages: defineChannel({
-      request: requestCap(
-        z.object({ threadId: runtimeIdSchema }).strict(),
-        'A2A-message-list request'
-      ),
-      response: publicResponseSchema(
-        z
-          .object({
-            thread: agentThreadSchema,
-            messages: z.array(agentThreadMessageSchema).max(A2A_LIMITS.messagesPerThread),
-            /** This pair's pending reply, or null when nothing is owed. */
-            pending: agentThreadPendingReplySchema.nullable().default(null),
-          })
-          .strict()
-      ),
-    }),
-    readHandedOver: defineChannel({
-      request: requestCap(
-        z
-          .object({
-            messageId: runtimeIdSchema,
-            artifactId: runtimeIdSchema,
-            version: z.number().int().positive(),
-            contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
-          })
-          .strict(),
-        'Handed-over read request'
-      ),
-      response: publicResponseSchema(handedOverContentSchema),
-    }),
-  },
+  a2a: a2aChannels,
 
   /**
    * The Apps chip (D-A4/D-A9/D-A10). Reads are real against the catalog cache
