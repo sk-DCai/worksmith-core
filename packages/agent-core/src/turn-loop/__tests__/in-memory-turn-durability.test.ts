@@ -279,3 +279,38 @@ describe('in-memory model dispatch recovery', () => {
     expect(recoveredPrepared?.resetGeneration).toBeUndefined();
   });
 });
+
+// L1-7b (CL-348): the double mirrors the store's route rule. A dispatch whose
+// transport failed is interrupted with an unknown outcome; on a resend-safe route
+// (own-key Bedrock, a local model) the loop may re-send it from the checkpoint.
+describe('in-memory durability, a re-send after a transport failure', () => {
+  it.each([
+    ['bedrock', true],
+    ['ollama', true],
+    ['openai', false],
+  ] as const)('an unknown %s dispatch may be re-sent: %s', async (providerId, resendable) => {
+    const durability = createInMemoryTurnDurability();
+    const base = executionCheckpoint();
+    const checkpoint = { ...base, provider: { ...base.provider, providerId } };
+    await durability.saveInitialCheckpoint(checkpoint);
+    const attempt = await durability.beginModelAttempt({
+      runId: checkpoint.runId,
+      generation: checkpoint.generation,
+      stepIndex: checkpoint.stepIndex,
+      inputHash: checkpoint.inputHash,
+    });
+    await durability.recordModelDispatch(attempt.attemptId, {
+      stage: 'dispatched',
+      certainty: 'unknown',
+    });
+    await durability.interruptModelAttempt({
+      attemptId: attempt.attemptId,
+      reason: 'transport failed before any model output',
+      certainty: 'unknown',
+      billing: { status: 'unknown_after_interrupt' },
+    });
+    const reset = durability.advanceGenerationAndReset({ checkpoint, reason: 'retry' });
+    if (resendable) await expect(reset).resolves.toMatchObject({ generation: 1 });
+    else await expect(reset).rejects.toThrow();
+  });
+});

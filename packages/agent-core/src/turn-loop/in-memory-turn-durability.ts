@@ -1,5 +1,6 @@
 import {
   initialUIMessageLifecycleState,
+  isResendSafeModelAttempt,
   isRetrySafeDispatchCertainty,
   transitionUIMessageLifecycle,
   type UIMessageLifecycleState,
@@ -278,7 +279,7 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
             record.stepIndex === checkpoint.stepIndex &&
             record.generation === checkpoint.generation &&
             record.status === 'interrupted' &&
-            isSafeCertainty(record.certainty) &&
+            isResendable(record, checkpoint) &&
             record.resetGeneration === undefined
         );
       if (!resetAttempt) throw new Error('generation reset requires a retry-safe attempt');
@@ -435,7 +436,7 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
       if (record?.status !== 'interrupted') {
         throw new Error('reset transaction references a non-interrupted attempt');
       }
-      if (!isSafeCertainty(record.certainty)) {
+      if (!isResendable(record, checkpoint)) {
         throw new Error('reset transaction references an outcome-unknown attempt');
       }
       return { index, record: Object.freeze({ ...record, resetGeneration: advanced.generation }) };
@@ -534,6 +535,26 @@ function sameApprovalResolutionBinding(
 
 function isSafeCertainty(certainty: ModelDispatchCertainty | undefined): boolean {
   return isRetrySafeDispatchCertainty(certainty);
+}
+
+/**
+ * The store's rule for an interrupted attempt the loop re-sends (L1-7b, CL-348):
+ * a retry-safe certainty, or a resend-safe route (L1-6's `isResendSafeModelAttempt`),
+ * where an unknown outcome costs only tokens.
+ */
+function isResendable(
+  record: {
+    readonly dispatchStage: string;
+    readonly certainty?: ModelDispatchCertainty;
+    readonly provider?: { readonly providerId: string };
+  },
+  checkpoint: TurnCheckpoint
+): boolean {
+  return isResendSafeModelAttempt({
+    dispatchStage: record.dispatchStage,
+    dispatchCertainty: record.certainty,
+    providerId: (record.provider ?? checkpoint.provider).providerId,
+  });
 }
 
 function needsRecoveryReset(
