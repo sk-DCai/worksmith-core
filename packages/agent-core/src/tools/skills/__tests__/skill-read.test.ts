@@ -25,6 +25,19 @@ function fixture() {
 }
 
 describe('attached skill read boundary', () => {
+  it('accepts a canonical pack id before consulting the catalogue', async () => {
+    const { catalogue, readAttached } = fixture();
+    readAttached.mockResolvedValue({
+      status: 'available',
+      skill: { ...skill, id: 'pack:pdf-processing' },
+    });
+    expect(
+      await readAttachedSkill(catalogue, scope, { name: 'pack:pdf-processing' })
+    ).toMatchObject({
+      ok: true,
+      skill: { id: 'pack:pdf-processing' },
+    });
+  });
   it('passes the trusted agent scope and returns the complete admitted body', async () => {
     const { catalogue, readAttached } = fixture();
     expect(await readAttachedSkill(catalogue, scope, { name: skill.id })).toEqual({

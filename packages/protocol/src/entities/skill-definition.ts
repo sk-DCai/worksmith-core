@@ -6,7 +6,45 @@ const identifiers = z
   .max(32)
   .refine((values) => new Set(values).size === values.length, 'Duplicate requirements');
 
-/** A bundled instruction definition, not an installed pack or an access grant. */
+const skillNameSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
+const sha256Schema = z.string().regex(/^sha256:[a-f0-9]{64}$/u);
+const relativeFilePathSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (path) =>
+      !path.includes('\\') &&
+      !path.includes('\0') &&
+      !path.includes(':') &&
+      path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
+    'File path must stay inside the skill folder'
+  );
+
+export const skillSourceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('first-party') }).strict(),
+  z.object({ kind: z.literal('folder'), originalPath: z.string().min(1) }).strict(),
+  z
+    .object({
+      kind: z.literal('url@commit'),
+      url: z.string().url(),
+      commit: z.string().regex(/^[a-f0-9]{40,64}$/u),
+    })
+    .strict(),
+]);
+
+export const skillFileSchema = z
+  .object({
+    path: relativeFilePathSchema,
+    size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    sha256: sha256Schema,
+  })
+  .strict();
+
+/** A verified skill definition, not an access grant. */
 export const skillDefinitionSchema = skillPackSchema
   .pick({
     id: true,
@@ -16,16 +54,29 @@ export const skillDefinitionSchema = skillPackSchema
     sourcePath: true,
   })
   .extend({
-    id: z.string().regex(/^worksmith:[a-z][a-z0-9-]*$/),
-    formatVersion: z.literal(1),
+    id: z.string().regex(/^(?:worksmith|pack):[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+    name: skillNameSchema,
+    formatVersion: z.literal(2),
     version: z.string().regex(/^\d+\.\d+\.\d+$/),
-    description: z.string().min(1).max(300),
-    contentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    description: z.string().min(1).max(1024),
+    license: z.string().optional(),
+    compatibility: z.string().min(1).max(500).optional(),
+    metadata: z.record(z.string(), z.string()).optional(),
+    contentHash: sha256Schema,
+    folderHash: sha256Schema,
+    files: z
+      .array(skillFileSchema)
+      .min(1)
+      .max(100)
+      .refine(
+        (files) => new Set(files.map((file) => file.path)).size === files.length,
+        'Duplicate file path'
+      ),
     requiredTools: identifiers,
     optionalTools: identifiers,
     requiredCapabilities: identifiers,
     optionalCapabilities: identifiers,
-    provenance: z.literal('worksmith-bundled'),
+    source: skillSourceSchema,
   })
   .strict();
 export type SkillDefinition = z.infer<typeof skillDefinitionSchema>;

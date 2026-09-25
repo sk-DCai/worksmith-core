@@ -5,7 +5,11 @@ import { z } from 'zod';
 export const skillIndexEntrySchema = z
   .object({
     name: skillDefinitionSchema.shape.id.max(128),
-    description: skillDefinitionSchema.shape.description,
+    description: skillDefinitionSchema.shape.description
+      .transform((description) =>
+        description.length <= 300 ? description : `${description.slice(0, 299)}…`
+      )
+      .pipe(z.string().max(300)),
   })
   .strict();
 export type SkillIndexEntry = z.infer<typeof skillIndexEntrySchema>;

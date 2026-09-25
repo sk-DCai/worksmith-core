@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { skillDefinitionSchema } from '../src/entities/skill-definition.js';
+
+const hash = `sha256:${'a'.repeat(64)}`;
+const base = {
+  id: 'pack:pdf-processing',
+  name: 'pdf-processing',
+  formatVersion: 2,
+  version: '1.0.0',
+  description: 'a'.repeat(1024),
+  contentHash: hash,
+  folderHash: hash,
+  files: [{ path: 'SKILL.md', size: 100, sha256: hash }],
+  requiredTools: [],
+  optionalTools: [],
+  requiredCapabilities: [],
+  optionalCapabilities: [],
+  riskProfile: 'low',
+  sourceName: 'A person',
+  sourcePath: 'SKILL.md',
+  source: { kind: 'folder', originalPath: '/selected/pdf-processing' },
+  metadata: { title: 'PDF processing' },
+};
+
+describe('Agent Skills v2 definition', () => {
+  it('accepts a pack identity, full spec description and folder provenance', () => {
+    expect(skillDefinitionSchema.safeParse(base).success).toBe(true);
+  });
+
+  it.each([
+    'pack:-bad',
+    'pack:bad-',
+    'pack:bad--name',
+    'pack:UPPER',
+    'another:pdf-processing',
+  ])('rejects invalid canonical id %s', (id) => {
+    expect(skillDefinitionSchema.safeParse({ ...base, id }).success).toBe(false);
+  });
+
+  it('rejects format 1 and untyped metadata', () => {
+    expect(skillDefinitionSchema.safeParse({ ...base, formatVersion: 1 }).success).toBe(false);
+    expect(skillDefinitionSchema.safeParse({ ...base, metadata: { title: 4 } }).success).toBe(
+      false
+    );
+  });
+
+  it('rejects file paths that escape the folder and duplicate file records', () => {
+    expect(
+      skillDefinitionSchema.safeParse({
+        ...base,
+        files: [{ path: '../outside', size: 100, sha256: hash }],
+      }).success
+    ).toBe(false);
+    expect(
+      skillDefinitionSchema.safeParse({
+        ...base,
+        files: [base.files[0], base.files[0]],
+      }).success
+    ).toBe(false);
+  });
+
+  it('keeps the existing requirement arrays and body hash', () => {
+    const definition = skillDefinitionSchema.parse({
+      ...base,
+      requiredTools: ['fs.read'],
+      requiredCapabilities: ['fs.read'],
+    });
+    expect(definition.requiredTools).toEqual(['fs.read']);
+    expect(definition.requiredCapabilities).toEqual(['fs.read']);
+    expect(definition.contentHash).toBe(hash);
+  });
+});

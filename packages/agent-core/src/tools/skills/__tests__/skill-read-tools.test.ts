@@ -41,6 +41,9 @@ describe('skill.read', () => {
       target: SKILL_READ_TARGET,
       redactedArgs: { name: skill.id },
     });
+    expect(metadata?.summarize({ name: 'pack:pdf-processing' }).redactedArgs).toEqual({
+      name: 'pack:pdf-processing',
+    });
     // A path-shaped name never reaches the card.
     expect(metadata?.summarize({ name: '/etc/passwd' }).redactedArgs).toEqual({});
   });
