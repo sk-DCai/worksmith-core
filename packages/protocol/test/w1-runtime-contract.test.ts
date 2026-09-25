@@ -1572,6 +1572,23 @@ describe('W1 response parsing', () => {
     ).toBe(false);
   });
 
+  it('uses only the fixed, nonretryable add-skill refusal messages', () => {
+    for (const [code, message] of [
+      [
+        'skill_folder_invalid',
+        "This folder isn't a skill Worksmith can add. A skill folder has a SKILL.md file with a name and a description.",
+      ],
+      ['skill_name_taken', 'A skill with this name already exists.'],
+    ] as const) {
+      const error = createPublicError(code);
+      expect(error).toEqual({ code, message, retryable: false });
+      expect(publicErrorSchema.safeParse(error).success).toBe(true);
+      expect(publicErrorSchema.safeParse({ ...error, message: 'invalid-name' }).success).toBe(
+        false
+      );
+    }
+  });
+
   it('rejects contradictory and unsafe subscription setup responses', () => {
     const value = {
       subscriptionId: 'subscription-1',

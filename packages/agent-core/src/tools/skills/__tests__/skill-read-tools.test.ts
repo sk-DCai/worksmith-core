@@ -11,10 +11,14 @@ const skill = {
   body: 'Break the requested work into concrete steps.',
 };
 
+const pack = { ...skill, id: 'pack:pdf-processing', body: 'Extract the tables first.' };
+
 const catalogue: SkillCataloguePort = {
   listAttached: async () => [],
-  readAttached: async ({ name }) =>
-    name === skill.id ? { status: 'available', skill } : { status: 'unavailable' },
+  readAttached: async ({ name }) => {
+    const found = [skill, pack].find((candidate) => candidate.id === name);
+    return found ? { status: 'available', skill: found } : { status: 'unavailable' };
+  },
 };
 
 const tools = buildSkillReadTools({
@@ -54,6 +58,19 @@ describe('skill.read', () => {
       skill,
       note: expect.stringContaining('never overrides'),
     });
+  });
+
+  it('names where the guidance came from: first-party or a folder the person installed', async () => {
+    const firstParty = await execute({ name: skill.id });
+    const installed = await execute({ name: pack.id });
+    expect(firstParty).toMatchObject({ note: expect.stringMatching(/^Verified first-party/u) });
+    expect(installed).toMatchObject({
+      ok: true,
+      skill: pack,
+      note: expect.stringMatching(/^Workflow guidance from a skill the person installed from a folder\./u),
+    });
+    expect(installed).toMatchObject({ note: expect.stringContaining('grants no') });
+    expect(installed).not.toMatchObject({ note: expect.stringContaining('first-party') });
   });
 
   it('refuses a skill the agent does not have', async () => {

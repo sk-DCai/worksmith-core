@@ -7,6 +7,8 @@ export const publicErrorCodeSchema = z.enum([
   'not_found',
   'conflict',
   'skill_capacity_reached',
+  'skill_folder_invalid',
+  'skill_name_taken',
   'credential_unavailable',
   'managed_account_required',
   'permission_denied',
@@ -56,6 +58,21 @@ export const PUBLIC_ERROR_DEFINITIONS = {
   },
   skill_capacity_reached: {
     message: "There's no room for another skill. Remove one first.",
+    retryable: false,
+  },
+  /**
+   * L4-2: the folder the person picked is not a skill Worksmith can add (no
+   * SKILL.md, bad frontmatter, a symlink, too large). The copy says what a skill
+   * folder needs, because the person can fix the folder and pick it again.
+   */
+  skill_folder_invalid: {
+    message:
+      "This folder isn't a skill Worksmith can add. A skill folder has a SKILL.md file with a name and a description.",
+    retryable: false,
+  },
+  /** L4-2: the name belongs to a first-party skill or one already added. */
+  skill_name_taken: {
+    message: 'A skill with this name already exists.',
     retryable: false,
   },
   credential_unavailable: {
