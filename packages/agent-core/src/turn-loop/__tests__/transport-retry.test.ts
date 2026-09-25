@@ -4,6 +4,7 @@ import {
   BACKGROUND_TRANSPORT_RETRY_BUDGET_MS,
   createTransportRetry,
   isRetryableTransportFailure,
+  type TransportFailure,
   transportRetryBudgetMs,
 } from '../transport-retry.js';
 
@@ -27,7 +28,7 @@ const failure = (
 });
 
 describe('which failures a transport retry may resend (L1-7b)', () => {
-  it.each([
+  it.each<readonly [string, unknown]>([
     ['a reset connection', reset()],
     ['an undici connect timeout', connectTimeout()],
     ...[
@@ -54,7 +55,7 @@ describe('which failures a transport retry may resend (L1-7b)', () => {
     expect(isRetryableTransportFailure(failure(cause))).toBe(true);
   });
 
-  it.each([
+  it.each<readonly [string, TransportFailure]>([
     ['the managed route', failure(reset(), { providerId: 'worksmith-managed' })],
     ['another own-key provider', failure(reset(), { providerId: 'openai' })],
     ['a failure after model output started', failure(reset(), { streamed: true })],
