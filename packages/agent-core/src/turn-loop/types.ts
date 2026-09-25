@@ -22,7 +22,6 @@ import type { Result } from '../shared/result.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import type { PromptBuilder } from './prompt-builder-types.js';
-import type { RelayedMessageDeliveryPort } from './relayed-messages.js';
 import type { RunOriginPort } from './run-origin-port.js';
 import type { SkillContextProvider } from './skill-context-port.js';
 
@@ -508,10 +507,12 @@ export interface RunResumeState {
   readonly toolRepairs?: readonly ToolCallRepair[];
 }
 
-export interface TurnDurabilityPort extends RelayedMessageDeliveryPort {
+export interface TurnDurabilityPort {
   /** Recovers attempts; unsafe outcomes block without advancing the checkpoint generation. */
   resumeRun(runId: string): Promise<RunResumeState>;
   saveInitialCheckpoint(checkpoint: TurnCheckpoint): Promise<void>;
+  /** L1-4: take pending relayed messages in as one durable checkpoint (relayed-messages.ts). */
+  deliverRelayedMessages?(checkpoint: TurnCheckpoint): Promise<TurnCheckpoint | null>;
   beginModelAttempt(input: {
     readonly runId: string;
     readonly generation: number;
