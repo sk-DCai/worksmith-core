@@ -568,12 +568,18 @@ function compilePostureLayer(
   return rules;
 }
 
+/** Orders folder grants shallowest first by path segments. */
+function byPathDepth(left: FolderGrantRow, right: FolderGrantRow): number {
+  return left.path.split('/').length - right.path.split('/').length;
+}
+
 /**
  * Card layer: Regime A agent-key capabilities and Regime B folder-grant path
  * rules. Folder grants add read/write allow rules scoped to `<grant>/**`; a
- * read-only grant contributes only the read rule. The card layer is evaluated
- * AFTER posture (last match wins), so these rules are what actually admit a
- * write inside a granted folder on the two permissive postures — which is why
+ * read-only grant adds its read rule and an ASK for every file write (CL-293).
+ * The card layer is evaluated AFTER posture (last match wins), so these rules
+ * are what actually admit a write inside a granted folder on the two permissive
+ * postures (and what keeps a read-only share asking under Full access) — which is why
  * they must stay limited to {@link WRITE_KEYS}: a folder grant is consent to put
  * files there, not consent to destroy the ones already present. Under
  * `ask-before-changes` the write rules are withheld entirely
@@ -592,11 +598,27 @@ function compileCardLayer(
 ): PermissionRule[] {
   const rules: PermissionRule[] = [];
   for (const grant of folderGrants) {
+    if (grant.read) {
+      const pattern = grantSubtreePattern(grant.path);
+      rules.push({ id: grant.id, permission: 'fs.read', pattern, action: 'allow' });
+    }
+  }
+  // Write rules shallowest first, so the deepest share decides a path inside
+  // two of them (last match wins) whichever order the rows arrive in.
+  for (const grant of [...folderGrants].sort(byPathDepth)) {
     const pattern = grantSubtreePattern(grant.path);
-    if (grant.read) rules.push({ id: grant.id, permission: 'fs.read', pattern, action: 'allow' });
-    if (grant.write && !writesAlwaysAsk) {
+    if (grant.write) {
+      if (writesAlwaysAsk) continue;
       for (const key of WRITE_KEYS) {
         rules.push({ id: grant.id, permission: key, pattern, action: 'allow' });
+      }
+    } else {
+      // CL-293: a folder the person shared read-only asks before any file tool
+      // changes it, under every posture. Full access broadens writes in the
+      // posture layer; this card rule outranks that, so the person's explicit
+      // choice for this folder is never silently overridden.
+      for (const key of DESTRUCTIVE_KEYS) {
+        rules.push({ id: grant.id, permission: key, pattern, action: 'ask' });
       }
     }
   }

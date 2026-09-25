@@ -657,7 +657,7 @@ describe('compileRulesetForAgent', () => {
     ).toBe('allow');
   });
 
-  it('regime_b_grant_maps_to_card_path_rule: read-only grants contribute no write rule', () => {
+  it('regime_b_grant_maps_to_card_path_rule: a read-only grant reads, and its writes ask', () => {
     const ruleset = compileRulesetForAgent(
       baseInput({
         folderGrants: [{ id: NOTES_GRANT_ID, path: '/Users/jo/Notes', read: true, write: false }],
@@ -665,16 +665,70 @@ describe('compileRulesetForAgent', () => {
     );
     const card = layerOf(ruleset, 'card');
     expect(card?.rules).toEqual([
-      {
+      { id: NOTES_GRANT_ID, permission: 'fs.read', pattern: '/Users/jo/Notes/**', action: 'allow' },
+      ...['fs.write', 'fs.edit', 'fs.overwrite'].map((permission) => ({
         id: NOTES_GRANT_ID,
-        permission: 'fs.read',
+        permission,
         pattern: '/Users/jo/Notes/**',
-        action: 'allow',
-      },
+        action: 'ask',
+      })),
     ]);
     expect(
       evaluatePermission({ permission: 'fs.write', target: '/Users/jo/Notes/a.md' }, ruleset).effect
     ).toBe('ask');
+  });
+
+  describe('a read-only share outranks every posture (CL-293)', () => {
+    const readOnly = { id: NOTES_GRANT_ID, path: '/Users/jo/Notes', read: true, write: false };
+    const writable = { id: DESIGN_GRANT_ID, path: '/Users/jo/Design', read: true, write: true };
+
+    it.each([
+      'ask-before-changes',
+      'approve-in-granted',
+      'full-access',
+    ] as const)('%s: every file write into it asks, and it still reads', (posture) => {
+      const ruleset = compileRulesetForAgent(
+        baseInput({ posture, folderGrants: [readOnly, writable] })
+      );
+      for (const permission of ['fs.write', 'fs.edit', 'fs.overwrite'])
+        expect(
+          evaluatePermission({ permission, target: '/Users/jo/Notes/a.md' }, ruleset),
+          permission
+        ).toMatchObject({ effect: 'ask', matchedRuleId: NOTES_GRANT_ID });
+      expect(
+        evaluatePermission({ permission: 'fs.read', target: '/Users/jo/Notes/a.md' }, ruleset)
+          .effect
+      ).toBe('allow');
+    });
+
+    it('the deeper share decides when one is inside the other, in either order', () => {
+      const inner = (write: boolean) => ({
+        id: 'folder-grant-inner',
+        path: '/Users/jo/Notes/Drafts',
+        read: true,
+        write,
+      });
+      const outer = (write: boolean) => ({ ...readOnly, write });
+      for (const [outerWrite, innerWrite, expected] of [
+        [false, true, 'allow'],
+        [true, false, 'ask'],
+      ] as const) {
+        for (const folderGrants of [
+          [outer(outerWrite), inner(innerWrite)],
+          [inner(innerWrite), outer(outerWrite)],
+        ]) {
+          const ruleset = compileRulesetForAgent(
+            baseInput({ posture: 'full-access', folderGrants })
+          );
+          expect(
+            evaluatePermission(
+              { permission: 'fs.write', target: '/Users/jo/Notes/Drafts/a.md' },
+              ruleset
+            ).effect
+          ).toBe(expected);
+        }
+      }
+    });
   });
 
   it('regime_a_block_maps_to_deny, and read-only mode blocks every mutating capability', () => {

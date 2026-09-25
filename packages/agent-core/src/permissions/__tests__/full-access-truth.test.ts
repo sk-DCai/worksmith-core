@@ -1,13 +1,14 @@
-// L3-4 v1.4: the Full access sentence says only what the compiled rules do.
+// L3-4 v1.5: the Full access sentence says only what the compiled rules do.
 //
-//   "Works without asking in the folders you've shared and on the web.
-//    Deleting and sending still ask."
+//   "Works without asking in folders you've shared as Read and edit, and on
+//    the web. Deleting and sending still ask."
 //
-// Each clause is checked through the real compiler and the production
-// evaluator, against the state choosing Full access in the app creates: the
-// agent's (or the chat's) POSTURE becomes `full-access`, and the workspace
-// settings TIER stays `default` (no product path sets it; the run gate never
-// passes one). The copy lives in @worksmith/ui's full-access-copy.ts.
+// "Read and edit" is the share's own label in the app (folder-access-label.ts,
+// machine-tab.tsx). Each clause is checked through the real compiler and the
+// production evaluator, against the state choosing Full access in the app
+// creates: the agent's (or the chat's) POSTURE becomes `full-access`, and the
+// workspace settings TIER stays `default` (no product path sets it; the run
+// gate never passes one). The copy lives in @worksmith/ui's full-access-copy.ts.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -53,12 +54,16 @@ const decide = (permission: string, target: string, input = chosenFullAccess) =>
 const app = (slug: string) => composioCapabilityTarget(slug);
 
 describe('Full access, as the app sets it: every clause of the copy is true', () => {
-  it('"works without asking in the folders you\'ve shared"', () => {
-    for (const folder of [SHARED, SHARED_READ_ONLY])
-      for (const permission of ['fs.write', 'fs.edit', 'fs.overwrite'])
-        expect(decide(permission, `${folder}/prices.html`), `${permission} in ${folder}`).toBe(
-          'allow'
-        );
+  it('"works without asking in folders you\'ve shared as Read and edit"', () => {
+    for (const permission of ['fs.write', 'fs.edit', 'fs.overwrite'])
+      expect(decide(permission, `${SHARED}/prices.html`), permission).toBe('allow');
+  });
+
+  it('asks before changing a folder shared Read only, and still reads it (CL-293)', () => {
+    // The person's explicit read-only choice outranks the posture.
+    for (const permission of ['fs.write', 'fs.edit', 'fs.overwrite'])
+      expect(decide(permission, `${SHARED_READ_ONLY}/notes.md`), permission).toBe('ask');
+    expect(decide('fs.read', `${SHARED_READ_ONLY}/notes.md`)).toBe('allow');
   });
 
   it('"and on the web"', () => {
