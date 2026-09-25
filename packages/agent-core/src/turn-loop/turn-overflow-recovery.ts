@@ -11,6 +11,7 @@
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import { safeLogContext } from './safe-errors.js';
+import { estimateMessageTokens } from './token-estimate.js';
 import { buildCheckpoint } from './turn-checkpoint.js';
 import type { RunAgentTurnInput, RunAgentTurnPorts, TurnCheckpoint } from './types.js';
 
@@ -70,9 +71,37 @@ export async function compactForOverflow(input: {
     capabilityEpoch: input.capabilityEpoch,
   });
   if (!rebuilt.ok) return null;
-  return input.ports.turnDurability.advanceGenerationAndReset({
+  const advanced = await input.ports.turnDurability.advanceGenerationAndReset({
     checkpoint: current,
     reason: 'retry',
     replacement: rebuilt.value,
   });
+  await recordOverflowCompaction(input, current, advanced);
+  return advanced;
+}
+
+/** L2-5: an overflow that really shrank the surface is logged as a forced compaction. */
+async function recordOverflowCompaction(
+  input: { readonly ports: RunAgentTurnPorts; readonly turn: RunAgentTurnInput },
+  before: TurnCheckpoint,
+  after: TurnCheckpoint
+): Promise<void> {
+  const tokensBefore = estimateMessageTokens(before.messages);
+  const tokensAfter = estimateMessageTokens(after.messages);
+  if (input.ports.compactionLog === undefined || tokensAfter >= tokensBefore) return;
+  try {
+    await input.ports.compactionLog.record({
+      runId: before.runId,
+      agentId: input.turn.agentId,
+      ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
+      stepIndex: before.stepIndex,
+      trigger: 'overflow',
+      tokensBefore,
+      tokensAfter,
+    });
+  } catch {
+    input.ports.logger.warn('compaction log write failed', {
+      ...safeLogContext('compaction_log_write_failed'),
+    });
+  }
 }

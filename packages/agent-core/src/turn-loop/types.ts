@@ -33,6 +33,7 @@ import type { RunAgentTurnError } from './turn-error-types.js';
 
 export type { RunAgentTurnError, RunAgentTurnErrorKind } from './turn-error-types.js';
 
+import type { CompactionLogPort, CompactionTaskStatePort } from './compaction-ports.js';
 import type { HistorySummarizerPort } from './history-summarizer.js';
 import type { MemoryReadPort, MemoryWritePort } from './memory-ports.js';
 import type { ToolOutputsPort } from './tool-outputs-port.js';
@@ -755,6 +756,10 @@ export interface RunAgentTurnPorts {
    * L2-4: where oversized tool outputs are written in full (`tool-outputs-port.ts`).
    */
   readonly toolOutputs?: ToolOutputsPort;
+  /** L2-5: the task's DATABASE state, for a compaction's structured summary. */
+  readonly taskState?: CompactionTaskStatePort;
+  /** L2-5: the durable compaction log. */
+  readonly compactionLog?: CompactionLogPort;
 }
 
 // The memory port family moved to its own module at the ceiling; re-exported so

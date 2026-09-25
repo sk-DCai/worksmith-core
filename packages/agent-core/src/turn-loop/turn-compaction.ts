@@ -35,6 +35,7 @@ import type {
 } from '../projection/transcript-summary-port.js';
 import { type CapabilityEpoch, capabilityEpochMatches } from './capability-epoch.js';
 import { boundSummaryText, summaryCeilingTokens } from './compaction-bounds.js';
+import type { CompactionLogPort, CompactionTaskStatePort } from './compaction-ports.js';
 import {
   type CompactionResidue,
   extractCompactionResidue,
@@ -42,8 +43,10 @@ import {
 } from './compaction-survival.js';
 import { type CompactionTaskScheduler, compactionTaskKey } from './compaction-task.js';
 import {
+  asHistorySummary,
   buildSummarizationRequest,
   type HistorySummarizerPort,
+  type HistorySummary,
   SUMMARY_ALGORITHM_VERSION,
 } from './history-summarizer.js';
 import { safeLogContext } from './safe-errors.js';
@@ -53,8 +56,8 @@ import type { Logger, ProviderDescriptor } from './types.js';
 
 /** The model surface's context budget, in estimated tokens, when nothing says otherwise. */
 export const DEFAULT_CONTEXT_LIMIT_TOKENS = 100_000;
-/** Compaction engages at this fraction of the budget. */
-export const DEFAULT_TRIGGER_RATIO = 0.8;
+/** Compaction engages at this fraction of the window (L2-5: 75%, until the measured ceiling). */
+export const DEFAULT_TRIGGER_RATIO = 0.75;
 /** How much of the newest surface stays VERBATIM, in estimated tokens. */
 export const DEFAULT_RETAIN_TOKENS = 8_000;
 
@@ -78,7 +81,7 @@ export interface CompactionSurface {
   readonly replaceGeneration: number;
 }
 
-interface MutableCompactionSurface extends CompactionSurface {
+export interface MutableCompactionSurface extends CompactionSurface {
   replaceGeneration: number;
 }
 
@@ -96,6 +99,11 @@ export interface TurnCompactionOptions {
    */
   readonly triggerTokens?: number;
   readonly retainTokens?: number;
+  /**
+   * The largest prompt the next request may carry: the window minus the model's
+   * output headroom. Past it, a step that is no boundary compacts FORCED (L2-5).
+   */
+  readonly forcedLimitTokens?: number;
   readonly pruner?: ToolResultPruneConfig;
 }
 
@@ -141,6 +149,10 @@ export interface TurnCompactionInput {
    * is a stated input rather than an ambient default.
    */
   readonly scheduler?: CompactionTaskScheduler;
+  /** L2-5: the task's DATABASE state, for the structured part of a summary. */
+  readonly taskState?: CompactionTaskStatePort;
+  /** L2-5: where each compaction is recorded durably. */
+  readonly compactionLog?: CompactionLogPort;
 }
 
 export interface TurnCompaction {
@@ -280,7 +292,7 @@ function buildHooks(
  * carried-forward references included — because that is what the surface will
  * actually carry.
  */
-function commit(context: {
+export function commit(context: {
   readonly text: string;
   readonly residue: CompactionResidue;
   readonly region: readonly ModelMessage[];
@@ -331,20 +343,22 @@ function commit(context: {
  * those is a degraded turn, never a failed one: the model-free prune has already
  * landed and the turn proceeds on it.
  */
-async function produceSummary(context: {
+export async function produceSummary(context: {
   readonly input: TurnCompactionInput;
   readonly region: readonly ModelMessage[];
   readonly retained: readonly ModelMessage[];
   readonly ceiling: number;
   readonly residue: CompactionResidue;
   readonly signal?: AbortSignal;
-}): Promise<{ readonly text: string; readonly stored: boolean } | null> {
+}): Promise<
+  (Omit<HistorySummary, 'text'> & { readonly text: string; readonly stored: boolean }) | null
+> {
   const { input, region, retained, residue } = context;
   if (input.summarizer === undefined) return null;
   const provider = input.provider?.();
-  let text: string;
+  let summary: HistorySummary;
   try {
-    text = await input.summarizer.summarize(
+    const answer = await input.summarizer.summarize(
       buildSummarizationRequest({
         instructions: input.instructions,
         tools: input.tools,
@@ -356,6 +370,7 @@ async function produceSummary(context: {
         ...(context.signal ? { abortSignal: context.signal } : {}),
       })
     );
+    summary = asHistorySummary(answer);
   } catch {
     // A failed auxiliary dispatch never fails the turn: the model-free prune
     // has already landed and is durable, and the turn proceeds on it.
@@ -364,6 +379,7 @@ async function produceSummary(context: {
     });
     return null;
   }
+  const text = summary.text;
   if (text.trim().length === 0) return null;
   // BOUNDED BEFORE IT IS STORED (compaction-bounds.ts). The ceiling has to bite
   // at the write, not at the read: a stored summary is what the NEXT compaction
@@ -387,7 +403,7 @@ async function produceSummary(context: {
     return null;
   }
   const stored = await persistSummary({ input, retained, text: bounded.text });
-  return { text: bounded.text, stored };
+  return { ...summary, text: bounded.text, stored };
 }
 
 /** The shape the shrink guard prices — what `assembleStepContext` will actually emit. */

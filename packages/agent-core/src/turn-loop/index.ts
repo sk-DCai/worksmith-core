@@ -30,6 +30,13 @@ export {
   settlementForFailure,
   settlementForResult,
 } from './attempt-spend-checkpoint.js';
+export {
+  type BoundaryCompactionState,
+  createTurnCompaction,
+  stepBoundary,
+  type TurnCompactionWithBoundaries,
+  taskStateBlock,
+} from './boundary-compaction.js';
 export { canonicalSha256Hex } from './canonical-hash.js';
 export {
   CAPABILITY_EPOCH_ALGORITHM_VERSION,
@@ -61,6 +68,13 @@ export {
   resolveContextLimitTokens,
   UNKNOWN_MODEL_CONTEXT_LIMIT_TOKENS,
 } from './compaction-budget.js';
+export type {
+  CompactionLogPort,
+  CompactionRecord,
+  CompactionTaskStatePort,
+  CompactionTrigger,
+  TaskStateForCompaction,
+} from './compaction-ports.js';
 export {
   type ArtifactReference,
   type ArtifactReferenceKind,
@@ -115,10 +129,12 @@ export {
   createDefaultPromptBuilder,
 } from './default-prompt-builder.js';
 export {
+  asHistorySummary,
   buildSummarizationRequest,
   COMPACTION_INSTRUCTION,
   type HistorySummarizationRequest,
   type HistorySummarizerPort,
+  type HistorySummary,
   SUMMARY_ALGORITHM_VERSION,
 } from './history-summarizer.js';
 export {

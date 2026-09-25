@@ -116,11 +116,33 @@ export interface HistorySummarizationRequest {
  * dispatch is reserved and billed instead of smuggling an unreserved provider
  * call through a lifecycle that was not shaped for it.
  *
- * Returns the summary text. Throwing is legal and is treated as "no summary this
+ * Returns the summary. Throwing is legal and is treated as "no summary this
  * turn": compaction falls back to the model-free surface it already produced.
  */
 export interface HistorySummarizerPort {
-  summarize(request: HistorySummarizationRequest): Promise<string>;
+  summarize(request: HistorySummarizationRequest): Promise<string | HistorySummary>;
+}
+
+/**
+ * A summary with its provenance, for the compaction record (L2-5): which
+ * directive produced it, which auxiliary attempt dispatched it, and what that
+ * call reported using. `usage` is absent when the provider reported none, never
+ * invented as zero; the attempt was already reserved and settled on its own
+ * lifecycle, so the record links it and never bills it again. A bare string is
+ * a summary whose provenance nobody reported (test doubles, hermetic hosts).
+ */
+export interface HistorySummary {
+  readonly text: string;
+  readonly summaryVersion: number;
+  readonly auxiliaryAttemptId?: string;
+  readonly usage?: { readonly inputTokens?: number; readonly outputTokens?: number };
+}
+
+/** The summarizer's answer, with a bare string read as unreported provenance. */
+export function asHistorySummary(value: string | HistorySummary): HistorySummary {
+  return typeof value === 'string'
+    ? { text: value, summaryVersion: SUMMARY_ALGORITHM_VERSION }
+    : value;
 }
 
 /**

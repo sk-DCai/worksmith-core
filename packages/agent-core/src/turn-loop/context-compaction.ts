@@ -109,7 +109,7 @@ function unchanged(messages: ReadonlyArray<unknown>): AssembleStepContextResult 
   };
 }
 
-function untrustedSummaryMessage(summary: string): ModelMessage {
+export function untrustedSummaryMessage(summary: string): ModelMessage {
   // Model-written: it can neither close its own framing nor open a turn context.
   const escaped = escapeDelimiterTags(summary, ['UNTRUSTED_HISTORY_SUMMARY', VOLATILE_CONTEXT_TAG]);
   return {

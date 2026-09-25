@@ -153,6 +153,10 @@ export function compactionOptionsFor(budget: ResolvedCompactionBudget): TurnComp
     contextLimitTokens: budget.contextLimitTokens,
     triggerTokens: budget.triggerTokens,
     retainTokens: budget.retainTokens,
+    forcedLimitTokens: Math.max(
+      budget.triggerTokens,
+      budget.contextLimitTokens - budget.reservedOutputTokens
+    ),
   };
 }
 

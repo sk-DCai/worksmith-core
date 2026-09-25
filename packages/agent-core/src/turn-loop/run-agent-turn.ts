@@ -6,6 +6,7 @@ import {
   ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
   isAttemptSpendRefusedError,
 } from './attempt-spend-checkpoint.js';
+import { createTurnCompaction } from './boundary-compaction.js';
 import { type CapabilityEpoch, capabilityEpochTracker } from './capability-epoch.js';
 import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
 import { compactionTasks } from './compaction-task.js';
@@ -52,7 +53,6 @@ import {
   fingerprintTools,
   positiveOption,
 } from './turn-checkpoint.js';
-import { createTurnCompactionHooks } from './turn-compaction.js';
 import { finalizeAgentTurn, settleModelAttemptUsage } from './turn-finalization.js';
 import { createTurnGuards } from './turn-guards.js';
 import { checkCancellation, stepToolNames, waitForBackoff } from './turn-helpers.js';
@@ -213,7 +213,7 @@ export async function runAgentTurn(
   // turn-scoped: the conversation's own system prompt and tools (the prefix the
   // summary call must reuse), the `(source, model)` summary key, and the epoch a
   // cached summary has to match.
-  const compaction = createTurnCompactionHooks({
+  const compaction = createTurnCompaction({
     logger: ports.logger,
     instructions: prepared.value.instructions,
     tools,
@@ -238,10 +238,11 @@ export async function runAgentTurn(
       ...(options.compaction?.pruner ? { pruner: options.compaction.pruner } : {}),
     },
     provider: () => describedProvider,
-    // L2-4 interim: only `overflowHooks` is wired. No step is compacted on a
-    // threshold, so history only grows at the end; a provider overflow is the
-    // one forced compaction, and it blocks (the request was already refused).
+    // L2-5: a step compacts only at a sub-task boundary (`atStep`), forced when
+    // the next request would not fit, or on a provider overflow; never per step.
     scheduler: options.compactionScheduler ?? compactionTasks,
+    ...(ports.taskState ? { taskState: ports.taskState } : {}),
+    ...(ports.compactionLog ? { compactionLog: ports.compactionLog } : {}),
   });
 
   if (!checkpoint) {
@@ -749,6 +750,7 @@ export async function runAgentTurn(
           ? { privateUiMessage: currentCheckpoint.privateUiMessage }
           : {}),
       availableToolNames,
+      hooks: compaction.atStep(stepResult, currentCheckpoint.stepIndex),
       capabilityEpoch,
       ...(durableStepError ? { terminalError: durableStepError } : {}),
       ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
