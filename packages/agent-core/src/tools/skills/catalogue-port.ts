@@ -21,6 +21,8 @@ export const skillIndexSchema = z
 /** Supplied by trusted composition; these fields are not skill.read arguments. */
 export interface SkillCatalogueScope {
   readonly agentId: string;
+  /** Trusted runtime run identity, supplied by the gate or turn preparation. */
+  readonly runId?: string;
   readonly inventory: {
     readonly tools: readonly string[];
     readonly capabilities: readonly string[];
