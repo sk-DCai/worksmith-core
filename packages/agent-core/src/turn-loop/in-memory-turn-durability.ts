@@ -165,6 +165,11 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
       appendCheckpoint(checkpoint);
     },
     async beginModelAttempt(input): Promise<ModelAttempt> {
+      // The production coordinator's rule, mirrored so a test double cannot
+      // hide a retry whose input was never stored (the overflow arm did).
+      if (latestCheckpoint(checkpoints, input.runId)?.inputHash !== input.inputHash) {
+        throw new Error('Attempt input does not match checkpoint');
+      }
       const attemptNumber =
         attempts.filter(
           (record) => record.runId === input.runId && record.stepIndex === input.stepIndex
@@ -249,7 +254,21 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
         billing: freezeBilling(input.billing),
       });
     },
-    async advanceGenerationAndReset({ checkpoint, reason }) {
+    async advanceGenerationAndReset({ checkpoint, reason, replacement }) {
+      // The store's staleness rule: only the CURRENT checkpoint may be advanced.
+      const current = latestCheckpoint(checkpoints, checkpoint.runId);
+      if (
+        current === null ||
+        (await canonicalHash(current)) !== (await canonicalHash(checkpoint))
+      ) {
+        throw new Error('Retry checkpoint is stale');
+      }
+      if (
+        replacement !== undefined &&
+        (replacement.runId !== checkpoint.runId || replacement.stepIndex !== checkpoint.stepIndex)
+      ) {
+        throw new Error('Replacement checkpoint is for another step');
+      }
       const resetAttempt = attempts
         .map((record, index) => ({ record, index }))
         .reverse()
@@ -263,7 +282,15 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
             record.resetGeneration === undefined
         );
       if (!resetAttempt) throw new Error('generation reset requires a retry-safe attempt');
-      return appendReset(checkpoint, reason, [resetAttempt.index]);
+      return appendReset(
+        {
+          ...(replacement ?? checkpoint),
+          revision: checkpoint.revision,
+          generation: checkpoint.generation,
+        },
+        reason,
+        [resetAttempt.index]
+      );
     },
     async applyApprovalResolution(input) {
       const binding = await approvalResolutionBinding(input);

@@ -519,10 +519,16 @@ export interface TurnDurabilityPort {
     readonly billing: ModelAttemptBilling;
     readonly error: RunAgentTurnError;
   }): Promise<void>;
-  /** One transaction: checkpoint generation advance plus reset event append. */
+  /**
+   * One transaction: checkpoint generation advance plus reset event append.
+   * `checkpoint` is the current one, checked for staleness; `replacement`, when
+   * given, is the surface the new generation starts from instead (a provider
+   * overflow's compacted rebuild, whose input hash the retry's attempt carries).
+   */
   advanceGenerationAndReset(input: {
     readonly checkpoint: TurnCheckpoint;
     readonly reason: 'interrupted_generation' | 'retry';
+    readonly replacement?: TurnCheckpoint;
   }): Promise<TurnCheckpoint>;
   /** One transaction: deduped approval response + model message + resumed checkpoint. */
   applyApprovalResolution(input: {

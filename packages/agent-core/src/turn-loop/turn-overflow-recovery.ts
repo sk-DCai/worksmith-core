@@ -16,11 +16,14 @@ import type { RunAgentTurnInput, RunAgentTurnPorts, TurnCheckpoint } from './typ
 /**
  * Recompact one step's surface after a provider-confirmed context overflow.
  *
- * The generation is advanced FIRST, exactly as the backoff arm does: the retry
- * is a new durable attempt against a reset stream, not a second try at the one
- * that failed. The rebuild then runs the overflow hooks, which bypass the
- * threshold (the provider has already said the request does not fit) and drop
- * the retained tail to the floor so the pass can force one useful reduction.
+ * The rebuild runs the overflow hooks, which bypass the threshold (the provider
+ * has already said the request does not fit) and drop the retained tail to the
+ * floor so the pass can force one useful reduction. The compacted surface is
+ * then stored AS the new generation, in the same transaction that advances it:
+ * the retry is a new durable attempt against a reset stream, and its input is
+ * the compacted surface, so that is the checkpoint the store must hold. (It used
+ * to store the old surface and keep the rebuild in memory, and every real
+ * overflow's retry was refused as not matching its checkpoint.)
  *
  * Returns the smaller checkpoint, or `null` when the rebuild itself failed.
  * WHETHER IT ACTUALLY SHRANK IS NOT DECIDED HERE — the caller reads
@@ -35,29 +38,32 @@ export async function compactForOverflow(input: {
   readonly capabilityEpoch: CapabilityEpoch;
   readonly availableToolNames: readonly string[];
 }): Promise<TurnCheckpoint | null> {
-  const advanced = await input.ports.turnDurability.advanceGenerationAndReset({
-    checkpoint: input.checkpoint,
-    reason: 'retry',
-  });
+  const current = input.checkpoint;
   const rebuilt = await buildCheckpoint({
     ports: input.ports,
-    runId: advanced.runId,
+    runId: current.runId,
     inputMessageId: input.turn.inputMessageId,
-    revision: advanced.revision + 1,
-    generation: advanced.generation,
-    stepIndex: advanced.stepIndex,
-    provider: advanced.provider,
-    instructions: advanced.instructions,
-    runtimeContext: advanced.runtimeContext,
-    toolDefinitionHash: advanced.toolDefinitionHash,
-    maxOutputTokens: advanced.maxOutputTokens,
-    maxSteps: advanced.maxSteps,
-    messages: advanced.messages,
-    steps: advanced.steps,
-    uiMessages: advanced.uiMessages,
+    // The store assigns the advanced revision and generation; these match them.
+    revision: current.revision + 1,
+    generation: current.generation + 1,
+    stepIndex: current.stepIndex,
+    provider: current.provider,
+    instructions: current.instructions,
+    runtimeContext: current.runtimeContext,
+    toolDefinitionHash: current.toolDefinitionHash,
+    maxOutputTokens: current.maxOutputTokens,
+    maxSteps: current.maxSteps,
+    messages: current.messages,
+    steps: current.steps,
+    uiMessages: current.uiMessages,
     availableToolNames: input.availableToolNames,
     hooks: input.hooks,
     capabilityEpoch: input.capabilityEpoch,
   });
-  return rebuilt.ok ? rebuilt.value : null;
+  if (!rebuilt.ok) return null;
+  return input.ports.turnDurability.advanceGenerationAndReset({
+    checkpoint: current,
+    reason: 'retry',
+    replacement: rebuilt.value,
+  });
 }
