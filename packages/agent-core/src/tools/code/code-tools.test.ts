@@ -31,6 +31,22 @@ function execute(tools: ToolSet, name: string, input: unknown) {
 }
 
 describe('code tools stay off until explicitly enabled', () => {
+  it('tells the model plainly why a publish waits for another job (CL-291)', async () => {
+    const context = fixture();
+    vi.mocked(context.port.publish).mockRejectedValueOnce(
+      new CodeRunRefusedError('publication_waits_for_job')
+    );
+    const tools = buildCodeTools({ ...context, enabled: true });
+    await expect(
+      execute(tools, 'code.publish', { path: 'book.xlsx', target: '/granted/book.xlsx' })
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: 'refused',
+      refusal: 'publication_waits_for_job',
+      note: 'Another job in this task is still running. Publishing waits until it finishes.',
+    });
+  });
+
   it('registers nothing by default, without a port, or outside Full access', () => {
     const context = fixture();
     expect(buildCodeTools(context)).toEqual({});

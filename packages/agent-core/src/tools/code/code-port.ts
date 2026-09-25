@@ -26,6 +26,8 @@ export class CodeRunRefusedError extends Error {
       | 'toolchain_unavailable'
       // A usable folder contains protected files (the home folder, app data): C3 §1.
       | 'grant_too_broad'
+      /** The run has no C1 episode: another job in the task is live (CL-291). */
+      | 'publication_waits_for_job'
   ) {
     super(`Code operation refused: ${reason}`);
     this.name = 'CodeRunRefusedError';

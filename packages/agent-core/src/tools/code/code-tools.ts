@@ -63,6 +63,19 @@ const unavailable = () => ({
   reason: 'unavailable' as const,
   note: 'Code execution is not available for this job.',
 });
+/** What the model is told for a named refusal; any other refusal gets the generic line. */
+const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
+  publication_not_applied: 'Publication was not applied. A new admitted attempt may retry.',
+  protected_input:
+    'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.',
+  toolchain_unavailable:
+    'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
+  grant_too_broad:
+    'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.',
+  publication_waits_for_job:
+    'Another job in this task is still running. Publishing waits until it finishes.',
+};
+
 function failure(error: unknown, operation: 'run' | 'publish') {
   if (error instanceof CodeOutcomeUnknownError)
     return {
@@ -77,17 +90,10 @@ function failure(error: unknown, operation: 'run' | 'publish') {
       refusal: error.reason,
       retryAllowed: error.reason === 'publication_not_applied',
       note:
-        error.reason === 'publication_not_applied'
-          ? 'Publication was not applied. A new admitted attempt may retry.'
-          : error.reason === 'protected_input'
-            ? 'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.'
-            : error.reason === 'toolchain_unavailable'
-              ? 'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.'
-              : error.reason === 'grant_too_broad'
-                ? 'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.'
-                : operation === 'run'
-                  ? 'Code execution was refused. No successful execution is claimed.'
-                  : 'Publication was refused. No publication success is claimed.',
+        REFUSAL_NOTES[error.reason] ??
+        (operation === 'run'
+          ? 'Code execution was refused. No successful execution is claimed.'
+          : 'Publication was refused. No publication success is claimed.'),
     };
   if (error instanceof z.ZodError)
     return {
