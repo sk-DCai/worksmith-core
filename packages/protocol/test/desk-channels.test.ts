@@ -122,7 +122,11 @@ const activityEntry = {
 
 describe('desk namespaces', () => {
   it('declares the a2a, apps and groups namespaces as plain invoke channels', () => {
-    expect(Object.keys(channelMap.a2a).sort()).toEqual(['listMessages', 'listThreads']);
+    expect(Object.keys(channelMap.a2a).sort()).toEqual([
+      'listMessages',
+      'listThreads',
+      'readHandedOver',
+    ]);
     expect(Object.keys(channelMap.apps).sort()).toEqual([
       'completeConnect',
       'connect',
