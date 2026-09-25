@@ -7,6 +7,7 @@ import {
 } from '@worksmith/protocol';
 import { z } from 'zod';
 import type { SkillCataloguePort, SkillCatalogueScope } from './catalogue-port.js';
+import { reserveSkillRunCharacters } from './skill-run-budget.js';
 
 const manifestRelativePath = z
   .string()
@@ -55,6 +56,20 @@ const unavailable = (): SkillReadResult => ({
     'That skill is not available to this agent. Use an exact name from the attached skill index.',
 });
 
+const overBudget = (
+  skill: string,
+  budget: number,
+  loadedThisTurn: number,
+  reason: string
+): SkillReadResult => ({
+  ok: false,
+  refused: 'over-budget',
+  skill,
+  reason,
+  budget,
+  loadedThisTurn,
+});
+
 /** A model names a manifest path; only the trusted catalogue selects and verifies its bytes. */
 export async function readAttachedSkill(
   catalogue: SkillCataloguePort,
@@ -97,33 +112,63 @@ export async function readAttachedSkill(
           return code < 32 && code !== 9 && code !== 10 && code !== 13;
         });
         if (!hasBinaryControls) {
-          if (text.length > SKILL_LOADING_LIMITS.bodyChars)
-            return {
-              ok: false,
-              refused: 'over-budget',
-              skill: parsed.data.name,
-              reason: 'The verified file exceeds the per-file instruction budget.',
-              budget: SKILL_LOADING_LIMITS.bodyChars,
-              loadedThisTurn: 0,
-            };
+          const budget = reserveSkillRunCharacters(scope, text.length);
+          if (!budget.ok)
+            return budget.reason === 'over-budget'
+              ? overBudget(
+                  parsed.data.name,
+                  budget.budget,
+                  budget.loadedThisTurn,
+                  'The verified file exceeds the remaining skill text budget for this run.'
+                )
+              : unavailable();
           return { ok: true, file: { ...metadata, kind: 'text', text } };
         }
       } catch {
         // Non-UTF-8 files are binary metadata, never decoded into model text.
       }
-      return { ok: true, file: { ...metadata, kind: 'binary' } };
+      return reserveSkillRunCharacters(scope, 0).ok
+        ? { ok: true, file: { ...metadata, kind: 'binary' } }
+        : unavailable();
     }
     // No body cache: detach, disable and verification changes take effect on the next read.
     const result = await catalogue.readAttached({ ...scope, name: parsed.data.name });
     if (result.status !== 'available') return unavailable();
+    const bodyTooLong =
+      typeof result.skill.body === 'string' &&
+      result.skill.body.length > SKILL_LOADING_LIMITS.bodyChars;
     const context = loadedSkillContextSchema.safeParse({
       kind: 'verified-first-party',
-      skills: [result.skill],
+      skills: [
+        bodyTooLong
+          ? { ...result.skill, body: result.skill.body.slice(0, SKILL_LOADING_LIMITS.bodyChars) }
+          : result.skill,
+      ],
     });
     if (!context.success) return unavailable();
-    const skill = context.data.skills[0];
-    if (!skill || skill.id !== parsed.data.name) return unavailable();
-    return { ok: true, skill };
+    if (context.data.skills[0]?.id !== parsed.data.name) return unavailable();
+    if (bodyTooLong) {
+      const observed = reserveSkillRunCharacters(scope, 0);
+      return observed.ok
+        ? overBudget(
+            parsed.data.name,
+            SKILL_LOADING_LIMITS.bodyChars,
+            observed.loadedThisTurn,
+            'The skill body exceeds the per-body instruction budget.'
+          )
+        : unavailable();
+    }
+    const budget = reserveSkillRunCharacters(scope, result.skill.body.length);
+    if (!budget.ok)
+      return budget.reason === 'over-budget'
+        ? overBudget(
+            parsed.data.name,
+            budget.budget,
+            budget.loadedThisTurn,
+            'The skill body exceeds the remaining skill text budget for this run.'
+          )
+        : unavailable();
+    return { ok: true, skill: result.skill };
   } catch {
     // Filesystem details and catalogue internals are not model-facing failure text.
     return unavailable();

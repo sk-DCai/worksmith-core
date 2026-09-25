@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { LoadedSkillContext } from '@worksmith/protocol';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillCataloguePort, SkillCatalogueScope } from '../catalogue-port.js';
 import { readAttachedSkill } from '../skill-read.js';
+import { releaseSkillRunBudget } from '../skill-run-budget.js';
 
 const skill: LoadedSkillContext['skills'][number] = {
   id: 'worksmith:planning',
@@ -12,8 +13,10 @@ const skill: LoadedSkillContext['skills'][number] = {
 };
 const scope: SkillCatalogueScope = {
   agentId: 'agent-a',
+  runId: 'runtime-skill-read-test',
   inventory: { tools: ['fs.read'], capabilities: ['fs.read'] },
 };
+afterEach(() => releaseSkillRunBudget(scope.runId ?? ''));
 
 function fixture() {
   const readAttached = vi.fn<SkillCataloguePort['readAttached']>();
@@ -26,6 +29,36 @@ function fixture() {
 }
 
 describe('attached skill read boundary', () => {
+  it('shares the run budget across reference text and a later body read', async () => {
+    const { catalogue, readAttached } = fixture();
+    const bytes = new TextEncoder().encode('x'.repeat(6001));
+    const sha256 = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const readAttachedFile = vi.fn().mockResolvedValue({
+      status: 'available',
+      file: {
+        path: 'references/long.md',
+        bytes,
+        size: bytes.length,
+        sha256,
+        folderHash: `sha256:${'b'.repeat(64)}`,
+      },
+    });
+    const attached = Object.assign(catalogue, { readAttachedFile });
+    expect(
+      await readAttachedSkill(attached, scope, { name: skill.id, path: 'references/long.md' })
+    ).toMatchObject({ ok: true, file: { text: 'x'.repeat(6001) } });
+    readAttached.mockResolvedValue({
+      status: 'available',
+      skill: { ...skill, body: 'y'.repeat(5000) },
+    });
+    expect(await readAttachedSkill(attached, scope, { name: skill.id })).toMatchObject({
+      ok: false,
+      refused: 'over-budget',
+      budget: 11000,
+      loadedThisTurn: 6001,
+    });
+  });
+
   it('returns a verified manifest-relative reference as text without putting it in the prompt', async () => {
     const { catalogue, readAttached } = fixture();
     const bytes = new TextEncoder().encode('First inspect the source file.');
