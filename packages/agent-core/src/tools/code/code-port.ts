@@ -67,9 +67,12 @@ export interface CodePublishInput {
 /** Bound to trusted job/agent identity; no model-supplied identity or completion flags. */
 export interface CodeToolPort {
   run(input: CodeRunInput, control: ExecutionAbortOptions): Promise<CodeRunResult>;
-  /** Absent until publication has its trusted C1 plan slots (L3-5b): no code.publish then. */
+  /** Absent when the composition has no output publisher: no code.publish then. */
   publish?(
     input: CodePublishInput,
     control: ExecutionAbortOptions & { readonly toolCallId: string }
-  ): Promise<OutputRegistrationReceipt>;
+  ): Promise<CodePublishReceipt>;
 }
+
+/** C2's receipt, plus the visible notice when a workbook could not be recalculated (CL-234). */
+export type CodePublishReceipt = OutputRegistrationReceipt & { readonly notice?: string };
