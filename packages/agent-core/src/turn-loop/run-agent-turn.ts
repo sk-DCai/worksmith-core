@@ -6,7 +6,7 @@ import {
   ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
   isAttemptSpendRefusedError,
 } from './attempt-spend-checkpoint.js';
-import { type CapabilityEpoch, createCapabilityEpochTracker } from './capability-epoch.js';
+import { type CapabilityEpoch, capabilityEpochTracker } from './capability-epoch.js';
 import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
 import { compactionTasks } from './compaction-task.js';
 import {
@@ -30,6 +30,7 @@ import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
 import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
+import { takeRelayedMessages } from './relayed-messages.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
 import {
   DEFAULT_DIGEST_LIMIT,
@@ -82,17 +83,6 @@ import type {
 import { RunAgentTurnInputSchema } from './types.js';
 
 export type { RunAgentTurnOptions } from './run-agent-turn-options.js';
-
-/**
- * The process's capability-epoch memory (plan §3.2-5).
- *
- * Module-scoped and bounded, because "rebuilt ONCE on change" is a claim about
- * a sequence of turns and there is nothing else in this runtime that outlives
- * one. Its only observable effect is `rebuilt`; the epoch VALUE is a pure
- * function of the capability surface, so a cold or evicted tracker changes
- * nothing durable.
- */
-const capabilityEpochTracker = createCapabilityEpochTracker();
 
 export async function runAgentTurn(
   rawInput: RunAgentTurnInput,
@@ -293,11 +283,7 @@ export async function runAgentTurn(
   while (true) {
     const cancelled = await checkCancellation(ports);
     if (cancelled) return ok(cancelled);
-    // L1-4: messages relayed from the main chat enter here, before the model is
-    // called, as one durable checkpoint; never during an approval replay.
-    if (!approvalResumeUiMessage(currentCheckpoint) && ports.turnDurability.deliverRelayedMessages)
-      currentCheckpoint =
-        (await ports.turnDurability.deliverRelayedMessages(currentCheckpoint)) ?? currentCheckpoint;
+    currentCheckpoint = await takeRelayedMessages(ports.turnDurability, currentCheckpoint);
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     // Approval replay settles existing calls without spending a model step.
     if (!resumeUiMessage && modelStepCount(currentCheckpoint.steps) >= currentCheckpoint.maxSteps) {

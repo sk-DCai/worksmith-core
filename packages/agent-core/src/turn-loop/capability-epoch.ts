@@ -152,6 +152,17 @@ export function createCapabilityEpochTracker(
 }
 
 /**
+ * The process's capability-epoch memory (plan §3.2-5).
+ *
+ * Module-scoped and bounded, because "rebuilt ONCE on change" is a claim about
+ * a sequence of turns and there is nothing else in this runtime that outlives
+ * one. Its only observable effect is `rebuilt`; the epoch VALUE is a pure
+ * function of the capability surface, so a cold or evicted tracker changes
+ * nothing durable.
+ */
+export const capabilityEpochTracker = createCapabilityEpochTracker();
+
+/**
  * Whether a stored stamp still describes the CURRENT capability surface (C-38's
  * refusal rule).
  *

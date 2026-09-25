@@ -1,6 +1,7 @@
 import type { ModelMessage } from 'ai';
 import { VOLATILE_CONTEXT_TAG } from '../prompts/volatile-context.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
+import { approvalResumeUiMessage } from './turn-approval-resume.js';
 import { appendCheckpointMessages } from './turn-checkpoint.js';
 import type { TurnCheckpoint, TurnDurabilityPort } from './types.js';
 
@@ -39,4 +40,16 @@ export function withRelayedMessages(
   texts: readonly string[]
 ): Promise<TurnCheckpoint> {
   return appendCheckpointMessages(checkpoint, texts.map(relayedMessage));
+}
+
+/**
+ * The top of each step: messages relayed from the main chat enter here, before
+ * the model is called, as one durable checkpoint; never during an approval replay.
+ */
+export async function takeRelayedMessages(
+  durability: RelayedMessageDeliveryPort,
+  checkpoint: TurnCheckpoint
+): Promise<TurnCheckpoint> {
+  if (approvalResumeUiMessage(checkpoint) || !durability.deliverRelayedMessages) return checkpoint;
+  return (await durability.deliverRelayedMessages(checkpoint)) ?? checkpoint;
 }
