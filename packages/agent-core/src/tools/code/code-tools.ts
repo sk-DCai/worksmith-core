@@ -47,6 +47,18 @@ export const codePublishInputSchema = z
   })
   .strict();
 
+/**
+ * What the model may send: `path` as a plain string, so a full scratch path the
+ * model copied from code.run's output is not an input error. The trusted port
+ * narrows it to {@link codePublishInputSchema} (relative to the job's scratch).
+ */
+export const codePublishToolInputSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    target: z.string().min(1).max(4096),
+  })
+  .strict();
+
 export interface CodeToolContext {
   readonly port?: CodeToolPort;
   /** Trusted composition only. No env switch or model input can enable this. */
@@ -173,14 +185,14 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
           'code.publish': attachGatedToolMetadata(
             tool({
               description:
-                'Publish one completed scratch file through the output registry as a new version. Existing versions are retained. Failed or stopped executions cannot publish.',
-              inputSchema: codePublishInputSchema,
+                'Publish one file a successful code.run wrote in scratch to a granted folder, as a new version; earlier versions are kept. `path` is the file in scratch (as filesChanged lists it), `target` the full path to publish to. Failed or stopped executions cannot publish.',
+              inputSchema: codePublishToolInputSchema,
               async execute(input, control) {
                 if (context.posture() !== 'full-access') return unavailable();
                 try {
                   return {
                     ok: true as const,
-                    receipt: await publish(codePublishInputSchema.parse(input), control),
+                    receipt: await publish(codePublishToolInputSchema.parse(input), control),
                   };
                 } catch (error) {
                   return failure(error, 'publish');
@@ -192,7 +204,7 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
               riskProfile: 'high',
               targetKind: 'capability',
               summarize: (input) => {
-                const parsed = codePublishInputSchema.safeParse(input);
+                const parsed = codePublishToolInputSchema.safeParse(input);
                 const path = parsed.success ? echoToolArgument(parsed.data.path, 160) : null;
                 const target = parsed.success ? echoToolArgument(parsed.data.target, 160) : null;
                 return {
