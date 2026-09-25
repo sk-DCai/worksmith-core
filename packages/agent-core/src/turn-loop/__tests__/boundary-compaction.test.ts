@@ -105,7 +105,7 @@ function compactionFor(options: {
 }
 
 /** What the checkpoint after `step` holds, given the surface before assembly. */
-async function after(
+async function assembleAfter(
   compaction: ReturnType<typeof createTurnCompaction>,
   messages: readonly ModelMessage[],
   step: ModelMessage[],
@@ -149,7 +149,7 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
     const { compaction, records } = compactionFor({});
     const messages = surface(4, 8_000);
     expect(estimateMessageTokens(messages)).toBeLessThan(30_000);
-    const assembled = await after(compaction, messages, roundTrip('w', 'fs.write', 10));
+    const assembled = await assembleAfter(compaction, messages, roundTrip('w', 'fs.write', 10));
     expect(assembled.messages).toEqual(messages);
     expect(records).toEqual([]);
   });
@@ -160,7 +160,7 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
     const messages = [...surface(12, 12_000), ...step];
     const tokensBefore = estimateMessageTokens(messages);
     expect(tokensBefore).toBeGreaterThan(30_000);
-    const assembled = await after(compaction, messages, step, 12);
+    const assembled = await assembleAfter(compaction, messages, step, 12);
 
     const [framing, ...rest] = assembled.messages;
     expect(String(framing?.content).startsWith(SUMMARY_OPEN)).toBe(true);
@@ -191,9 +191,19 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
   it('treats a move in the task database state as a preferred boundary', async () => {
     const moved = { ...STATE, nextStep: 'Write the workbook' };
     const { compaction, records } = compactionFor({ states: [STATE, moved] });
-    const first = await after(compaction, surface(12, 12_000), roundTrip('r1', 'fs.read', 10), 12);
+    const first = await assembleAfter(
+      compaction,
+      surface(12, 12_000),
+      roundTrip('r1', 'fs.read', 10),
+      12
+    );
     expect(first.historyOffloaded).toBe(false);
-    const second = await after(compaction, surface(13, 12_000), roundTrip('r2', 'fs.read', 10), 13);
+    const second = await assembleAfter(
+      compaction,
+      surface(13, 12_000),
+      roundTrip('r2', 'fs.read', 10),
+      13
+    );
     expect(second.historyOffloaded).toBe(true);
     expect(records.map((record) => record.trigger)).toEqual(['boundary']);
   });
@@ -201,10 +211,18 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
   it('lets a plain boundary wait for a preferred one until room runs short', async () => {
     const { compaction, records } = compactionFor({});
     // Past the trigger, short of the midpoint to the limit (40 000): wait.
-    const waiting = await after(compaction, surface(12, 12_000), roundTrip('r', 'fs.read', 10));
+    const waiting = await assembleAfter(
+      compaction,
+      surface(12, 12_000),
+      roundTrip('r', 'fs.read', 10)
+    );
     expect(waiting.historyOffloaded).toBe(false);
     // Past the midpoint: compact at this plain boundary rather than risk a forced one.
-    const late = await after(compaction, surface(15, 12_000), roundTrip('r', 'fs.read', 10));
+    const late = await assembleAfter(
+      compaction,
+      surface(15, 12_000),
+      roundTrip('r', 'fs.read', 10)
+    );
     expect(late.historyOffloaded).toBe(true);
     expect(records.map((record) => record.trigger)).toEqual(['boundary']);
   });
@@ -212,9 +230,9 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
   it('forces a compaction when no boundary came and the next request would not fit', async () => {
     const { compaction, records } = compactionFor({});
     const open = roundTrip('w', 'fs.write', 10).slice(0, 1);
-    const below = await after(compaction, surface(12, 12_000), open, 12, true);
+    const below = await assembleAfter(compaction, surface(12, 12_000), open, 12, true);
     expect(below.historyOffloaded).toBe(false);
-    const over = await after(compaction, [...surface(19, 12_000), ...open], open, 19, true);
+    const over = await assembleAfter(compaction, [...surface(19, 12_000), ...open], open, 19, true);
     expect(over.historyOffloaded).toBe(true);
     expect(records.map((record) => record.trigger)).toEqual(['forced']);
     // The call still waiting for its result stays with it.
@@ -224,7 +242,7 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
   it('compacts from the database state alone when no summarizer answers', async () => {
     const { compaction, records } = compactionFor({ summarize: false });
     const step = roundTrip('w', 'fs.write', 10);
-    const assembled = await after(compaction, [...surface(12, 12_000), ...step], step, 12);
+    const assembled = await assembleAfter(compaction, [...surface(12, 12_000), ...step], step, 12);
     expect(String(assembled.messages[0]?.content)).toContain('## Next step\nRead the next letter');
     expect(records[0]).not.toHaveProperty('usage');
     expect(records[0]).not.toHaveProperty('summaryVersion');
