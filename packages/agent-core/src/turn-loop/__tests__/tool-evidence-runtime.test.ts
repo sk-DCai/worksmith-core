@@ -1,4 +1,4 @@
-import { tool } from 'ai';
+import { InvalidToolInputError, tool } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -49,6 +49,35 @@ describe('tool evidence runtime', () => {
     expect(duplicate).toEqual(first);
     expect(effects).toBe(1);
     expect(lifecycle.operations.map((item) => item.phase)).toEqual(['before', 'after', 'before']);
+  });
+
+  it('refuses input its tool schema rejects before any effect is reserved (CL-362)', async () => {
+    const lifecycle = createInMemoryToolLifecycle();
+    let effects = 0;
+    const wrapped = wrapToolsWithToolFinishCallback(
+      {
+        write: tool({
+          description: 'write',
+          inputSchema: z.object({ path: z.string() }),
+          execute: () => ++effects,
+        }),
+      },
+      undefined,
+      () => 1,
+      undefined,
+      { runId: 'run-1', port: lifecycle, cancellation }
+    );
+    const execute = wrapped.write?.execute as (
+      input: unknown,
+      options: unknown
+    ) => Promise<unknown>;
+    const refused = await execute({ path: 42 }, { toolCallId: 'call-1' }).catch((error) => error);
+    expect(InvalidToolInputError.isInstance(refused)).toBe(true);
+    expect(lifecycle.operations).toEqual([]);
+    expect(effects).toBe(0);
+    // Valid input still reserves and runs.
+    await execute({ path: 'a.txt' }, { toolCallId: 'call-2' });
+    expect(effects).toBe(1);
   });
 
   it('requires a durable provider tool call id before lifecycle reservation', async () => {

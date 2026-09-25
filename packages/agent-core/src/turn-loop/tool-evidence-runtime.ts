@@ -1,4 +1,4 @@
-import type { ToolSet } from 'ai';
+import { asSchema, InvalidToolInputError, type ToolSet } from 'ai';
 import {
   getToolResultSummarizer,
   type ToolResultEvidenceSummary,
@@ -106,6 +106,7 @@ export function wrapToolsWithToolFinishCallback(
                 }
               : undefined;
           if (lifecycle && operation) {
+            await refuseInvalidInput(toolName, definition, input);
             if (!suppliedToolCallId) {
               throw new ToolLifecycleFailureError(
                 operation,
@@ -309,6 +310,26 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
     Symbol.asyncIterator in value &&
     typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function'
   );
+}
+
+/**
+ * CL-362: refuse input the tool's own schema rejects BEFORE any effect is
+ * reserved, with the SDK's typed error. The SDK normally validates first; this
+ * holds for every caller that reaches `execute` another way, so a manual tool is
+ * never left in doubt by arguments it never acted on.
+ */
+async function refuseInvalidInput(toolName: string, definition: unknown, input: unknown) {
+  const inputSchema = (definition as { readonly inputSchema?: unknown }).inputSchema;
+  if (inputSchema === undefined) return;
+  const validation = await asSchema(inputSchema as Parameters<typeof asSchema>[0]).validate?.(
+    input
+  );
+  if (validation === undefined || validation.success) return;
+  throw new InvalidToolInputError({
+    toolName,
+    toolInput: JSON.stringify(input) ?? '',
+    cause: validation.error,
+  });
 }
 
 function cancellationError(): Error {
