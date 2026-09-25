@@ -17,28 +17,72 @@ export const usageFragmentsSchema = z
   )
   .max(MODEL_USAGE_FRAGMENT_LIMIT);
 export const usageHistorySchema = z.array(fingerprint);
-export const modelUsageObservationSchema = z.discriminatedUnion('phase', [
-  z
-    .object({
-      phase: z.literal('dispatch'),
-      startedAt: z.string(),
-      fragments: usageFragmentsSchema,
-      historyHashes: usageHistorySchema,
-      historyPrefixHash: fingerprint,
-      toolDefinitionHash: fingerprint.optional(),
-    })
-    .strict(),
-  z
-    .object({
-      phase: z.literal('finish'),
-      finishedAt: z.string(),
-      tokens: runUsageTokensSchema,
-      usageReported: z.boolean(),
-      responseSucceeded: z.boolean(),
-    })
-    .strict(),
-]);
+export const modelUsageObservationSchema = z
+  .discriminatedUnion('phase', [
+    z
+      .object({
+        phase: z.literal('dispatch'),
+        startedAt: z.string(),
+        fragments: usageFragmentsSchema,
+        historyHashes: usageHistorySchema,
+        historyPrefixHash: fingerprint,
+        toolDefinitionHash: fingerprint.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        phase: z.literal('finish'),
+        finishedAt: z.string(),
+        tokens: runUsageTokensSchema,
+        usageReported: z.boolean(),
+        responseSucceeded: z.boolean(),
+        routeReportedCostMicrocents: z.number().int().nonnegative().safe().optional(),
+        cacheWrite1hTokens: z.number().int().nonnegative().safe().optional(),
+        cacheWrite1hBasis: z.enum(['provider-usage', 'request-breakpoints']).optional(),
+      })
+      .strict(),
+  ])
+  .superRefine((value, ctx) => {
+    if (
+      value.phase === 'finish' &&
+      value.cacheWrite1hBasis !== undefined &&
+      value.cacheWrite1hTokens === undefined
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['cacheWrite1hBasis'],
+        message: 'a one-hour write basis requires its count',
+      });
+    if (
+      value.phase === 'finish' &&
+      value.cacheWrite1hTokens !== undefined &&
+      (typeof value.tokens.cacheWrite !== 'number' ||
+        value.cacheWrite1hTokens > value.tokens.cacheWrite)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['cacheWrite1hTokens'],
+        message: 'one-hour writes cannot exceed all cache writes',
+      });
+  });
 export type ModelUsageObservationInput = z.infer<typeof modelUsageObservationSchema>;
+
+/** Backward-compatible provenance envelope; old catalogue keys remain readable. */
+export const priceProvenanceSchema = z
+  .object({
+    reportedCostMicrocents: z.number().int().nonnegative().safe().optional(),
+    cacheWrite1hTokens: z.number().int().nonnegative().safe().optional(),
+    cacheWrite1hBasis: z.enum(['provider-usage', 'request-breakpoints']).optional(),
+  })
+  .passthrough()
+  .superRefine((value, ctx) => {
+    if (value.cacheWrite1hBasis !== undefined && value.cacheWrite1hTokens === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['cacheWrite1hBasis'],
+        message: 'a one-hour write basis requires its count',
+      });
+  });
 
 export const usageComparisonSchema = z
   .object({

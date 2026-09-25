@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { withSerializedByteCap } from '../runtime/limits.js';
+import { runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
 /**
@@ -50,6 +51,7 @@ export const runUsageCostSchema = z
   .object({
     microcents: nonnegativeSafeIntegerSchema.nullable(),
     priceStatus: priceStatusSchema,
+    reportedByRouteMicrocents: nonnegativeSafeIntegerSchema.optional(),
   })
   .strict()
   .superRefine((cost, ctx) => {
@@ -113,7 +115,15 @@ export type CacheBreakCause = (typeof CACHE_BREAK_CAUSES)[number];
  * conversation on its model).
  */
 export const runUsageCacheSchema = z
-  .object({ hit: z.boolean().nullable(), cause: cacheCauseSchema.nullable() })
+  .object({
+    hit: z.boolean().nullable(),
+    cause: cacheCauseSchema.nullable(),
+    /** Derived from the stable instruction/tool bytes observed at dispatch. */
+    stablePrefixHash: z
+      .string()
+      .regex(/^sha256:[a-f0-9]{64}$/u)
+      .optional(),
+  })
   .strict();
 export type RunUsageCache = z.infer<typeof runUsageCacheSchema>;
 
@@ -140,6 +150,8 @@ export const runUsageStepSchema = z
     index: nonnegativeSafeIntegerSchema,
     startedAt: isoTimestampSchema,
     modelId: z.string().min(1).max(200),
+    /** Optional for older usage records; new steps identify the route. */
+    providerId: runtimeProviderIdSchema.optional(),
     tokens: runUsageTokensSchema,
     latencyMs: nonnegativeSafeIntegerSchema,
     /** Milliseconds since the previous step of the same run ended; null for the run's first step. */
@@ -170,6 +182,59 @@ export const runUsageStepSchema = z
     }
   });
 export type RunUsageStep = z.infer<typeof runUsageStepSchema>;
+
+export const runCacheWarningSchema = z
+  .object({
+    kind: z.literal('route-cache-misses'),
+    hitRate: z.number().min(0).max(1),
+    observations: z.literal(10),
+  })
+  .strict();
+export type RunCacheWarning = z.infer<typeof runCacheWarningSchema>;
+
+/** Newest ten usable observations within one unchanged route, prefix and history segment. */
+export function runCacheWarning(steps: readonly RunUsageStep[]): RunCacheWarning | undefined {
+  const newest = steps.at(-1);
+  const hash = newest?.cache.stablePrefixHash;
+  const provider = newest?.providerId;
+  if (newest === undefined || hash === undefined || provider === undefined) return undefined;
+  let observations = 0;
+  let reads = 0;
+  let inputs = 0;
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+    if (
+      step === undefined ||
+      step.providerId !== provider ||
+      step.modelId !== newest.modelId ||
+      step.cache.stablePrefixHash !== hash
+    )
+      break;
+    const { uncached, cacheRead, cacheWrite } = step.tokens;
+    if (
+      typeof uncached === 'number' &&
+      typeof cacheRead === 'number' &&
+      typeof cacheWrite === 'number'
+    ) {
+      const input = uncached + cacheRead + cacheWrite;
+      if (input > 0 && Number.isSafeInteger(input)) {
+        if (!Number.isSafeInteger(inputs + input) || !Number.isSafeInteger(reads + cacheRead))
+          return undefined;
+        inputs += input;
+        reads += cacheRead;
+        observations += 1;
+        if (observations === 10) {
+          const hitRate = reads / inputs;
+          return hitRate < 0.5
+            ? { kind: 'route-cache-misses', hitRate, observations: 10 }
+            : undefined;
+        }
+      }
+    }
+    if (step.cache.cause?.cause === 'history-rewritten') break;
+  }
+  return undefined;
+}
 
 export const runUsageSummarySchema = z
   .object({
@@ -205,6 +270,7 @@ export const runUsageSummarySchema = z
       .object({
         microcents: nonnegativeSafeIntegerSchema.nullable(),
         priceStatus: priceStatusSchema,
+        reportedByRouteMicrocents: nonnegativeSafeIntegerSchema.optional(),
       })
       .strict()
       .refine((cost) => cost.priceStatus !== 'confirmed' || cost.microcents !== null, {
@@ -213,6 +279,8 @@ export const runUsageSummarySchema = z
       }),
     /** Steps with no amount: not reported, or an unconfirmed price whose rate is unknown. */
     unpricedSteps: nonnegativeSafeIntegerSchema,
+    /** Last ten usable observations missed the stable prefix cache by token share. */
+    cacheWarning: runCacheWarningSchema.optional(),
   })
   .strict();
 export type RunUsageSummary = z.infer<typeof runUsageSummarySchema>;
@@ -330,6 +398,15 @@ export function summarizeRunUsage(steps: readonly RunUsageStep[]): RunUsageSumma
       : status('unconfirmed')
         ? 'unconfirmed'
         : 'confirmed';
+  const cacheWarning = runCacheWarning(steps);
+  const routeCosts = steps.map((step) => step.cost.reportedByRouteMicrocents);
+  const routeCostSum = routeCosts.reduce((sum, value) => sum + (value ?? 0), 0);
+  const reportedByRouteMicrocents =
+    steps.length > 0 &&
+    routeCosts.every((value) => value !== undefined) &&
+    Number.isSafeInteger(routeCostSum)
+      ? routeCostSum
+      : undefined;
   return {
     steps: steps.length,
     totals: {
@@ -345,7 +422,12 @@ export function summarizeRunUsage(steps: readonly RunUsageStep[]): RunUsageSumma
     hitRate: input === 0 ? 'not-reported' : read / input,
     cacheWrites: steps.filter((step) => (count(step.tokens.cacheWrite) ?? 0) > 0).length,
     breaks,
-    cost: { microcents: priced.length === 0 ? null : microcents, priceStatus },
+    cost: {
+      microcents: priced.length === 0 ? null : microcents,
+      priceStatus,
+      ...(reportedByRouteMicrocents === undefined ? {} : { reportedByRouteMicrocents }),
+    },
     unpricedSteps,
+    ...(cacheWarning === undefined ? {} : { cacheWarning }),
   };
 }

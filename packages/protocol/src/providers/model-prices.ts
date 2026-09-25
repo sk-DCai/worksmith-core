@@ -23,6 +23,7 @@ export const modelPriceSchema = z
     outputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
     cacheReadMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
     cacheWriteMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
+    cacheWrite1hMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
     longContext: z
       .object({
         aboveInputTokens: nonnegativeSafeIntegerSchema,
@@ -30,6 +31,7 @@ export const modelPriceSchema = z
         outputMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema,
         cacheReadMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
         cacheWriteMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
+        cacheWrite1hMicrocentsPerMillionTokens: nonnegativeSafeIntegerSchema.optional(),
       })
       .strict()
       .optional(),
@@ -107,6 +109,9 @@ const modelPriceData = [
     modelId: 'claude-opus-4-1',
     inputMicrocentsPerMillionTokens: 15 * USD,
     outputMicrocentsPerMillionTokens: 75 * USD,
+    cacheReadMicrocentsPerMillionTokens: 1.5 * USD,
+    cacheWriteMicrocentsPerMillionTokens: 18.75 * USD,
+    cacheWrite1hMicrocentsPerMillionTokens: 30 * USD,
     source: ANTHROPIC_SOURCE,
   },
   {
@@ -114,6 +119,9 @@ const modelPriceData = [
     modelId: 'claude-sonnet-4-5',
     inputMicrocentsPerMillionTokens: 3 * USD,
     outputMicrocentsPerMillionTokens: 15 * USD,
+    cacheReadMicrocentsPerMillionTokens: 0.3 * USD,
+    cacheWriteMicrocentsPerMillionTokens: 3.75 * USD,
+    cacheWrite1hMicrocentsPerMillionTokens: 6 * USD,
     source: ANTHROPIC_SOURCE,
   },
   {
@@ -121,6 +129,9 @@ const modelPriceData = [
     modelId: 'claude-haiku-4-5',
     inputMicrocentsPerMillionTokens: 1 * USD,
     outputMicrocentsPerMillionTokens: 5 * USD,
+    cacheReadMicrocentsPerMillionTokens: 0.1 * USD,
+    cacheWriteMicrocentsPerMillionTokens: 1.25 * USD,
+    cacheWrite1hMicrocentsPerMillionTokens: 2 * USD,
     source: ANTHROPIC_SOURCE,
   },
   {

@@ -60,6 +60,213 @@ function model(usage = reported) {
 }
 
 describe('actual SDK dispatch usage observation', () => {
+  it('records Anthropic one-hour writes from the provider TTL breakdown', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: { total: 70, noCache: 10, cacheRead: 10, cacheWrite: 50 },
+                outputTokens: { total: 9, text: 9, reasoning: undefined },
+              },
+              providerMetadata: {
+                anthropic: {
+                  usage: {
+                    cache_creation: { ephemeral_1h_input_tokens: 50, ephemeral_5m_input_tokens: 0 },
+                  },
+                },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    await streamText({
+      model: wrapLanguageModel({
+        model: mock,
+        middleware: createModelUsageObservationMiddleware(input(observations)),
+      }),
+      instructions: 'rules',
+      prompt: 'question',
+    }).consumeStream();
+    expect(observations[1]).toMatchObject({
+      cacheWrite1hTokens: 50,
+      tokens: { cacheRead: 10, cacheWrite: 50 },
+    });
+  });
+
+  it.each([
+    ['omitted split under a uniform one-hour request', undefined, true, 50, 50],
+    ['provider split takes precedence', 20, true, 20, 50],
+    ['invalid split leaves write pricing unknown', 80, true, undefined, 'not-reported'],
+    [
+      'mixed TTL without split leaves write pricing unknown',
+      undefined,
+      false,
+      undefined,
+      'not-reported',
+    ],
+  ] as const)('%s', async (_label, providerSplit, uniform, expectedOneHour, expectedWrites) => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: { total: 70, noCache: 10, cacheRead: 10, cacheWrite: 50 },
+                outputTokens: { total: 9, text: 9, reasoning: undefined },
+              },
+              providerMetadata: {
+                worksmith: { cacheTtl: '1h', uniformOneHourWrites: uniform },
+                anthropic: {
+                  usage: {
+                    cache_creation:
+                      providerSplit === undefined
+                        ? {}
+                        : { ephemeral_1h_input_tokens: providerSplit },
+                  },
+                },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    await streamText({
+      model: wrapLanguageModel({
+        model: mock,
+        middleware: createModelUsageObservationMiddleware(input(observations)),
+      }),
+      instructions: 'rules',
+      prompt: 'question',
+    }).consumeStream();
+    expect(observations[1]?.phase).toBe('finish');
+    if (observations[1]?.phase !== 'finish') return;
+    expect(observations[1].cacheWrite1hTokens).toBe(expectedOneHour);
+    expect(observations[1].cacheWrite1hBasis).toBe(
+      expectedOneHour === undefined
+        ? undefined
+        : providerSplit === undefined
+          ? 'request-breakpoints'
+          : 'provider-usage'
+    );
+    expect(observations[1].tokens.cacheWrite).toBe(expectedWrites);
+  });
+
+  it('never emits a one-hour basis when the aggregate write count is absent', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: { total: 20, noCache: 10, cacheRead: 10, cacheWrite: undefined },
+                outputTokens: { total: 2, text: 2, reasoning: undefined },
+              },
+              providerMetadata: {
+                worksmith: { cacheTtl: '1h', uniformOneHourWrites: true },
+                anthropic: { usage: { cache_creation: { ephemeral_1h_input_tokens: 5 } } },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    await streamText({
+      model: wrapLanguageModel({
+        model: mock,
+        middleware: createModelUsageObservationMiddleware(input(observations)),
+      }),
+      instructions: 'rules',
+      prompt: 'question',
+    }).consumeStream();
+    expect(observations[1]).toMatchObject({
+      phase: 'finish',
+      tokens: { cacheWrite: 'not-reported' },
+    });
+    if (observations[1]?.phase !== 'finish') return;
+    expect(observations[1].cacheWrite1hTokens).toBeUndefined();
+    expect(observations[1].cacheWrite1hBasis).toBeUndefined();
+  });
+
+  it('retains ChatGPT Responses cached input when its SDK reports it', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'openai.responses',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: { total: 70, noCache: 30, cacheRead: 40, cacheWrite: undefined },
+                outputTokens: { total: 9, text: 9, reasoning: undefined },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    await streamText({
+      model: wrapLanguageModel({
+        model: mock,
+        middleware: createModelUsageObservationMiddleware(input(observations)),
+      }),
+      instructions: 'rules',
+      prompt: 'question',
+    }).consumeStream();
+    expect(observations[1]).toMatchObject({ tokens: { uncached: 30, cacheRead: 40 } });
+  });
+
+  it('records OpenRouter cache writes and route-reported cost beside SDK cache reads', async () => {
+    const observations: ModelUsageObservation[] = [];
+    const mock = new MockLanguageModelV4({
+      provider: 'openrouter.chat',
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                // The compatible SDK includes writes in noCache; OpenRouter's
+                // metadata is needed to split them back out without double count.
+                inputTokens: { total: 70, noCache: 30, cacheRead: 40, cacheWrite: undefined },
+                outputTokens: { total: 9, text: 9, reasoning: undefined },
+              },
+              providerMetadata: {
+                openrouter: { cacheWriteTokens: 20, reportedCostUsd: 0.0023 },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    const wrapped = wrapLanguageModel({
+      model: mock,
+      middleware: createModelUsageObservationMiddleware(input(observations)),
+    });
+    await streamText({ model: wrapped, instructions: 'rules', prompt: 'question' }).consumeStream();
+    expect(observations[1]).toMatchObject({
+      tokens: { uncached: 10, cacheRead: 40, cacheWrite: 20, output: 9 },
+      routeReportedCostMicrocents: 230_000,
+    });
+  });
+
   it.each<{ label: string; raw: LanguageModelUsage['raw'] }>([
     { label: 'missing raw', raw: undefined },
     { label: 'unknown object', raw: { unknown: true } },

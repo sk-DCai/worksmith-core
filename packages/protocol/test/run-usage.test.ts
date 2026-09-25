@@ -1,10 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import {
+  modelUsageObservationSchema,
   type RunUsageStep,
   runUsageSchema,
   runUsageStepSchema,
   summarizeRunUsage,
 } from '../src/index.js';
+
+it('accepts bounded optional route accounting and rejects impossible one-hour writes', () => {
+  const base = {
+    phase: 'finish',
+    finishedAt: '2026-09-24T10:00:00.000Z',
+    tokens: { uncached: 1, cacheRead: 2, cacheWrite: 3, output: 4, reasoning: 0 },
+    usageReported: true,
+    responseSucceeded: true,
+  };
+  expect(modelUsageObservationSchema.safeParse(base).success).toBe(true);
+  expect(
+    modelUsageObservationSchema.safeParse({
+      ...base,
+      routeReportedCostMicrocents: 230_000,
+      cacheWrite1hTokens: 2,
+      cacheWrite1hBasis: 'request-breakpoints',
+    }).success
+  ).toBe(true);
+  expect(modelUsageObservationSchema.safeParse({ ...base, cacheWrite1hTokens: 4 }).success).toBe(
+    false
+  );
+  expect(
+    modelUsageObservationSchema.safeParse({ ...base, routeReportedCostMicrocents: -1 }).success
+  ).toBe(false);
+});
 
 /** A step with every field reported; override what a test needs. */
 const step = (index: number, overrides: Partial<RunUsageStep> = {}): RunUsageStep => ({
@@ -23,6 +49,21 @@ const step = (index: number, overrides: Partial<RunUsageStep> = {}): RunUsageSte
 });
 
 describe('run usage steps', () => {
+  it('keeps OpenRouter reported cost beside the catalogue estimate', () => {
+    const priced = step(1, {
+      cost: {
+        microcents: 250_000,
+        priceStatus: 'confirmed',
+        reportedByRouteMicrocents: 230_000,
+      },
+    });
+    expect(runUsageStepSchema.safeParse(priced).success).toBe(true);
+    expect(summarizeRunUsage([priced]).cost).toMatchObject({
+      microcents: 250_000,
+      reportedByRouteMicrocents: 230_000,
+    });
+  });
+
   it('parses a reported step and a step whose route reports nothing', () => {
     expect(runUsageStepSchema.safeParse(step(1)).success).toBe(true);
     const silent = step(0, {
@@ -86,6 +127,66 @@ describe('run usage steps', () => {
 });
 
 describe('run usage summary', () => {
+  const hash = `sha256:${'a'.repeat(64)}`;
+  const lowShare = (index: number): RunUsageStep =>
+    step(index, {
+      providerId: 'openrouter',
+      startedAt: new Date(Date.UTC(2026, 8, 24, 10, 0, index)).toISOString(),
+      tokens: { uncached: 900, cacheRead: 100, cacheWrite: 0, output: 20, reasoning: 0 },
+      cache: {
+        hit: true,
+        cause: index === 0 ? null : { cause: 'appended' },
+        stablePrefixHash: hash,
+      },
+    });
+
+  it('needs ten usable matching-prefix observations and uses token share, not hit-step count', () => {
+    const steps = Array.from({ length: 10 }, (_, index) => lowShare(index));
+    expect(summarizeRunUsage(steps.slice(0, 9)).cacheWarning).toBeUndefined();
+    const summary = summarizeRunUsage(steps);
+    expect(summary.cacheWarning).toEqual({
+      kind: 'route-cache-misses',
+      hitRate: 0.1,
+      observations: 10,
+    });
+    expect(runUsageSchema.safeParse({ runId: 'run-1', steps, summary }).success).toBe(true);
+    expect(
+      runUsageSchema.safeParse({
+        runId: 'run-1',
+        steps,
+        summary: {
+          ...summary,
+          cacheWarning: { kind: 'route-cache-misses', hitRate: 0.2, observations: 10 },
+        },
+      }).success
+    ).toBe(false);
+    const half = steps.map((entry) => ({
+      ...entry,
+      tokens: { ...entry.tokens, uncached: 100 },
+    }));
+    expect(summarizeRunUsage(half).cacheWarning).toBeUndefined();
+  });
+
+  it('skips unusable counts but resets on route, prefix, history rewrite or absent metadata', () => {
+    const steps = Array.from({ length: 10 }, (_, index) => lowShare(index));
+    const unusable = lowShare(10);
+    unusable.tokens = { ...unusable.tokens, cacheWrite: 'not-reported' };
+    expect(summarizeRunUsage([...steps, unusable]).cacheWarning?.hitRate).toBe(0.1);
+    for (const kind of ['provider', 'model', 'hash', 'rewrite', 'absent-hash'] as const) {
+      const reset = lowShare(10);
+      reset.tokens = { ...reset.tokens, cacheWrite: 'not-reported' };
+      if (kind === 'provider') reset.providerId = 'anthropic';
+      if (kind === 'model') reset.modelId = 'another-model';
+      if (kind === 'hash') reset.cache.stablePrefixHash = `sha256:${'b'.repeat(64)}`;
+      if (kind === 'rewrite') reset.cache.cause = { cause: 'history-rewritten', atMessage: 0 };
+      if (kind === 'absent-hash') delete reset.cache.stablePrefixHash;
+      expect(summarizeRunUsage([...steps, reset, lowShare(11)]).cacheWarning).toBeUndefined();
+    }
+    expect(
+      summarizeRunUsage(Array.from({ length: 10 }, (_, index) => step(index))).cacheWarning
+    ).toBeUndefined();
+  });
+
   it('sums reported fields, computes the hit rate over fully reported steps, and counts breaks without growth', () => {
     const steps = [
       step(0, {

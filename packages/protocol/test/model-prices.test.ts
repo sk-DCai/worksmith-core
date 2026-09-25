@@ -31,6 +31,25 @@ it('applies the GPT-6 Sol long-context rate to all tokens only above 272K', () =
 });
 
 describe('model price table', () => {
+  it.each([
+    ['claude-opus-4-1', 1.5, 18.75],
+    ['claude-sonnet-4-5', 0.3, 3.75],
+    ['claude-haiku-4-5', 0.1, 1.25],
+  ])('records Anthropic %s cache read and 5-minute write rates', (modelId, read, write) => {
+    const price = modelPrice('anthropic', modelId);
+    expect(price?.cacheReadMicrocentsPerMillionTokens).toBe(read * MICROCENTS_PER_USD);
+    expect(price?.cacheWriteMicrocentsPerMillionTokens).toBe(write * MICROCENTS_PER_USD);
+  });
+  it.each([
+    ['claude-opus-4-1', 30],
+    ['claude-sonnet-4-5', 6],
+    ['claude-haiku-4-5', 2],
+  ])('records Anthropic %s one-hour write rates separately', (modelId, write) => {
+    expect(modelPrice('anthropic', modelId)?.cacheWrite1hMicrocentsPerMillionTokens).toBe(
+      write * MICROCENTS_PER_USD
+    );
+  });
+
   it('dates itself and expires, so a stale table announces itself', () => {
     expect(MODEL_PRICES_AS_OF).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
     expect(MODEL_PRICE_MAX_AGE_DAYS).toBeGreaterThan(0);

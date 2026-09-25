@@ -78,6 +78,71 @@ function bedrockCacheCounts(raw: unknown): Pick<RunUsageTokens, 'cacheRead' | 'c
     : { cacheRead: 'not-reported', cacheWrite: 'not-reported' };
 }
 
+function object(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function validCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function finishAccounting(
+  metadata: unknown,
+  provider: string,
+  writes: number | undefined
+): {
+  readonly cacheWriteTokens?: number;
+  readonly cacheWrite1hTokens?: number;
+  readonly cacheWrite1hBasis?: 'provider-usage' | 'request-breakpoints';
+  readonly cacheWriteTtlUnknown?: boolean;
+  readonly routeReportedCostMicrocents?: number;
+} {
+  const root = object(metadata);
+  const openrouter = provider.startsWith('openrouter') ? object(root?.openrouter) : undefined;
+  const anthropicUsage = provider.startsWith('anthropic')
+    ? object(object(root?.anthropic)?.usage)
+    : undefined;
+  const cacheCreation = object(anthropicUsage?.cache_creation);
+  const rawOneHour = cacheCreation?.ephemeral_1h_input_tokens;
+  const oneHour = validCount(rawOneHour);
+  const invalidSplit =
+    rawOneHour !== undefined && (oneHour === undefined || writes === undefined || oneHour > writes);
+  const marker = object(root?.worksmith);
+  const selectedOneHour = provider.startsWith('anthropic') && marker?.cacheTtl === '1h';
+  const uniformOneHour = selectedOneHour && marker?.uniformOneHourWrites === true;
+  const requiresTtlBreakdown = marker?.requiresTtlBreakdown === true;
+  const cacheWriteTtlUnknown =
+    invalidSplit ||
+    (oneHour === undefined && ((selectedOneHour && !uniformOneHour) || requiresTtlBreakdown));
+  const cacheWrite1hTokens = invalidSplit
+    ? undefined
+    : (oneHour ?? (uniformOneHour ? writes : undefined));
+  const cacheWrite1hBasis =
+    cacheWrite1hTokens === undefined
+      ? undefined
+      : oneHour === undefined
+        ? ('request-breakpoints' as const)
+        : ('provider-usage' as const);
+  const usd = openrouter?.reportedCostUsd;
+  const microcents =
+    typeof usd === 'number' && Number.isFinite(usd) && usd >= 0
+      ? Math.round(usd * 100_000_000)
+      : undefined;
+  return {
+    ...(validCount(openrouter?.cacheWriteTokens) === undefined
+      ? {}
+      : { cacheWriteTokens: validCount(openrouter?.cacheWriteTokens) }),
+    ...(cacheWrite1hTokens === undefined ? {} : { cacheWrite1hTokens }),
+    ...(cacheWrite1hBasis === undefined ? {} : { cacheWrite1hBasis }),
+    ...(cacheWriteTtlUnknown ? { cacheWriteTtlUnknown: true } : {}),
+    ...(microcents === undefined || !Number.isSafeInteger(microcents)
+      ? {}
+      : { routeReportedCostMicrocents: microcents }),
+  };
+}
+
 /** Hash SDK-normalized content, including binary attachments, without retaining content. */
 async function wireHash(value: unknown): Promise<string> {
   return canonicalHash(
@@ -130,15 +195,32 @@ export function createModelUsageObservationMiddleware(
         ...(input.toolDefinitionHash ? { toolDefinitionHash: input.toolDefinitionHash } : {}),
       });
       let finished = false;
-      const finish = async (tokens = missingTokens(), responseSucceeded = false): Promise<void> => {
+      const finish = async (
+        tokens = missingTokens(),
+        responseSucceeded = false,
+        accounting: ReturnType<typeof finishAccounting> = {}
+      ): Promise<void> => {
         if (finished) return;
         finished = true;
+        const oneHourSplit =
+          accounting.cacheWrite1hTokens !== undefined &&
+          typeof tokens.cacheWrite === 'number' &&
+          accounting.cacheWrite1hTokens <= tokens.cacheWrite
+            ? accounting.cacheWrite1hTokens
+            : undefined;
         const observation: ModelUsageObservation = {
           phase: 'finish',
           finishedAt: new Date(now()).toISOString(),
           tokens,
           usageReported: Object.values(tokens).some((value) => typeof value === 'number'),
           responseSucceeded,
+          ...(oneHourSplit === undefined ? {} : { cacheWrite1hTokens: oneHourSplit }),
+          ...(oneHourSplit === undefined || accounting.cacheWrite1hBasis === undefined
+            ? {}
+            : { cacheWrite1hBasis: accounting.cacheWrite1hBasis }),
+          ...(accounting.routeReportedCostMicrocents === undefined
+            ? {}
+            : { routeReportedCostMicrocents: accounting.routeReportedCostMicrocents }),
         };
         await observe(observation);
       };
@@ -165,21 +247,42 @@ export function createModelUsageObservationMiddleware(
               }
               const chunk = next.value;
               if (chunk.type === 'finish') {
+                const accounting = finishAccounting(
+                  chunk.providerMetadata,
+                  model.provider,
+                  validCount(chunk.usage.inputTokens.cacheWrite)
+                );
+                const routeWrites = model.provider.startsWith('openrouter')
+                  ? accounting.cacheWriteTokens
+                  : undefined;
+                const noCache = validCount(chunk.usage.inputTokens.noCache);
+                const validRouteWrites =
+                  routeWrites !== undefined && noCache !== undefined && routeWrites <= noCache
+                    ? routeWrites
+                    : undefined;
                 // These are the SDK v4 fields used to construct inputTokenDetails
                 // and outputTokenDetails; capture before SDK tool execution finishes.
                 await finish(
                   {
-                    uncached: count(chunk.usage.inputTokens.noCache),
+                    uncached:
+                      validRouteWrites === undefined || noCache === undefined
+                        ? count(chunk.usage.inputTokens.noCache)
+                        : count(noCache - validRouteWrites),
                     ...(model.provider === 'amazon-bedrock'
                       ? bedrockCacheCounts(chunk.usage.raw)
                       : {
                           cacheRead: count(chunk.usage.inputTokens.cacheRead),
-                          cacheWrite: count(chunk.usage.inputTokens.cacheWrite),
+                          cacheWrite: accounting.cacheWriteTtlUnknown
+                            ? 'not-reported'
+                            : validRouteWrites === undefined
+                              ? count(chunk.usage.inputTokens.cacheWrite)
+                              : count(validRouteWrites),
                         }),
                     output: count(chunk.usage.outputTokens.total),
                     reasoning: count(chunk.usage.outputTokens.reasoning),
                   },
-                  chunk.finishReason.unified !== 'error'
+                  chunk.finishReason.unified !== 'error',
+                  accounting
                 );
               }
               if (!cancelled) controller.enqueue(chunk);
