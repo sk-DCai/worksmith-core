@@ -21,6 +21,8 @@ export const publicErrorCodeSchema = z.enum([
   'model_unreachable',
   'stream_gap',
   'outcome_unknown',
+  'effect_unresolved',
+  'not_interrupted',
   'cancelled',
   'content_filtered',
   'sensitive_content',
@@ -184,6 +186,23 @@ export const PUBLIC_ERROR_DEFINITIONS = {
     message: 'The result could not be confirmed.',
     retryable: false,
     action: 'resolve_outcome',
+  },
+  /**
+   * L1-8b: Continue was refused because the person has not yet said whether
+   * each action the task was unsure about happened. Not retryable: the remedy
+   * is to answer those, not to press Continue again.
+   */
+  effect_unresolved: {
+    message: 'Say whether each action happened before continuing this task.',
+    retryable: false,
+  },
+  /**
+   * L1-8b: Continue or an effect answer arrived for a task that is not
+   * interrupted (it already continued, or it ended). Nothing to do.
+   */
+  not_interrupted: {
+    message: 'This task is not interrupted.',
+    retryable: false,
   },
   cancelled: { message: 'The run was stopped.', retryable: false },
   /**

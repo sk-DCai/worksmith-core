@@ -48,11 +48,13 @@ import {
   setTaskArchivedRequestSchema,
   skillSettingsSchema,
   TASK_TURN_LIMITS,
+  taskEffectResolutionRequestSchema,
   taskLifecycleUpdateRequestSchema,
   taskSchema,
   taskStepListRequestSchema,
   taskStepPageSchema,
   taskTurnSchema,
+  taskUncertainEffectSchema,
 } from '../../entities/index.js';
 import { verifiedSkillSchema } from '../../entities/skill-definition.js';
 import {
@@ -351,6 +353,73 @@ const agentChannelDefinitions = {
 interface AgentChannels extends Readonly<typeof agentChannelDefinitions> {}
 const agentChannels: AgentChannels = agentChannelDefinitions;
 
+const tasksChannelDefinitions = {
+  updateLifecycle: defineChannel({
+    request: requestCap(taskLifecycleUpdateRequestSchema, 'Task-lifecycle request'),
+    response: publicResponseSchema(z.object({ task: taskSchema }).strict()),
+  }),
+  list: defineChannel({
+    request: requestCap(
+      z.object({ projectId: runtimeIdSchema.nullable() }).strict(),
+      'Task-list request'
+    ),
+    response: publicResponseSchema(z.object({ tasks: z.array(taskSchema).max(1_000) }).strict()),
+  }),
+  listTurns: defineChannel({
+    request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-turn-list request'),
+    response: publicResponseSchema(
+      z.object({ turns: z.array(taskTurnSchema).max(TASK_TURN_LIMITS.turnsPerTask) }).strict()
+    ),
+  }),
+  listSteps: defineChannel({
+    request: requestCap(taskStepListRequestSchema, 'Task-step-list request'),
+    response: publicResponseSchema(taskStepPageSchema),
+  }),
+  appendTurn: defineChannel({
+    request: requestCap(appendTaskTurnRequestSchema, 'Task-turn-append request'),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+  /**
+   * Archive or restore one task, and read the archive back.
+   *
+   * "Archive task" was offered from four places — the sidebar hover icon, two
+   * task-header menus and the project menu — and every one of them was a
+   * silent no-op with nothing behind it (F-17). These are the missing far
+   * side. Both answer with the WHOLE archive set so the renderer's hidden-ids
+   * state matches the server after a mutation without a second round trip.
+   */
+  setArchived: defineChannel({
+    request: requestCap(setTaskArchivedRequestSchema, 'Task-archive request'),
+    response: publicResponseSchema(archivedTaskListSchema),
+  }),
+  listArchived: defineChannel({
+    request: z.undefined(),
+    response: publicResponseSchema(archivedTaskListSchema),
+  }),
+  continue: defineChannel({
+    request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-continue request'),
+    response: publicResponseSchema(z.object({ runId: runtimeIdSchema }).strict()),
+  }),
+  resolveEffect: defineChannel({
+    request: requestCap(taskEffectResolutionRequestSchema, 'Task-effect-resolution request'),
+    response: publicResponseSchema(z.object({ resolved: z.literal(true) }).strict()),
+  }),
+  listUncertainEffects: defineChannel({
+    request: requestCap(
+      z.object({ taskId: runtimeIdSchema }).strict(),
+      'Task-uncertain-effects request'
+    ),
+    response: publicResponseSchema(
+      z.object({ effects: z.array(taskUncertainEffectSchema).max(100) }).strict()
+    ),
+  }),
+} as const;
+
+// Bounded the CL-392 way: L1-8b's three task channels pushed the base map's
+// inferred type past the compiler's declaration-serialization limit (TS7056).
+interface TasksChannels extends Readonly<typeof tasksChannelDefinitions> {}
+const tasksChannels: TasksChannels = tasksChannelDefinitions;
+
 const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
@@ -431,50 +500,7 @@ const channelMapBase = {
    * (live E2E 2026-07-31). These read the same utility-owned tables every other
    * surface reads; main only proxies (ADDENDUM #7).
    */
-  tasks: {
-    updateLifecycle: defineChannel({
-      request: requestCap(taskLifecycleUpdateRequestSchema, 'Task-lifecycle request'),
-      response: publicResponseSchema(z.object({ task: taskSchema }).strict()),
-    }),
-    list: defineChannel({
-      request: requestCap(
-        z.object({ projectId: runtimeIdSchema.nullable() }).strict(),
-        'Task-list request'
-      ),
-      response: publicResponseSchema(z.object({ tasks: z.array(taskSchema).max(1_000) }).strict()),
-    }),
-    listTurns: defineChannel({
-      request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-turn-list request'),
-      response: publicResponseSchema(
-        z.object({ turns: z.array(taskTurnSchema).max(TASK_TURN_LIMITS.turnsPerTask) }).strict()
-      ),
-    }),
-    listSteps: defineChannel({
-      request: requestCap(taskStepListRequestSchema, 'Task-step-list request'),
-      response: publicResponseSchema(taskStepPageSchema),
-    }),
-    appendTurn: defineChannel({
-      request: requestCap(appendTaskTurnRequestSchema, 'Task-turn-append request'),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-    /**
-     * Archive or restore one task, and read the archive back.
-     *
-     * "Archive task" was offered from four places — the sidebar hover icon, two
-     * task-header menus and the project menu — and every one of them was a
-     * silent no-op with nothing behind it (F-17). These are the missing far
-     * side. Both answer with the WHOLE archive set so the renderer's hidden-ids
-     * state matches the server after a mutation without a second round trip.
-     */
-    setArchived: defineChannel({
-      request: requestCap(setTaskArchivedRequestSchema, 'Task-archive request'),
-      response: publicResponseSchema(archivedTaskListSchema),
-    }),
-    listArchived: defineChannel({
-      request: z.undefined(),
-      response: publicResponseSchema(archivedTaskListSchema),
-    }),
-  },
+  tasks: tasksChannels,
 
   /** W7 phone-channel read and pairing surface; all writes terminate in utility. */
   channels: {

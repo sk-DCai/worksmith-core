@@ -4,11 +4,13 @@ import {
   archivedTaskListSchema,
   setTaskArchivedRequestSchema,
   TASK_TURN_LIMITS,
+  taskEffectResolutionRequestSchema,
   taskLifecycleUpdateRequestSchema,
   taskSchema,
   taskStepListRequestSchema,
   taskStepPageSchema,
   taskTurnSchema,
+  taskUncertainEffectSchema,
 } from '../entities/index.js';
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
@@ -66,6 +68,34 @@ const tasksChannelDefinitions = {
   listArchived: defineChannel({
     request: z.undefined(),
     response: publicResponseSchema(archivedTaskListSchema),
+  }),
+  /**
+   * L1-8b: re-queue an interrupted task's run. Refused with `not_interrupted`
+   * when there is nothing to continue (a second Continue included), and with
+   * `effect_unresolved` while the person has not said whether an action
+   * happened.
+   */
+  continue: defineChannel({
+    request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-continue request'),
+    response: publicResponseSchema(z.object({ runId: runtimeIdSchema }).strict()),
+  }),
+  /**
+   * L1-8b: the person says whether one uncertain action happened. The same
+   * answer again succeeds; a different one is refused with `conflict`.
+   */
+  resolveEffect: defineChannel({
+    request: requestCap(taskEffectResolutionRequestSchema, 'Task-effect-resolution request'),
+    response: publicResponseSchema(z.object({ resolved: z.literal(true) }).strict()),
+  }),
+  /** L1-8b: the actions a task can't tell happened, oldest first. */
+  listUncertainEffects: defineChannel({
+    request: requestCap(
+      z.object({ taskId: runtimeIdSchema }).strict(),
+      'Task-uncertain-effects request'
+    ),
+    response: publicResponseSchema(
+      z.object({ effects: z.array(taskUncertainEffectSchema).max(100) }).strict()
+    ),
   }),
 } as const;
 

@@ -124,6 +124,61 @@ export function taskOriginForHowStarted(howStarted: HowStarted): TaskOrigin {
   return howStarted === 'schedule' ? 'schedule' : howStarted === 'event' ? 'trigger' : 'chat';
 }
 
+/**
+ * L1-8b: why a task's run is interrupted. `recovery-limit`: it was resumed
+ * three times without getting further. `uncertain-effect`: it can't tell
+ * whether one of its actions happened.
+ */
+export const taskInterruptionSchema = z.enum(['recovery-limit', 'uncertain-effect']);
+export type TaskInterruption = z.infer<typeof taskInterruptionSchema>;
+
+/**
+ * L1-8b: what a task waits on, in precedence order: when several hold, the
+ * first wins (reconciliation > approval > answer > colleague > child-task).
+ * `colleague` is defined for a later card and unused today.
+ */
+export const TASK_WAIT_KINDS = [
+  'reconciliation',
+  'approval',
+  'answer',
+  'colleague',
+  'child-task',
+] as const;
+export const taskWaitKindSchema = z.enum(TASK_WAIT_KINDS);
+export type TaskWaitKind = z.infer<typeof taskWaitKindSchema>;
+
+/** The one wait a task shows; `resolvedAt` is always null while it is shown. */
+export const taskWaitingForSchema = z
+  .object({
+    kind: taskWaitKindSchema,
+    subject: z.string().min(1).max(500),
+    since: isoTimestampSchema,
+    resolvedAt: z.null(),
+  })
+  .strict();
+export type TaskWaitingFor = z.infer<typeof taskWaitingForSchema>;
+
+/** L1-8b: one action a task can't tell happened (C1 `uncertain`), in the person's words. */
+export const taskUncertainEffectSchema = z
+  .object({
+    intentId: z.string().min(1).max(512),
+    kind: z.enum(['message', 'app-call', 'file-write', 'code']),
+    target: z.string().min(1).max(2_000),
+    at: isoTimestampSchema,
+  })
+  .strict();
+export type TaskUncertainEffect = z.infer<typeof taskUncertainEffectSchema>;
+
+/** L1-8b: the person's answer about one uncertain action. */
+export const taskEffectResolutionRequestSchema = z
+  .object({
+    intentId: z.string().min(1).max(512),
+    resolution: z.enum(['happened', 'did-not-happen']),
+    note: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+export type TaskEffectResolutionRequest = z.infer<typeof taskEffectResolutionRequestSchema>;
+
 const taskFields = {
   id: idSchema,
   projectId: idSchema.nullable(),
@@ -179,6 +234,18 @@ const taskFields = {
    * {@link taskAwaitsAnswer}, never bare.
    */
   awaitingAnswer: z.boolean().optional(),
+  /**
+   * L1-8b: the ONE thing this task is waiting on, or null when it waits on
+   * nothing. Absent reads as null (rows projected before the field existed).
+   * See {@link taskWaitingForSchema} for the kinds and their precedence.
+   */
+  waitingFor: taskWaitingForSchema.nullable().optional(),
+  /**
+   * L1-8b: why the task's run is INTERRUPTED (parked for the person to settle,
+   * then Continue), or null when it is not. The recovery panel and Continue key
+   * on this reason, never on a bare `paused` status. Absent reads as null.
+   */
+  interruption: taskInterruptionSchema.nullable().optional(),
   /**
    * Whether this work unit has earned the name TASK (CONTRACTS §4), joined on
    * by `projectTasks` from `task_promotion_candidates` plus the live material
