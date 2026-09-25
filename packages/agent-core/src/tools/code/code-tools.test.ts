@@ -6,7 +6,7 @@ import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from 
 import { buildCodeTools, codeRunInputSchema } from './code-tools.js';
 
 function fixture() {
-  const port: CodeToolPort = {
+  const port: Required<CodeToolPort> = {
     run: vi.fn(async () => ({
       exitCode: 0,
       stdout: '',
@@ -245,6 +245,57 @@ describe('code tools stay off until explicitly enabled', () => {
       retryAllowed: false,
       note: 'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.',
     });
+  });
+  it('tells the model plainly when Python and Node could not be installed', async () => {
+    const context = fixture();
+    vi.mocked(context.port.run).mockRejectedValueOnce(
+      new CodeRunRefusedError('toolchain_unavailable')
+    );
+    await expect(
+      execute(buildCodeTools({ ...context, enabled: true }), 'code.run', {
+        language: 'python',
+        script: '1',
+      })
+    ).resolves.toMatchObject({
+      ok: false,
+      refusal: 'toolchain_unavailable',
+      note: 'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
+    });
+  });
+  it('passes the first-use setup note through to the model', async () => {
+    const context = fixture();
+    vi.mocked(context.port.run).mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: '3\n',
+      stderr: '',
+      fullOutputPath: '/scratch/output.log',
+      truncated: false,
+      logTruncated: false,
+      droppedBytes: 0,
+      filesChanged: [],
+      stopped: false,
+      setup: 'Python and Node were installed for the first time.',
+    });
+    await expect(
+      execute(buildCodeTools({ ...context, enabled: true }), 'code.run', {
+        language: 'python',
+        script: 'print(3)',
+      })
+    ).resolves.toMatchObject({
+      ok: true,
+      setup: 'Python and Node were installed for the first time.',
+    });
+  });
+  it('offers only code.run when the port cannot publish, and says what the toolchain holds', () => {
+    const { port, ...context } = fixture();
+    const tools = buildCodeTools({
+      ...context,
+      port: { run: port.run },
+      toolchain: 'Python with openpyxl.',
+      enabled: true,
+    });
+    expect(Object.keys(tools)).toEqual(['code.run']);
+    expect(tools['code.run']?.description).toContain('Python with openpyxl.');
   });
   it('surfaces trusted uncertainty separately from a refused request', async () => {
     const context = fixture();

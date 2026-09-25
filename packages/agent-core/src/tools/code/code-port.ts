@@ -22,6 +22,10 @@ export class CodeRunRefusedError extends Error {
       // A granted file is another name (a hard link) for a protected file, or the
       // check could not finish: the job does not start (L3-2, C3 CX-039).
       | 'protected_input'
+      // The first-use Python and Node installation failed; nothing ran (L3-5).
+      | 'toolchain_unavailable'
+      // A usable folder contains protected files (the home folder, app data): C3 §1.
+      | 'grant_too_broad'
   ) {
     super(`Code operation refused: ${reason}`);
     this.name = 'CodeRunRefusedError';
@@ -49,6 +53,8 @@ export interface CodeRunResult {
   readonly droppedBytes: number;
   readonly filesChanged: readonly string[];
   readonly stopped: boolean;
+  /** Plain words about first-use setup this call waited for, when it did (L3-5). */
+  readonly setup?: string;
 }
 
 export interface CodePublishInput {
@@ -59,7 +65,8 @@ export interface CodePublishInput {
 /** Bound to trusted job/agent identity; no model-supplied identity or completion flags. */
 export interface CodeToolPort {
   run(input: CodeRunInput, control: ExecutionAbortOptions): Promise<CodeRunResult>;
-  publish(
+  /** Absent until publication has its trusted C1 plan slots (L3-5b): no code.publish then. */
+  publish?(
     input: CodePublishInput,
     control: ExecutionAbortOptions & { readonly toolCallId: string }
   ): Promise<OutputRegistrationReceipt>;

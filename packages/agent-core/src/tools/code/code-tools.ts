@@ -54,6 +54,8 @@ export interface CodeToolContext {
   readonly posture: () => string;
   /** Supplied from C3's wall-time limit, not chosen by the script. */
   readonly maximumSeconds: number;
+  /** What the installed toolchain holds, in plain words, for the model. */
+  readonly toolchain?: string;
 }
 
 const unavailable = () => ({
@@ -79,9 +81,13 @@ function failure(error: unknown, operation: 'run' | 'publish') {
           ? 'Publication was not applied. A new admitted attempt may retry.'
           : error.reason === 'protected_input'
             ? 'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.'
-            : operation === 'run'
-              ? 'Code execution was refused. No successful execution is claimed.'
-              : 'Publication was refused. No publication success is claimed.',
+            : error.reason === 'toolchain_unavailable'
+              ? 'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.'
+              : error.reason === 'grant_too_broad'
+                ? 'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.'
+                : operation === 'run'
+                  ? 'Code execution was refused. No successful execution is claimed.'
+                  : 'Publication was refused. No publication success is claimed.',
     };
   if (error instanceof z.ZodError)
     return {
@@ -93,15 +99,23 @@ function failure(error: unknown, operation: 'run' | 'publish') {
   throw error;
 }
 
-/** Default OFF. The production launcher remains unwired until the L3-5 proof. */
+/** Default OFF: only the trusted composition's `enabled` (C3's RUNNER_ENABLED) turns it on. */
 export function buildCodeTools(context: CodeToolContext): ToolSet {
   const port = context.port;
   if (context.enabled !== true || !port || context.posture() !== 'full-access') return {};
+  const publish = port.publish?.bind(port);
   return {
     'code.run': attachGatedToolMetadata(
       tool({
-        description:
-          'Run Node or Python with read-only granted inputs and private job scratch. No network. This does not publish files; use code.publish after successful execution.',
+        description: [
+          'Run Node or Python with read-only granted inputs and private job scratch. No network.',
+          publish
+            ? 'This does not publish files; use code.publish after successful execution.'
+            : 'Files it writes stay in scratch.',
+          context.toolchain,
+        ]
+          .filter((part) => part !== undefined)
+          .join(' '),
         inputSchema: codeRunInputSchema(context.maximumSeconds),
         async execute(input, control) {
           if (context.posture() !== 'full-access') return unavailable();
@@ -147,42 +161,46 @@ export function buildCodeTools(context: CodeToolContext): ToolSet {
         },
       }
     ),
-    'code.publish': attachGatedToolMetadata(
-      tool({
-        description:
-          'Publish one completed scratch file through the output registry as a new version. Existing versions are retained. Failed or stopped executions cannot publish.',
-        inputSchema: codePublishInputSchema,
-        async execute(input, control) {
-          if (context.posture() !== 'full-access') return unavailable();
-          try {
-            return {
-              ok: true as const,
-              receipt: await port.publish(codePublishInputSchema.parse(input), control),
-            };
-          } catch (error) {
-            return failure(error, 'publish');
-          }
-        },
-      }),
-      {
-        permissionKey: CODE_PUBLISH_PERMISSION_KEY,
-        riskProfile: 'high',
-        targetKind: 'capability',
-        summarize: (input) => {
-          const parsed = codePublishInputSchema.safeParse(input);
-          const path = parsed.success ? echoToolArgument(parsed.data.path, 160) : null;
-          const target = parsed.success ? echoToolArgument(parsed.data.target, 160) : null;
-          return {
-            question:
-              path && target
-                ? `Publish ${path} to ${target} as a new version?`
-                : 'Review this output publication request?',
-            redactedArgs: path && target ? { path, target } : {},
-            riskProfile: 'high',
-            target: 'job-publication',
-          };
-        },
-      }
-    ),
+    ...(publish === undefined
+      ? {}
+      : {
+          'code.publish': attachGatedToolMetadata(
+            tool({
+              description:
+                'Publish one completed scratch file through the output registry as a new version. Existing versions are retained. Failed or stopped executions cannot publish.',
+              inputSchema: codePublishInputSchema,
+              async execute(input, control) {
+                if (context.posture() !== 'full-access') return unavailable();
+                try {
+                  return {
+                    ok: true as const,
+                    receipt: await publish(codePublishInputSchema.parse(input), control),
+                  };
+                } catch (error) {
+                  return failure(error, 'publish');
+                }
+              },
+            }),
+            {
+              permissionKey: CODE_PUBLISH_PERMISSION_KEY,
+              riskProfile: 'high',
+              targetKind: 'capability',
+              summarize: (input) => {
+                const parsed = codePublishInputSchema.safeParse(input);
+                const path = parsed.success ? echoToolArgument(parsed.data.path, 160) : null;
+                const target = parsed.success ? echoToolArgument(parsed.data.target, 160) : null;
+                return {
+                  question:
+                    path && target
+                      ? `Publish ${path} to ${target} as a new version?`
+                      : 'Review this output publication request?',
+                  redactedArgs: path && target ? { path, target } : {},
+                  riskProfile: 'high',
+                  target: 'job-publication',
+                };
+              },
+            }
+          ),
+        }),
   };
 }
