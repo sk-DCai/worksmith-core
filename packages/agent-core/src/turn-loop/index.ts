@@ -239,6 +239,13 @@ export {
   type ToolResultPruneResult,
 } from './tool-result-pruner.js';
 export {
+  ATTENDED_TRANSPORT_RETRY_BUDGET_MS,
+  BACKGROUND_TRANSPORT_RETRY_BUDGET_MS,
+  isRetryableTransportFailure,
+  TRANSPORT_RETRY_MAX_WAIT_MS,
+  transportRetryBudgetMs,
+} from './transport-retry.js';
+export {
   type CompactionSurface,
   createTurnCompactionHooks,
   DEFAULT_RETAIN_TOKENS,

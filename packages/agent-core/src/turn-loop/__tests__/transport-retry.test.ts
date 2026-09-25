@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ATTENDED_TRANSPORT_RETRY_BUDGET_MS,
+  BACKGROUND_TRANSPORT_RETRY_BUDGET_MS,
+  createTransportRetry,
+  isRetryableTransportFailure,
+  transportRetryBudgetMs,
+} from '../transport-retry.js';
+
+const reset = () =>
+  Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+  });
+const connectTimeout = () =>
+  Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+  });
+const http = (statusCode: number, extra: Record<string, unknown> = {}) =>
+  Object.assign(new Error(`HTTP ${statusCode}`), { statusCode, url: 'https://x.test', ...extra });
+const failure = (
+  cause: unknown,
+  overrides: Partial<{ providerId: string; streamed: boolean }> = {}
+) => ({
+  cause,
+  providerId: overrides.providerId ?? 'bedrock',
+  modelContentStreamed: overrides.streamed ?? false,
+});
+
+describe('which failures a transport retry may resend (L1-7b)', () => {
+  it.each([
+    ['a reset connection', reset()],
+    ['an undici connect timeout', connectTimeout()],
+    ['a 500', http(500)],
+    ['a 503', http(503)],
+    ['a 429', http(429)],
+    ['a 408', http(408)],
+  ])('resends %s on an own-key route', (_label, cause) => {
+    expect(isRetryableTransportFailure(failure(cause))).toBe(true);
+  });
+
+  it.each([
+    ['the managed route', failure(reset(), { providerId: 'worksmith-managed' })],
+    ['another own-key provider', failure(reset(), { providerId: 'openai' })],
+    ['a failure after model output started', failure(reset(), { streamed: true })],
+    ['a 400', failure(http(400))],
+    ['a 401', failure(http(401))],
+    [
+      'a 429 that says the account is out of credit',
+      failure(http(429, { data: { error: { code: 'insufficient_quota' } } })),
+    ],
+    ['an error with no transport code', failure(new Error('boom'))],
+  ])('never resends %s', (_label, input) => {
+    expect(isRetryableTransportFailure(input)).toBe(false);
+  });
+
+  it('resends on a local model too', () => {
+    expect(isRetryableTransportFailure(failure(reset(), { providerId: 'ollama' }))).toBe(true);
+  });
+});
+
+describe('the transport retry budget (L1-7b)', () => {
+  it('gives attended runs 2 minutes and background runs 30', () => {
+    expect(transportRetryBudgetMs('interactive')).toBe(ATTENDED_TRANSPORT_RETRY_BUDGET_MS);
+    expect(transportRetryBudgetMs('background')).toBe(BACKGROUND_TRANSPORT_RETRY_BUDGET_MS);
+    expect(ATTENDED_TRANSPORT_RETRY_BUDGET_MS).toBe(120_000);
+    expect(BACKGROUND_TRANSPORT_RETRY_BUDGET_MS).toBe(1_800_000);
+  });
+
+  it('keeps retrying inside the budget, then stops', () => {
+    let clock = 0;
+    const retry = createTransportRetry({ budgetMs: 120_000, now: () => clock, random: () => 1 });
+    const delays: number[] = [];
+    for (;;) {
+      const decision = retry.next(failure(reset()));
+      if (decision.kind !== 'retry') {
+        expect(decision.kind).toBe('exhausted');
+        break;
+      }
+      delays.push(decision.delayMs);
+      clock += decision.delayMs;
+    }
+    expect(delays.slice(0, 3)).toEqual([500, 1_000, 2_000]);
+    expect(Math.max(...delays)).toBeLessThanOrEqual(60_000);
+    expect(clock).toBeLessThanOrEqual(120_000);
+  });
+
+  it('waits at least as long as Retry-After says', () => {
+    const retry = createTransportRetry({ budgetMs: 120_000, now: () => 0, random: () => 0 });
+    expect(retry.next(failure(http(503, { responseHeaders: { 'retry-after': '7' } })))).toEqual({
+      kind: 'retry',
+      delayMs: 7_000,
+    });
+  });
+
+  it('stops when the provider asks for a wait longer than a minute', () => {
+    const retry = createTransportRetry({ budgetMs: 1_800_000, now: () => 0, random: () => 0 });
+    expect(retry.next(failure(http(429, { responseHeaders: { 'retry-after': '120' } })))).toEqual({
+      kind: 'exhausted',
+    });
+  });
+
+  it('leaves anything that is not a transport failure to the normal recovery path', () => {
+    const retry = createTransportRetry({ budgetMs: 120_000, now: () => 0 });
+    expect(retry.next(failure(http(400)))).toEqual({ kind: 'not_transport' });
+  });
+});

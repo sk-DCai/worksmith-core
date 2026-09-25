@@ -1,0 +1,116 @@
+// Own-key transport resilience (L1-7b).
+//
+// A dispatch on a resend-safe route (the person's own-key Bedrock, or a model
+// on this machine: `isResendSafeRoute`) that fails in the TRANSPORT before any
+// model output arrived is sent again after a wait, for as long as the run's
+// budget allows: a dropped connection, a reset, DNS, TLS, a socket timeout, or
+// a 5xx, 429 or 408 answer. Re-sending there costs only tokens (L1-6). The
+// managed route, anything after model output started, a stall, a provider
+// verdict about the request (4xx) and the local fragment-limit refusal are never
+// retried here. A committed effect is never re-run: the retry resends the
+// step's model call from its checkpoint, whose tool results are already durable.
+
+import { isResendSafeRoute, type RunAdmissionLane } from '@worksmith/protocol';
+import { isModelStreamStallError } from './model-dispatch-error.js';
+import { readRateLimitHeaders } from './rate-limit-observation.js';
+import { apiCallStatusCode, backoffDelayMs, classifyRecovery } from './recovery-policy.js';
+
+/** An attended run gives up after this long without reaching the model. */
+export const ATTENDED_TRANSPORT_RETRY_BUDGET_MS = 2 * 60_000;
+/** A background run keeps trying for this long. */
+export const BACKGROUND_TRANSPORT_RETRY_BUDGET_MS = 30 * 60_000;
+/** No single wait is longer; a provider asking for longer ends the retries. */
+export const TRANSPORT_RETRY_MAX_WAIT_MS = 60_000;
+
+/** The retry budget for a run in this admission lane. */
+export const transportRetryBudgetMs = (lane: RunAdmissionLane): number =>
+  lane === 'background' ? BACKGROUND_TRANSPORT_RETRY_BUDGET_MS : ATTENDED_TRANSPORT_RETRY_BUDGET_MS;
+
+/** How far down a `cause` chain to look for response headers. */
+const MAX_CAUSE_DEPTH = 8;
+const TRANSIENT_CATEGORIES = new Set(['timeout', 'rate_limit', 'overloaded', 'provider_bug']);
+/** Node's errno codes (ECONNRESET, ENOTFOUND, ETIMEDOUT…) and undici's socket and connect errors. */
+const TRANSPORT_ERROR_CODE = /^(E[A-Z]+|UND_ERR_[A-Z_]+)$/u;
+
+export interface TransportFailure {
+  readonly cause: unknown;
+  readonly providerId: string;
+  readonly modelContentStreamed: boolean;
+}
+
+/** `not_transport`: the normal recovery path decides. `exhausted`: stop, the model is unreachable. */
+export type TransportRetryDecision =
+  | { readonly kind: 'not_transport' }
+  | { readonly kind: 'retry'; readonly delayMs: number }
+  | { readonly kind: 'exhausted' };
+
+/** Whether this failure is one a transport retry may resend. */
+export function isRetryableTransportFailure(failure: TransportFailure): boolean {
+  if (!isResendSafeRoute(failure.providerId)) return false;
+  if (failure.modelContentStreamed || isModelStreamStallError(failure.cause)) return false;
+  const status = apiCallStatusCode(failure.cause);
+  if (status === undefined) return hasTransportErrorCode(failure.cause);
+  if (status < 500 && status !== 408 && status !== 429) return false;
+  // A 429 or 5xx whose body says the account is out of credit, or the request
+  // is too big, is a verdict about the request rather than a transient failure.
+  const { category } = classifyRecovery({ cause: failure.cause, attemptNumber: 1, maxAttempts: 2 });
+  return TRANSIENT_CATEGORIES.has(category);
+}
+
+/**
+ * One step's transport retries. `next` is called for each failed dispatch; the
+ * budget runs from the first transport failure, so a later success and a new
+ * outage in the same step share it.
+ */
+export function createTransportRetry(options: {
+  readonly budgetMs: number;
+  readonly now: () => number;
+  readonly random?: () => number;
+}) {
+  let firstFailureAt: number | undefined;
+  let retries = 0;
+  return {
+    next(failure: TransportFailure): TransportRetryDecision {
+      if (!isRetryableTransportFailure(failure)) return { kind: 'not_transport' };
+      const now = options.now();
+      firstFailureAt ??= now;
+      retries += 1;
+      const observation = readRateLimitHeaders(responseHeaders(failure.cause), now);
+      const delayMs = backoffDelayMs({
+        cause: failure.cause,
+        attemptNumber: retries,
+        maxAttempts: Number.POSITIVE_INFINITY,
+        ...(observation === undefined ? {} : { observation }),
+        ...(options.random === undefined ? {} : { random: options.random }),
+      });
+      if (delayMs > TRANSPORT_RETRY_MAX_WAIT_MS) return { kind: 'exhausted' };
+      if (now + delayMs - firstFailureAt > options.budgetMs) return { kind: 'exhausted' };
+      return { kind: 'retry', delayMs };
+    },
+  };
+}
+
+/** The response headers of the innermost API call error that has them. */
+function responseHeaders(cause: unknown): unknown {
+  let current = cause;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== 'object' || current === null) return undefined;
+    const candidate = current as { readonly responseHeaders?: unknown; readonly cause?: unknown };
+    if (candidate.responseHeaders !== undefined) return candidate.responseHeaders;
+    current = candidate.cause;
+  }
+  return undefined;
+}
+
+/** No HTTP answer at all, and the transport said why: the request never got a response. */
+function hasTransportErrorCode(cause: unknown): boolean {
+  let current = cause;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== 'object' || current === null) return false;
+    const candidate = current as { readonly code?: unknown; readonly cause?: unknown };
+    if (typeof candidate.code === 'string' && TRANSPORT_ERROR_CODE.test(candidate.code))
+      return true;
+    current = candidate.cause;
+  }
+  return false;
+}

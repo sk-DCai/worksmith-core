@@ -44,6 +44,7 @@ import {
   sourceFailoverLogReason,
 } from './source-failover.js';
 import { modelStepCount, settleReplayedToolSteps } from './tool-step-outcome.js';
+import { ATTENDED_TRANSPORT_RETRY_BUDGET_MS, createTransportRetry } from './transport-retry.js';
 import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
 import {
   buildCheckpoint,
@@ -107,6 +108,7 @@ export async function runAgentTurn(
     'maxOverflowRetries'
   );
   if (!maxOverflowRetries.ok) return maxOverflowRetries;
+  const transportBudgetMs = options.transportRetryBudgetMs ?? ATTENDED_TRANSPORT_RETRY_BUDGET_MS;
   const runId = ports.runtimeMetadata.getRunId();
   if (turn.agentRunId !== runId) {
     return err(safeTurnError('validation'));
@@ -315,6 +317,7 @@ export async function runAgentTurn(
     let fallbackProvider: ProviderDescriptor | null = null;
     let dispatchProvider: ProviderDescriptor = currentCheckpoint.provider;
     let attemptedProviders: readonly ProviderDispatchRef[] = [];
+    const transportRetry = createTransportRetry({ budgetMs: transportBudgetMs, now });
     for (let dispatch = 0; dispatch < maxAttempts.value; dispatch += 1) {
       const beforeDispatch = await checkCancellation(ports);
       if (beforeDispatch) return ok(beforeDispatch);
@@ -512,6 +515,24 @@ export async function runAgentTurn(
         // names the remedy — the ceiling, the stop switch, or the price.
         if (spendRefusal !== undefined) {
           return err(safeTurnError(ATTEMPT_SPEND_REFUSAL_TURN_ERROR[spendRefusal]));
+        }
+        // L1-7b: an own-key or local dispatch cut in its transport before any
+        // model output is re-sent after a wait, on its own time budget rather
+        // than the step's attempts (`transport-retry.ts`).
+        const transport = transportRetry.next({
+          cause,
+          providerId: dispatchProvider.providerId,
+          modelContentStreamed,
+        });
+        if (transport.kind === 'exhausted') return err(safeTurnError('model_unreachable'));
+        if (transport.kind === 'retry') {
+          await waitForBackoff(transport.delayMs, ports.cancellation.abortSignal);
+          currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
+            checkpoint: currentCheckpoint,
+            reason: 'retry',
+          });
+          dispatch -= 1;
+          continue;
         }
         if (!isSafeToRetry(modelFailure.certainty)) {
           // R21: the one redacted line that says WHY a run ended unknown.

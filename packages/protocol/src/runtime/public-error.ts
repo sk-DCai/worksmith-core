@@ -15,6 +15,7 @@ export const publicErrorCodeSchema = z.enum([
   'model_unpriced',
   'progress_stalled',
   'runtime_unavailable',
+  'model_unreachable',
   'stream_gap',
   'outcome_unknown',
   'cancelled',
@@ -139,6 +140,16 @@ export const PUBLIC_ERROR_DEFINITIONS = {
   },
   runtime_unavailable: {
     message: 'The agent runtime is unavailable.',
+    retryable: true,
+    action: 'retry',
+  },
+  /**
+   * L1-7b: the connection to the model kept failing (a dropped network, or the
+   * provider answering 5xx or 429) until the run's retry budget ran out. Not the
+   * product breaking, and worth another try once the connection is back.
+   */
+  model_unreachable: {
+    message: "Couldn't reach the model. Check your connection and try again.",
     retryable: true,
     action: 'retry',
   },

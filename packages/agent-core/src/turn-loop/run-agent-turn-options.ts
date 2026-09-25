@@ -46,6 +46,12 @@ export interface RunAgentTurnOptions {
   readonly now?: () => number;
   readonly onToolStepFinish?: (toolNames: readonly string[]) => Promise<void>;
   readonly maxOverflowRetries?: number;
+  /**
+   * L1-7b: how long a step keeps re-sending an own-key or local dispatch whose
+   * transport failed before any model output (`transport-retry.ts`). Defaults
+   * to the attended budget; the runtime passes the run's lane budget.
+   */
+  readonly transportRetryBudgetMs?: number;
   /** Test seam. Production shares the module tracker so rebuilds are countable across turns. */
   readonly capabilityEpochTracker?: CapabilityEpochTracker;
   /** Named for the compaction summary's `(source, model)` key (RFC C-37). */

@@ -106,13 +106,22 @@ const LEAKY_MESSAGE = [
   'then AI_TypeValidationError: redactedContent unexpected',
 ].join(' ');
 
-/** The runner's own scripted transport: the provider stream carries an error chunk. */
-function scriptedStreamErrorRunner(error: unknown): ModelStepRunner {
+/**
+ * The runner's own scripted transport: the provider stream carries an error
+ * chunk, after some model text when `afterText` (so an own-key route does not
+ * re-send it as a transport failure, L1-7b).
+ */
+function scriptedStreamErrorRunner(error: unknown, afterText = false): ModelStepRunner {
+  const text = [
+    { type: 'text-start' as const, id: 'partial' },
+    { type: 'text-delta' as const, id: 'partial', delta: 'Working on' },
+  ];
   const model = new MockLanguageModelV4({
     doStream: async () => ({
       stream: simulateReadableStream({
         chunks: [
           { type: 'stream-start' as const, warnings: [] },
+          ...(afterText ? text : []),
           { type: 'error' as const, error },
         ],
       }),
@@ -142,7 +151,7 @@ describe('the R21 line: a run that settles outcome_unknown says why, once, redac
       ports({
         logger,
         turnDurability: durability,
-        modelStepRunner: scriptedStreamErrorRunner(apiCallError(529, LEAKY_MESSAGE)),
+        modelStepRunner: scriptedStreamErrorRunner(apiCallError(529, LEAKY_MESSAGE), true),
       })
     );
 
