@@ -99,7 +99,12 @@ function ports(seen: ModelStepInput[]): RunAgentTurnPorts {
     toolLifecycle: createInMemoryToolLifecycle(),
     runtimeMetadata: { getRunId: () => 'run-1' },
     modelRouting: {
-      defaultModelByTask: { chat: MODEL_ID, plan: MODEL_ID, summary: MODEL_ID, tool_assist: MODEL_ID },
+      defaultModelByTask: {
+        chat: MODEL_ID,
+        plan: MODEL_ID,
+        summary: MODEL_ID,
+        tool_assist: MODEL_ID,
+      },
       candidateModelIds: [],
       capabilitiesByModelId: { [MODEL_ID]: { image: true, file: true, audio: false } },
     },

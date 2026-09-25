@@ -51,7 +51,8 @@ describe('encodeSegment', () => {
 });
 
 describe('createDirectorySpillStore', () => {
-  const storeIn = (directory: string) => createDirectorySpillStore({ directory: async () => directory });
+  const storeIn = (directory: string) =>
+    createDirectorySpillStore({ directory: async () => directory });
 
   it('writes the full text owner-only as <call id>.<ext> in the host directory', async () => {
     const root = tempRoot();
@@ -84,7 +85,11 @@ describe('createDirectorySpillStore', () => {
 
   it('encodes a hostile call id into one segment inside the directory', async () => {
     const root = tempRoot();
-    const ref = await storeIn(root).saveText({ callId: '../../etc/x', extension: 'json', text: '{}' });
+    const ref = await storeIn(root).saveText({
+      callId: '../../etc/x',
+      extension: 'json',
+      text: '{}',
+    });
 
     expect(dirname(ref.locator)).toBe(root);
     expect(ref.locator.endsWith('.json')).toBe(true);

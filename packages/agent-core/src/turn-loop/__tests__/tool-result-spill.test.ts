@@ -91,7 +91,8 @@ describe('tool-result spill at the tool pipeline seam', () => {
     expect(utf8ByteLength(JSON.stringify(result))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
     expect(result.stdout.startsWith('HEAD-MARKER')).toBe(true);
     expect(result.stdout).toContain('TAIL-MARK\n\n(Excerpt: ');
-    const locator = /saved at (?<path>.+?); read any part/u.exec(result.stdout)?.groups?.path as string;
+    const locator = /saved at (?<path>.+?); read any part/u.exec(result.stdout)?.groups
+      ?.path as string;
     // Named by the provider's call id, so the pointer and the ledger agree.
     expect(locator.endsWith('/call-1.txt')).toBe(true);
     expect(await readFile(locator, 'utf8')).toBe(stdout);

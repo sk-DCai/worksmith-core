@@ -135,10 +135,9 @@ export function omittedLines(text: string, preview: HeadTailPreview): OmittedLin
   return { from, to: Math.max(from, to), total };
 }
 
+/** Lines as `fs.read` numbers them: split on `\n`, 1-based. */
 function lineCount(text: string): number {
-  let count = 1;
-  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) count += 1;
-  return count;
+  return text.split('\n').length;
 }
 
 /**

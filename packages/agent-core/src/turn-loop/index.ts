@@ -221,8 +221,6 @@ export {
 export { SUSPENDED_TOOL_REFUSAL } from './suspension-refusal.js';
 export { estimateMessageTokens } from './token-estimate.js';
 export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
-export type { ToolOutputsPort } from './tool-outputs-port.js';
-export { withoutTurnContext } from './turn-context-carry.js';
 export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';
 export {
   getToolEffectExecutionContext,
@@ -230,6 +228,7 @@ export {
   toolEffectExecutionContextKey,
 } from './tool-execution-context.js';
 export { toolOperationId } from './tool-operation-identity.js';
+export type { ToolOutputsPort } from './tool-outputs-port.js';
 export {
   codePointLength,
   pruneToolResults,
@@ -248,6 +247,7 @@ export {
   type TurnCompactionInput,
   type TurnCompactionOptions,
 } from './turn-compaction.js';
+export { withoutTurnContext } from './turn-context-carry.js';
 export { createTurnGuards, type TurnGuards, type TurnGuardTrip } from './turn-guards.js';
 export {
   resumeYieldsTurnToUser,

@@ -779,8 +779,10 @@ describe('fs.read', () => {
 
   // L2-4: a read is re-sent on every later step, so it is bounded like a spill.
   const PATH = '/Users/casey/Design/big.log';
-  const BIG = Array.from({ length: 6_000 }, (_v, index) => `row ${index + 1} ${'x'.repeat(20)}`)
-    .join('\n');
+  const BIG = Array.from(
+    { length: 6_000 },
+    (_v, index) => `row ${index + 1} ${'x'.repeat(20)}`
+  ).join('\n');
   const bigCtx = () => ({ port: makeFakePort({ [PATH]: BIG }), grants: [grant], homeDir: HOME });
   type ReadResult = {
     ok: boolean;
@@ -794,7 +796,9 @@ describe('fs.read', () => {
   it('returns an excerpt of a file over the read limit, naming the lines it left out', async () => {
     const result = (await toolOf('fs.read', bigCtx()).execute({ path: PATH })) as ReadResult;
     expect(result.ok).toBe(true);
-    expect(new TextEncoder().encode(result.contents).byteLength).toBeLessThanOrEqual(READ_LIMIT_BYTES);
+    expect(new TextEncoder().encode(result.contents).byteLength).toBeLessThanOrEqual(
+      READ_LIMIT_BYTES
+    );
     expect(result.contents.startsWith('row 1 ')).toBe(true);
     expect(result.contents.endsWith('row 6000 xxxxxxxxxxxxxxxxxxxx')).toBe(true);
     expect(result.totalLines).toBe(6_000);
@@ -818,7 +822,9 @@ describe('fs.read', () => {
       path: PATH,
       startLine: 1,
     })) as ReadResult;
-    expect(new TextEncoder().encode(result.contents).byteLength).toBeLessThanOrEqual(READ_LIMIT_BYTES);
+    expect(new TextEncoder().encode(result.contents).byteLength).toBeLessThanOrEqual(
+      READ_LIMIT_BYTES
+    );
     expect(result.endLine).toBeLessThan(6_000);
     expect(result.notice).toContain(`Continue with startLine ${(result.endLine ?? 0) + 1}.`);
   });

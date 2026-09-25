@@ -65,7 +65,11 @@ describe('headTailPreview', () => {
   });
 
   it('returns the text untouched when it already fits', () => {
-    expect(headTailPreview('short', 100)).toEqual({ text: 'short', omittedBytes: 0, headLength: 5 });
+    expect(headTailPreview('short', 100)).toEqual({
+      text: 'short',
+      omittedBytes: 0,
+      headLength: 5,
+    });
   });
 
   it('never cuts a multi-byte character in half', () => {
@@ -174,7 +178,10 @@ describe('createToolResultSpill', () => {
   });
 
   it('names the lines it left out, so a range read can fetch them', async () => {
-    const lines = Array.from({ length: 4_000 }, (_value, index) => `line ${index + 1} ${'x'.repeat(20)}`);
+    const lines = Array.from(
+      { length: 4_000 },
+      (_value, index) => `line ${index + 1} ${'x'.repeat(20)}`
+    );
     const text = lines.join('\n');
     const spill = createToolResultSpill({ store: tempStore() });
 
