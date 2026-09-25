@@ -83,7 +83,7 @@ const REFUSAL_NOTES: Readonly<
   out_of_grant: 'That path is outside the folders this agent may read.',
   not_found: 'There is no file there. Check the path, or the artifactId and version.',
   not_granted:
-    'That version is not yours and was not handed to you, so it cannot be opened. Ask the agent that made it to hand it over.',
+    'That version does not exist, or it is not yours and was not handed to you, so it cannot be opened. Check the artifactId and version; if another agent made it, ask it to hand it over.',
   unavailable: 'Worksmith no longer holds that version’s bytes, so it cannot be shown.',
   too_large: `The file is too large to picture (the limit is ${INSPECT_OUTPUT_LIMITS.maxInputBytes / (1024 * 1024)} MB, or ${INSPECT_OUTPUT_LIMITS.maxSourceMegapixels} megapixels for an image).`,
   unsupported_kind:

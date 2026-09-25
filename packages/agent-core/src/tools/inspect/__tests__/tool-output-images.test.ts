@@ -96,9 +96,21 @@ describe('withToolOutputImages', () => {
     };
     const messages = [assistantCall, answered];
     expect(withToolOutputImages(messages, 'run-1', stored())).toEqual(messages);
-    // Once more messages follow, the pictures join the request as usual.
-    const later = [...messages, { role: 'assistant' as const, content: 'ok' }];
-    expect(withToolOutputImages(later, 'run-1', stored())).toHaveLength(4);
+  });
+
+  it('sends the pictures once: on the step after the call, then never again', () => {
+    const store = stored();
+    const next = [assistantCall, toolResult()];
+    // A retried dispatch of the same step still carries them.
+    expect(withToolOutputImages(next, 'run-1', store)).toHaveLength(3);
+    expect(withToolOutputImages(next, 'run-1', store)).toHaveLength(3);
+    const later: ModelMessage[] = [
+      ...next,
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'and now?' },
+    ];
+    expect(withToolOutputImages(later, 'run-1', store)).toEqual(later);
+    expect(store.get('run-1', 'call-1')).toBeUndefined();
   });
 });
 

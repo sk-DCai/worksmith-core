@@ -16,6 +16,12 @@
 // - Never instructions: the provenance line says the pictures are content to
 //   check, and they sit after a tool result, where tool output belongs.
 //
+// SENT ONCE (cost, and L2-4's cached prefix). The pictures ride only the step
+// right after their tool result — while that result is the request's last
+// message, so a retried dispatch of that same step still carries them — and
+// are evicted on the first request where it is not. Later steps never re-send
+// them; the model can call inspect_output again if it needs another look.
+//
 // The store is memory only and bounded. After a restart the pictures are gone;
 // the tool's text result says to look again, and an in-flight run simply sees
 // no picture, never a wrong one.
@@ -37,11 +43,12 @@ export interface ToolOutputImages {
 export interface ToolOutputImageStore {
   put(runId: string, toolCallId: string, entry: ToolOutputImages): void;
   get(runId: string, toolCallId: string): ToolOutputImages | undefined;
+  delete(runId: string, toolCallId: string): void;
 }
 
 /**
- * Pictures kept across a run's steps: two full calls. Every later step resends
- * them (the provider caches the prefix), so this bounds both memory and tokens.
+ * Pictures held at once across runs: two full calls. Each is sent once and
+ * then evicted, so this bounds only the memory of calls not yet sent.
  */
 export const TOOL_OUTPUT_IMAGE_CAPACITY = 16;
 
@@ -65,6 +72,9 @@ export function createToolOutputImageStore(
       }
     },
     get: (runId, toolCallId) => entries.get(keyOf(runId, toolCallId)),
+    delete: (runId, toolCallId) => {
+      entries.delete(keyOf(runId, toolCallId));
+    },
   };
 }
 
@@ -90,32 +100,41 @@ function imageMessage(entries: readonly ToolOutputImages[]): ModelMessage {
 }
 
 /**
- * The request's messages with each `inspect_output` result followed by its
- * pictures. Pure: the input is not changed, and a call with no pictures held
+ * The request's messages with the latest `inspect_output` results followed by
+ * their pictures. The input is not changed, and a call with no pictures held
  * (another tool, a restart, an evicted entry) adds nothing.
+ *
+ * Only a tool message that is the request's LAST message gets its pictures (the
+ * step right after the call). Pictures of any earlier tool message are evicted
+ * instead: they were sent on the step after their call and are never re-sent.
  *
  * One exception keeps approvals safe: the SDK reads approval answers from the
  * LAST message only, so pictures are never added after a final tool message
- * that carries one. They join the request from the next step on.
+ * that carries one; the model is told to look again if it cannot see them.
  */
 export function withToolOutputImages(
   messages: readonly ModelMessage[],
   runId: string,
-  store: Pick<ToolOutputImageStore, 'get'> | undefined
+  store: Pick<ToolOutputImageStore, 'get' | 'delete'> | undefined
 ): ModelMessage[] {
   if (store === undefined) return [...messages];
   return messages.flatMap((message, index) => {
     if (message.role !== 'tool') return [message];
     const parts = partsOf(message);
-    const entries = parts.flatMap((part) => {
-      if (part.type !== 'tool-result' || part.toolName !== INSPECT_OUTPUT_TOOL_NAME) return [];
-      const entry =
-        typeof part.toolCallId === 'string' ? store.get(runId, part.toolCallId) : undefined;
-      return entry === undefined ? [] : [entry];
-    });
+    const calls = parts.flatMap((part) =>
+      part.type === 'tool-result' &&
+      part.toolName === INSPECT_OUTPUT_TOOL_NAME &&
+      typeof part.toolCallId === 'string'
+        ? [part.toolCallId]
+        : []
+    );
+    if (index < messages.length - 1) {
+      for (const toolCallId of calls) store.delete(runId, toolCallId);
+      return [message];
+    }
+    const entries = calls.flatMap((toolCallId) => store.get(runId, toolCallId) ?? []);
     if (entries.length === 0) return [message];
-    const carriesApproval = parts.some((part) => part.type === 'tool-approval-response');
-    if (index === messages.length - 1 && carriesApproval) return [message];
+    if (parts.some((part) => part.type === 'tool-approval-response')) return [message];
     return [message, imageMessage(entries)];
   });
 }

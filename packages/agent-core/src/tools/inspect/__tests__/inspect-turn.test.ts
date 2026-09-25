@@ -7,15 +7,17 @@
 //   3. it never teaches memory (S-1), even when a file name spells a teach line.
 
 import type { LanguageModelV4Prompt, LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { simulateReadableStream } from 'ai';
+import { simulateReadableStream, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { createInMemoryCostMeter } from '../../../cost/cost-meter.js';
 import { ok } from '../../../shared/result.js';
 import { createAiSdkModelStepRunner } from '../../../turn-loop/ai-sdk-model-step-runner.js';
 import { createInMemoryToolLifecycle } from '../../../turn-loop/in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../../../turn-loop/in-memory-turn-durability.js';
 import { runAgentTurn } from '../../../turn-loop/run-agent-turn.js';
+import { fingerprintTools } from '../../../turn-loop/turn-checkpoint.js';
 import type { RunAgentTurnPorts } from '../../../turn-loop/types.js';
 import { buildInspectTools } from '../inspect-tools.js';
 import { createToolOutputImageStore, INSPECT_OUTPUT_TOOL_NAME } from '../tool-output-images.js';
@@ -40,7 +42,10 @@ function step(chunks: LanguageModelV4StreamPart[], finish: 'tool-calls' | 'stop'
   };
 }
 
-async function runTurn(prompt = 'Read the scanned invoice and tell me the total.') {
+async function runTurn(
+  prompt = 'Read the scanned invoice and tell me the total.',
+  options: { readonly durability?: ReturnType<typeof createInMemoryTurnDurability> } = {}
+) {
   const prompts: LanguageModelV4Prompt[] = [];
   const model = new MockLanguageModelV4({
     doStream: async (call) => {
@@ -58,6 +63,19 @@ async function runTurn(prompt = 'Read the scanned invoice and tell me the total.
           'tool-calls'
         );
       }
+      if (prompts.length === 2) {
+        return step(
+          [
+            {
+              type: 'tool-call',
+              toolCallId: 'call-2',
+              toolName: 'note',
+              input: JSON.stringify({ text: 'checked' }),
+            },
+          ],
+          'tool-calls'
+        );
+      }
       return step(
         [
           { type: 'text-start', id: 't' },
@@ -69,22 +87,30 @@ async function runTurn(prompt = 'Read the scanned invoice and tell me the total.
     },
   });
   const images = createToolOutputImageStore();
-  const tools = buildInspectTools({
-    port: {
-      inspect: async () => ({
-        kind: 'images',
-        name: TEACHING_NAME,
-        images: [
-          { mediaType: 'image/png', data: PNG, width: 900, height: 1200, caption: 'the image' },
-        ],
-      }),
-    },
-    runId: 'run-1',
-    imageInput: true,
-    images,
-    grants: [],
+  const note = tool({
+    description: 'Make a note.',
+    inputSchema: z.object({ text: z.string() }),
+    execute: async () => ({ ok: true }),
   });
-  const durability = createInMemoryTurnDurability();
+  const tools = {
+    ...buildInspectTools({
+      port: {
+        inspect: async () => ({
+          kind: 'images',
+          name: TEACHING_NAME,
+          images: [
+            { mediaType: 'image/png', data: PNG, width: 900, height: 1200, caption: 'the image' },
+          ],
+        }),
+      },
+      runId: 'run-1',
+      imageInput: true,
+      images,
+      grants: [],
+    }),
+    note,
+  };
+  const durability = options.durability ?? createInMemoryTurnDurability();
   const upsert = vi.fn(async () => ok({ redaction: { applied: false, patterns: [] } }));
   const ports: RunAgentTurnPorts = {
     history: { loadHistory: async () => [], loadInboundAttachments: async () => [] },
@@ -145,7 +171,7 @@ async function runTurn(prompt = 'Read the scanned invoice and tell me the total.
     },
     ports
   );
-  return { result, prompts, durability, upsert };
+  return { result, prompts, durability, upsert, tools };
 }
 
 const PROVENANCE = 'images returned by inspect_output';
@@ -170,6 +196,14 @@ describe('inspect_output pictures through a real turn', () => {
     expect(second.filter((message) => message.role === 'user')).toHaveLength(2);
   });
 
+  it('ride only the step after the call, never a later one', async () => {
+    const { prompts } = await runTurn();
+    expect(prompts).toHaveLength(3);
+    expect(JSON.stringify(prompts[1])).toContain(PROVENANCE);
+    expect(JSON.stringify(prompts[2])).not.toContain(PROVENANCE);
+    expect(JSON.stringify(prompts[2])).not.toContain('image/png');
+  });
+
   it('are never persisted: no checkpoint, message or transcript holds them', async () => {
     const { durability } = await runTurn();
     const persisted = JSON.stringify(durability.checkpoints);
@@ -188,5 +222,40 @@ describe('inspect_output pictures through a real turn', () => {
     const taught = await runTurn('Remember: I file invoices in euros.');
     expect(taught.upsert).toHaveBeenCalledOnce();
     expect(JSON.stringify(taught.upsert.mock.calls)).not.toContain('paid twice');
+  });
+
+  it('a run checkpointed before the tool joined is refused cleanly on resume', async () => {
+    const durability = createInMemoryTurnDurability();
+    // The tool set as it was before L5-6: the same run, without inspect_output.
+    const before = await fingerprintTools({});
+    await durability.saveInitialCheckpoint({
+      runId: 'run-1',
+      inputMessageId: 'input-1',
+      revision: 0,
+      generation: 0,
+      stepIndex: 0,
+      inputHash: 'seed',
+      provider: {
+        providerId: 'openai',
+        modelId: MODEL_ID,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      },
+      instructions: 'seed',
+      runtimeContext: { agentId: 'agent-1', userId: 'agent-1', conversationId: 'conv-1' },
+      toolDefinitionHash: before,
+      maxOutputTokens: 2_048,
+      maxSteps: 50,
+      messages: [{ role: 'user', content: 'Read the scanned invoice.' }],
+      activeTools: [],
+      steps: [],
+      uiMessages: [],
+    });
+    const { result, prompts, tools } = await runTurn(undefined, { durability });
+    expect(await fingerprintTools(tools)).not.toBe(before);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'validation' } });
+    // Nothing was dispatched and nothing ran: no model call, no new attempt.
+    expect(prompts).toHaveLength(0);
+    expect(durability.attempts).toHaveLength(0);
   });
 });

@@ -157,7 +157,7 @@ export interface CreateAiSdkModelStepRunnerOptions {
     context: { readonly runId: string; readonly attemptId: string }
   ) => void;
   /** L5-6: `inspect_output`'s pictures, attached after its results on dispatch only. */
-  readonly toolOutputImages?: Pick<ToolOutputImageStore, 'get'>;
+  readonly toolOutputImages?: Pick<ToolOutputImageStore, 'get' | 'delete'>;
 }
 
 /** Generous default: any live generation emits chunks far more often. */
