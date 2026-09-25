@@ -198,14 +198,26 @@ export const handedOverRefusalReasonSchema = z.enum([
 ]);
 export type HandedOverRefusalReason = z.infer<typeof handedOverRefusalReasonSchema>;
 
+const [
+  artifactReadySchema,
+  artifactRefusedSchema,
+  artifactDocumentSchema_,
+  artifactDocumentRefusedSchema,
+] = artifactContentSchema.options;
+
 /**
  * What the panel gets for a handed-over file: the same content the file panel
- * draws (never editable: a handed-over version is not the person's file to
- * save), or a hand-over refusal. `target` is the file's name as the message
- * carried it; no path is ever sent.
+ * draws, or a hand-over refusal. The ready arm is NARROWED so the boundary
+ * itself refuses an editable hand-over: `editable` is always false and no edit
+ * base (`contentHash`) is ever sent, because a handed-over version is not the
+ * person's file to save. `target` is the file's registered name; no path is
+ * ever sent.
  */
-export const handedOverContentSchema = z.union([
-  artifactContentSchema,
+export const handedOverContentSchema = z.discriminatedUnion('status', [
+  artifactReadySchema.extend({ editable: z.literal(false), contentHash: z.null() }),
+  artifactRefusedSchema,
+  artifactDocumentSchema_,
+  artifactDocumentRefusedSchema,
   z
     .object({
       status: z.literal('handover_refused'),
