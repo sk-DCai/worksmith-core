@@ -180,6 +180,9 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // Reading an attached skill (L2-3): allowed outright by default, and no
   // durable category describes it, so the same F-59 pair applies.
   'skill.read',
+  // Staging an attached, verified script is bounded to this job's scratch;
+  // no standing grant category describes that side effect or its task identity.
+  'skill.stage',
   // Reading a version handed over to this agent (L5-5) is allowed outright by
   // default, so a card exists only where a rule made one; no durable category
   // names "one exact version another agent shared", so a minted row would claim

@@ -251,6 +251,14 @@ export function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'allow',
     },
+    // Staging a verified attached script writes only inside this job's scratch;
+    // the tool enforces attachment and runner authority before making that copy.
+    {
+      id: builtinRuleId('defaults', 'skill.stage'),
+      permission: 'skill.stage',
+      pattern: '**',
+      action: 'allow',
+    },
     // Reading a version handed over to THIS agent (L5-5, L5-6): C2 re-checks the
     // grant on every read; a later `deny artifact.read **` still wins.
     {

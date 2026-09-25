@@ -130,6 +130,7 @@ describe('standingGrantExpressible', () => {
       'schedule.update',
       'notify.user',
       'skill.read',
+      'skill.stage',
       'artifact.read',
     ]);
   });

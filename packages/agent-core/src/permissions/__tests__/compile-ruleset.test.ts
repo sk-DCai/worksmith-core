@@ -62,14 +62,14 @@ describe('grantSubtreePattern', () => {
 });
 
 describe('compileRulesetForAgent', () => {
-  it('keeps the compiled ruleset bytes unchanged across the defaults extraction', () => {
+  it('locks the compiled ruleset bytes after adding the skill.stage default', () => {
     const baseline = baseInput({ agentId: 'byte-lock' });
     const cases = [
       {
         name: 'default / ask-before-changes',
         input: baseline,
-        byteLength: 2771,
-        sha256: '4ff095e31bd5d4ca4a71711f3c2dd8d129eb2487812981ad2c1fa7f93970ed5d',
+        byteLength: 2868,
+        sha256: '1471a4dbcd6b0126151697feaf0db164d1c1d1b46e8b9fc78ccd1a27c8cc423f',
       },
       {
         name: 'auto-review / approve-in-granted',
@@ -79,8 +79,8 @@ describe('compileRulesetForAgent', () => {
           permissionTier: 'auto-review',
           folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
         }),
-        byteLength: 2890,
-        sha256: '7aa35ab96a5283ce7e276e942a3c517b46a9e6825aa01edb17cd27d8ac4030d1',
+        byteLength: 2987,
+        sha256: '95293103d874e112a3ec74d5631c1ac882efcfdd551d73bb74396761c9ab2039',
       },
       {
         name: 'full-access / full-access',
@@ -112,8 +112,8 @@ describe('compileRulesetForAgent', () => {
           capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
           hardlineWritePatterns: ['/sample/private/**'],
         }),
-        byteLength: 6525,
-        sha256: '25227880fd28791460f6b899233c723a246c452291f6ec1ac19d313fa8fd78d4',
+        byteLength: 6622,
+        sha256: '3d1aaa53d113b1f99fe36e46304b09cece6801d08566261ad76d137cba1ab207',
       },
     ];
 
@@ -1024,6 +1024,30 @@ describe('compileRulesetForAgent', () => {
     it('a folder-grant pattern can never match the skill target', () => {
       expect(matchesPattern(grantSubtreePattern('/Users/jo/Design'), read.target)).toBe(false);
       expect(matchesPattern('/**', read.target)).toBe(false);
+    });
+  });
+
+  describe('staging an attached skill script is its own permission (skill.stage)', () => {
+    const stage = { permission: 'skill.stage', target: 'skill:attached' };
+
+    it('allows by default as a visible rule', () => {
+      const ruleset = compileRulesetForAgent(baseInput());
+      expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:skill.stage',
+            permission: 'skill.stage',
+            pattern: '**',
+            action: 'allow',
+          },
+        ])
+      );
+      expect(evaluatePermission(stage, ruleset)).toMatchObject({ effect: 'allow' });
+    });
+
+    it('cannot inherit an unrelated folder grant', () => {
+      expect(matchesPattern(grantSubtreePattern('/Users/jo/Design'), stage.target)).toBe(false);
+      expect(matchesPattern('/**', stage.target)).toBe(false);
     });
   });
 
