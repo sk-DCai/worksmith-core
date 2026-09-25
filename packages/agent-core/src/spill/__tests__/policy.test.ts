@@ -42,17 +42,16 @@ function oversized(bytes = SPILL_MAX_INLINE_BYTES * 2): string {
 }
 
 describe('isSpillExemptTool', () => {
-  it('exempts the read family so a spill can never cause a read loop', () => {
-    expect(isSpillExemptTool('read')).toBe(true);
+  it('exempts fs.read, which bounds itself and reads spills back', () => {
     expect(isSpillExemptTool('fs.read')).toBe(true);
-    expect(isSpillExemptTool('docs.read')).toBe(true);
   });
 
-  it('exempts nothing else', () => {
+  it('sizes every other tool, other read tools included', () => {
+    expect(isSpillExemptTool('sheet.read')).toBe(false);
+    expect(isSpillExemptTool('docs.read')).toBe(false);
     expect(isSpillExemptTool('fs.search')).toBe(false);
     expect(isSpillExemptTool('fs.read_sheet')).toBe(false);
     expect(isSpillExemptTool('shell.run')).toBe(false);
-    expect(isSpillExemptTool('reader')).toBe(false);
   });
 });
 
@@ -144,7 +143,7 @@ describe('createToolResultSpill', () => {
     expect(JSON.stringify(replaced)).toContain('The full output is saved at ');
   });
 
-  it('never spills a read-family result', async () => {
+  it('never spills an fs.read result', async () => {
     const spill = createToolResultSpill({ store: tempStore() });
     const result = { ok: true, contents: oversized() };
 

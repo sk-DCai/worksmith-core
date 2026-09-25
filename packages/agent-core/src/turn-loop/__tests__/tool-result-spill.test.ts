@@ -147,7 +147,7 @@ describe('tool-result spill at the tool pipeline seam', () => {
     expect(warnings).toEqual(['tool result spill failed']);
   });
 
-  it('never spills a read-family result', async () => {
+  it('never spills an fs.read result', async () => {
     const stdout = oversizedStdout();
     const wrapped = wrapToolsWithToolFinishCallback(
       toolsReturning({ ok: true, stdout }),

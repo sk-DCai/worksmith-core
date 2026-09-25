@@ -25,8 +25,8 @@
  *    that spent the whole budget and then appended the pointer would exceed the
  *    documented cap, and for a marginally-oversized result could come out LARGER
  *    than the original.
- * 3. `read`-family tools are exempt: `fs.read` bounds itself (an excerpt of a
- *    large file, or the range asked for), so a read never spills again.
+ * 3. `fs.read` is exempt: it bounds itself (an excerpt of a large file, or the
+ *    range asked for), so reading a spill back never spills again.
  * 4. A spill never fails the call. No store, or a store that cannot write,
  *    still bounds the result — append-only history re-sends it on every later
  *    step — and the pointer says the full output was not kept. Only a value
@@ -74,16 +74,14 @@ export interface CreateToolResultSpillOptions {
 }
 
 /**
- * `read`-family tools are exempt. A spilled result names a file; if the tool
- * that reads files were itself spillable, a large read would spill, the model
- * would be told to read the spill file, and that read would spill again. The
- * read tools bound themselves instead (`fs.read`'s excerpt and range reads).
- * Matched on the last dotted segment so `fs.read` and a future `docs.read` are
- * both covered without matching `fs.read_only_something`.
+ * `fs.read` is exempt, and only it: it bounds itself (an excerpt of a large
+ * file, or the line range asked for, `read-range.ts`), and it is the tool that
+ * reads a spill back, so spilling it would loop read → spill → read. Every other
+ * tool, other `*.read` tools included, is sized here, so no read floods the
+ * append-only history either (L2-4).
  */
 export function isSpillExemptTool(toolName: string): boolean {
-  const segment = toolName.slice(toolName.lastIndexOf('.') + 1);
-  return segment === 'read';
+  return toolName === 'fs.read';
 }
 
 /** UTF-8 byte length of a string. */
