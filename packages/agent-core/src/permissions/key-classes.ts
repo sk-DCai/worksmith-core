@@ -81,6 +81,7 @@ export const MEDIA_GENERATION_KEYS = ['media.generate'] as const;
  * for Full access ("works without asking") is the only consent that covers it.
  * Both Full-access surfaces broaden it. Kept out of the path-shaped hardline
  * blocklist: the target is a capability, and a path rule would match nothing.
- * Separately, the tools are not even offered until C3's RUNNER_ENABLED (L3-5).
+ * Separately, the tools are offered only while C3's RUNNER_ENABLED is on and the
+ * profile's kill switch is off (L3-5).
  */
 export const CODE_KEYS = ['code.run', 'code.publish'] as const;
