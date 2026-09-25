@@ -36,7 +36,7 @@
  * persistently, named, straight off the ledger.
  */
 
-import type { ModelMessage } from 'ai';
+import type { JSONValue, ModelMessage } from 'ai';
 import { canonicalHash } from './canonical-hash.js';
 import type {
   CrashRepairCode,
@@ -91,14 +91,27 @@ export interface InterruptedToolCall {
   readonly callStarted: boolean;
   /** A durable outcome — a result or a recorded failure — exists for this call. */
   readonly outcomeRecorded: boolean;
+  /**
+   * What that durable outcome WAS, when the store kept it (L1-6, card v1.3). A
+   * call that finished before the crash is rebuilt into the resumed context
+   * with this, so the model sees it happened and is never led to repeat it.
+   */
+  readonly recorded?: RecordedToolOutcome;
 }
+
+/** The recorded result of a call that settled before the crash. */
+export type RecordedToolOutcome =
+  | { readonly kind: 'output'; readonly value: unknown }
+  | { readonly kind: 'error'; readonly message: string };
 
 export interface CrashRepairResult {
   readonly repairs: readonly ToolCallRepair[];
   /**
    * The messages to append so the resumed context is provider-valid and honest:
-   * ONE assistant message carrying every unresolved tool call, then ONE tool
-   * message carrying each call's repair guidance as an error result.
+   * ONE assistant message carrying every interrupted call, in order, then ONE
+   * tool message: each unresolved call's repair guidance as an error result, and
+   * each call that settled before the crash with its RECORDED result, so the
+   * resumed step sees it happened and runs nothing twice (L1-6, card v1.3).
    *
    * Both, and in that order, because our durable checkpoint is written only
    * after a whole step commits — so unlike the donor's log it holds no dangling
@@ -144,15 +157,21 @@ export function outcomeUnknownRepairs(
 export function repairInterruptedToolCalls(
   calls: readonly InterruptedToolCall[]
 ): CrashRepairResult {
-  const unresolved = dedupeByCallId(calls).filter((call) => !call.outcomeRecorded);
-  if (unresolved.length === 0) return { repairs: [], messages: [] };
-  const repairs = unresolved.map(repairFor);
+  // Unresolved calls get guidance; settled calls with a kept result are rebuilt
+  // from it. A settled call whose result the store did not keep is left out, as
+  // before: it neither needs repair nor has an answer to show.
+  const rebuilt = dedupeByCallId(calls).filter(
+    (call) => !call.outcomeRecorded || call.recorded !== undefined
+  );
+  if (rebuilt.length === 0) return { repairs: [], messages: [] };
+  const repairs = rebuilt.filter((call) => !call.outcomeRecorded).map(repairFor);
+  const guidance = new Map(repairs.map((repair) => [repair.toolCallId, repair.guidance]));
   return {
     repairs,
     messages: [
       {
         role: 'assistant',
-        content: unresolved.map((call) => ({
+        content: rebuilt.map((call) => ({
           type: 'tool-call' as const,
           toolCallId: call.toolCallId,
           toolName: call.toolName,
@@ -161,15 +180,30 @@ export function repairInterruptedToolCalls(
       },
       {
         role: 'tool',
-        content: repairs.map((repair) => ({
+        content: rebuilt.map((call) => ({
           type: 'tool-result' as const,
-          toolCallId: repair.toolCallId,
-          toolName: repair.toolName,
-          output: { type: 'error-text' as const, value: repair.guidance },
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          output: resultOutput(call.recorded, guidance.get(call.toolCallId)),
         })),
       },
     ],
   };
+}
+
+/** The same output shape a committed step records: text for a string, else JSON. */
+function resultOutput(recorded: RecordedToolOutcome | undefined, guidance: string | undefined) {
+  if (recorded === undefined) return { type: 'error-text' as const, value: guidance ?? '' };
+  if (recorded.kind === 'error') return { type: 'error-text' as const, value: recorded.message };
+  return typeof recorded.value === 'string'
+    ? { type: 'text' as const, value: recorded.value }
+    : { type: 'json' as const, value: toJsonValue(recorded.value) };
+}
+
+/** A recorded result is stored JSON, so it is already JSON-safe; null stands in for undefined. */
+function toJsonValue(value: unknown): JSONValue {
+  const json: JSONValue = JSON.parse(JSON.stringify(value ?? null));
+  return json;
 }
 
 /**
@@ -243,6 +277,9 @@ function dedupeByCallId(calls: readonly InterruptedToolCall[]): readonly Interru
             ...seen,
             callStarted: seen.callStarted || call.callStarted,
             outcomeRecorded: seen.outcomeRecorded || call.outcomeRecorded,
+            ...((seen.recorded ?? call.recorded)
+              ? { recorded: seen.recorded ?? call.recorded }
+              : {}),
           }
     );
   }

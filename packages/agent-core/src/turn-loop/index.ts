@@ -100,6 +100,7 @@ export {
   type InterruptedToolCall,
   isCrashRepairRetryable,
   outcomeUnknownRepairs,
+  type RecordedToolOutcome,
   repairInterruptedToolCalls,
   TOOL_NOT_STARTED,
   TOOL_NOT_STARTED_GUIDANCE,

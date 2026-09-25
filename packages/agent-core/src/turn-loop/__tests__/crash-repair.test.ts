@@ -75,6 +75,51 @@ describe('repairInterruptedToolCalls', () => {
     expect(result.messages).toEqual([]);
   });
 
+  it('rebuilds settled calls from their recorded results beside the unresolved one, in order (L1-6, card v1.3)', () => {
+    const result = repairInterruptedToolCalls([
+      call({
+        toolCallId: 'wrote',
+        callStarted: true,
+        outcomeRecorded: true,
+        recorded: { kind: 'output', value: { ok: true, bytes: 12 } },
+      }),
+      call({ toolCallId: 'unknown', callStarted: true }),
+      call({ toolCallId: 'settled-unkept', callStarted: true, outcomeRecorded: true }),
+      call({
+        toolCallId: 'said',
+        toolName: 'reply',
+        callStarted: true,
+        outcomeRecorded: true,
+        recorded: { kind: 'output', value: 'Sent.' },
+      }),
+      call({
+        toolCallId: 'denied',
+        outcomeRecorded: true,
+        recorded: { kind: 'error', message: 'The person denied this tool call. It was not run.' },
+      }),
+    ]);
+    // Only the call with no outcome is uncertain; the rest are answers, not repairs.
+    expect(result.repairs.map(({ toolCallId, code }) => [toolCallId, code])).toEqual([
+      ['unknown', TOOL_OUTCOME_UNKNOWN],
+    ]);
+    const [assistant, tool] = result.messages;
+    expect(
+      assistant?.role === 'assistant' && Array.isArray(assistant.content)
+        ? assistant.content.map((part) => ('toolCallId' in part ? part.toolCallId : null))
+        : null
+    ).toEqual(['wrote', 'unknown', 'said', 'denied']);
+    expect(
+      tool?.role === 'tool'
+        ? tool.content.map((part) => (part.type === 'tool-result' ? part.output : null))
+        : null
+    ).toEqual([
+      { type: 'json', value: { ok: true, bytes: 12 } },
+      { type: 'error-text', value: TOOL_OUTCOME_UNKNOWN_GUIDANCE },
+      { type: 'text', value: 'Sent.' },
+      { type: 'error-text', value: 'The person denied this tool call. It was not run.' },
+    ]);
+  });
+
   it('is a no-op on a clean resume — the negative control', () => {
     expect(repairInterruptedToolCalls([])).toEqual({ repairs: [], messages: [] });
   });
