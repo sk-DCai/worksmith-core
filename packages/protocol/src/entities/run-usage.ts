@@ -400,7 +400,7 @@ export function summarizeRunUsage(steps: readonly RunUsageStep[]): RunUsageSumma
         : 'confirmed';
   const cacheWarning = runCacheWarning(steps);
   const routeCosts = steps.map((step) => step.cost.reportedByRouteMicrocents);
-  const routeCostSum = routeCosts.reduce((sum, value) => sum + (value ?? 0), 0);
+  const routeCostSum = routeCosts.reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const reportedByRouteMicrocents =
     steps.length > 0 &&
     routeCosts.every((value) => value !== undefined) &&
