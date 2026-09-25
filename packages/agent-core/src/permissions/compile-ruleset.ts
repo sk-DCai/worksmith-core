@@ -236,7 +236,8 @@ const CATEGORY_PERMISSION: Readonly<Record<string, string>> = {
  * matters: inserting a rule above one of these must not renumber it. `builtin:`
  * marks it as compiler-authored so a reader (and the effective-access
  * projection) can tell at a glance that no row will be found for it, and the
- * namespace can never collide with a product id, which is a generated `<entity>-<uuid>`.
+ * namespace can never collide with a product id, which is a generated
+ * `<entity>-<uuid>`.
  */
 function builtinRuleId(origin: 'defaults' | 'tier' | 'posture', qualifier: string): string {
   return `builtin:${origin}:${qualifier}`;
@@ -252,7 +253,8 @@ function builtinRuleId(origin: 'defaults' | 'tier' | 'posture', qualifier: strin
  * (an inherited bucket decision has no `agent_tool_policies` row at all). So the
  * identity is keyed on the thing that IS durable and IS what the user set policy
  * on — the vendor's tool slug — which is stable across catalog re-syncs and
- * across the cap in {@link admittedCapabilityDecisions} reshuffling which rules make the cut.
+ * across the cap in {@link admittedCapabilityDecisions} reshuffling which rules
+ * make the cut.
  */
 function capabilityRuleId(toolSlug: string, argScope: string | null): string {
   return argScope === null
@@ -271,7 +273,8 @@ function argScopeOf(decision: CapabilityToolDecisionRow): string | null {
  * treats `**` as crossing `/`, so `<path>/**` matches `<path>/a/b` but a bare
  * `<path>*` would ALSO match a sibling like `<path>Evil`. Always compile to the
  * slash-anchored `<path>/**` form (and the folder itself, exactly) so a grant
- * cannot leak onto a sibling directory. `~/Design` → `~/Design/**`, never `~/Design*`.
+ * cannot leak onto a sibling directory. `~/Design` → `~/Design/**`, never
+ * `~/Design*`.
  */
 export function grantSubtreePattern(path: string): string {
   const trimmed = path.endsWith('/') ? path.slice(0, -1) : path;
