@@ -132,6 +132,25 @@ export async function advanceCheckpointForApproval(
   };
 }
 
+/**
+ * The same step, one revision on, with `messages` appended and `inputHash`
+ * recomputed over them: the shape of every non-model checkpoint write (L1-4's
+ * relayed messages). The hash is what the durable attempt row is checked
+ * against, so it is recomputed with the one recipe below, never carried.
+ */
+export async function appendCheckpointMessages(
+  checkpoint: TurnCheckpoint,
+  appended: readonly ModelMessage[]
+): Promise<TurnCheckpoint> {
+  const messages = [...checkpoint.messages, ...appended];
+  return {
+    ...checkpoint,
+    revision: checkpoint.revision + 1,
+    messages,
+    inputHash: await checkpointInputHash({ ...checkpoint, messages }),
+  };
+}
+
 async function checkpointInputHash(input: {
   readonly provider: ProviderDescriptor;
   readonly instructions: string;

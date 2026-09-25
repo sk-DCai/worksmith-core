@@ -189,6 +189,12 @@ export {
   type RetryRefusal,
 } from './recovery-policy.js';
 export {
+  RELAYED_MESSAGE_HEADER,
+  type RelayedMessageDeliveryPort,
+  relayedMessage,
+  withRelayedMessages,
+} from './relayed-messages.js';
+export {
   requiredMediaKindsFromAttachments,
   resolveTurnModelId,
 } from './resolve-turn-model.js';

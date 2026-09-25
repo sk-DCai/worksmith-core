@@ -293,6 +293,11 @@ export async function runAgentTurn(
   while (true) {
     const cancelled = await checkCancellation(ports);
     if (cancelled) return ok(cancelled);
+    // L1-4: messages relayed from the main chat enter here, before the model is
+    // called, as one durable checkpoint; never during an approval replay.
+    if (!approvalResumeUiMessage(currentCheckpoint) && ports.turnDurability.deliverRelayedMessages)
+      currentCheckpoint =
+        (await ports.turnDurability.deliverRelayedMessages(currentCheckpoint)) ?? currentCheckpoint;
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     // Approval replay settles existing calls without spending a model step.
     if (!resumeUiMessage && modelStepCount(currentCheckpoint.steps) >= currentCheckpoint.maxSteps) {
