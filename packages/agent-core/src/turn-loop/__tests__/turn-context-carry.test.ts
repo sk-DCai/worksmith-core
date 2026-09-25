@@ -67,6 +67,31 @@ describe('carryTurnContext (L2-3)', () => {
     expect(carryTurnContext(own, own)).toBe(own);
   });
 
+  it('keeps only the newest block when an old framing still carries one', () => {
+    const oldFraming: ModelMessage = {
+      role: 'user',
+      content: appendVolatileUserContext(
+        framing().content as string,
+        'Memory: old turn.'
+      ) as string,
+    };
+    const next = withBlock('And the next file?', 'Memory: this turn.');
+    const carried = carryTurnContext([oldFraming, reply, next], [oldFraming, reply, next]);
+    expect(count(carried)).toBe(1);
+    expect(carried[0]?.content).toBe(framing().content);
+    expect(carried.at(-1)).toBe(next);
+  });
+
+  it('drops an old block that stood alone rather than leaving an empty message', () => {
+    const alone: ModelMessage = {
+      role: 'user',
+      content: appendVolatileUserContext('', 'Memory: old turn.') as string,
+    };
+    const next = withBlock('And the next file?', 'Memory: this turn.');
+    const carried = carryTurnContext([alone, reply, next], [alone, reply, next]);
+    expect(carried).toEqual([reply, next]);
+  });
+
   it('does nothing when the turn had no block', () => {
     const output = [framing(), reply];
     expect(carryTurnContext([{ role: 'user', content: 'hi' }, reply], output)).toBe(output);

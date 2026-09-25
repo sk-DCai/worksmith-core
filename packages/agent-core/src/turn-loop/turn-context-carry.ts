@@ -20,11 +20,16 @@ import { SUMMARY_OPEN } from './compaction-survival.js';
  * The checkpoint stores the assembled surface, so a carried block is also what
  * a resumed run replays. The next turn starts from history plus its own newest
  * user message, which carries that turn's block; nothing is carried then.
+ *
+ * Exactly one block, always: should a surface ever arrive with more than one
+ * (an old framing replayed beside a new turn's message), every block but the
+ * newest is stripped first.
  */
 export function carryTurnContext(
   input: readonly ModelMessage[],
-  output: readonly ModelMessage[]
+  assembled: readonly ModelMessage[]
 ): readonly ModelMessage[] {
+  const output = onlyNewestBlock(assembled);
   if (output.some(carriesBlock)) return output;
   const block = newestBlock(input);
   if (block === null) return output;
@@ -41,6 +46,29 @@ export function carryTurnContext(
       ? { ...message, content: withVolatileSuffix(message.content as UserContent, block) }
       : message
   );
+}
+
+/** Remove every appended block except the newest; a message that was only a block goes. */
+function onlyNewestBlock(messages: readonly ModelMessage[]): readonly ModelMessage[] {
+  const carriers = messages.flatMap((message, index) => (carriesBlock(message) ? [index] : []));
+  if (carriers.length <= 1) return messages;
+  const keep = carriers.at(-1);
+  return messages.flatMap((message, index): ModelMessage[] => {
+    if (index === keep || !carriers.includes(index) || message.role !== 'user') return [message];
+    const content = withoutBlock(message.content);
+    return content === null ? [] : [{ ...message, content }];
+  });
+}
+
+/** The message's content without its appended block, or `null` when nothing else is left. */
+function withoutBlock(content: UserContent): UserContent | null {
+  if (typeof content === 'string') {
+    const block = volatileSuffixOf(content) ?? '';
+    const rest = content.slice(0, content.length - block.length);
+    return rest.length > 0 ? rest : null;
+  }
+  const rest = content.slice(0, -1);
+  return rest.length > 0 ? rest : null;
 }
 
 function carriesBlock(message: ModelMessage): boolean {

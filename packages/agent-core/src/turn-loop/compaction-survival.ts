@@ -93,6 +93,8 @@ export const COMPACTION_SURVIVAL_POLICY: readonly SurvivalRule[] = [
     enforcedAt: 'turn-compaction.ts selectCompactionCut',
   },
   {
+    // Costs one cache miss at the compaction, none after: the carried bytes are
+    // identical at every later step, so the prefix through the framing caches again.
     content: "this turn's context block, within the turn (recall, clock, skill body)",
     tier: 'carried_forward',
     enforcedAt: 'turn-context-carry.ts carryTurnContext',
