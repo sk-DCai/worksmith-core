@@ -1,4 +1,6 @@
 import type { ModelMessage } from 'ai';
+import { VOLATILE_CONTEXT_TAG } from '../prompts/volatile-context.js';
+import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 import { appendCheckpointMessages } from './turn-checkpoint.js';
 import type { TurnCheckpoint, TurnDurabilityPort } from './types.js';
 
@@ -21,9 +23,14 @@ export type RelayedMessageDeliveryPort = Pick<TurnDurabilityPort, 'deliverRelaye
 /** Marks relayed text as coming from the main chat, not from the person directly. */
 export const RELAYED_MESSAGE_HEADER = 'Message relayed from the main chat while you work:';
 
-/** One relayed message as the child's model sees it. */
+/**
+ * One relayed message as the child's model sees it. The text is the main
+ * agent's, which may be quoting a peer or a page, so a turn-context tag inside
+ * it is escaped: it cannot close the child's Worksmith block or forge one.
+ */
 export function relayedMessage(text: string): ModelMessage {
-  return { role: 'user', content: `${RELAYED_MESSAGE_HEADER}\n${text}` };
+  const safe = escapeDelimiterTags(text, [VOLATILE_CONTEXT_TAG]);
+  return { role: 'user', content: `${RELAYED_MESSAGE_HEADER}\n${safe}` };
 }
 
 /** The next checkpoint for a boundary that takes in `texts`, oldest first. */
