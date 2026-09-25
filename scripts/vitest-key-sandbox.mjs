@@ -17,7 +17,7 @@
 // never a secret-shaped value.
 
 import { mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** Pointers to key files, and variables that carry a key, token or secret. */
@@ -35,6 +35,18 @@ const NAMED = new Set([
 for (const name of Object.keys(process.env)) {
   if (CREDENTIAL_VARIABLE.test(name) || NAMED.has(name)) delete process.env[name];
 }
+
+// Playwright finds its browsers under the real HOME's cache. They are binaries,
+// not secrets, so keep reaching them after HOME moves (Playwright's own
+// per-platform default, resolved before the move).
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(
+  homedir(),
+  process.platform === 'darwin'
+    ? 'Library/Caches/ms-playwright'
+    : process.platform === 'win32'
+      ? 'AppData/Local/ms-playwright'
+      : '.cache/ms-playwright'
+);
 
 const home = join(tmpdir(), 'worksmith-test-home', String(process.pid));
 mkdirSync(home, { recursive: true });
