@@ -4,7 +4,7 @@
 // tools accept, what they pass on, what they say back, and the gate metadata
 // that makes them classifiable at all.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getGatedToolMetadata, hasFilesystemTarget } from '../../tool-metadata.js';
 import type {
   HandoverReadPort,
@@ -239,5 +239,30 @@ describe('message_agent hands files over', () => {
       reason: 'report.pdf was not made by this agent',
     });
     expect(String(result.note)).toContain('ask the user');
+  });
+});
+
+describe('the messaging tool set survives a restart unchanged', () => {
+  it('fingerprints identically in a fresh process, so an approval resumed after a restart runs', async () => {
+    // A resumed turn re-builds its tools and refuses to continue if their
+    // fingerprint moved. A `.refine` on the attachment path made the schema
+    // opaque, which minted a per-process identity: the L5 gate's approved write
+    // failed after the relaunch. Fresh module graphs stand in for the restart.
+    const fingerprintInFreshProcess = async () => {
+      vi.resetModules();
+      const { fingerprintTools } = await import('../../../turn-loop/turn-checkpoint.js');
+      const messaging = await import('../messenger-tools.js');
+      return fingerprintTools(
+        messaging.buildAgentMessengerTools({
+          messenger: {
+            deliver: async () => ({ delivered: false, refusal: 'unknown_agent', threadId: null }),
+          },
+          sender: { agentId: 'agent-atlas', deliveryScope: () => 'runtime-1' },
+          handover: { read: async () => ({ kind: 'refused', reason: 'not_granted' }) },
+        })
+      );
+    };
+
+    expect(await fingerprintInFreshProcess()).toBe(await fingerprintInFreshProcess());
   });
 });

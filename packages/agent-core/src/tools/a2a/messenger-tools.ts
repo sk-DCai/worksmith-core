@@ -77,11 +77,10 @@ const messageAgentInputSchema = z
         z.union([
           z
             .object({
-              path: z
-                .string()
-                .min(1)
-                .max(4096)
-                .refine((path) => path.startsWith('/'), { message: 'must be an absolute path' }),
+              // A regex, never `.refine`: a refinement is opaque to the resume
+              // fingerprint, so the tool hashed differently in every process and
+              // an approval resumed after a restart was refused as changed.
+              path: z.string().min(1).max(4096).regex(/^\//u, 'must be an absolute path'),
             })
             .strict(),
           z
