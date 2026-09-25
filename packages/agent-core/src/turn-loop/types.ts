@@ -13,6 +13,7 @@ import type { ArtifactDraft } from '../artifact-promotion/artifact-draft.js';
 import type { ArtifactPromotionPolicy } from '../artifact-promotion/artifact-promotion-policy.js';
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import type { CostMeter } from '../cost/cost-meter.js';
+import type { EffectSlotPort } from '../jobs/effect-slot.js';
 import type { EvidenceCapturePort } from '../memory/evidence-capture.js';
 import type { ModelRoutingPolicy } from '../model-routing/select-model.js';
 import type { TimelineProjection } from '../projection/timeline-projection.js';
@@ -577,6 +578,8 @@ export interface ToolLifecyclePort {
     readonly operation: ToolOperation;
     readonly error: unknown;
   }): Promise<'failed' | 'ambiguous'>;
+  /** L1-6b: the C1 slot of a call this lifecycle reserved (see {@link EffectSlotPort}). */
+  readonly effectSlotFor?: EffectSlotPort;
 }
 
 export interface RuntimeMetadata {
