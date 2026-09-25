@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -23,6 +24,8 @@ import { defineConfig } from 'vitest/config';
  */
 export default defineConfig({
   test: {
+    // CL-284: no test can reach a real key file or the real HOME.
+    setupFiles: [fileURLToPath(new URL('../../scripts/vitest-key-sandbox.mjs', import.meta.url))],
     testTimeout: 30_000,
   },
 });
