@@ -46,12 +46,16 @@ export const isResendSafeRoute = (providerId: string | null | undefined): boolea
 
 /**
  * Whether an INTERRUPTED model attempt may be sent again from its checkpoint:
- * its certainty is retry-safe, or it ran on a resend-safe route. The
- * one rule store recovery (requeue) and runtime resume (proceed) both apply, so
- * a run the store re-queues is never then refused at resume, or the reverse.
+ * it was killed at `prepared` (never sent), its certainty is retry-safe, or it
+ * ran on a resend-safe route. The one rule store recovery (requeue) and runtime
+ * resume (proceed) both apply, so a run the store re-queues is never then
+ * refused at resume, or the reverse.
  */
 export const isResendSafeModelAttempt = (attempt: {
+  readonly dispatchStage: string | null | undefined;
   readonly dispatchCertainty: string | null | undefined;
   readonly providerId: string | null | undefined;
 }): boolean =>
-  isRetrySafeDispatchCertainty(attempt.dispatchCertainty) || isResendSafeRoute(attempt.providerId);
+  attempt.dispatchStage === 'prepared' ||
+  isRetrySafeDispatchCertainty(attempt.dispatchCertainty) ||
+  isResendSafeRoute(attempt.providerId);
