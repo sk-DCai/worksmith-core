@@ -30,6 +30,22 @@ describe('which failures a transport retry may resend (L1-7b)', () => {
   it.each([
     ['a reset connection', reset()],
     ['an undici connect timeout', connectTimeout()],
+    ...[
+      'ECONNREFUSED',
+      'ETIMEDOUT',
+      'EPIPE',
+      'ENOTFOUND',
+      'EAI_AGAIN',
+      'ENETUNREACH',
+      'EHOSTUNREACH',
+      'ECONNABORTED',
+    ].map(
+      (code) =>
+        [
+          `a network ${code}`,
+          Object.assign(new TypeError('fetch failed'), { cause: { code } }),
+        ] as const
+    ),
     ['a 500', http(500)],
     ['a 503', http(503)],
     ['a 429', http(429)],
@@ -49,6 +65,14 @@ describe('which failures a transport retry may resend (L1-7b)', () => {
       failure(http(429, { data: { error: { code: 'insufficient_quota' } } })),
     ],
     ['an error with no transport code', failure(new Error('boom'))],
+    // CL-364: a local failure is not the network, and retrying it cannot help.
+    ...['EACCES', 'ENOENT', 'EMFILE', 'EPERM'].map(
+      (code) =>
+        [
+          `a local ${code}`,
+          failure(Object.assign(new TypeError('fetch failed'), { cause: { code } })),
+        ] as const
+    ),
   ])('never resends %s', (_label, input) => {
     expect(isRetryableTransportFailure(input)).toBe(false);
   });

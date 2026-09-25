@@ -29,8 +29,24 @@ export const transportRetryBudgetMs = (lane: RunAdmissionLane): number =>
 /** How far down a `cause` chain to look for response headers. */
 const MAX_CAUSE_DEPTH = 8;
 const TRANSIENT_CATEGORIES = new Set(['timeout', 'rate_limit', 'overloaded', 'provider_bug']);
-/** Node's errno codes (ECONNRESET, ENOTFOUND, ETIMEDOUT…) and undici's socket and connect errors. */
-const TRANSPORT_ERROR_CODE = /^(E[A-Z]+|UND_ERR_[A-Z_]+)$/u;
+/**
+ * The network errnos (CL-364) and undici's socket and connect errors. A local
+ * errno (EACCES, ENOENT, EMFILE…) is not the network, and retrying it for up to
+ * 30 minutes could not help.
+ */
+const NETWORK_ERRNOS: ReadonlySet<string> = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+]);
+const isTransportErrorCode = (code: string) =>
+  NETWORK_ERRNOS.has(code) || /^UND_ERR_[A-Z_]+$/u.test(code);
 
 export interface TransportFailure {
   readonly cause: unknown;
@@ -108,8 +124,7 @@ function hasTransportErrorCode(cause: unknown): boolean {
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
     if (typeof current !== 'object' || current === null) return false;
     const candidate = current as { readonly code?: unknown; readonly cause?: unknown };
-    if (typeof candidate.code === 'string' && TRANSPORT_ERROR_CODE.test(candidate.code))
-      return true;
+    if (typeof candidate.code === 'string' && isTransportErrorCode(candidate.code)) return true;
     current = candidate.cause;
   }
   return false;
