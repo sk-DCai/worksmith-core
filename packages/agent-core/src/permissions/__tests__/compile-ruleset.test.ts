@@ -2,6 +2,7 @@
 // permission system (§H7), so the over-grant regressions here are MANDATORY:
 // a block can never yield allow, and a folder grant can never escape its folder.
 
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   type AgentKeyRow,
@@ -61,6 +62,68 @@ describe('grantSubtreePattern', () => {
 });
 
 describe('compileRulesetForAgent', () => {
+  it('keeps the compiled ruleset bytes unchanged across the defaults extraction', () => {
+    const baseline = baseInput({ agentId: 'byte-lock' });
+    const cases = [
+      {
+        name: 'default / ask-before-changes',
+        input: baseline,
+        byteLength: 2771,
+        sha256: '4ff095e31bd5d4ca4a71711f3c2dd8d129eb2487812981ad2c1fa7f93970ed5d',
+      },
+      {
+        name: 'auto-review / approve-in-granted',
+        input: baseInput({
+          agentId: 'byte-lock',
+          posture: 'approve-in-granted',
+          permissionTier: 'auto-review',
+          folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
+        }),
+        byteLength: 2890,
+        sha256: '7aa35ab96a5283ce7e276e942a3c517b46a9e6825aa01edb17cd27d8ac4030d1',
+      },
+      {
+        name: 'full-access / full-access',
+        input: baseInput({
+          agentId: 'byte-lock',
+          posture: 'full-access',
+          permissionTier: 'full-access',
+          agentKeys: [
+            {
+              id: 'key-1',
+              connectionId: 'connected-1',
+              readCapability: 'allow',
+              writeCapability: 'ask',
+              sendCapability: 'block',
+              deleteCapability: 'block',
+              readOnlyMode: false,
+            },
+          ],
+          folderGrants: [{ id: 'folder-1', path: '/sample/work', read: true, write: true }],
+          approvalGrants: [
+            { id: 'grant-1', permissionKey: 'file_read', pattern: '/sample/**', expiresAt: null },
+            {
+              id: 'grant-expired',
+              permissionKey: 'file_write',
+              pattern: '/sample/**',
+              expiresAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+          capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
+          hardlineWritePatterns: ['/sample/private/**'],
+        }),
+        byteLength: 6525,
+        sha256: '25227880fd28791460f6b899233c723a246c452291f6ec1ac19d313fa8fd78d4',
+      },
+    ];
+
+    for (const { name, input, byteLength, sha256 } of cases) {
+      const bytes = Buffer.from(JSON.stringify(compileRulesetForAgent(input)), 'utf8');
+      expect(bytes.length, name).toBe(byteLength);
+      expect(createHash('sha256').update(bytes).digest('hex'), name).toBe(sha256);
+    }
+  });
+
   it('emits the enforced layer order with built-in defaults (fs.read allow, doom_loop ask)', () => {
     const ruleset = compileRulesetForAgent(baseInput());
     expect(ruleset.layers.map((layer) => layer.layer)).toEqual([
