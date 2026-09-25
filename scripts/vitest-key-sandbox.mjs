@@ -15,14 +15,21 @@
 // A test that needs a key or a key file creates a synthetic one itself, under a
 // temp folder, and passes its path in. It asserts booleans or fixed markers,
 // never a secret-shaped value.
+//
+// NOT COVERED: the macOS keychain. It is found through the keychain search
+// list, not through files under HOME, so moving HOME does not hide it. No test
+// may touch the login keychain: a test that needs one creates its own keychain
+// or uses a mock, as the app's launches use `--use-mock-keychain`.
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { threadId } from 'node:worker_threads';
+import { afterAll } from 'vitest';
 
 /** Pointers to key files, and variables that carry a key, token or secret. */
 const CREDENTIAL_VARIABLE =
-  /(?:_ENV_FILE|_KEY_FILE|_TOKEN_FILE|_API_KEY|_SECRET|_SECRET_KEY|_ACCESS_KEY_ID|_SESSION_TOKEN|_BEARER_TOKEN(?:_[A-Z0-9]+)?)$/u;
+  /(?:_ENV_FILE|_KEY_FILE|_TOKEN_FILE|_API_KEY|_SECRET|_SECRET_KEY|_ACCESS_KEY|_ACCESS_KEY_ID|_TOKEN|_BEARER_TOKEN_[A-Z0-9]+|_PASSWORD|_CREDENTIALS)$/u;
 
 /** Named because their names do not follow the patterns above. */
 const NAMED = new Set([
@@ -48,6 +55,10 @@ process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(
       : '.cache/ms-playwright'
 );
 
-const home = join(tmpdir(), 'worksmith-test-home', String(process.pid));
+// One home per worker (vitest's thread workers share a pid), removed after
+// each test file and made again by the next one. Not on process exit: vitest
+// ends its workers with a signal, and exit handlers do not run then.
+const home = join(tmpdir(), 'worksmith-test-home', `${process.pid}-${threadId}`);
 mkdirSync(home, { recursive: true });
 process.env.HOME = home;
+afterAll(() => rmSync(home, { recursive: true, force: true }));
