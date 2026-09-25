@@ -32,8 +32,14 @@
 // from the store. Compaction's only inputs are `messages`, and its
 // only durable write is `transcript_summaries`. There is no path from a
 // compaction to `memory_items`: not a delete, not an update, not a read. A fact
-// taught in turn 3 is recalled in turn 300 from the store, not from the surface,
-// and it re-anchors identically before and after any number of compactions.
+// taught in turn 3 is recalled in turn 300 from the store, not from the surface.
+//
+// WITHIN a turn the block lives on the surface, so a compaction mid-run can cut
+// the message that carries it. `carryTurnContext` (turn-context-carry.ts) puts
+// the same bytes back on the summary framing, so for the rest of that run the
+// model keeps its memory, clock and skill body exactly as the turn began; the
+// next turn re-recalls onto its own message. Either way every dispatched surface
+// carries this turn's block exactly once.
 // `compaction-end-to-end.test.ts` asserts it against the real turn loop by
 // counting memory-port calls, which is the only way to assert an absence.
 
@@ -85,6 +91,11 @@ export const COMPACTION_SURVIVAL_POLICY: readonly SurvivalRule[] = [
     content: 'recent turns (the retained tail)',
     tier: 'replayed_verbatim',
     enforcedAt: 'turn-compaction.ts selectCompactionCut',
+  },
+  {
+    content: "this turn's context block, within the turn (recall, clock, skill body)",
+    tier: 'carried_forward',
+    enforcedAt: 'turn-context-carry.ts carryTurnContext',
   },
   {
     content: 'artifact references and file paths from compressed turns',

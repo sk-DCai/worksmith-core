@@ -151,9 +151,10 @@ describe('the ratified WHAT-SURVIVES policy', () => {
 
   it('puts taught memory OUTSIDE the compactable surface, not merely high in it', () => {
     // The claim L5d was asked to guarantee: compaction can never destroy a
-    // taught fact. It holds because a fact is not IN the surface — it is
-    // recalled from the store into `instructions` on every turn — so the
-    // strongest tier is the only correct one here.
+    // taught fact. It holds because a fact is not IN the surface's history — it
+    // is recalled from the store into each turn's context block (L2-3) — so the
+    // strongest tier is the only correct one here. Within a turn that block is
+    // carried forward (its own row).
     const memory = COMPACTION_SURVIVAL_POLICY.filter((rule) => rule.content.includes('memory'));
     expect(memory.length).toBeGreaterThan(0);
     for (const rule of memory) expect(rule.tier).toBe('outside_context');

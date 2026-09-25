@@ -14,6 +14,7 @@ import {
   toolSchemaSemanticIdentity,
 } from './tool-definition-fingerprint.js';
 import { isToolError, toolStepOutcome } from './tool-step-outcome.js';
+import { carryTurnContext } from './turn-context-carry.js';
 import type {
   ModelStepResult,
   ProviderDescriptor,
@@ -74,9 +75,10 @@ export async function buildCheckpoint(input: {
           hooks: input.ports.assembleContextHooks ?? input.hooks,
           messages: input.messages,
         });
+    // L2-3: a mid-run compaction must not strip this turn's context block.
     const messages = input.skipAssembly
       ? assembled.messages
-      : prepareStepMessages<ModelMessage>(assembled.messages);
+      : carryTurnContext(input.messages, prepareStepMessages<ModelMessage>(assembled.messages));
     // L2-3: one tool list for every step, suspended or resumed. Emptying it
     // while suspended changed the bytes a resumed step sent (and on Bedrock an
     // empty tool list is not a safe way to stop tool calls, CL-201); a

@@ -1,6 +1,7 @@
 import type { ModelMessage } from 'ai';
 
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
+import { VOLATILE_CONTEXT_TAG } from '../prompts/volatile-context.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 import { prepareStepMessages } from './prepare-task-step.js';
 import { estimateMessageTokens } from './token-estimate.js';
@@ -109,7 +110,8 @@ function unchanged(messages: ReadonlyArray<unknown>): AssembleStepContextResult 
 }
 
 function untrustedSummaryMessage(summary: string): ModelMessage {
-  const escaped = escapeDelimiterTags(summary, ['UNTRUSTED_HISTORY_SUMMARY']);
+  // Model-written: it can neither close its own framing nor open a turn context.
+  const escaped = escapeDelimiterTags(summary, ['UNTRUSTED_HISTORY_SUMMARY', VOLATILE_CONTEXT_TAG]);
   return {
     role: 'user',
     content: `${SUMMARY_OPEN}\n${escaped}\n${SUMMARY_CLOSE}`,
