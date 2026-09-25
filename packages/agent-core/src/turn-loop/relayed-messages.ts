@@ -34,6 +34,15 @@ export function relayedMessage(text: string): ModelMessage {
   return { role: 'user', content: `${RELAYED_MESSAGE_HEADER}\n${safe}` };
 }
 
+/** True for a message the main chat relayed (built by {@link relayedMessage}). */
+export function isRelayedMessage(message: ModelMessage): boolean {
+  return (
+    message.role === 'user' &&
+    typeof message.content === 'string' &&
+    message.content.startsWith(`${RELAYED_MESSAGE_HEADER}\n`)
+  );
+}
+
 /** The next checkpoint for a boundary that takes in `texts`, oldest first. */
 export function withRelayedMessages(
   checkpoint: TurnCheckpoint,

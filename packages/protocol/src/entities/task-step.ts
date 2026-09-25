@@ -180,12 +180,77 @@ export const taskStateStepSchema = z
   })
   .strict();
 
+/**
+ * CL-298 (L1-5b): the rest of the ONE record the three views read. Each entry
+ * carries fixed-vocabulary fields only: never the relayed text, the person's
+ * words or Jev's full distribution.
+ */
+
+/** An instruction the main chat relayed (L1-4 `task_message`), once the task took it in. */
+export const taskRelayStepSchema = z
+  .object({
+    ...common,
+    kind: z.literal('relay'),
+    /** What arrived from the main chat; the text itself never leaves the inbox. */
+    relay: z.enum(['instruction']),
+  })
+  .strict();
+
+/** The rules L1-1 decides by; a rule added later reads as `other` until named here. */
+export const TASK_ROUTING_RULES = [
+  'open-ask-user-reply',
+  'task-card-reply',
+  'slash-command',
+  'stop-running-task',
+  'empty-or-attachment-only',
+  'sensitive-content',
+  'jev-off',
+  'needs-clarifying',
+  'about-running-task',
+  'task-threshold',
+  'chat-or-low-confidence',
+  'evaluation-fallback',
+] as const;
+export const taskRoutingRuleSchema = z.enum([...TASK_ROUTING_RULES, 'other']);
+export type TaskRoutingRule = z.infer<typeof taskRoutingRuleSchema>;
+
+/**
+ * Why the job exists: Jev's decision on the main chat's message that started it
+ * (L1-1's decision log), at the head of the log. Absent when the main agent
+ * started the job without a routed message.
+ */
+export const taskRoutingStepSchema = z
+  .object({
+    ...common,
+    kind: z.literal('routing'),
+    route: z.enum(['chat', 'task']),
+    action: z.enum(['chat', 'start-task', 'running-task', 'stop-task', 'clarify']),
+    rule: taskRoutingRuleSchema,
+    /** Jev's probability for the route it chose; null when a rule decided. */
+    confidence: z.number().min(0).max(1).nullable(),
+  })
+  .strict();
+
+/** An output C2 registered for one of the job's settled runs. */
+export const taskOutputStepSchema = z
+  .object({
+    ...common,
+    kind: z.literal('output'),
+    /** The product run that produced it. */
+    runId: stepIdSchema,
+    output: taskStepOutputSchema,
+  })
+  .strict();
+
 export const taskStepSchema = z.discriminatedUnion('kind', [
   taskModelStepSchema,
   taskToolCallStepSchema,
   taskCheckpointStepSchema,
   taskAttemptStepSchema,
   taskStateStepSchema,
+  taskRelayStepSchema,
+  taskRoutingStepSchema,
+  taskOutputStepSchema,
 ]);
 export type TaskStep = z.infer<typeof taskStepSchema>;
 export type TaskStepKind = TaskStep['kind'];
@@ -194,6 +259,9 @@ export type TaskToolCallStep = z.infer<typeof taskToolCallStepSchema>;
 export type TaskCheckpointStep = z.infer<typeof taskCheckpointStepSchema>;
 export type TaskAttemptStep = z.infer<typeof taskAttemptStepSchema>;
 export type TaskStateStep = z.infer<typeof taskStateStepSchema>;
+export type TaskRelayStep = z.infer<typeof taskRelayStepSchema>;
+export type TaskRoutingStep = z.infer<typeof taskRoutingStepSchema>;
+export type TaskOutputStep = z.infer<typeof taskOutputStepSchema>;
 
 /** An opaque paging cursor; only the query that issued it can read it. */
 export const taskStepCursorSchema = z.string().min(1).max(TASK_STEP_LIMITS.cursorCharacters);

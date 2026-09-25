@@ -1,5 +1,6 @@
 import type { ModelMessage, UserContent } from 'ai';
 import { withVolatileSection } from '../prompts/volatile-context.js';
+import { isRelayedMessage } from './relayed-messages.js';
 import type { ForcedToolStep } from './routing-directive-shape.js';
 import { modelStepCount } from './tool-step-outcome.js';
 import type { StepSnapshot } from './types.js';
@@ -19,6 +20,9 @@ import type { StepSnapshot } from './types.js';
  *   into the checkpoint, so a mid-run compaction, which re-attaches the block
  *   byte for byte, cannot carry a "start a task" instruction into later steps.
  * - `firstStepTool` forces that tool on the first step.
+ *
+ * Neither applies when the newest user message is one the main chat relayed
+ * (L1-4): the directive was decided for the person's own message, not for it.
  */
 /** The messages and forced tool for one dispatch of a (possibly routed) turn. */
 export function routedDispatch(
@@ -33,6 +37,8 @@ export function routedDispatch(
   if (resuming || modelStepCount(checkpoint.steps) > 0) return { messages };
   const hint = turn.routingHint;
   const newest = messages.findLastIndex((message) => message.role === 'user');
+  const relayed = messages[newest];
+  if (relayed !== undefined && isRelayedMessage(relayed)) return { messages };
   return {
     messages:
       hint === undefined || newest < 0
