@@ -12,7 +12,12 @@ export {
   composioCapabilityTarget,
   grantSubtreePattern,
 } from './compile-ruleset.js';
-export { DoomLoopTracker } from './doom-loop.js';
+export {
+  type CompletedToolOutcome,
+  CompletedWriteLoopTracker,
+  type LoopClass,
+  loopClassOf,
+} from './doom-loop.js';
 export {
   EFFECTIVE_ACCESS_ANY_TARGET,
   EFFECTIVE_ACCESS_APP_FAMILIES,

@@ -1,59 +1,72 @@
 import { describe, expect, it } from 'vitest';
 
-import { DoomLoopTracker } from '../doom-loop.js';
+import { CompletedWriteLoopTracker, loopClassOf } from '../doom-loop.js';
 
-describe('DoomLoopTracker', () => {
-  it('does not fire on the first two identical observations', () => {
-    const tracker = new DoomLoopTracker();
-    expect(tracker.observe('fs.write', 'hash-a')).toBe(false);
-    expect(tracker.observe('fs.write', 'hash-a')).toBe(false);
+describe('completed write repetition (CL191)', () => {
+  const next = { toolName: 'fs.write', inputHash: 'input-a', classification: 'write' as const };
+  const success = { kind: 'success' as const, resultHash: 'result-a' };
+  const failure = { kind: 'failure' as const, errorCode: 'out_of_grant' };
+
+  it.each([
+    success,
+    failure,
+  ])('gates only after three completed matching outcomes: %j', (outcome) => {
+    const tracker = new CompletedWriteLoopTracker();
+    for (let index = 0; index < 3; index++) {
+      expect(tracker.shouldGate(next)).toBe(false);
+      tracker.record({ ...next, toolCallId: `call-${index}`, outcome });
+    }
+    expect(tracker.shouldGate(next)).toBe(true);
+    expect(tracker.shouldGate({ ...next, inputHash: 'input-b' })).toBe(false);
+    expect(tracker.shouldGate({ ...next, toolName: 'fs.edit' })).toBe(false);
   });
 
-  it('fires when the last three observations are identical (same tool and hash)', () => {
-    const tracker = new DoomLoopTracker();
-    tracker.observe('fs.write', 'hash-a');
-    tracker.observe('fs.write', 'hash-a');
-    expect(tracker.observe('fs.write', 'hash-a')).toBe(true);
+  it.each([
+    { kind: 'success' as const, resultHash: 'result-b' },
+    { kind: 'failure' as const, errorCode: 'conflict' },
+  ])('a different result breaks a repeated failure streak: %j', (different) => {
+    const tracker = new CompletedWriteLoopTracker();
+    tracker.record({ ...next, toolCallId: '1', outcome: failure });
+    tracker.record({ ...next, toolCallId: '2', outcome: failure });
+    tracker.record({ ...next, toolCallId: '3', outcome: different });
+    expect(tracker.shouldGate(next)).toBe(false);
   });
 
-  it('does not fire when the tool name differs on the third call', () => {
-    const tracker = new DoomLoopTracker();
-    tracker.observe('fs.write', 'hash-a');
-    tracker.observe('fs.write', 'hash-a');
-    expect(tracker.observe('fs.read', 'hash-a')).toBe(false);
+  it('ignores reads and never asks for a read even after a repeated write', () => {
+    const tracker = new CompletedWriteLoopTracker();
+    const read = { ...next, toolName: 'fs.search', classification: 'read' as const };
+    for (let index = 0; index < 3; index++)
+      tracker.record({ ...read, toolCallId: `read-${index}`, outcome: success });
+    expect(tracker.shouldGate(read)).toBe(false);
+    expect(tracker.shouldGate(next)).toBe(false);
+    for (let index = 0; index < 3; index++)
+      tracker.record({ ...next, toolCallId: `write-${index}`, outcome: success });
+    expect(tracker.shouldGate(read)).toBe(false);
+    expect(tracker.shouldGate(next)).toBe(true);
   });
 
-  it('does not fire when the input hash differs on the third call', () => {
-    const tracker = new DoomLoopTracker();
-    tracker.observe('fs.write', 'hash-a');
-    tracker.observe('fs.write', 'hash-a');
-    expect(tracker.observe('fs.write', 'hash-b')).toBe(false);
+  it('classes a call by its permission key: reads are the known read keys, all else writes', () => {
+    expect(['fs.read', 'schedule.list', 'web.fetch'].map(loopClassOf)).toEqual([
+      'read',
+      'read',
+      'read',
+    ]);
+    expect(['fs.write', 'capability.execute', 'a2a.message', 'new.key'].map(loopClassOf)).toEqual([
+      'write',
+      'write',
+      'write',
+      'write',
+    ]);
   });
 
-  it('only considers the last three observations (a broken streak resets)', () => {
-    const tracker = new DoomLoopTracker();
-    tracker.observe('fs.write', 'hash-a');
-    tracker.observe('fs.write', 'hash-b'); // breaks the streak
-    tracker.observe('fs.write', 'hash-a');
-    tracker.observe('fs.write', 'hash-a');
-    expect(tracker.observe('fs.write', 'hash-a')).toBe(true);
-  });
-
-  it('keeps firing while a long identical run continues', () => {
-    const tracker = new DoomLoopTracker();
-    tracker.observe('fs.write', 'hash-a');
-    tracker.observe('fs.write', 'hash-a');
-    expect(tracker.observe('fs.write', 'hash-a')).toBe(true);
-    expect(tracker.observe('fs.write', 'hash-a')).toBe(true);
-  });
-
-  it('keeps per-instance state isolated between trackers', () => {
-    const first = new DoomLoopTracker();
-    const second = new DoomLoopTracker();
-    first.observe('fs.write', 'hash-a');
-    first.observe('fs.write', 'hash-a');
-    // second tracker has seen nothing identical yet
-    expect(second.observe('fs.write', 'hash-a')).toBe(false);
-    expect(first.observe('fs.write', 'hash-a')).toBe(true);
+  it('counts a duplicated lifecycle completion once and keeps runs isolated', () => {
+    const tracker = new CompletedWriteLoopTracker();
+    for (let index = 0; index < 3; index++)
+      tracker.record({ ...next, toolCallId: 'same-call', outcome: success });
+    expect(tracker.shouldGate(next)).toBe(false);
+    tracker.record({ ...next, toolCallId: 'second-call', outcome: success });
+    tracker.record({ ...next, toolCallId: 'third-call', outcome: success });
+    expect(tracker.shouldGate(next)).toBe(true);
+    expect(new CompletedWriteLoopTracker().shouldGate(next)).toBe(false);
   });
 });

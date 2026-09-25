@@ -223,7 +223,7 @@ describe('RepetitionGuard', () => {
     const preamble = { text: 'Checking the next one.', progress: READ_NOTES };
 
     // Same text AND the same work — but 22 characters is a preamble, not a
-    // response. The short-text-plus-identical-call case is `DoomLoopTracker`'s,
+    // response. The short-text-plus-identical-call case is `CompletedWriteLoopTracker`'s,
     // one layer down, and it looks at the CALL rather than guessing from prose.
     expect(preamble.text.length).toBeLessThan(REPETITION_MIN_STEP_TEXT_LENGTH);
     for (let step = 0; step < 5; step += 1) expect(guard.observe(preamble)).toBeNull();

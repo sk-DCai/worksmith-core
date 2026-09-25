@@ -824,23 +824,19 @@ describe('compileRulesetForAgent', () => {
       ).toMatchObject({ effect: 'allow' });
     });
 
-    it('is NOT broadened by full-access: enrolling future unattended work still asks', () => {
-      // The tier's sentence is about the agent doing its CURRENT work without
-      // asking. Task agents share that current work; schedules enroll future
-      // work. A regression that adds schedule.* there would flip
-      // this to allow.
+    it('is broadened by full-access for create, update and enable, never delete (L3-4 v1.1)', () => {
+      // Full access says "works without asking … deleting still asks": changing
+      // a routine is the agent's current work; deleting one still asks.
       const full = compileRulesetForAgent(
         baseInput({ posture: 'full-access', permissionTier: 'full-access' })
       );
-      expect(
-        evaluatePermission({ permission: 'schedule.create', target: 'schedule:new' }, full)
-      ).toMatchObject({ effect: 'ask' });
+      for (const permission of ['schedule.create', 'schedule.update', 'schedule.set_enabled'])
+        expect(
+          evaluatePermission({ permission, target: 'schedule:x' }, full),
+          permission
+        ).toMatchObject({ effect: 'allow' });
       expect(
         evaluatePermission({ permission: 'schedule.delete', target: 'schedule:x' }, full)
-      ).toMatchObject({ effect: 'ask' });
-      // Editing rewrites what future unattended runs will do — same class.
-      expect(
-        evaluatePermission({ permission: 'schedule.update', target: 'schedule:x' }, full)
       ).toMatchObject({ effect: 'ask' });
     });
   });

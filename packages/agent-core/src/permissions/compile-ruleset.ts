@@ -62,6 +62,7 @@ import {
   EXECUTION_KEYS,
   MEDIA_GENERATION_KEYS,
   NETWORK_KEYS,
+  SCHEDULE_CHANGE_KEYS,
 } from './key-classes.js';
 import { taskRelayDefaultRules } from './task-relay-defaults.js';
 
@@ -216,6 +217,7 @@ const BROADENABLE_KEYS = [
   // A task agent acts under the same user's authority; Full access carries over.
   'runtime.delegate',
   ...CODE_KEYS,
+  ...SCHEDULE_CHANGE_KEYS,
 ] as const;
 
 /** Category → permission key for a standing approval grant. */
@@ -376,13 +378,11 @@ function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
     // An agent's own routines, on delegation's reasoning stretched over time:
     // creating one enrolls FUTURE unattended runs indefinitely; editing one
     // rewrites what those runs will do or when; and pausing or deleting one
-    // changes a standing arrangement the user may rely on — so all four
-    // mutations ask. Reading the agent's own list reaches nothing and
-    // changes nothing, so it allows, exactly as `capability.search` does. Like
-    // `runtime.delegate` and unlike commands/apps/fetches, the mutating keys
-    // are deliberately NOT in {@link BROADENABLE_KEYS}: the full-access tier's
-    // sentence is about the agent doing its current work without asking, not
-    // about enrolling future work nobody will be watching.
+    // changes a standing arrangement the user may rely on, so all four
+    // mutations ask by default. Reading the agent's own list reaches nothing and
+    // changes nothing, so it allows, exactly as `capability.search` does. Full
+    // access broadens create, update and set_enabled (SCHEDULE_CHANGE_KEYS, the
+    // L3-4 v1.1 matrix); a delete still asks under every posture.
     {
       id: builtinRuleId('defaults', 'schedule.create'),
       permission: 'schedule.create',

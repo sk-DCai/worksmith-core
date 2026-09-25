@@ -85,3 +85,16 @@ export const MEDIA_GENERATION_KEYS = ['media.generate'] as const;
  * profile's kill switch is off (L3-5).
  */
 export const CODE_KEYS = ['code.run', 'code.publish'] as const;
+
+/**
+ * An agent's own routines, changed under Full access (L3-4, the v1.1 matrix).
+ * Creating, editing and pausing or resuming one is the agent doing the work it
+ * was asked to do, so Full access (and only Full access) stops asking. Deleting
+ * a routine still asks: "Deleting and sending still ask" is the posture's own
+ * sentence. Listing allows everywhere, as a read.
+ */
+export const SCHEDULE_CHANGE_KEYS = [
+  'schedule.create',
+  'schedule.update',
+  'schedule.set_enabled',
+] as const;

@@ -17,9 +17,9 @@
  *    does the same work. Our loop can keep stepping after a response the donor's
  *    continuation path never sees, so a model that answers identically step
  *    after step burns the step budget without the intra-response signature ever
- *    appearing. `DoomLoopTracker` (permissions/doom-loop.ts) is the same idea one
- *    layer down — it watches identical TOOL CALLS; this watches identical TEXT,
- *    and the two do not overlap.
+ *    appearing. `CompletedWriteLoopTracker` (permissions/doom-loop.ts) is the same
+ *    idea one layer down — it watches identical completed WRITES; this watches
+ *    identical TEXT, and the two do not overlap.
  *
  * BOTH DETECTORS WERE MEASURING THE WRONG THING (W0b review, finding on
  * repetition false positives), and in the same direction — they counted
@@ -38,7 +38,7 @@
  *    step did the SAME WORK, and that the repeated text is long enough to be an
  *    answer rather than scaffolding.
  *
- * State is per instance and in-memory only, exactly like `DoomLoopTracker`:
+ * State is per instance and in-memory only, exactly like `CompletedWriteLoopTracker`:
  * no table, no cross-crash persistence.
  */
 
@@ -88,7 +88,8 @@ export const DEFAULT_REPETITION_THRESHOLD = 3;
  * needs 400 characters to see a pattern INSIDE one answer, while repeating a
  * whole answer verbatim across steps is a signal at a much smaller size. The
  * short-text case this leaves uncovered — the same brief line plus the same tool
- * call, over and over — is precisely `DoomLoopTracker`'s.
+ * call, over and over — is `CompletedWriteLoopTracker`'s when that call is a write
+ * that keeps producing the same result.
  */
 export const REPETITION_MIN_STEP_TEXT_LENGTH = 120;
 
