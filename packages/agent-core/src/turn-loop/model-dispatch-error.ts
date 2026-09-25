@@ -1,4 +1,7 @@
-import { isRetrySafeDispatchCertainty } from '@worksmith/protocol';
+import {
+  isRetrySafeDispatchCertainty,
+  UI_MESSAGE_CHUNK_SHAPE_REFUSAL_PREFIX,
+} from '@worksmith/protocol';
 import type { ModelAttemptBilling, ModelDispatchCertainty } from './types.js';
 
 const MODEL_STREAM_STALL_BRAND = Symbol.for('@worksmith/agent-core/model-stream-stall');
@@ -135,11 +138,17 @@ const MAX_CAUSE_DEPTH = 8;
  * Our own vocabulary and nothing else: the prefix is written by
  * `run-stream-state.ts` (and by the in-memory double), and the sentence after
  * it comes from the closed list of refusals in `ui-message-lifecycle.ts`. A
- * refusal that does not carry the prefix — a disk failure, a lease conflict —
+ * chunk the schema refused carries the shape prefix instead, followed by the
+ * rule `describeUiMessageChunkRefusal` named (chunk type, top-level field and
+ * the schema's own message — never chunk content). A
+ * refusal that does not carry either prefix — a disk failure, a lease conflict —
  * contributes no detail at all rather than leaking adapter prose into the
  * durable record.
  */
-const LIFECYCLE_REFUSAL_PREFIX = 'AI message chunk lifecycle is invalid: ';
+const REFUSAL_PREFIXES = [
+  'AI message chunk lifecycle is invalid: ',
+  UI_MESSAGE_CHUNK_SHAPE_REFUSAL_PREFIX,
+] as const;
 const MAX_REFUSAL_DETAIL_LENGTH = 200;
 
 export function durableChunkRefusalDetail(cause: unknown): string | undefined {
@@ -147,11 +156,13 @@ export function durableChunkRefusalDetail(cause: unknown): string | undefined {
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
     if (typeof current !== 'object' || current === null) return undefined;
     const candidate = current as { readonly message?: unknown; readonly cause?: unknown };
-    if (
-      typeof candidate.message === 'string' &&
-      candidate.message.startsWith(LIFECYCLE_REFUSAL_PREFIX)
-    ) {
-      const detail = candidate.message.slice(LIFECYCLE_REFUSAL_PREFIX.length).trim();
+    const message = candidate.message;
+    const prefix =
+      typeof message === 'string'
+        ? REFUSAL_PREFIXES.find((known) => message.startsWith(known))
+        : undefined;
+    if (typeof message === 'string' && prefix !== undefined) {
+      const detail = message.slice(prefix.length).trim();
       return detail.length === 0 ? undefined : detail.slice(0, MAX_REFUSAL_DETAIL_LENGTH);
     }
     current = candidate.cause;

@@ -438,3 +438,45 @@ export function createSafeToolOutputErrorChunk(
 export function createSafeAbortChunk(_cause: unknown): AbortChunk {
   return abortChunkSchema.parse({ type: 'abort', reason: SAFE_CHUNK_ERROR_TEXT.abort });
 }
+
+/** Prefix of a durable write refused by the chunk shape; read back by the turn loop. */
+export const UI_MESSAGE_CHUNK_SHAPE_REFUSAL_PREFIX = 'AI message chunk shape is invalid: ';
+
+/**
+ * Which rule of {@link uiMessageChunkSchema} a chunk breaks, or `undefined` when
+ * it parses. The chunk schema is a union, so zod reports every branch; this
+ * names the branch for the chunk's own `type` and its first issue, as
+ * `<type>.<top-level field>: <rule>`. Only the top-level field is named — a
+ * deeper path would walk into model-authored keys — and the rule text is the
+ * schema's own message, so the result carries no chunk content.
+ */
+export function describeUiMessageChunkRefusal(chunk: unknown): string | undefined {
+  const parsed = uiMessageChunkSchema.safeParse(chunk);
+  if (parsed.success) return undefined;
+  const type =
+    typeof chunk === 'object' && chunk !== null && 'type' in chunk && typeof chunk.type === 'string'
+      ? chunk.type.slice(0, 64)
+      : 'unknown';
+  const [first] = parsed.error.issues;
+  const branchIssues =
+    first?.code === z.ZodIssueCode.invalid_union
+      ? first.unionErrors.find((branch) => branch.issues.every((issue) => issue.path[0] !== 'type'))
+          ?.issues
+      : parsed.error.issues;
+  const issue = branchIssues?.[0];
+  if (issue === undefined) return `${type}: no chunk rule accepts this type`;
+  const field = typeof issue.path[0] === 'string' ? `.${issue.path[0]}` : '';
+  return `${type}${field}: ${issue.message}`;
+}
+
+/**
+ * The durable stream's chunk parse. A refused chunk throws an error that names
+ * the rule it broke (see {@link describeUiMessageChunkRefusal}), so an attempt
+ * the stream stops says why instead of carrying a bare validation failure.
+ */
+export function parseDurableUiMessageChunk(chunk: unknown): UIMessageChunk {
+  const parsed = uiMessageChunkSchema.safeParse(chunk);
+  if (parsed.success) return parsed.data;
+  const rule = describeUiMessageChunkRefusal(chunk) ?? 'unknown rule';
+  throw new Error(`${UI_MESSAGE_CHUNK_SHAPE_REFUSAL_PREFIX}${rule}`);
+}

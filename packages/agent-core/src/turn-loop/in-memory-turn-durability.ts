@@ -2,9 +2,9 @@ import {
   initialUIMessageLifecycleState,
   isResendSafeModelAttempt,
   isRetrySafeDispatchCertainty,
+  parseDurableUiMessageChunk,
   transitionUIMessageLifecycle,
   type UIMessageLifecycleState,
-  uiMessageChunkSchema,
 } from '@worksmith/protocol';
 import type { UIMessageChunk } from 'ai';
 
@@ -397,7 +397,7 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
     const state = streamLifecycles.get(key) ?? initialUIMessageLifecycleState();
     const transition = transitionUIMessageLifecycle(
       state,
-      uiMessageChunkSchema.parse(record.chunk)
+      parseDurableUiMessageChunk(record.chunk)
     );
     if (!transition.success) {
       throw new Error(`AI message chunk lifecycle is invalid: ${transition.reason}`);
