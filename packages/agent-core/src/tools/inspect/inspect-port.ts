@@ -15,7 +15,7 @@ export type InspectTarget =
 
 export interface InspectRequest {
   readonly target: InspectTarget;
-  /** PDF pages, numbered from 1. Absent: the first pages, up to the image bound. */
+  /** PDF pages or workbook sheets, numbered from 1. Absent: the first ones, up to the bound. */
   readonly pages?: readonly number[];
   /** Site screenshot widths in CSS pixels. Absent: 1440 and 390. */
   readonly widths?: readonly number[];
@@ -39,7 +39,10 @@ export type InspectRefusal =
   | 'unavailable'
   | 'too_large'
   | 'unsupported_kind'
-  | 'not_available_yet'
+  /** Main is already drawing its bound of pictures for this app session. */
+  | 'busy'
+  /** A web page by path: a site is pictured by its registered version. */
+  | 'site_by_version'
   | 'unreadable'
   | 'encrypted'
   | 'no_pages'

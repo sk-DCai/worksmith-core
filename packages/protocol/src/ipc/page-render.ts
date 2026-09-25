@@ -35,7 +35,7 @@ export const pdfPageRenderRequestSchema = z
 export type PdfPageRenderRequest = z.input<typeof pdfPageRenderRequestSchema>;
 
 /** A PNG as a data URL, which is the only form the hidden page may return. */
-const pngDataUrlSchema = z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/);
+export const pngDataUrlSchema = z.string().regex(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/);
 
 export const pdfPageImageSchema = z
   .object({

@@ -51,7 +51,7 @@ const inspectInputSchema = z
   .strict();
 type InspectInput = z.infer<typeof inspectInputSchema>;
 
-const INSPECT_DESCRIPTION = `Look at a file you made, as pictures: a PDF's pages or an image file (for example a scanned invoice). Give either a path inside your folders, or an artifactId and version. For a PDF, "pages" picks up to ${INSPECT_OUTPUT_LIMITS.maxImages} pages (the first pages by default). The pictures follow the result as an attachment from Worksmith. Use it to check a layout, read a scan, or confirm a fix.`;
+const INSPECT_DESCRIPTION = `Look at a file you made, as pictures: a PDF's pages, an image file (for example a scanned invoice), a workbook's sheets as they show in the grid, or a website you built (by its artifactId and version) as screenshots. Give either a path inside your folders, or an artifactId and version. "pages" picks up to ${INSPECT_OUTPUT_LIMITS.maxImages} PDF pages or workbook sheets, numbered from 1 (the first ones by default). "widths" sets a website's screenshot widths in pixels (1440 and 390 by default). The pictures follow the result as an attachment from Worksmith, once; call again to look again. Use it to check a layout, read a scan, or confirm a fix.`;
 
 /** The one target this input names, or null when it names none or both. */
 function targetOf(input: InspectInput): InspectTarget | null {
@@ -88,8 +88,9 @@ const REFUSAL_NOTES: Readonly<
   too_large: `The file is too large to picture (the limit is ${INSPECT_OUTPUT_LIMITS.maxInputBytes / (1024 * 1024)} MB, or ${INSPECT_OUTPUT_LIMITS.maxSourceMegapixels} megapixels for an image).`,
   unsupported_kind:
     'Only PDFs and PNG or JPEG images can be pictured. Read other files with fs.read.',
-  not_available_yet:
-    'Pictures of spreadsheets and websites are not available yet. Check the content with fs.read, and tell the user what you could not look at.',
+  busy: 'Worksmith is already drawing pictures for other work. Try again in a moment.',
+  site_by_version:
+    'A website is pictured by its registered version, not by a path. Give its artifactId and version (a receipt or message names them).',
   unreadable: 'The file could not be opened as a PDF or an image; it may be damaged.',
   encrypted: 'The PDF is password-protected, so its pages cannot be shown.',
   no_pages: 'None of the pages asked for exist in that PDF.',
@@ -198,7 +199,7 @@ export function buildInspectTools(ctx: InspectToolContext): ToolSet {
           width: image.width,
           height: image.height,
         })),
-        note: 'The pictures follow this result as an attachment from Worksmith. If you cannot see them (for example after a restart), call inspect_output again.',
+        note: 'The pictures follow this result as an attachment from Worksmith, this once. Call inspect_output again to look again later, or if you cannot see them.',
       };
     },
   });
