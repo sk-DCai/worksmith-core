@@ -1,0 +1,62 @@
+// The narrow boundary `inspect_output` depends on (L5-6). Types only, like the
+// other tool ports: agent-core stays free of node:fs, SQLite and Electron.
+//
+// WHAT THE PORT PROMISES. It is bound by trusted composition to ONE running
+// agent. A path target is resolved and read exactly as `fs.read` reads it (the
+// agent's live folder grants, no links); an artifact target is read from C2's
+// retained snapshot of that exact version under the agent's own principal
+// (producer or granted, checked on the read). It then turns the bytes into
+// pictures through the trusted renderers, within INSPECT_OUTPUT_LIMITS.
+
+/** What the model asked to look at. Exactly one kind per call. */
+export type InspectTarget =
+  | { readonly kind: 'path'; readonly path: string }
+  | { readonly kind: 'artifact'; readonly artifactId: string; readonly version: number };
+
+export interface InspectRequest {
+  readonly target: InspectTarget;
+  /** PDF pages, numbered from 1. Absent: the first pages, up to the image bound. */
+  readonly pages?: readonly number[];
+  /** Site screenshot widths in CSS pixels. Absent: 1440 and 390. */
+  readonly widths?: readonly number[];
+}
+
+/** One picture for the model. Always within INSPECT_OUTPUT_LIMITS. */
+export interface InspectImage {
+  readonly mediaType: 'image/png' | 'image/jpeg';
+  readonly data: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  /** What the picture shows, in words: "page 2", "the image". */
+  readonly caption: string;
+}
+
+/** Why nothing could be shown. Each maps to one plain next step for the model. */
+export type InspectRefusal =
+  | 'out_of_grant'
+  | 'not_found'
+  | 'not_granted'
+  | 'unavailable'
+  | 'too_large'
+  | 'unsupported_kind'
+  | 'not_available_yet'
+  | 'unreadable'
+  | 'encrypted'
+  | 'no_pages'
+  | 'render_failed';
+
+export type InspectResult =
+  | {
+      readonly kind: 'images';
+      /** The file's name, for the result text; never a full path. */
+      readonly name: string;
+      readonly images: readonly InspectImage[];
+      /** Pages in a PDF, so the model can ask for the rest. */
+      readonly pageCount?: number;
+    }
+  | { readonly kind: 'refused'; readonly reason: InspectRefusal };
+
+/** Bound to the running agent by composition; the tool never names a reader. */
+export interface InspectOutputPort {
+  inspect(request: InspectRequest): Promise<InspectResult>;
+}

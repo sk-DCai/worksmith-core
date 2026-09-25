@@ -7,6 +7,7 @@ export * from './channel.js';
 export * from './channel-map.js';
 export * from './effective-access-channel.js';
 export { type WorkspaceAccess, workspaceAccessSchema } from './folder-access-channels.js';
+export * from './inspect-output.js';
 export * from './memory-channel-schemas.js';
 export * from './notification-channels.js';
 export * from './notification-settings-link.js';

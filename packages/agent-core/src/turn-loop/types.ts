@@ -161,6 +161,12 @@ export interface ToolRegistry {
      * and without the run identity there is nothing to key that on.
      */
     readonly runId?: string;
+    /**
+     * The model this turn dispatches to, so a tool can refuse honestly when the
+     * model lacks what it needs (L5-6: `inspect_output` on a text-only model).
+     * It never changes WHICH tools are built: the list is the prompt prefix.
+     */
+    readonly modelId?: string;
     readonly taskId?: string;
     readonly projectId?: string;
     readonly localFileNodeId?: string;

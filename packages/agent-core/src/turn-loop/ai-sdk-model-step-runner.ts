@@ -15,6 +15,10 @@ import {
   RuntimeIdentityContextSchema,
 } from '../agents/identity-context.js';
 import {
+  type ToolOutputImageStore,
+  withToolOutputImages,
+} from '../tools/inspect/tool-output-images.js';
+import {
   approvalResetLifecyclePrefix,
   approvalSuspensionFromSdkStep,
   createSettledDenialReplayFilter,
@@ -152,6 +156,8 @@ export interface CreateAiSdkModelStepRunnerOptions {
     observation: RateLimitObservation,
     context: { readonly runId: string; readonly attemptId: string }
   ) => void;
+  /** L5-6: `inspect_output`'s pictures, attached after its results on dispatch only. */
+  readonly toolOutputImages?: Pick<ToolOutputImageStore, 'get'>;
 }
 
 /** Generous default: any live generation emits chunks far more often. */
@@ -668,7 +674,11 @@ async function dispatchModelStep(
     // execute the second call and silently drop the first. Merging the
     // trailing tool messages is the same normalization the SDK itself
     // applies when it builds the provider prompt.
-    messages: mergeTrailingToolMessages(input.messages) as ModelMessage[],
+    messages: withToolOutputImages(
+      mergeTrailingToolMessages(input.messages) as ModelMessage[],
+      input.runId,
+      options.toolOutputImages
+    ),
     tools,
     activeTools: [...input.activeTools],
     ...forcedToolChoice(input),

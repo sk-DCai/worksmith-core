@@ -428,6 +428,7 @@ async function buildTools(input: {
       // The runtime run identity, so a registry can scope its tools per RUN and
       // not only per agent (the desk's per-chat folder scope).
       runId: input.runId,
+      modelId: input.modelId,
       ...(input.turn.taskId ? { taskId: input.turn.taskId } : {}),
       ...(input.turn.projectId ? { projectId: input.turn.projectId } : {}),
       ...(input.turn.localFileNodeId ? { localFileNodeId: input.turn.localFileNodeId } : {}),

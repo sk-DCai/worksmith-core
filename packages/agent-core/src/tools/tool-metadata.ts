@@ -107,6 +107,15 @@ export interface GatedToolMetadata {
    */
   readonly targetKind?: ToolTargetKind;
   /**
+   * The kind THIS call's target is, for a tool whose input names either a place
+   * or something that is not one (CL-277 option A: `inspect_output` takes a path
+   * or an artifact version). Pure and input-only, like `summarize`. Absent, or
+   * asked without an input, the static {@link targetKind} applies — so a seam
+   * that forgets to pass the input still runs the filesystem checks (fail
+   * closed). The gate keeps sole ownership of the grant checks either way.
+   */
+  readonly targetKindFor?: (input: unknown) => ToolTargetKind;
+  /**
    * Author the plain-language approval question from validated tool input plus
    * whatever the gate could learn about the target on disk. `facts` is optional
    * so an un-probed caller keeps the input-only wording.
@@ -148,16 +157,22 @@ export function getGatedToolMetadata(toolDefinition: unknown): GatedToolMetadata
 
 /**
  * Whether the gate's filesystem seams — the target probe and the folder-grant
- * preflight — apply to this tool. False for a gated tool whose target is not a
- * path; false too for an ungated tool, which those seams already skip.
+ * preflight — apply to this tool, or to this CALL when `input` is given. False
+ * for a gated tool whose target is not a path; false too for an ungated tool,
+ * which those seams already skip.
  *
  * Read this rather than comparing `targetKind` at the call site, so the default
- * lives in exactly one place.
+ * lives in exactly one place. Every gate seam passes the call's input, so a
+ * tool with {@link GatedToolMetadata.targetKindFor} is judged per call.
  */
-export function hasFilesystemTarget(toolDefinition: unknown): boolean {
+export function hasFilesystemTarget(toolDefinition: unknown, input?: unknown): boolean {
   const metadata = getGatedToolMetadata(toolDefinition);
   if (metadata === undefined) return false;
-  return (metadata.targetKind ?? 'filesystem') === 'filesystem';
+  const kind =
+    input !== undefined && metadata.targetKindFor !== undefined
+      ? metadata.targetKindFor(input)
+      : metadata.targetKind;
+  return (kind ?? 'filesystem') === 'filesystem';
 }
 
 function isGatedToolMetadata(value: unknown): value is GatedToolMetadata {
