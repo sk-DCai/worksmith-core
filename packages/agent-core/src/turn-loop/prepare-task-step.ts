@@ -28,6 +28,11 @@ export function selectTaskActiveToolNames(input: {
 }
 
 /**
+ * L2-4: this cut no longer runs on every step — the step surface is append-only
+ * (`turn-checkpoint.ts`). It survives only as the structural cut inside
+ * `createDefaultCompactionHooks`, a composition-level hook production does not
+ * use.
+ *
  * THE TRIGGER IS TOKENS (plan §3.2-6; build-decisions §13 as corrected
  * 2026-08-20).
  *
