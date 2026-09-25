@@ -282,14 +282,13 @@ describe('the turn context survives a mid-run compaction (L2-3)', () => {
 
   it('a routing hint rides the first step only, inside the block, and never after a compaction (L1-1)', async () => {
     const HINT = 'Routing note: start a task agent for it with start_task.';
-    const scheduler = new CompactionTaskScheduler();
     const seen: ModelStepInput[] = [];
     const result = await runAgentTurn(
       { ...turn, routingHint: HINT, firstStepTool: 'start_task' },
-      ports(script(scheduler, seen)),
-      { compactionScheduler: scheduler }
+      ports(script(seen))
     );
     expect(result.ok).toBe(true);
+    // Step 0, step 1 (refused as an overflow), step 1 again on the compacted surface.
     const [first, second, compacted] = seen;
     if (first === undefined || second === undefined || compacted === undefined)
       throw new Error('expected three steps');
