@@ -284,14 +284,22 @@ describe('in-memory model dispatch recovery', () => {
 // transport failed is interrupted with an unknown outcome; on a resend-safe route
 // (own-key Bedrock, a local model) the loop may re-send it from the checkpoint.
 describe('in-memory durability, a re-send after a transport failure', () => {
+  const descriptor = { modelId: 'test/model', keyReference: 'keychain:provider:test', options: {} };
+  const routes: Record<'bedrock' | 'ollama' | 'openai', TurnCheckpoint['provider']> = {
+    bedrock: { ...descriptor, providerId: 'bedrock' },
+    ollama: { ...descriptor, providerId: 'ollama' },
+    openai: { ...descriptor, providerId: 'openai' },
+  };
   it.each([
     ['bedrock', true],
     ['ollama', true],
     ['openai', false],
   ] as const)('an unknown %s dispatch may be re-sent: %s', async (providerId, resendable) => {
     const durability = createInMemoryTurnDurability();
-    const base = executionCheckpoint();
-    const checkpoint = { ...base, provider: { ...base.provider, providerId } };
+    const checkpoint: TurnCheckpoint = {
+      ...executionCheckpoint(),
+      provider: routes[providerId],
+    };
     await durability.saveInitialCheckpoint(checkpoint);
     const attempt = await durability.beginModelAttempt({
       runId: checkpoint.runId,
