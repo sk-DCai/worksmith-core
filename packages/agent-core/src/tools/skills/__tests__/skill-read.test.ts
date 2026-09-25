@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { LoadedSkillContext } from '@worksmith/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import type { SkillCataloguePort, SkillCatalogueScope } from '../catalogue-port.js';
@@ -25,6 +26,95 @@ function fixture() {
 }
 
 describe('attached skill read boundary', () => {
+  it('returns a verified manifest-relative reference as text without putting it in the prompt', async () => {
+    const { catalogue, readAttached } = fixture();
+    const bytes = new TextEncoder().encode('First inspect the source file.');
+    const sha256 = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const readAttachedFile = vi.fn().mockResolvedValue({
+      status: 'available',
+      file: {
+        path: 'references/checklist.md',
+        bytes,
+        size: bytes.length,
+        sha256,
+        folderHash: `sha256:${'b'.repeat(64)}`,
+      },
+    });
+    const result = await readAttachedSkill(Object.assign(catalogue, { readAttachedFile }), scope, {
+      name: skill.id,
+      path: 'references/checklist.md',
+    });
+    expect(result).toEqual({
+      ok: true,
+      file: {
+        skill: skill.id,
+        path: 'references/checklist.md',
+        kind: 'text',
+        text: 'First inspect the source file.',
+        size: bytes.length,
+        sha256,
+        folderHash: `sha256:${'b'.repeat(64)}`,
+      },
+    });
+    expect(readAttachedFile).toHaveBeenCalledExactlyOnceWith({
+      ...scope,
+      name: skill.id,
+      path: 'references/checklist.md',
+    });
+    expect(readAttached).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '../private',
+    '/private/file',
+    'references/../private',
+    'references//file',
+    'references\\file',
+  ])('rejects unsafe path %s before consulting the catalogue', async (path) => {
+    const { catalogue, readAttached } = fixture();
+    const readAttachedFile = vi.fn();
+    expect(
+      await readAttachedSkill(Object.assign(catalogue, { readAttachedFile }), scope, {
+        name: skill.id,
+        path,
+      })
+    ).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(readAttachedFile).not.toHaveBeenCalled();
+    expect(readAttached).not.toHaveBeenCalled();
+  });
+
+  it('returns only metadata for a verified binary asset', async () => {
+    const { catalogue } = fixture();
+    const bytes = Uint8Array.from([0, 1, 2]);
+    const sha256 = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const readAttachedFile = vi.fn().mockResolvedValue({
+      status: 'available',
+      file: {
+        path: 'assets/icon.bin',
+        bytes,
+        size: bytes.length,
+        sha256,
+        folderHash: `sha256:${'b'.repeat(64)}`,
+      },
+    });
+    expect(
+      await readAttachedSkill(Object.assign(catalogue, { readAttachedFile }), scope, {
+        name: skill.id,
+        path: 'assets/icon.bin',
+      })
+    ).toEqual({
+      ok: true,
+      file: {
+        skill: skill.id,
+        path: 'assets/icon.bin',
+        kind: 'binary',
+        size: bytes.length,
+        sha256,
+        folderHash: `sha256:${'b'.repeat(64)}`,
+      },
+    });
+  });
+
   it('accepts a canonical pack id before consulting the catalogue', async () => {
     const { catalogue, readAttached } = fixture();
     readAttached.mockResolvedValue({
