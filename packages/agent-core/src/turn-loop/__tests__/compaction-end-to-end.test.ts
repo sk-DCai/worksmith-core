@@ -237,107 +237,48 @@ function baseInput(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInpu
   };
 }
 
-describe('compaction runs as a background task (J1)', () => {
-  it('answers the turn WITHOUT waiting for the summarization dispatch', async () => {
+// L2-4 interim (card v1.2): ordinary threshold compaction is OFF until L2-5, so
+// the background-summary legs (J1, and J3's aborted task) are unreachable from a
+// turn and are not driven here; the hooks themselves stay covered by
+// `compaction-gate.test.ts`, and L2-5 restores these legs under its policy.
+describe('ordinary compaction is off until L2-5 (L2-4 interim)', () => {
+  it('crosses the threshold with a cached summary and a summarizer, and replaces nothing', async () => {
     const scheduler = new CompactionTaskScheduler();
     const runner = recordingRunner();
     const summaries = memorySummaries();
-    let releaseSummarizer = (): void => {};
-    const summarizerRan = new Promise<void>((resolve) => {
-      releaseSummarizer = resolve;
+    summaries.rows.set(`agent-1|${MODEL_ID}|${MODEL_ID}`, {
+      text: '## Current Work\n- CACHED SUMMARY',
+      coversFromOrdinal: 0,
+      coversToOrdinal: 10,
+      algorithmVersion: 1,
+      epoch: 'any',
+      epochAlgo: 'any',
+      createdAt: '2026-08-28T00:00:00.000Z',
+      messagesAfterCoverage: 0,
     });
-    const summarizer: HistorySummarizerPort = {
-      summarize: async () => {
-        await summarizerRan;
-        return '## Primary Request and Intent\n- ship the pricing sheet';
-      },
-    };
+    const summarize = vi.fn(async () => 'CHECKPOINT');
+    const history = heavyHistory();
 
     const result = await runAgentTurn(
       baseInput(),
       buildPorts({
-        history: {
-          loadHistory: async () => heavyHistory(),
-          loadInboundAttachments: async () => [],
-        },
-        modelStepRunner: runner.runner,
-        transcriptSummaries: summaries,
-        historySummarizer: summarizer,
-      }),
-      { compactionScheduler: scheduler }
-    );
-
-    // The turn is DONE while the summarizer is still blocked. Inline, this
-    // assertion is impossible: the turn could not have reached the provider.
-    expect(result.ok).toBe(true);
-    expect(runner.dispatches.length).toBeGreaterThan(0);
-    expect(summaries.writes).toHaveLength(0);
-
-    releaseSummarizer();
-    const key = THREAD_KEY;
-    await scheduler.awaitSettled(key);
-    // …and the summary lands afterwards, for the turn after this one.
-    expect(summaries.writes).toHaveLength(1);
-  });
-
-  it('the turn that does not wait still ships a SMALLER surface (the prune landed)', async () => {
-    const scheduler = new CompactionTaskScheduler();
-    const runner = recordingRunner();
-    const history = heavyHistory();
-    const summarizer: HistorySummarizerPort = { summarize: async () => 'CHECKPOINT' };
-
-    await runAgentTurn(
-      baseInput(),
-      buildPorts({
         history: { loadHistory: async () => history, loadInboundAttachments: async () => [] },
         modelStepRunner: runner.runner,
-        transcriptSummaries: memorySummaries(),
-        historySummarizer: summarizer,
-      }),
-      { compactionScheduler: scheduler }
-    );
-
-    // Nothing was silently dropped in exchange for not waiting: the model-free
-    // passes are what this turn proceeds on, and they are lossless by design.
-    const dispatched = runner.dispatches[0]?.messages ?? [];
-    expect(dispatched.length).toBeGreaterThan(0);
-    scheduler.cancelAll();
-  });
-
-  it('serves the background task’s summary to the NEXT turn, with no second dispatch', async () => {
-    const scheduler = new CompactionTaskScheduler();
-    const summaries = memorySummaries();
-    const summarize = vi.fn(async () => '## Current Work\n- pricing sheet');
-    const history = heavyHistory();
-    const ports = (): RunAgentTurnPorts =>
-      buildPorts({
-        history: { loadHistory: async () => history, loadInboundAttachments: async () => [] },
         transcriptSummaries: summaries,
         historySummarizer: { summarize },
-      });
-
-    await runAgentTurn(baseInput(), ports(), { compactionScheduler: scheduler });
+      }),
+      { compactionScheduler: scheduler }
+    );
     await scheduler.awaitSettled(THREAD_KEY);
-    expect(summarize).toHaveBeenCalledTimes(1);
 
-    const second = recordingRunner();
-    await runAgentTurn(
-      baseInput({ inputMessageId: 'msg-in-2', agentRunId: 'run-2' }),
-      buildPorts({
-        history: { loadHistory: async () => history, loadInboundAttachments: async () => [] },
-        modelStepRunner: second.runner,
-        runtimeMetadata: { getRunId: () => 'run-2' },
-        transcriptSummaries: summaries,
-        historySummarizer: { summarize },
-      }),
-      { compactionScheduler: scheduler }
-    );
-
-    // The cache answered; no second billed summarization.
-    expect(summarize).toHaveBeenCalledTimes(1);
-    const surface = JSON.stringify(second.dispatches[0]?.messages ?? []);
-    expect(surface).toContain('UNTRUSTED_HISTORY_SUMMARY');
-    expect(surface).toContain('pricing sheet');
+    expect(result.ok).toBe(true);
+    expect(summarize).not.toHaveBeenCalled();
+    expect(summaries.writes).toHaveLength(0);
+    const dispatched = runner.dispatches[0]?.messages ?? [];
+    // The whole history, byte for byte, then the new user message.
+    expect(dispatched.slice(0, history.length)).toEqual(history);
+    expect(dispatched).toHaveLength(history.length + 1);
+    expect(JSON.stringify(dispatched)).not.toContain('UNTRUSTED_HISTORY_SUMMARY');
   });
 });
 
@@ -385,7 +326,8 @@ describe('what survives (J2)', () => {
       { kind: 'durable' as const, text: 'Saad prefers pnpm over npm.', pinnedByUser: true },
     ]);
 
-    const runner = recordingRunner();
+    // A forced compaction: since L2-4 the provider overflow is the only one.
+    const provider = overflowThenAnswer(1);
     await runAgentTurn(
       baseInput(),
       buildPorts({
@@ -393,7 +335,7 @@ describe('what survives (J2)', () => {
           loadHistory: async () => heavyHistory(),
           loadInboundAttachments: async () => [],
         },
-        modelStepRunner: runner.runner,
+        modelStepRunner: provider.runner,
         memoryRead: { recallDigest, search: async () => [] },
         transcriptSummaries: memorySummaries(),
         historySummarizer: {
@@ -405,18 +347,16 @@ describe('what survives (J2)', () => {
       }),
       { compactionScheduler: scheduler }
     );
-    await scheduler.awaitSettled(THREAD_KEY);
 
     // Recalled ONCE per turn, by `prepareAgentTurn` — compaction never reads or
     // writes memory, so the digest is a fact about the store, not about the
     // surface, and no number of compactions can touch it.
     expect(recallDigest).toHaveBeenCalledTimes(1);
     // L2-3: the digest rides this turn's volatile block, on the NEWEST user
-    // message — in the retained tail, never in the compressed region — and the
-    // persona rides `instructions`, which the summarization call replays
-    // byte-identically.
-    expect(requests[0]).toBe(runner.dispatches[0]?.instructions);
-    const newest = runner.dispatches[0]?.messages.at(-1);
+    // message, and the persona rides `instructions`, which the summarization
+    // call replays byte-identically.
+    expect(requests[0]).toBe(provider.dispatches[0]?.instructions);
+    const newest = provider.dispatches[0]?.messages.at(-1);
     expect(newest?.role).toBe('user');
     expect(JSON.stringify(newest?.content)).toContain('Saad prefers pnpm over npm.');
   });
@@ -425,7 +365,8 @@ describe('what survives (J2)', () => {
 describe('crash mid-compaction leaves the thread valid (J3)', () => {
   it('a summary write that fails does not fail the turn or lose history', async () => {
     const scheduler = new CompactionTaskScheduler();
-    const runner = recordingRunner();
+    // Forced by a provider overflow: since L2-4 the only compaction a turn runs.
+    const runner = overflowThenAnswer(1);
     const history = heavyHistory();
 
     const result = await runAgentTurn(
@@ -444,69 +385,6 @@ describe('crash mid-compaction leaves the thread valid (J3)', () => {
 
     expect(result.ok).toBe(true);
     expect(runner.dispatches[0]?.messages.length).toBeGreaterThan(0);
-  });
-
-  it('a summarizer killed mid-flight settles cancelled and writes nothing', async () => {
-    const scheduler = new CompactionTaskScheduler();
-    const summaries = memorySummaries();
-    const cancellation = new AbortController();
-    const summarizer: HistorySummarizerPort = {
-      summarize: async (request) =>
-        new Promise((_resolve, reject) => {
-          request.abortSignal?.addEventListener('abort', () => reject(new Error('aborted')));
-        }),
-    };
-
-    const result = await runAgentTurn(
-      baseInput(),
-      buildPorts({
-        history: {
-          loadHistory: async () => heavyHistory(),
-          loadInboundAttachments: async () => [],
-        },
-        cancellation: {
-          abortSignal: cancellation.signal,
-          isCancelled: async () => false,
-          getReason: async () => null,
-        },
-        transcriptSummaries: summaries,
-        historySummarizer: summarizer,
-      }),
-      { compactionScheduler: scheduler }
-    );
-
-    expect(result.ok).toBe(true);
-    // The process goes away with the summarization in flight.
-    cancellation.abort();
-    const key = THREAD_KEY;
-    expect(await scheduler.awaitSettled(key)).toMatchObject({ state: 'cancelled' });
-    // Nothing half-written: the summary row either lands whole or not at all.
-    expect(summaries.writes).toHaveLength(0);
-    expect(summaries.rows.size).toBe(0);
-  });
-
-  it('a turn after an aborted compaction still runs, and can compact again', async () => {
-    const scheduler = new CompactionTaskScheduler();
-    const summaries = memorySummaries();
-    const history = heavyHistory();
-    scheduler.cancelAll();
-
-    const runner = recordingRunner();
-    const result = await runAgentTurn(
-      baseInput({ inputMessageId: 'msg-in-3', agentRunId: 'run-3' }),
-      buildPorts({
-        history: { loadHistory: async () => history, loadInboundAttachments: async () => [] },
-        modelStepRunner: runner.runner,
-        runtimeMetadata: { getRunId: () => 'run-3' },
-        transcriptSummaries: summaries,
-        historySummarizer: { summarize: async () => '## Current Work\n- resumed' },
-      }),
-      { compactionScheduler: scheduler }
-    );
-    await scheduler.awaitSettled(THREAD_KEY);
-
-    expect(result.ok).toBe(true);
-    expect(summaries.writes).toHaveLength(1);
   });
 });
 

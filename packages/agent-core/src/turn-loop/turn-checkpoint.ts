@@ -6,7 +6,7 @@ import { err, ok, type Result } from '../shared/result.js';
 import { canonicalHash } from './canonical-hash.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import { assembleStepContext } from './context-compaction.js';
-import { prepareStepMessages, selectTaskActiveToolNames } from './prepare-task-step.js';
+import { selectTaskActiveToolNames } from './prepare-task-step.js';
 import { safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   opaqueToolSchemaInstanceIdentity,
@@ -76,9 +76,11 @@ export async function buildCheckpoint(input: {
           messages: input.messages,
         });
     // L2-3: a mid-run compaction must not strip this turn's context block.
+    // L2-4: no per-step cut. The surface only grows at the end between
+    // compactions, so every step re-reads the one before it from cache.
     const messages = input.skipAssembly
       ? assembled.messages
-      : carryTurnContext(input.messages, prepareStepMessages<ModelMessage>(assembled.messages));
+      : carryTurnContext(input.messages, assembled.messages);
     // L2-3: one tool list for every step, suspended or resumed. Emptying it
     // while suspended changed the bytes a resumed step sent (and on Bedrock an
     // empty tool list is not a safe way to stop tool calls, CL-201); a

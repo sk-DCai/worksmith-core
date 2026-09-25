@@ -239,9 +239,9 @@ export async function runAgentTurn(
       ...(options.compaction?.pruner ? { pruner: options.compaction.pruner } : {}),
     },
     provider: () => describedProvider,
-    // Summarization runs as a background CompactTask (see `compaction-task.ts`)
-    // so the interactive turn never waits on it. The overflow arm still blocks:
-    // there, the provider has already refused the request.
+    // L2-4 interim: only `overflowHooks` is wired. No step is compacted on a
+    // threshold, so history only grows at the end; a provider overflow is the
+    // one forced compaction, and it blocks (the request was already refused).
     scheduler: options.compactionScheduler ?? compactionTasks,
   });
 
@@ -270,7 +270,6 @@ export async function runAgentTurn(
       steps: [],
       uiMessages: [],
       availableToolNames,
-      hooks: compaction.hooks,
       capabilityEpoch,
     });
     if (!built.ok) return built;
@@ -762,7 +761,6 @@ export async function runAgentTurn(
           ? { privateUiMessage: currentCheckpoint.privateUiMessage }
           : {}),
       availableToolNames,
-      hooks: compaction.hooks,
       capabilityEpoch,
       ...(durableStepError ? { terminalError: durableStepError } : {}),
       ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),

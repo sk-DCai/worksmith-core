@@ -10,6 +10,7 @@
 
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
+import { safeLogContext } from './safe-errors.js';
 import { buildCheckpoint } from './turn-checkpoint.js';
 import type { RunAgentTurnInput, RunAgentTurnPorts, TurnCheckpoint } from './types.js';
 
@@ -38,6 +39,14 @@ export async function compactForOverflow(input: {
   readonly capabilityEpoch: CapabilityEpoch;
   readonly availableToolNames: readonly string[];
 }): Promise<TurnCheckpoint | null> {
+  // L2-4: ordinary compaction is off, so this is the ONLY path that rewrites a
+  // surface mid-run. Say so every time, so a forced compaction is never mistaken
+  // for policy.
+  input.ports.logger.warn('context compaction forced by a provider overflow', {
+    runId: input.checkpoint.runId,
+    stepNumber: input.checkpoint.stepIndex,
+    ...safeLogContext('context_compaction_forced'),
+  });
   const current = input.checkpoint;
   const rebuilt = await buildCheckpoint({
     ports: input.ports,

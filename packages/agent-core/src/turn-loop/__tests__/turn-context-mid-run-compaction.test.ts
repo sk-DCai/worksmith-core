@@ -1,12 +1,11 @@
 // L2-3: a compaction in the MIDDLE of a run must not strip the turn's context.
 //
 // Driven through the real `runAgentTurn`, the way production reaches it: step 0
-// writes a long answer and calls a tool, so step 1 is past the trigger and
-// schedules a background summary; once that lands, step 2 is served the cached
-// summary and it replaces the region holding the turn's newest user message,
-// the one place recalled memory and a mentioned skill's body live since L2-3.
-// (Long assistant prose, not a long tool result: the model-free pruner clears
-// old tool output before any summary is needed.)
+// writes a long answer and calls a tool; step 1's first dispatch is refused as a
+// provider context overflow, the ONLY compaction left since L2-4 switched the
+// threshold path off. The forced summary replaces the region holding the turn's
+// newest user message, the one place recalled memory and a mentioned skill's
+// body live since L2-3, and step 1 is retried on the compacted surface.
 
 import { type ModelMessage, type ToolSet, tool, type UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
@@ -18,7 +17,6 @@ import type {
 } from '../../projection/transcript-summary-port.js';
 import { ok } from '../../shared/result.js';
 import { SUMMARY_OPEN } from '../compaction-survival.js';
-import { CompactionTaskScheduler, compactionTaskKey } from '../compaction-task.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
 import { ModelDispatchError } from '../model-dispatch-error.js';
@@ -34,9 +32,8 @@ const MODEL_ID = 'claude-sonnet-4-5';
 const FACT = 'Saad prefers pnpm over npm.';
 const SKILL_STEP = 'FINAL WORKFLOW STEP';
 const TAG = 'WORKSMITH_TURN_CONTEXT';
-const THREAD_KEY = compactionTaskKey({ agentId: 'agent-1', source: MODEL_ID, model: MODEL_ID });
 
-/** Far past the 136 000-token trigger on its own, so step 1 must compact. */
+/** A region worth condensing: the summary is far smaller than this. */
 const LONG_ANSWER = 'context '.repeat(90_000);
 
 function summaries(): TranscriptSummaryPort {
@@ -213,37 +210,49 @@ function blockText(messages: readonly ModelMessage[]): string {
 }
 
 /**
- * Step 0 and 1 call a tool; step 1 first waits for the background summary its
- * own assembly scheduled, so step 2 is the first to be served it. `crashAt`
- * throws on that step instead, leaving the compacted checkpoint behind.
+ * Step 0 calls a tool after a long answer. Step 1's first dispatch is refused as
+ * over the context window; its retry, on the compacted surface, calls the tool
+ * again, so step 2 also starts from that surface. `crashAt` throws on that step
+ * instead, leaving the compacted checkpoint behind.
  */
 function script(
-  scheduler: CompactionTaskScheduler,
   seen: ModelStepInput[],
   crashAt?: number
 ): (input: ModelStepInput) => Promise<ModelStepResult> {
+  let refused = false;
   return async (input) => {
     seen.push(input);
     if (input.stepIndex === crashAt) {
       throw new ModelDispatchError('pre_acceptance', 'worker interrupted before provider accept');
     }
-    if (input.stepIndex === 1) await scheduler.awaitSettled(THREAD_KEY);
+    if (input.stepIndex === 1 && !refused) {
+      refused = true;
+      const cause = Object.assign(new Error('context window exceeded'), {
+        data: { error: { code: 'context_length_exceeded' } },
+      });
+      throw new ModelDispatchError('pre_acceptance', 'context window exceeded', cause);
+    }
     return input.stepIndex < 2 ? readBig(input) : answer('done');
   };
 }
 
 describe('the turn context survives a mid-run compaction (L2-3)', () => {
   it('keeps recalled memory and a mentioned skill body, byte for byte and exactly once', async () => {
-    const scheduler = new CompactionTaskScheduler();
     const seen: ModelStepInput[] = [];
-    const result = await runAgentTurn(turn, ports(script(scheduler, seen)), {
-      compactionScheduler: scheduler,
+    const warnings: string[] = [];
+    const base = ports(script(seen));
+    const result = await runAgentTurn(turn, {
+      ...base,
+      logger: { ...base.logger, warn: (message) => warnings.push(message) },
     });
     expect(result.ok).toBe(true);
+    // Step 0, step 1 (refused), step 1 again on the compacted surface, step 2.
     const [first, , compacted] = seen;
-    if (first === undefined || compacted === undefined) throw new Error('expected three steps');
-    // Step 2 really was compacted mid-run: it opens on the summary framing, and
-    // the person's message is gone from the surface.
+    if (first === undefined || compacted === undefined) throw new Error('expected the retry');
+    expect(compacted.stepIndex).toBe(1);
+    expect(warnings).toContain('context compaction forced by a provider overflow');
+    // The retry really was compacted: it opens on the summary framing, and the
+    // person's message is gone from the surface.
     expect(JSON.stringify(compacted.messages[0]?.content)).toContain(SUMMARY_OPEN);
     expect(JSON.stringify(compacted.messages)).not.toContain('Summarise the big file');
     expect(blocks(compacted.messages)).toHaveLength(1);
@@ -254,18 +263,14 @@ describe('the turn context survives a mid-run compaction (L2-3)', () => {
   });
 
   it('still has it after a crash and resume from the compacted checkpoint', async () => {
-    const scheduler = new CompactionTaskScheduler();
     const durability = createInMemoryTurnDurability();
     const seen: ModelStepInput[] = [];
-    const crashed = await runAgentTurn(turn, ports(script(scheduler, seen, 2), durability), {
-      compactionScheduler: scheduler,
+    const crashed = await runAgentTurn(turn, ports(script(seen, 2), durability), {
       maxModelAttempts: 1,
     });
     expect(crashed.ok).toBe(false);
     const resumed: ModelStepInput[] = [];
-    const finished = await runAgentTurn(turn, ports(script(scheduler, resumed), durability), {
-      compactionScheduler: scheduler,
-    });
+    const finished = await runAgentTurn(turn, ports(script(resumed), durability));
     expect(finished.ok).toBe(true);
     const step = resumed[0];
     if (step === undefined) throw new Error('expected the resumed step');
