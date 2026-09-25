@@ -120,12 +120,22 @@ function responseHeaders(cause: unknown): unknown {
 
 /** No HTTP answer at all, and the transport said why: the request never got a response. */
 function hasTransportErrorCode(cause: unknown): boolean {
+  return transportErrorCode(cause) !== undefined;
+}
+
+/**
+ * The network errno or undici code a failure carries down its cause chain, or
+ * undefined. Only those codes are returned, so the diagnostic line that prints
+ * it can never print anything else a provider put in `code`.
+ */
+export function transportErrorCode(cause: unknown): string | undefined {
   let current = cause;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
-    if (typeof current !== 'object' || current === null) return false;
+    if (typeof current !== 'object' || current === null) return undefined;
     const candidate = current as { readonly code?: unknown; readonly cause?: unknown };
-    if (typeof candidate.code === 'string' && isTransportErrorCode(candidate.code)) return true;
+    if (typeof candidate.code === 'string' && isTransportErrorCode(candidate.code))
+      return candidate.code;
     current = candidate.cause;
   }
-  return false;
+  return undefined;
 }

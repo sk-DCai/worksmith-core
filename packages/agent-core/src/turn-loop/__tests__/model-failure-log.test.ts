@@ -174,7 +174,7 @@ describe('the R21 line: a run that settles outcome_unknown says why, once, redac
     expect(formatted).toContain(
       ' provider=bedrock model=anthropic/claude-test error=AI_APICallError'
     );
-    expect(formatted).toContain(' status=529 code=overloaded_error message="');
+    expect(formatted).toContain(' status=529 code=overloaded_error transport=none message="');
     for (const secret of [
       'ops@example.com',
       'bedrock-api-key',
@@ -451,6 +451,47 @@ describe('formatProviderStreamDiagnostic', () => {
     expect(formatted.length).toBeLessThanOrEqual(MAX_PROVIDER_STREAM_LINE_CHARS);
   });
 
+  // H3's live run left only "status=none code=none" behind a connect timeout,
+  // so nobody could tell from the log whether the transport retry saw a
+  // network failure. The line now names the transport's own code.
+  it('names the transport code of a failure that never reached the provider', () => {
+    const line = providerStreamDiagnostic({
+      runId: 'run-1',
+      attemptId: 'attempt-1',
+      provider: { providerId: 'bedrock', modelId: 'm' },
+      failure: new ModelDispatchError(
+        'unknown',
+        'stream failed',
+        new APICallError({
+          message: 'Cannot connect to API: Connect Timeout Error',
+          url: 'https://bedrock-runtime.example',
+          requestBodyValues: {},
+          cause: Object.assign(new Error('Connect Timeout Error'), {
+            code: 'UND_ERR_CONNECT_TIMEOUT',
+          }),
+        })
+      ),
+    });
+    expect(line.transportCode).toBe('UND_ERR_CONNECT_TIMEOUT');
+    expect(formatProviderStreamDiagnostic(line)).toContain(
+      ' status=none code=none transport=UND_ERR_CONNECT_TIMEOUT message="'
+    );
+  });
+
+  it('never prints a code that is not a network errno or an undici code', () => {
+    const line = providerStreamDiagnostic({
+      runId: 'run-1',
+      attemptId: 'attempt-1',
+      provider: { providerId: 'bedrock', modelId: 'm' },
+      failure: new ModelDispatchError(
+        'unknown',
+        'stream failed',
+        Object.assign(new Error('boom'), { code: 'sk-not-a-code with spaces' })
+      ),
+    });
+    expect(line.transportCode).toBeUndefined();
+  });
+
   it('spells an absent status and code as none', () => {
     const formatted = formatProviderStreamDiagnostic({
       runId: 'run-1',
@@ -461,7 +502,7 @@ describe('formatProviderStreamDiagnostic', () => {
       message: 'fetch failed',
     });
     expect(formatted).toBe(
-      '[model-stream] run=run-1 attempt=attempt-1 provider=openai model=gpt-test error=TypeError status=none code=none message="fetch failed"'
+      '[model-stream] run=run-1 attempt=attempt-1 provider=openai model=gpt-test error=TypeError status=none code=none transport=none message="fetch failed"'
     );
   });
 });

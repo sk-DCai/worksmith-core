@@ -11,6 +11,7 @@
 import type { ModelDispatchError } from './model-dispatch-error.js';
 import { apiCallStatusCode, providerErrorCode } from './recovery-policy.js';
 import { safeLogContext } from './safe-errors.js';
+import { transportErrorCode } from './transport-retry.js';
 import type { Logger, ProviderDescriptor } from './types.js';
 
 /** The logger message the provider-stream line rides under; a consumer keys on it. */
@@ -28,6 +29,8 @@ export interface ProviderStreamDiagnostic {
   readonly statusCode?: number;
   /** The provider's own error type/code when the SDK exposed one. */
   readonly providerCode?: string;
+  /** The network errno or undici code, when the request never got an answer. */
+  readonly transportCode?: string;
   /** The error's MESSAGE after redaction — never its body, headers or prompt. */
   readonly message: string;
 }
@@ -139,6 +142,7 @@ export function providerStreamDiagnostic(
   const error = providerError(input.failure);
   const statusCode = apiCallStatusCode(input.failure.cause);
   const providerCode = providerErrorCode(input.failure.cause);
+  const transportCode = transportErrorCode(input.failure.cause);
   return {
     runId: identifier(input.runId, MAX_ID_CHARS),
     attemptId: identifier(input.attemptId, MAX_ID_CHARS),
@@ -149,6 +153,7 @@ export function providerStreamDiagnostic(
     ...(providerCode === undefined
       ? {}
       : { providerCode: identifier(providerCode, MAX_NAME_CHARS) }),
+    ...(transportCode === undefined ? {} : { transportCode }),
     message: redactProviderErrorMessage(error.message),
   };
 }
@@ -159,7 +164,8 @@ export function formatProviderStreamDiagnostic(diagnostic: ProviderStreamDiagnos
     `[model-stream] run=${diagnostic.runId} attempt=${diagnostic.attemptId}` +
     ` provider=${diagnostic.providerId} model=${diagnostic.modelId}` +
     ` error=${diagnostic.errorName} status=${diagnostic.statusCode ?? 'none'}` +
-    ` code=${diagnostic.providerCode ?? 'none'} message="${diagnostic.message}"`;
+    ` code=${diagnostic.providerCode ?? 'none'} transport=${diagnostic.transportCode ?? 'none'}` +
+    ` message="${diagnostic.message}"`;
   return bounded(line, MAX_PROVIDER_STREAM_LINE_CHARS);
 }
 
@@ -175,7 +181,10 @@ export function isProviderStreamDiagnostic(context: unknown): context is Provide
     typeof candidate.errorName === 'string' &&
     typeof candidate.message === 'string' &&
     (candidate.statusCode === undefined || typeof candidate.statusCode === 'number') &&
-    (candidate.providerCode === undefined || typeof candidate.providerCode === 'string')
+    (candidate.providerCode === undefined || typeof candidate.providerCode === 'string') &&
+    (candidate.transportCode === undefined ||
+      (typeof candidate.transportCode === 'string' &&
+        /^[A-Z][A-Z0-9_]{1,47}$/u.test(candidate.transportCode)))
   );
 }
 
