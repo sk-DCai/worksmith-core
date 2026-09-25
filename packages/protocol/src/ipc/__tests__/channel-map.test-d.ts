@@ -54,6 +54,7 @@ import {
   taskStepPageSchema,
   taskTurnSchema,
 } from '../../entities/index.js';
+import { verifiedSkillSchema } from '../../entities/skill-definition.js';
 import {
   ackRunRequestSchema,
   ackRunResponseSchema,
@@ -273,6 +274,83 @@ const a2aChannelDefinitions = {
 interface A2AChannels extends Readonly<typeof a2aChannelDefinitions> {}
 const a2aChannels: A2AChannels = a2aChannelDefinitions;
 
+const agentChannelDefinitions = {
+  recoverRuntime: defineChannel({
+    request: z.undefined(),
+    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+  startRun: defineChannel({
+    request: startRunRequestSchema,
+    response: startRunResponseSchema,
+  }),
+  getRun: defineChannel({
+    request: getRunRequestSchema,
+    response: getRunResponseSchema,
+  }),
+  getRunUsage: defineChannel({
+    request: withSerializedByteCap(
+      z
+        .object({
+          runId: runtimeIdSchema,
+          cursor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+        })
+        .strict(),
+      RUNTIME_LIMITS.requestBytes,
+      'Get-run-usage request'
+    ),
+    response: publicResponseSchema(z.object({ usage: runUsagePageSchema }).strict()),
+  }),
+  stopRun: defineChannel({
+    request: stopRunRequestSchema,
+    response: stopRunResponseSchema,
+  }),
+  subscribeRun: defineStreamChannel({
+    request: subscribeRunRequestSchema,
+    response: subscribeRunResponseSchema,
+    delivery: runStreamDeliverySchema,
+    control: runStreamControlSchema,
+    exchange: subscribeRunExchangeSchema,
+    checkpoint: runStreamLifecycleCheckpointSchema,
+    createStateValidator: createRunStreamSubscriptionValidator,
+  }),
+  ackRun: defineChannel({
+    request: ackRunRequestSchema,
+    response: ackRunResponseSchema,
+  }),
+  listApprovals: defineChannel({
+    request: withSerializedByteCap(
+      z.object({ runId: runtimeIdSchema }).strict(),
+      RUNTIME_LIMITS.requestBytes,
+      'Approval-list request'
+    ),
+    response: publicResponseSchema(
+      z.object({ approval: approvalRequestSchema.nullable() }).strict()
+    ),
+  }),
+  resolveApproval: defineChannel({
+    request: withSerializedByteCap(
+      z
+        .object({
+          clientRequestId: runtimeIdSchema,
+          runId: runtimeIdSchema,
+          approvalId: runtimeIdSchema,
+          approved: z.boolean(),
+          token: approvalTokenSchema,
+          // W3 (§D6): 'always' additionally mints a standing grant. Defaults to
+          // 'once' so existing W1 callers that omit it keep working unchanged.
+          grantMode: grantModeSchema.default('once'),
+        })
+        .strict(),
+      RUNTIME_LIMITS.requestBytes,
+      'Resolve-approval request'
+    ),
+    response: publicResponseSchema(z.object({ run: runtimeRunSchema }).strict()),
+  }),
+} as const;
+
+interface AgentChannels extends Readonly<typeof agentChannelDefinitions> {}
+const agentChannels: AgentChannels = agentChannelDefinitions;
+
 const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
@@ -309,79 +387,7 @@ const channelMapBase = {
   },
 
   /** Agent utility process. */
-  agent: {
-    recoverRuntime: defineChannel({
-      request: z.undefined(),
-      response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
-    }),
-    startRun: defineChannel({
-      request: startRunRequestSchema,
-      response: startRunResponseSchema,
-    }),
-    getRun: defineChannel({
-      request: getRunRequestSchema,
-      response: getRunResponseSchema,
-    }),
-    getRunUsage: defineChannel({
-      request: withSerializedByteCap(
-        z
-          .object({
-            runId: runtimeIdSchema,
-            cursor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-          })
-          .strict(),
-        RUNTIME_LIMITS.requestBytes,
-        'Get-run-usage request'
-      ),
-      response: publicResponseSchema(z.object({ usage: runUsagePageSchema }).strict()),
-    }),
-    stopRun: defineChannel({
-      request: stopRunRequestSchema,
-      response: stopRunResponseSchema,
-    }),
-    subscribeRun: defineStreamChannel({
-      request: subscribeRunRequestSchema,
-      response: subscribeRunResponseSchema,
-      delivery: runStreamDeliverySchema,
-      control: runStreamControlSchema,
-      exchange: subscribeRunExchangeSchema,
-      checkpoint: runStreamLifecycleCheckpointSchema,
-      createStateValidator: createRunStreamSubscriptionValidator,
-    }),
-    ackRun: defineChannel({
-      request: ackRunRequestSchema,
-      response: ackRunResponseSchema,
-    }),
-    listApprovals: defineChannel({
-      request: withSerializedByteCap(
-        z.object({ runId: runtimeIdSchema }).strict(),
-        RUNTIME_LIMITS.requestBytes,
-        'Approval-list request'
-      ),
-      response: publicResponseSchema(
-        z.object({ approval: approvalRequestSchema.nullable() }).strict()
-      ),
-    }),
-    resolveApproval: defineChannel({
-      request: withSerializedByteCap(
-        z
-          .object({
-            clientRequestId: runtimeIdSchema,
-            runId: runtimeIdSchema,
-            approvalId: runtimeIdSchema,
-            approved: z.boolean(),
-            token: approvalTokenSchema,
-            // W3 (§D6): 'always' additionally mints a standing grant. Defaults to
-            // 'once' so existing W1 callers that omit it keep working unchanged.
-            grantMode: grantModeSchema.default('once'),
-          })
-          .strict(),
-        RUNTIME_LIMITS.requestBytes,
-        'Resolve-approval request'
-      ),
-      response: publicResponseSchema(z.object({ run: runtimeRunSchema }).strict()),
-    }),
-  },
+  agent: agentChannels,
 
   /** Data-access surface, owned by the agent process (ARCHITECTURE.md §11). */
   store: {
@@ -713,6 +719,21 @@ const channelMapBase = {
    * so every open surface reconciles from one authoritative response.
    */
   skills: {
+    list: defineChannel({
+      request: z.undefined(),
+      response: publicResponseSchema(z.array(verifiedSkillSchema)),
+    }),
+    install: defineChannel({
+      request: z.object({}).strict(),
+      response: publicResponseSchema(z.array(verifiedSkillSchema)),
+    }),
+    remove: defineChannel({
+      request: requestCap(
+        z.object({ id: z.string().regex(/^pack:[a-z0-9]+(?:-[a-z0-9]+)*$/u) }).strict(),
+        'Remove-skill request'
+      ),
+      response: publicResponseSchema(z.array(verifiedSkillSchema)),
+    }),
     getSettings: defineChannel({
       request: z.undefined(),
       response: publicResponseSchema(skillSettingsSchema),

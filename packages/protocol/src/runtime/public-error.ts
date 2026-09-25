@@ -6,6 +6,7 @@ export const publicErrorCodeSchema = z.enum([
   'payload_too_large',
   'not_found',
   'conflict',
+  'skill_capacity_reached',
   'credential_unavailable',
   'managed_account_required',
   'permission_denied',
@@ -52,6 +53,10 @@ export const PUBLIC_ERROR_DEFINITIONS = {
     message: 'The request conflicted with current state.',
     retryable: true,
     action: 'retry',
+  },
+  skill_capacity_reached: {
+    message: "There's no room for another skill. Remove one first.",
+    retryable: false,
   },
   credential_unavailable: {
     message: 'The selected connection is unavailable.',

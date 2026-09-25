@@ -4,9 +4,12 @@ import {
   setSkillEnabledRequestSchema,
   skillSettingsSchema,
 } from '../entities/index.js';
+import { verifiedSkillSchema } from '../entities/skill-definition.js';
 import { publicResponseSchema } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
 import { requestCap } from './channel-schemas.js';
+
+const installedSetResponse = publicResponseSchema(z.array(verifiedSkillSchema));
 
 /**
  * Durable skill decisions (QA 2026-08-04 #6). The plugin-detail switch is
@@ -18,6 +21,21 @@ import { requestCap } from './channel-schemas.js';
  * so every open surface reconciles from one authoritative response.
  */
 const skillsChannelDefinitions = {
+  list: defineChannel({
+    request: z.undefined(),
+    response: installedSetResponse,
+  }),
+  install: defineChannel({
+    request: z.object({}).strict(),
+    response: installedSetResponse,
+  }),
+  remove: defineChannel({
+    request: requestCap(
+      z.object({ id: z.string().regex(/^pack:[a-z0-9]+(?:-[a-z0-9]+)*$/u) }).strict(),
+      'Remove-skill request'
+    ),
+    response: installedSetResponse,
+  }),
   getSettings: defineChannel({
     request: z.undefined(),
     response: publicResponseSchema(skillSettingsSchema),

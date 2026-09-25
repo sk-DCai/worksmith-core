@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { skillDefinitionSchema } from '../src/entities/skill-definition.js';
+import {
+  loadedSkillContextSchema,
+  skillDefinitionSchema,
+} from '../src/entities/skill-definition.js';
 
 const hash = `sha256:${'a'.repeat(64)}`;
 const base = {
@@ -23,6 +26,17 @@ const base = {
 };
 
 describe('Agent Skills v2 definition', () => {
+  it('admits an installed loaded body with the same bounded context contract', () => {
+    const context = {
+      kind: 'verified-installed',
+      skills: [{ id: 'pack:pdf-processing', version: '1.0.0', contentHash: hash, body: '# Body' }],
+    };
+    expect(loadedSkillContextSchema.safeParse(context).success).toBe(true);
+    expect(loadedSkillContextSchema.safeParse({ ...context, kind: 'unverified' }).success).toBe(
+      false
+    );
+  });
+
   it('accepts a pack identity, full spec description and folder provenance', () => {
     expect(skillDefinitionSchema.safeParse(base).success).toBe(true);
   });

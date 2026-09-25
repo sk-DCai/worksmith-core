@@ -23,6 +23,7 @@ import {
   PROVIDER_REGISTRY,
   providerDescriptorSchema,
   providerOptionsSchema,
+  publicErrorSchema,
   RUNTIME_LIMITS,
   RunStreamEnvelopeLifecycleValidator,
   runStatusSchema,
@@ -1555,6 +1556,19 @@ describe('W1 response parsing', () => {
         ok: false,
         error: { ...mapped, message: sentinel.message },
       }).success
+    ).toBe(false);
+  });
+
+  it('uses only the fixed, nonretryable installed-skill capacity message', () => {
+    const error = createPublicError('skill_capacity_reached');
+    expect(error).toEqual({
+      code: 'skill_capacity_reached',
+      message: "There's no room for another skill. Remove one first.",
+      retryable: false,
+    });
+    expect(publicErrorSchema.safeParse(error).success).toBe(true);
+    expect(
+      publicErrorSchema.safeParse({ ...error, message: 'private install detail' }).success
     ).toBe(false);
   });
 

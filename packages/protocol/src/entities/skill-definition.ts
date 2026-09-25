@@ -118,7 +118,7 @@ export const SKILL_LOADING_LIMITS = {
 } as const;
 export const loadedSkillContextSchema = z
   .object({
-    kind: z.literal('verified-first-party'),
+    kind: z.enum(['verified-first-party', 'verified-installed']),
     skills: z
       .array(
         z
