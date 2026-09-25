@@ -25,7 +25,7 @@ export type HandoverReadRefusal =
   | 'not_found'
   /** The registry no longer holds that version's bytes. */
   | 'unavailable'
-  /** A member was named, and folder versions are not readable yet. */
+  /** A folder version (C4), whole or one member: folder versions are not readable yet. */
   | 'folder_member_unsupported';
 
 export type HandoverReadResult =

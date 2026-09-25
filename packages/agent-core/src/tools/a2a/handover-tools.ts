@@ -42,7 +42,7 @@ const REFUSAL_NOTES: Readonly<Record<HandoverReadRefusal, string>> = {
   unavailable:
     'Worksmith no longer holds the bytes of that version, so it cannot be read. Ask the agent that sent it for a fresh copy.',
   folder_member_unsupported:
-    'That is a folder version, and reading one file inside a handed-over folder is not available yet. Tell the user what you could not open.',
+    'That is a folder version, and reading a handed-over folder or a file inside one is not available yet. Tell the user what you could not open.',
 };
 
 /** Card copy: which version, never its content (a consent surface is not a payload viewer). */
