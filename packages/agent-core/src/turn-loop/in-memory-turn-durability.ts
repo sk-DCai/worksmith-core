@@ -1,5 +1,6 @@
 import {
   initialUIMessageLifecycleState,
+  isRetrySafeDispatchCertainty,
   transitionUIMessageLifecycle,
   type UIMessageLifecycleState,
   uiMessageChunkSchema,
@@ -505,11 +506,7 @@ function sameApprovalResolutionBinding(
 }
 
 function isSafeCertainty(certainty: ModelDispatchCertainty | undefined): boolean {
-  return (
-    certainty === 'pre_acceptance' ||
-    certainty === 'provider_idempotent' ||
-    certainty === 'reconciled'
-  );
+  return isRetrySafeDispatchCertainty(certainty);
 }
 
 function needsRecoveryReset(

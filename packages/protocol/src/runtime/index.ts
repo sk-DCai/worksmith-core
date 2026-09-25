@@ -1,5 +1,6 @@
 export * from './admission-lane.js';
 export * from './attachment-model-parts.js';
+export * from './dispatch-recovery.js';
 export * from './effort-capability.js';
 export * from './get-run-contract.js';
 export * from './limits.js';

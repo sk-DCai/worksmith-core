@@ -1,3 +1,4 @@
+import { isRetrySafeDispatchCertainty } from '@worksmith/protocol';
 import type { ModelAttemptBilling, ModelDispatchCertainty } from './types.js';
 
 const MODEL_STREAM_STALL_BRAND = Symbol.for('@worksmith/agent-core/model-stream-stall');
@@ -194,10 +195,7 @@ export function dispatchError(
   );
 }
 
+/** The shared retry-safe certainty list (L1-6); in-process retry never re-sends an unknown dispatch. */
 export function isSafeToRetry(certainty: ModelDispatchCertainty): boolean {
-  return (
-    certainty === 'pre_acceptance' ||
-    certainty === 'provider_idempotent' ||
-    certainty === 'reconciled'
-  );
+  return isRetrySafeDispatchCertainty(certainty);
 }
