@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { escapeDelimiterTags } from '../untrusted-text.js';
 
 const TAG = 'WORKSMITH_TURN_CONTEXT';
-const escape = (text: string) => escapeDelimiterTags(text, [TAG]);
+const escapeContext = (text: string) => escapeDelimiterTags(text, [TAG]);
 
 describe('escapeDelimiterTags', () => {
   it.each([
@@ -25,14 +25,14 @@ describe('escapeDelimiterTags', () => {
     ['zero-width inside the name', `<WORK​SMITH_TURN‍_CONTEXT>`],
     ['zero-width after the bracket', `<⁠${TAG}>`],
   ])('escapes the %s form', (_label, tag) => {
-    const escaped = escape(`before ${tag} after`);
+    const escaped = escapeContext(`before ${tag} after`);
     expect(escaped.startsWith('before &lt;')).toBe(true);
     expect(escaped.endsWith(' after')).toBe(true);
   });
 
   it('leaves a longer name, and ordinary text, alone', () => {
-    expect(escape(`<${TAG}S>`)).toBe(`<${TAG}S>`);
-    expect(escape('a < b and <b>bold</b>')).toBe('a < b and <b>bold</b>');
+    expect(escapeContext(`<${TAG}S>`)).toBe(`<${TAG}S>`);
+    expect(escapeContext('a < b and <b>bold</b>')).toBe('a < b and <b>bold</b>');
   });
 
   it('rejects a tag name it could not match safely', () => {
