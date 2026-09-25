@@ -45,6 +45,7 @@ import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
 } from './rate-limit-observation.js';
+import { forcedToolChoice } from './routing-directive.js';
 import {
   initialRunLifecycleState,
   normalizeRunLifecycleChunk,
@@ -52,6 +53,19 @@ import {
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
 import { suppressedGenerationMiddleware } from './suppressed-generation-middleware.js';
+import {
+  agentIdFromRuntimeContext,
+  buildToolApprovalOption,
+  type ToolApprovalResolver,
+  type ToolApprovalStatusValue,
+} from './tool-approval-option.js';
+
+export type {
+  ToolApprovalQuery,
+  ToolApprovalResolver,
+  ToolApprovalStatusValue,
+} from './tool-approval-option.js';
+
 import {
   modelStepCount,
   settleReplayedToolSteps,
@@ -66,28 +80,6 @@ import type {
   ModelStepRunner,
 } from './types.js';
 import { vendorChunkFromMirror } from './vendor-chunk.js';
-
-/** The closed status set the SDK's tool-approval seam understands. */
-export type ToolApprovalStatusValue = 'not-applicable' | 'approved' | 'denied' | 'user-approval';
-
-/**
- * A per-call approval query (W3 §D4). The runner threads the runtime `runId`
- * from the step input so a per-run permission gate (the desktop composition's
- * gate runtime) can decide allow/ask/deny for the EXACT tool call the SDK is
- * about to execute — before any execution or effect reservation.
- */
-export interface ToolApprovalQuery {
-  readonly runId: string;
-  readonly toolName: string;
-  readonly toolCallId: string;
-  readonly input: unknown;
-  /** The run's agent, when the runtime identity context carries one. */
-  readonly agentId?: string;
-}
-
-export type ToolApprovalResolver = (
-  query: ToolApprovalQuery
-) => ToolApprovalStatusValue | Promise<ToolApprovalStatusValue>;
 
 export interface CreateAiSdkModelStepRunnerOptions {
   /** Reconstructs an ephemeral client; key resolution belongs inside this callback. */
@@ -679,11 +671,7 @@ async function dispatchModelStep(
     messages: mergeTrailingToolMessages(input.messages) as ModelMessage[],
     tools,
     activeTools: [...input.activeTools],
-    // L1-1: a routed first step must call this tool; a tool the step cannot
-    // offer is never forced (the SDK would refuse the whole request).
-    ...(input.forcedToolName !== undefined && input.activeTools.includes(input.forcedToolName)
-      ? { toolChoice: { type: 'tool' as const, toolName: input.forcedToolName } }
-      : {}),
+    ...forcedToolChoice(input),
     ...(toolApproval ? { toolApproval } : {}),
     toolsContext: Object.fromEntries(
       Object.keys(tools).map((toolName) => [
@@ -943,39 +931,4 @@ async function dispatchModelStep(
       outputTokens: totalTokenCount(step.usage.outputTokens),
     },
   });
-}
-
-/**
- * Adapt the runner's approval option onto the SDK's `toolApproval` parameter.
- * The record form passes through unchanged; the resolver form closes over the
- * step's run identity and is invoked by the SDK once per tool call (and again
- * at approved-resume revalidation, where only an explicit `denied` overrides
- * the user's answer).
- */
-function buildToolApprovalOption(
-  option: CreateAiSdkModelStepRunnerOptions['toolApproval'],
-  input: ModelStepInput
-):
-  | Readonly<Record<string, ToolApprovalStatusValue>>
-  | ((query: {
-      toolCall: { toolName: string; toolCallId: string; input: unknown };
-    }) => Promise<ToolApprovalStatusValue>)
-  | undefined {
-  if (option === undefined) return undefined;
-  if (typeof option !== 'function') return option;
-  const agentId = agentIdFromRuntimeContext(input.runtimeContext);
-  return async ({ toolCall }) =>
-    option({
-      runId: input.runId,
-      toolName: toolCall.toolName,
-      toolCallId: toolCall.toolCallId,
-      input: toolCall.input,
-      ...(agentId === undefined ? {} : { agentId }),
-    });
-}
-
-function agentIdFromRuntimeContext(runtimeContext: unknown): string | undefined {
-  if (runtimeContext === null || typeof runtimeContext !== 'object') return undefined;
-  const agentId = (runtimeContext as { readonly agentId?: unknown }).agentId;
-  return typeof agentId === 'string' && agentId.length > 0 ? agentId : undefined;
 }

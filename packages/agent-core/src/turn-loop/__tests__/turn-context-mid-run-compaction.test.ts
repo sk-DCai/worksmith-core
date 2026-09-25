@@ -274,4 +274,31 @@ describe('the turn context survives a mid-run compaction (L2-3)', () => {
     expect(blocks(step.messages)).toHaveLength(1);
     expect(blockText(step.messages)).toBe(blockText(seen[0]?.messages ?? []));
   });
+
+  it('a routing hint rides the first step only, inside the block, and never after a compaction (L1-1)', async () => {
+    const HINT = 'Routing note: start a task agent for it with start_task.';
+    const scheduler = new CompactionTaskScheduler();
+    const seen: ModelStepInput[] = [];
+    const result = await runAgentTurn(
+      { ...turn, routingHint: HINT, firstStepTool: 'start_task' },
+      ports(script(scheduler, seen)),
+      { compactionScheduler: scheduler }
+    );
+    expect(result.ok).toBe(true);
+    const [first, second, compacted] = seen;
+    if (first === undefined || second === undefined || compacted === undefined)
+      throw new Error('expected three steps');
+    // Step 0: one block, and the hint is inside it exactly once.
+    expect(blocks(first.messages)).toHaveLength(1);
+    expect(blockText(first.messages).split(HINT)).toHaveLength(2);
+    expect(first.forcedToolName).toBe('start_task');
+    // Once step 0 has sealed, no start-task instruction reaches the model,
+    // including after the mid-run compaction re-attaches the block.
+    for (const later of [second, compacted]) {
+      expect(JSON.stringify(later.messages)).not.toContain(HINT);
+      expect(later.forcedToolName).toBeUndefined();
+    }
+    expect(JSON.stringify(compacted.messages[0]?.content)).toContain(SUMMARY_OPEN);
+    expect(blockText(compacted.messages)).toContain(FACT);
+  });
 });

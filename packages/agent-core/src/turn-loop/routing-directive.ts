@@ -1,43 +1,56 @@
-import type { UserContent } from 'ai';
-import { z } from 'zod';
+import type { ModelMessage, UserContent } from 'ai';
+import { withVolatileSection } from '../prompts/volatile-context.js';
+import type { ForcedToolStep } from './routing-directive-shape.js';
+import { modelStepCount } from './tool-step-outcome.js';
+import type { StepSnapshot } from './types.js';
 
 /**
  * L1-1: the trusted routing directive a composer message may carry into its run.
  *
  * Admission decides it (never the renderer, never the model) and freezes it in
- * the run's start snapshot, so every resume re-derives the same directive:
+ * the run's start snapshot, so every resume re-derives the same directive. Both
+ * halves apply to the FIRST model step's dispatches only, read from the
+ * checkpoint: while no model step is sealed, a retried or crashed dispatch gets
+ * them again (the model has not answered yet); once a step is sealed, an
+ * approval resume and every later step never see them.
  *
- * - `routingHint` is appended to the newest user message only, as its own text
- *   part after the person's words, never to the stable instructions.
- * - `firstStepTool` forces that tool on the FIRST model step only. "First" is
- *   read from the checkpoint: while no model step is sealed, a crashed dispatch
- *   re-applies it (the model has not answered yet); once a step is sealed, an
- *   approval resume and every later step never see it.
+ * - `routingHint` is added as the last section of this turn's
+ *   <WORKSMITH_TURN_CONTEXT> block (L2-3) at dispatch time. It is never written
+ *   into the checkpoint, so a mid-run compaction, which re-attaches the block
+ *   byte for byte, cannot carry a "start a task" instruction into later steps.
+ * - `firstStepTool` forces that tool on the first step.
  */
-export const routingDirectiveInputShape = {
-  routingHint: z.string().min(1).max(2_000).optional(),
-  firstStepTool: z.literal('start_task').optional(),
-};
-
-/** The step-runner side of the directive: the tool this dispatch must call. */
-export interface ForcedToolStep {
-  readonly forcedToolName?: string;
+/** The messages and forced tool for one dispatch of a (possibly routed) turn. */
+export function routedDispatch(
+  turn: { readonly routingHint?: string; readonly firstStepTool?: string },
+  checkpoint: {
+    readonly messages: readonly ModelMessage[];
+    readonly steps: readonly StepSnapshot[];
+  },
+  resuming: boolean
+): ForcedToolStep & { readonly messages: readonly ModelMessage[] } {
+  const { messages } = checkpoint;
+  if (resuming || modelStepCount(checkpoint.steps) > 0) return { messages };
+  const hint = turn.routingHint;
+  const newest = messages.findLastIndex((message) => message.role === 'user');
+  return {
+    messages:
+      hint === undefined || newest < 0
+        ? messages
+        : messages.map((message, index) =>
+            index === newest && message.role === 'user'
+              ? { ...message, content: withVolatileSection(message.content as UserContent, hint) }
+              : message
+          ),
+    ...(turn.firstStepTool === undefined ? {} : { forcedToolName: turn.firstStepTool }),
+  };
 }
 
-/** The newest user message plus the hint as a trailing text part. */
-export function withRoutingHint(content: UserContent, hint: string | undefined): UserContent {
-  if (hint === undefined) return content;
-  const parts = typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content;
-  return [...parts, { type: 'text', text: hint }];
-}
-
-/** `forcedToolName` for a dispatch, or nothing once the first step is sealed. */
-export function forcedToolForDispatch(input: {
-  readonly firstStepTool: string | undefined;
-  readonly sealedModelSteps: number;
-  readonly resuming: boolean;
-}): ForcedToolStep {
-  return input.firstStepTool !== undefined && input.sealedModelSteps === 0 && !input.resuming
-    ? { forcedToolName: input.firstStepTool }
+/** The SDK `toolChoice` for a forced step; a tool the step cannot offer is never forced. */
+export function forcedToolChoice(
+  input: ForcedToolStep & { readonly activeTools: readonly string[] }
+) {
+  return input.forcedToolName !== undefined && input.activeTools.includes(input.forcedToolName)
+    ? { toolChoice: { type: 'tool' as const, toolName: input.forcedToolName } }
     : {};
 }

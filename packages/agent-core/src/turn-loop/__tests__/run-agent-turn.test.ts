@@ -2325,7 +2325,12 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
     );
     expect(result.ok).toBe(true);
     expect(model.calls.map((call) => call.forcedToolName)).toEqual(['start_task', undefined]);
-    expect(lastUserParts(model.calls[0]).at(-1)).toEqual({ type: 'text', text: HINT });
+    // Inside the turn-context block, exactly once, and only on the first step.
+    const firstBlock = JSON.stringify(lastUserParts(model.calls[0]).at(-1));
+    expect(firstBlock).toContain('WORKSMITH_TURN_CONTEXT');
+    expect(firstBlock.split(HINT)).toHaveLength(2);
+    expect(JSON.stringify(model.calls[0]?.messages).split(HINT)).toHaveLength(2);
+    expect(JSON.stringify(model.calls[1]?.messages)).not.toContain(HINT);
     expect(JSON.stringify(model.calls[0]?.instructions)).not.toContain(HINT);
   });
 
@@ -2337,10 +2342,14 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
       return stepResult();
     });
     await runAgentTurn(
-      baseInput({ firstStepTool: 'start_task' }),
+      baseInput({ routingHint: HINT, firstStepTool: 'start_task' }),
       basePorts({ modelStepRunner: model, toolRegistry: startTaskTool })
     );
     expect(model.calls.map((call) => call.forcedToolName)).toEqual(['start_task', 'start_task']);
+    // A retry of the unsealed first step carries the hint once, not twice.
+    for (const call of model.calls) {
+      expect(JSON.stringify(call.messages).split(HINT)).toHaveLength(2);
+    }
   });
 
   it('never re-applies the directive on an approval resume after the first step sealed', async () => {

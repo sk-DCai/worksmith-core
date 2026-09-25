@@ -50,6 +50,21 @@ export function withVolatileSuffix(content: UserContent, suffix: string): UserCo
 }
 
 /**
+ * Add one section at the end of the block this content already carries (or a
+ * block of its own when it carries none), so the turn still has exactly one.
+ * For a dispatch-only section, such as L1-1's first-step routing hint.
+ */
+export function withVolatileSection(content: UserContent, section: string): UserContent {
+  const block = volatileSuffixOf(content);
+  if (block === null) return appendVolatileUserContext(content, section);
+  const closing = `\n</${TAG}>`;
+  const extended = `${block.slice(0, -closing.length)}\n\n${escapeDelimiterTags(section, [TAG])}${closing}`;
+  return typeof content === 'string'
+    ? `${content.slice(0, content.length - block.length)}${extended}`
+    : [...content.slice(0, -1), { type: 'text', text: extended }];
+}
+
+/**
  * The block {@link appendVolatileUserContext} put on this message, exactly as it
  * was appended, or `null`. Only an appended block counts: the one at the end of
  * a string, or a trailing text part that is nothing but the block. The context

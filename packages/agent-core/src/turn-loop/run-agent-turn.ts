@@ -32,7 +32,7 @@ import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-accep
 import { classifyRecovery } from './recovery-policy.js';
 import { takeRelayedMessages } from './relayed-messages.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
-import { forcedToolForDispatch, withRoutingHint } from './routing-directive.js';
+import { routedDispatch } from './routing-directive.js';
 import {
   DEFAULT_DIGEST_LIMIT,
   DEFAULT_MAX_MODEL_ATTEMPTS,
@@ -248,7 +248,7 @@ export async function runAgentTurn(
   if (!checkpoint) {
     const initialMessages: readonly ModelMessage[] = [
       ...prepared.value.history,
-      { role: 'user', content: withRoutingHint(prepared.value.userContent, turn.routingHint) },
+      { role: 'user', content: prepared.value.userContent },
     ];
     const built = await buildCheckpoint({
       ports,
@@ -366,14 +366,9 @@ export async function runAgentTurn(
             ...(currentCheckpoint.instructionFragments
               ? { instructionFragments: currentCheckpoint.instructionFragments }
               : {}),
-            messages: currentCheckpoint.messages,
+            ...routedDispatch(turn, currentCheckpoint, resumeUiMessage !== undefined),
             priorSteps: currentCheckpoint.steps,
             maxSteps: currentCheckpoint.maxSteps,
-            ...forcedToolForDispatch({
-              firstStepTool: turn.firstStepTool,
-              sealedModelSteps: modelStepCount(currentCheckpoint.steps),
-              resuming: resumeUiMessage !== undefined,
-            }),
             tools,
             activeTools: currentCheckpoint.activeTools,
             maxOutputTokens: currentCheckpoint.maxOutputTokens,
