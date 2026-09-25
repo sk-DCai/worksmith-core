@@ -799,6 +799,7 @@ export async function runAgentTurn(
       });
       return err(safeTurnError('model_outcome_unknown'));
     }
+    await compaction.recordCommitted();
     await settleModelAttemptUsage({
       turn,
       ports,

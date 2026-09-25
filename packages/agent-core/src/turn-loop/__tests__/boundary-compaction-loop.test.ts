@@ -169,4 +169,38 @@ describe('the prefix changes only at a boundary (L2-5)', () => {
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ trigger: 'boundary', stepIndex: WRITE_STEP });
   });
+
+  it('logs a compaction only once its step has committed (R NIT 1)', async () => {
+    const seen: ModelStepInput[] = [];
+    const records: CompactionRecord[] = [];
+    const base = ports(seen, records);
+    const durability = base.turnDurability;
+    // The process dies between building the compacted checkpoint and committing it.
+    const crashing: RunAgentTurnPorts = {
+      ...base,
+      turnDurability: {
+        ...durability,
+        commitModelAttempt: async (input) => {
+          if (input.nextCheckpoint.stepIndex === WRITE_STEP + 1) throw new Error('crash');
+          return durability.commitModelAttempt(input);
+        },
+      },
+    };
+    const result = await runAgentTurn(
+      {
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        inputMessageId: 'msg-in-1',
+        prompt: 'Go',
+        hasAttachments: false,
+        modelId: MODEL_ID,
+        agentRunId: 'run-1',
+      },
+      crashing,
+      { compaction: { contextLimitTokens: 100_000, triggerTokens: 20_000, retainTokens: 4_000 } }
+    );
+    expect(result.ok).toBe(false);
+    // The compaction never became durable, so the Log has no line for it.
+    expect(records).toEqual([]);
+  });
 });

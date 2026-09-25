@@ -90,6 +90,8 @@ export interface BoundaryCompactionState {
   lastBoundaryLength: number | null;
   /** The task state's shape at the previous check, to see whether it moved on. */
   lastTaskStateKey: string | null;
+  /** The compaction built into the next checkpoint, logged only once that checkpoint commits. */
+  pendingRecord: Parameters<typeof recordCompaction>[1] | null;
 }
 
 /** One turn's compaction: the overflow net, plus the boundary policy per committed step. */
@@ -99,17 +101,34 @@ export interface TurnCompactionWithBoundaries extends TurnCompaction {
     step: Pick<ModelStepResult, 'responseMessages' | 'suspension'>,
     stepIndex: number
   ): AssembleContextHooks;
+  /**
+   * Log the compaction the just-committed checkpoint carries (R NIT 1). Called
+   * only after the step's commit, so a crash between the checkpoint build and
+   * the commit leaves no Log line for a compaction that never became durable.
+   */
+  recordCommitted(): Promise<void>;
 }
 
 export function createTurnCompaction(input: TurnCompactionInput): TurnCompactionWithBoundaries {
   const compaction = createTurnCompactionHooks(input);
   // The same object `createTurnCompactionHooks` counts replacements on.
   const surface = compaction.surface as MutableCompactionSurface;
-  const state: BoundaryCompactionState = { lastBoundaryLength: null, lastTaskStateKey: null };
+  const state: BoundaryCompactionState = {
+    lastBoundaryLength: null,
+    lastTaskStateKey: null,
+    pendingRecord: null,
+  };
   return {
     ...compaction,
-    atStep: (step, stepIndex) =>
-      boundaryCompactionHooks({ input, surface, state, step, stepIndex }),
+    atStep: (step, stepIndex) => {
+      state.pendingRecord = null;
+      return boundaryCompactionHooks({ input, surface, state, step, stepIndex });
+    },
+    async recordCommitted() {
+      const pending = state.pendingRecord;
+      state.pendingRecord = null;
+      if (pending !== null) await recordCompaction(input, pending);
+    },
   };
 }
 
@@ -235,13 +254,14 @@ async function compact(
     ...retained,
   ]);
   context.state.lastBoundaryLength = retained.length + 1;
-  await recordCompaction(input, {
+  // Logged by `recordCommitted` once this checkpoint has committed (R NIT 1).
+  context.state.pendingRecord = {
     stepIndex: context.stepIndex,
     trigger,
     tokensBefore,
     tokensAfter,
     ...(digest === null ? {} : { digest }),
-  });
+  };
   return { ...committed, retainedMessages: retained };
 }
 

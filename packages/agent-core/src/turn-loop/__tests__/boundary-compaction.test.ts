@@ -125,7 +125,13 @@ async function assembleAfter(
         }
       : {}),
   };
-  return assembleStepContext({ hooks: compaction.atStep(result, stepIndex), messages });
+  const assembled = await assembleStepContext({
+    hooks: compaction.atStep(result, stepIndex),
+    messages,
+  });
+  // The step's checkpoint commits, and only then is its compaction logged.
+  await compaction.recordCommitted();
+  return assembled;
 }
 
 describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
