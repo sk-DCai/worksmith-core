@@ -4,12 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import {
-  createLocalSpillStore,
-  encodeSegment,
-  spillRootDir,
-  spillScopeDir,
-} from '../local-store.js';
+import { createDirectorySpillStore, encodeSegment } from '../local-store.js';
 
 const roots: string[] = [];
 
@@ -55,51 +50,30 @@ describe('encodeSegment', () => {
   });
 });
 
-describe('spillScopeDir', () => {
-  it('scopes by an encoded id so one run cannot escape its directory', () => {
-    const dir = spillScopeDir('/spill/root', '../../etc');
+describe('createDirectorySpillStore', () => {
+  const storeIn = (directory: string) => createDirectorySpillStore({ directory: async () => directory });
 
-    expect(dirname(dir)).toBe('/spill/root');
-    expect(resolve(dir).startsWith('/spill/root/')).toBe(true);
-  });
-});
-
-describe('createLocalSpillStore', () => {
-  it('writes the full text owner-only under a private scope directory', async () => {
+  it('writes the full text owner-only as <call id>.<ext> in the host directory', async () => {
     const root = tempRoot();
-    const store = createLocalSpillStore({ root });
-
-    const ref = await store.saveText({
-      scopeId: 'run-1',
-      suggestedName: 'shell.run.txt',
+    const ref = await storeIn(root).saveText({
+      callId: 'call-1',
+      extension: 'txt',
       text: 'x'.repeat(10_000),
     });
 
+    expect(ref.locator).toBe(join(root, 'call-1.txt'));
     expect(await readFile(ref.locator, 'utf8')).toHaveLength(10_000);
     expect(ref.bytes).toBe(10_000);
     expect(statSync(ref.locator).mode & 0o777).toBe(0o600);
-    expect(statSync(dirname(ref.locator)).mode & 0o777).toBe(0o700);
-    expect(dirname(ref.locator)).toBe(spillScopeDir(root, 'run-1'));
   });
 
   it('sets the mode itself rather than leaving it to the host umask', async () => {
-    // `open`'s mode argument is masked by the process umask, so the assertion
-    // above passes on a 0o022 developer machine and says nothing about a host
-    // whose umask touches the owner bits. Under this umask the CREATE alone
-    // yields 0o400 — readable, and not writable by the owner who made it.
-    const store = createLocalSpillStore({ root: tempRoot() });
-    // The scope directory is created under the ordinary umask, so this test
-    // isolates the FILE's mode: every umask bit that would strip owner-write
-    // from the file strips it from the directory too, and a directory nothing
-    // may write to fails before the mode under test is ever reached.
-    await store.saveText({ scopeId: 'run-umask', suggestedName: 'first', text: 'x' });
+    // `open`'s mode argument is masked by the process umask; under this umask
+    // the CREATE alone yields 0o400 — readable, and not writable by its owner.
+    const store = storeIn(tempRoot());
     const previous = process.umask(0o377);
     try {
-      const ref = await store.saveText({
-        scopeId: 'run-umask',
-        suggestedName: 'shell.run.txt',
-        text: 'secret',
-      });
+      const ref = await store.saveText({ callId: 'call-umask', extension: 'txt', text: 'secret' });
 
       expect(statSync(ref.locator).mode & 0o777).toBe(0o600);
       expect(await readFile(ref.locator, 'utf8')).toBe('secret');
@@ -108,39 +82,41 @@ describe('createLocalSpillStore', () => {
     }
   });
 
-  it('reports UTF-8 bytes, not characters', async () => {
-    const store = createLocalSpillStore({ root: tempRoot() });
+  it('encodes a hostile call id into one segment inside the directory', async () => {
+    const root = tempRoot();
+    const ref = await storeIn(root).saveText({ callId: '../../etc/x', extension: 'json', text: '{}' });
 
-    const ref = await store.saveText({ scopeId: 'run-1', suggestedName: 'a', text: '€'.repeat(4) });
+    expect(dirname(ref.locator)).toBe(root);
+    expect(ref.locator.endsWith('.json')).toBe(true);
+  });
+
+  it('reports UTF-8 bytes, not characters', async () => {
+    const ref = await storeIn(tempRoot()).saveText({
+      callId: 'a',
+      extension: 'txt',
+      text: '€'.repeat(4),
+    });
 
     expect(ref.bytes).toBe(12);
   });
 
-  it('never reuses a path, so a second spill cannot clobber the first', async () => {
-    const store = createLocalSpillStore({ root: tempRoot() });
+  it('never overwrites: a call id seen twice gets a second file', async () => {
+    const store = storeIn(tempRoot());
 
-    const first = await store.saveText({ scopeId: 'r', suggestedName: 'x.txt', text: 'one' });
-    const second = await store.saveText({ scopeId: 'r', suggestedName: 'x.txt', text: 'two' });
+    const first = await store.saveText({ callId: 'x', extension: 'txt', text: 'one' });
+    const second = await store.saveText({ callId: 'x', extension: 'txt', text: 'two' });
 
     expect(first.locator).not.toBe(second.locator);
     expect(await readFile(first.locator, 'utf8')).toBe('one');
     expect(await readFile(second.locator, 'utf8')).toBe('two');
   });
 
-  it('rejects when the root cannot be written', async () => {
+  it('rejects when the directory cannot be written', async () => {
     const blocker = join(tempRoot(), 'not-a-directory');
     writeFileSync(blocker, 'file, not a folder');
-    const store = createLocalSpillStore({ root: blocker });
 
     await expect(
-      store.saveText({ scopeId: 'r', suggestedName: 'x.txt', text: 'nope' })
+      storeIn(blocker).saveText({ callId: 'r', extension: 'txt', text: 'nope' })
     ).rejects.toBeInstanceOf(Error);
-  });
-
-  it('creates the lazy default root only under the OS temp dir, and only once', () => {
-    expect(spillRootDir().startsWith(tmpdir())).toBe(true);
-    expect(spillRootDir()).toBe(spillRootDir());
-    expect(statSync(spillRootDir()).mode & 0o777).toBe(0o700);
-    rmSync(spillRootDir(), { recursive: true, force: true });
   });
 });

@@ -1,40 +1,37 @@
 /**
- * Local filesystem spill store — the storage half of the spill policy
- * (plan §3.2-8, §7 W0b).
+ * The spill file writer — the storage half of the spill policy (plan §3.2-8,
+ * §7 W0b; L2-4 moved it into the agent's workspace).
  *
  * Ported from deepseek-harness@47f9438 `packages/spill/spill-local/src/store.ts`:
- * the private 0700 `mkdtemp` root at :27-30, `encodeSegment` at :48-63, the
- * scoped directory at :73-76, and the exclusive owner-only write at :107-120.
+ * `encodeSegment` at :48-63 and the exclusive owner-only write at :107-120.
  *
- * Three properties are the whole point and none of them is optional:
+ * WHERE. The host names one directory per run — production answers
+ * `<agent workspace>/work/.worksmith/outputs/<task id>/`, checked and created by
+ * the desktop (`tool-output-directory.ts`) — and each full output lands there as
+ * `<call id>.<ext>`. That folder is inside the agent's own granted workspace, so
+ * the model can read it back with `fs.read`; the old per-process `mkdtemp` root
+ * under the OS temp dir was a path the model was told about and could never
+ * open (L2-4 card v1.1).
  *
- * - The root is an UNPREDICTABLE 0700 `mkdtemp` directory. A predictable,
- *   world-readable path would let any other local account read spilled tool
- *   output — which is whatever the agent just read or fetched — or pre-create a
- *   symlink at the path we are about to write.
- * - The filename is derived through an INJECTIVE segment encoding, so an
- *   attacker-influenced tool name can neither traverse (`../`), nor collide with
- *   another tool's spill, nor produce an empty segment.
+ * Two properties are the whole point and neither is optional:
+ *
+ * - The filename is derived through an INJECTIVE segment encoding, so a
+ *   provider-supplied call id can neither traverse (`../`), nor collide with
+ *   another call's output, nor produce an empty segment.
  * - The write is `open(path, 'wx', 0o600)` followed by an explicit `fchmod`:
  *   exclusive, so it fails on ANY existing path (symlink included) rather than
- *   following a planted target, and owner-only, so the file is no more readable
- *   than the directory holding it. The mode passed to `open` is a REQUEST the
- *   host's umask is subtracted from, so what lands on disk is `0o600 & ~umask` —
- *   the mode this module claims to set only under the umask the developer
- *   happened to be running. `fchmod` states it outright, on the descriptor we
- *   already hold (never on a path something could swap underneath us) and before
- *   a byte of content exists.
+ *   following a planted target, and owner-only whatever the host umask. A call
+ *   id seen twice (a re-executed call after a crash) gets a random suffix
+ *   rather than overwriting what the first execution recorded.
  *
  * This is the only module in agent-core that touches the filesystem; the policy
  * that decides WHEN to spill is `spill/policy.ts` and stays pure.
  */
 
-import { mkdtempSync } from 'node:fs';
-import { mkdir, open } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** A written spill file, as the model-facing notice will name it. */
+/** A written spill file, as the model-facing pointer will name it. */
 export interface SpillRef {
   /** Absolute path of the written file. */
   readonly locator: string;
@@ -43,28 +40,16 @@ export interface SpillRef {
 }
 
 export interface SaveTextSpillInput {
-  /** Scopes the directory — the run id, so one run's spills sit together. */
-  readonly scopeId: string;
-  /** Caller-suggested base name; sanitized to one safe segment before use. */
-  readonly suggestedName: string;
+  /** The tool call whose output this is; names the file. */
+  readonly callId: string;
+  /** `txt` for one oversized string, `json` for a whole serialized result. */
+  readonly extension: 'txt' | 'json';
   /** The full text to persist. */
   readonly text: string;
 }
 
 export interface SpillStore {
   saveText(input: SaveTextSpillInput): Promise<SpillRef>;
-}
-
-let defaultRoot: string | undefined;
-
-/**
- * The default spill root: a private (0700) per-process directory under the OS
- * temp dir, created lazily on the first oversized result so a process that never
- * spills never touches the disk.
- */
-export function spillRootDir(): string {
-  defaultRoot ??= mkdtempSync(join(tmpdir(), 'worksmith-spill-'));
-  return defaultRoot;
 }
 
 /**
@@ -91,52 +76,55 @@ export function encodeSegment(raw: string): string {
   return out;
 }
 
-/** The scope-scoped directory: `<root>/scope-<encoded scope id>`. */
-export function spillScopeDir(root: string, scopeId: string): string {
-  return join(root, `scope-${encodeSegment(scopeId)}`);
-}
-
-/** Twelve hex characters of unpredictability in front of the readable name. */
-function randomPrefix(): string {
+/** Twelve hex characters, for the rare second file under one call id. */
+function randomSuffix(): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export interface CreateLocalSpillStoreOptions {
-  /** Override the lazily created private root (tests, or a host-chosen location). */
-  readonly root?: string;
+export interface CreateDirectorySpillStoreOptions {
+  /**
+   * The run's output directory, already created and checked by the host. Asked
+   * on each save (lazily), so a run that never spills never touches the disk.
+   */
+  readonly directory: () => Promise<string>;
 }
 
-/**
- * A store that writes each spill to a fresh file under a scope directory.
- *
- * The filename is a random hex prefix plus the encoded suggested name: the
- * prefix defeats symlink planting even inside a shared root, and the readable
- * suffix keeps the file identifiable to a human who opens the directory.
- */
-export function createLocalSpillStore(options: CreateLocalSpillStoreOptions = {}): SpillStore {
+/** A store that writes each full output to `<directory>/<call id>.<ext>`. */
+export function createDirectorySpillStore(options: CreateDirectorySpillStoreOptions): SpillStore {
   return {
     async saveText(input: SaveTextSpillInput): Promise<SpillRef> {
-      const root = options.root ?? spillRootDir();
-      const dir = spillScopeDir(root, input.scopeId);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const path = join(dir, `${randomPrefix()}-${encodeSegment(input.suggestedName)}`);
-      const handle = await open(path, 'wx', 0o600);
-      try {
-        // The umask does not get a vote on THIS. `open`'s mode is masked by the
-        // process umask, so the file this module documents as `0o600` is really
-        // `0o600 & ~umask` — a mode set by the host rather than by us, and one
-        // no caller can rely on. A spill is whatever the agent just read or
-        // fetched, so its mode is worth stating rather than requesting.
-        // `fchmod` sets the bits on the descriptor we already hold, before a
-        // byte of content is written to it.
-        await handle.chmod(0o600);
-        await handle.writeFile(input.text, 'utf8');
-      } finally {
-        await handle.close();
+      const directory = await options.directory();
+      const name = encodeSegment(input.callId);
+      const first = join(directory, `${name}.${input.extension}`);
+      const path = (await writeExclusive(first, input.text))
+        ? first
+        : join(directory, `${name}-${randomSuffix()}.${input.extension}`);
+      if (path !== first && !(await writeExclusive(path, input.text))) {
+        throw new Error('spill file already exists');
       }
       return { locator: path, bytes: new TextEncoder().encode(input.text).byteLength };
     },
   };
+}
+
+/** Write a NEW owner-only file; `false` when the path already exists. */
+async function writeExclusive(path: string, text: string): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, 'wx', 0o600);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false;
+    throw error;
+  }
+  try {
+    // `open`'s mode is masked by the process umask; `fchmod` on the descriptor
+    // we already hold states it outright, before a byte of content is written.
+    await handle.chmod(0o600);
+    await handle.writeFile(text, 'utf8');
+  } finally {
+    await handle.close();
+  }
+  return true;
 }

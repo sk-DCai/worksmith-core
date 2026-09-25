@@ -19,6 +19,7 @@ import type {
   WriteFileOptions,
 } from './file-workspace-port.js';
 import { FS_WRITE_DESCRIPTION, grantedFoldersNote } from './granted-folders.js';
+import { readView } from './read-range.js';
 import { createInMemoryFileReadReceipts, type FileReadReceipts } from './read-receipts.js';
 import {
   findMatchingLines,
@@ -120,7 +121,11 @@ const MAX_NAME_PATTERN_LENGTH = 256;
 const pathSchema = z.string().min(1).max(MAX_PATH_LENGTH);
 const contentsSchema = z.string().max(MAX_CONTENTS_BYTES, 'File contents exceed the maximum size.');
 
-const readInputSchema = z.object({ path: pathSchema }).strict();
+/** 1-based, inclusive line bounds for a range read (L2-4). */
+const lineSchema = z.number().int().min(1).optional();
+const readInputSchema = z
+  .object({ path: pathSchema, startLine: lineSchema, endLine: lineSchema })
+  .strict();
 const writeInputSchema = z.object({ path: pathSchema, contents: contentsSchema }).strict();
 const editInputSchema = z.object({ path: pathSchema, contents: contentsSchema }).strict();
 // `path` and nothing else, deliberately: the gate's target extraction, the
@@ -275,7 +280,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
 
   const readTool = tool({
     description:
-      'Read the contents of a file the agent has been granted access to. Provide an absolute path.',
+      'Read the contents of a file the agent has been granted access to. Provide an absolute path. A large file comes back as an excerpt that says which lines it left out; pass startLine and endLine (1-based, inclusive) to read any part of it, including a saved tool output.',
     inputSchema: readInputSchema,
     async execute(input: ReadInput) {
       const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
@@ -289,7 +294,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
         return { ok: false as const, error: result.error };
       }
       receipts.observed(resolved, result.value.contentHash);
-      return { ok: true as const, path: input.path, contents: result.value.contents };
+      return { ok: true as const, path: input.path, ...readView(result.value.contents, input) };
     },
   });
 

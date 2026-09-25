@@ -12,6 +12,7 @@ import {
 } from '../memory/evidence-capture.js';
 import { renderStableSkillIndex } from '../prompts/stable-skill-index.js';
 import { appendVolatileUserContext } from '../prompts/volatile-context.js';
+import { createDirectorySpillStore, type SpillStore } from '../spill/local-store.js';
 import { createToolResultSpill } from '../spill/policy.js';
 import { DelegationUpgradeRefusal } from '../tools/delegation/delegation-upgrade-refusal.js';
 import { type SkillIndexEntry, skillIndexSchema } from '../tools/skills/catalogue-port.js';
@@ -472,8 +473,9 @@ async function buildTools(input: {
             port: input.ports.toolLifecycle,
             cancellation: input.ports.cancellation,
           },
-          // The spill policy (§3.2-8): scoped per run, best-effort, `read` exempt.
-          createToolResultSpill({ scopeId: input.runId, logger: input.ports.logger })
+          // The spill policy (§3.2-8): sized once on arrival, `read` exempt; the
+          // full output goes to the agent's workspace (L2-4).
+          createToolResultSpill({ logger: input.ports.logger, ...spillTarget(input) })
         ),
       },
     };
@@ -486,6 +488,23 @@ async function buildTools(input: {
           : safeTurnError('tool_registry_failed'),
     };
   }
+}
+
+/** Where this run's full tool outputs go (L2-4), when the host names a place. */
+function spillTarget(input: {
+  readonly turn: RunAgentTurnInput;
+  readonly ports: RunAgentTurnPorts;
+  readonly runId: string;
+}): { readonly store?: SpillStore } {
+  const outputs = input.ports.toolOutputs;
+  if (outputs === undefined) return {};
+  const { agentId, taskId } = input.turn;
+  return {
+    store: createDirectorySpillStore({
+      directory: () =>
+        outputs.directoryFor({ agentId, ...(taskId ? { taskId } : {}), runId: input.runId }),
+    }),
+  };
 }
 
 /**

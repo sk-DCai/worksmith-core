@@ -1,12 +1,10 @@
 export {
-  type CreateLocalSpillStoreOptions,
-  createLocalSpillStore,
+  type CreateDirectorySpillStoreOptions,
+  createDirectorySpillStore,
   encodeSegment,
   type SaveTextSpillInput,
   type SpillRef,
   type SpillStore,
-  spillRootDir,
-  spillScopeDir,
 } from './local-store.js';
 export {
   type CreateToolResultSpillOptions,
@@ -14,6 +12,8 @@ export {
   type HeadTailPreview,
   headTailPreview,
   isSpillExemptTool,
+  type OmittedLines,
+  omittedLines,
   SPILL_MAX_INLINE_BYTES,
   type SpillLogger,
   spillNotice,

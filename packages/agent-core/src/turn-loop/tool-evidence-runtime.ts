@@ -140,7 +140,7 @@ export function wrapToolsWithToolFinishCallback(
             // Streaming results are not a measurable model-visible payload, so
             // they bypass the policy rather than being buffered to size them.
             const result =
-              spill && !isAsyncIterable(settled) ? await spill(toolName, settled) : settled;
+              spill && !isAsyncIterable(settled) ? await spill(toolName, settled, toolCallId) : settled;
             if (isAsyncIterable(result)) {
               return wrapAsyncIterable(
                 result,

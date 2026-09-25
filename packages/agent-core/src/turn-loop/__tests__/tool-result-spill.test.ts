@@ -6,7 +6,7 @@ import { tool } from 'ai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createLocalSpillStore, type SpillStore } from '../../spill/local-store.js';
+import { createDirectorySpillStore, type SpillStore } from '../../spill/local-store.js';
 import {
   createToolResultSpill,
   SPILL_MAX_INLINE_BYTES,
@@ -27,7 +27,7 @@ const roots: string[] = [];
 function tempStore(): SpillStore {
   const root = mkdtempSync(join(tmpdir(), 'worksmith-spill-runtime-'));
   roots.push(root);
-  return createLocalSpillStore({ root });
+  return createDirectorySpillStore({ directory: async () => root });
 }
 
 afterEach(() => {
@@ -75,7 +75,7 @@ describe('tool-result spill at the tool pipeline seam', () => {
       () => 1,
       undefined,
       undefined,
-      createToolResultSpill({ scopeId: 'run-1', store })
+      createToolResultSpill({ store })
     );
 
     const result = (await executeOf(wrapped, 'shell.run')({}, { toolCallId: 'call-1' })) as {
@@ -90,8 +90,10 @@ describe('tool-result spill at the tool pipeline seam', () => {
     // The model-visible text is head + tail + locator, inside the cap.
     expect(utf8ByteLength(JSON.stringify(result))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
     expect(result.stdout.startsWith('HEAD-MARKER')).toBe(true);
-    expect(result.stdout).toContain('TAIL-MARK\n\n(Omitted ');
-    const locator = /saved to (?<path>.+)\.\)$/u.exec(result.stdout)?.groups?.path as string;
+    expect(result.stdout).toContain('TAIL-MARK\n\n(Excerpt: ');
+    const locator = /saved at (?<path>.+?); read any part/u.exec(result.stdout)?.groups?.path as string;
+    // Named by the provider's call id, so the pointer and the ledger agree.
+    expect(locator.endsWith('/call-1.txt')).toBe(true);
     expect(await readFile(locator, 'utf8')).toBe(stdout);
   });
 
@@ -103,7 +105,7 @@ describe('tool-result spill at the tool pipeline seam', () => {
       () => 1,
       undefined,
       { runId: 'run-1', port: lifecycle, cancellation },
-      createToolResultSpill({ scopeId: 'run-1', store: tempStore() })
+      createToolResultSpill({ store: tempStore() })
     );
     const execute = executeOf(wrapped, 'shell.run');
 
@@ -114,7 +116,7 @@ describe('tool-result spill at the tool pipeline seam', () => {
     expect(utf8ByteLength(JSON.stringify(replayed))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
   });
 
-  it('keeps the call successful when the spill store cannot write', async () => {
+  it('keeps the call successful, and still bounded, when the spill store cannot write', async () => {
     const stdout = oversizedStdout();
     const warnings: string[] = [];
     const wrapped = wrapToolsWithToolFinishCallback(
@@ -124,7 +126,6 @@ describe('tool-result spill at the tool pipeline seam', () => {
       undefined,
       undefined,
       createToolResultSpill({
-        scopeId: 'run-1',
         store: {
           saveText: async () => {
             throw new Error('EACCES: permission denied');
@@ -140,7 +141,8 @@ describe('tool-result spill at the tool pipeline seam', () => {
     };
 
     expect(result.ok).toBe(true);
-    expect(result.stdout).toBe(stdout);
+    expect(utf8ByteLength(JSON.stringify(result))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
+    expect(result.stdout).toContain('The full output could not be saved.');
     expect(warnings).toEqual(['tool result spill failed']);
   });
 
@@ -152,7 +154,7 @@ describe('tool-result spill at the tool pipeline seam', () => {
       () => 1,
       undefined,
       undefined,
-      createToolResultSpill({ scopeId: 'run-1', store: tempStore() })
+      createToolResultSpill({ store: tempStore() })
     );
 
     const result = (await executeOf(wrapped, 'fs.read')({}, { toolCallId: 'call-1' })) as {

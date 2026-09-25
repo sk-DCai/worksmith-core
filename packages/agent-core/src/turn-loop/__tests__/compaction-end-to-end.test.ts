@@ -244,36 +244,37 @@ function baseInput(overrides: Partial<RunAgentTurnInput> = {}): RunAgentTurnInpu
 describe('ordinary compaction is off until L2-5 (L2-4 interim)', () => {
   it('crosses the threshold with a cached summary and a summarizer, and replaces nothing', async () => {
     const scheduler = new CompactionTaskScheduler();
-    const runner = recordingRunner();
     const summaries = memorySummaries();
-    summaries.rows.set(`agent-1|${MODEL_ID}|${MODEL_ID}`, {
-      text: '## Current Work\n- CACHED SUMMARY',
-      coversFromOrdinal: 0,
-      coversToOrdinal: 10,
-      algorithmVersion: 1,
-      epoch: 'any',
-      epochAlgo: 'any',
-      createdAt: '2026-08-28T00:00:00.000Z',
-      messagesAfterCoverage: 0,
-    });
-    const summarize = vi.fn(async () => 'CHECKPOINT');
+    const summarize = vi.fn(async () => '## Current Work\n- CACHED SUMMARY');
     const history = heavyHistory();
-
-    const result = await runAgentTurn(
-      baseInput(),
+    const portsWith = (runner: ModelStepRunner, runId: string): RunAgentTurnPorts =>
       buildPorts({
         history: { loadHistory: async () => history, loadInboundAttachments: async () => [] },
-        modelStepRunner: runner.runner,
+        modelStepRunner: runner,
+        runtimeMetadata: { getRunId: () => runId },
         transcriptSummaries: summaries,
         historySummarizer: { summarize },
-      }),
+      });
+
+    // A forced compaction leaves a valid cached summary for this key behind.
+    await runAgentTurn(baseInput(), portsWith(overflowThenAnswer(1).runner, 'run-1'), {
+      compactionScheduler: scheduler,
+    });
+    expect(summaries.writes).toHaveLength(1);
+    expect(summarize).toHaveBeenCalledTimes(1);
+
+    const runner = recordingRunner();
+    const result = await runAgentTurn(
+      baseInput({ inputMessageId: 'msg-in-2', agentRunId: 'run-2' }),
+      portsWith(runner.runner, 'run-2'),
       { compactionScheduler: scheduler }
     );
     await scheduler.awaitSettled(THREAD_KEY);
 
     expect(result.ok).toBe(true);
-    expect(summarize).not.toHaveBeenCalled();
-    expect(summaries.writes).toHaveLength(0);
+    // No second dispatch, no write, and the cache is not served either.
+    expect(summarize).toHaveBeenCalledTimes(1);
+    expect(summaries.writes).toHaveLength(1);
     const dispatched = runner.dispatches[0]?.messages ?? [];
     // The whole history, byte for byte, then the new user message.
     expect(dispatched.slice(0, history.length)).toEqual(history);

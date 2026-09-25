@@ -72,6 +72,7 @@ export {
   MAX_REFERENCE_CHARACTERS,
   RESIDUE_HEADING,
   renderResidueBlock,
+  SUMMARY_OPEN,
   type SurvivalRule,
   type SurvivalTier,
   withCarriedReferences,
@@ -220,6 +221,8 @@ export {
 export { SUSPENDED_TOOL_REFUSAL } from './suspension-refusal.js';
 export { estimateMessageTokens } from './token-estimate.js';
 export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
+export type { ToolOutputsPort } from './tool-outputs-port.js';
+export { withoutTurnContext } from './turn-context-carry.js';
 export { wrapToolsWithToolFinishCallback } from './tool-evidence-runtime.js';
 export {
   getToolEffectExecutionContext,

@@ -14,37 +14,35 @@
  *
  * The contract, in the order it matters:
  *
- * 1. A result whose model-visible serialization exceeds the cap is written in
- *    full to a spill file and replaced inline by a head+tail preview plus a
- *    locator notice.
- * 2. The notice's bytes are RESERVED INSIDE the cap — priced at the worst-case
- *    omission count so the reservation is always an upper bound. A naive preview
- *    that spent the whole budget and then appended the notice would exceed the
+ * 1. A result whose model-visible serialization exceeds the cap keeps a
+ *    head+tail excerpt inline plus a pointer, and its FULL text goes to a file
+ *    in the agent's workspace (`work/.worksmith/outputs/<task>/<call>.<ext>`,
+ *    L2-4) that the model can read back in pieces with `fs.read`'s
+ *    `startLine`/`endLine`. Sized ONCE, on arrival: the excerpt is what the
+ *    ledger records and every later step and turn replays.
+ * 2. The pointer's bytes are RESERVED INSIDE the cap — priced at the worst-case
+ *    omission so the reservation is always an upper bound. A naive preview
+ *    that spent the whole budget and then appended the pointer would exceed the
  *    documented cap, and for a marginally-oversized result could come out LARGER
  *    than the original.
- * 3. `read`-family tools are exempt, so a spill can never trigger a
- *    read → spill → read-again loop.
- * 4. BEST EFFORT, absolutely: no store, an unserializable value, a storage
- *    failure, or no within-cap replacement all leave the original result inline.
- *    A spill failure must never turn a successful tool call into a failed one.
- *
- * Where we diverge from the donor: their results are plain-text content blocks,
- * ours are structured JSON. So the policy first looks for the ONE oversized
- * string inside the result and bounds that in place, keeping `ok`, `path`,
- * `error` and the rest of the shape the model (and our artifact/receipt paths)
- * read. Only when no single string dominates does the whole result collapse to
- * the bounded text envelope.
+ * 3. `read`-family tools are exempt: `fs.read` bounds itself (an excerpt of a
+ *    large file, or the range asked for), so a read never spills again.
+ * 4. A spill never fails the call. No store, or a store that cannot write,
+ *    still bounds the result — append-only history re-sends it on every later
+ *    step — and the pointer says the full output was not kept. Only a value
+ *    that will not serialize, or a cap too small for any excerpt, stays inline.
  */
 
-import { createLocalSpillStore, type SpillRef, type SpillStore } from './local-store.js';
+import type { SpillRef, SpillStore } from './local-store.js';
 
 /**
- * Model-facing cap for one tool result, in UTF-8 bytes (plan §3.2-8; the donor's
- * deployed `maxInlineBytes`). Roughly a long file — well past any output a
- * person reads in a transcript, and far below the point where one tool call
- * dominates a turn's context budget.
+ * Model-facing cap for one tool result, in UTF-8 bytes: about 8 000 tokens at
+ * the 4-characters-per-token estimate (`token-estimate.ts`). L2-4 lowered it
+ * from 50 KB because history is now append-only: every byte kept here is
+ * re-sent on every later step and turn, and the full output is one `fs.read`
+ * away.
  */
-export const SPILL_MAX_INLINE_BYTES = 50_000;
+export const SPILL_MAX_INLINE_BYTES = 32_000;
 
 /** Depth and node ceilings for the value walk — a tool result is data, never trusted shape. */
 const MAX_WALK_DEPTH = 8;
@@ -57,16 +55,18 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** The transform applied to one tool result; `wrapToolsWithToolFinishCallback` consumes it. */
-export type ToolResultSpill = (toolName: string, result: unknown) => Promise<unknown>;
+export type ToolResultSpill = (
+  toolName: string,
+  result: unknown,
+  toolCallId: string
+) => Promise<unknown>;
 
 export interface SpillLogger {
   warn(message: string, context?: Readonly<Record<string, unknown>>): void;
 }
 
 export interface CreateToolResultSpillOptions {
-  /** Scopes the spill directory. The run id in production. */
-  readonly scopeId: string;
-  /** Storage backend; defaults to the private local store. */
+  /** Where full outputs go. Absent, results are still bounded and say nothing was kept. */
   readonly store?: SpillStore;
   /** Inline cap in UTF-8 bytes; defaults to {@link SPILL_MAX_INLINE_BYTES}. */
   readonly maxInlineBytes?: number;
@@ -74,11 +74,12 @@ export interface CreateToolResultSpillOptions {
 }
 
 /**
- * `read`-family tools are exempt (donor :29-32). A spilled result names a file;
- * if the tool that reads files were itself spillable, a large read would spill,
- * the model would be told to read the spill file, and that read would spill
- * again. Matched on the last dotted segment so `fs.read` and a future
- * `docs.read` are both covered without matching `fs.read_only_something`.
+ * `read`-family tools are exempt. A spilled result names a file; if the tool
+ * that reads files were itself spillable, a large read would spill, the model
+ * would be told to read the spill file, and that read would spill again. The
+ * read tools bound themselves instead (`fs.read`'s excerpt and range reads).
+ * Matched on the last dotted segment so `fs.read` and a future `docs.read` are
+ * both covered without matching `fs.read_only_something`.
  */
 export function isSpillExemptTool(toolName: string): boolean {
   const segment = toolName.slice(toolName.lastIndexOf('.') + 1);
@@ -93,6 +94,8 @@ export function utf8ByteLength(text: string): number {
 export interface HeadTailPreview {
   readonly text: string;
   readonly omittedBytes: number;
+  /** Where the head ends in `text` (UTF-16 units); the tail follows. */
+  readonly headLength: number;
 }
 
 /**
@@ -105,19 +108,48 @@ export interface HeadTailPreview {
 export function headTailPreview(text: string, budgetBytes: number): HeadTailPreview {
   const bytes = encoder.encode(text);
   const budget = Math.max(0, Math.floor(budgetBytes));
-  if (bytes.byteLength <= budget) return { text, omittedBytes: 0 };
+  if (bytes.byteLength <= budget) return { text, omittedBytes: 0, headLength: text.length };
   const head = trimTrailingPartialUtf8(bytes.subarray(0, Math.ceil(budget / 2)));
   const tailStart = bytes.byteLength - Math.floor(budget / 2);
   const tail = trimLeadingContinuationUtf8(bytes.subarray(tailStart));
+  const headText = decoder.decode(head);
   return {
-    text: decoder.decode(head) + decoder.decode(tail),
+    text: headText + decoder.decode(tail),
     omittedBytes: bytes.byteLength - head.byteLength - tail.byteLength,
+    headLength: headText.length,
   };
 }
 
-/** The one-line notice appended to a preview. App-authored; never provider text. */
-export function spillNotice(omittedBytes: number, locator: string): string {
-  return `(Omitted ${omittedBytes} bytes. The full result was saved to ${locator}.)`;
+/** Which lines of the full text an excerpt leaves out, 1-based and inclusive. */
+export interface OmittedLines {
+  readonly from: number;
+  readonly to: number;
+  readonly total: number;
+}
+
+/** The lines of `text` a head+tail `preview` of it leaves out. */
+export function omittedLines(text: string, preview: HeadTailPreview): OmittedLines {
+  const total = lineCount(text);
+  const from = lineCount(preview.text.slice(0, preview.headLength));
+  const to = total - lineCount(preview.text.slice(preview.headLength)) + 1;
+  return { from, to: Math.max(from, to), total };
+}
+
+function lineCount(text: string): number {
+  let count = 1;
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) count += 1;
+  return count;
+}
+
+/**
+ * The pointer appended to an excerpt. App-authored; never provider text. With a
+ * locator it says how to read the rest; without one it says nothing was kept.
+ */
+export function spillNotice(omittedBytes: number, lines: OmittedLines, locator?: string): string {
+  const where = `${omittedBytes} bytes (about lines ${lines.from}–${lines.to} of ${lines.total}) left out of the middle`;
+  return locator === undefined
+    ? `(Excerpt: ${where}. The full output could not be saved.)`
+    : `(Excerpt: ${where}. The full output is saved at ${locator}; read any part with fs.read and startLine/endLine.)`;
 }
 
 /**
@@ -126,22 +158,32 @@ export function spillNotice(omittedBytes: number, locator: string): string {
  */
 export function createToolResultSpill(options: CreateToolResultSpillOptions): ToolResultSpill {
   const maxInlineBytes = options.maxInlineBytes ?? SPILL_MAX_INLINE_BYTES;
-  const store = options.store ?? createLocalSpillStore();
-  return async (toolName, result) => {
+  return async (toolName, result, toolCallId) => {
     if (!Number.isInteger(maxInlineBytes) || maxInlineBytes <= 0) return result;
     if (isSpillExemptTool(toolName)) return result;
     try {
       const spilled = await spillOversizedResult({
         value: result,
-        toolName,
-        scopeId: options.scopeId,
-        store,
+        callId: toolCallId,
+        save: async (text, extension) => {
+          if (options.store === undefined) return undefined;
+          try {
+            return await options.store.saveText({ callId: toolCallId, extension, text });
+          } catch (cause) {
+            // The excerpt still ships; only the pointer changes (contract 4).
+            options.logger?.warn('tool result spill failed', {
+              toolName,
+              errorCode: 'spill_failed',
+              errorName: cause instanceof Error ? cause.name : 'unknown',
+            });
+            return undefined;
+          }
+        },
         maxInlineBytes,
       });
       return spilled === undefined ? result : spilled.replaced;
     } catch (cause) {
-      // Best effort, without exception: storage failure, permissions, ENOSPC, a
-      // value that will not serialize — every one of them keeps the original.
+      // A value that will not serialize, or anything else unexpected: keep it.
       options.logger?.warn('tool result spill failed', {
         toolName,
         errorCode: 'spill_failed',
@@ -154,9 +196,8 @@ export function createToolResultSpill(options: CreateToolResultSpillOptions): To
 
 async function spillOversizedResult(input: {
   readonly value: unknown;
-  readonly toolName: string;
-  readonly scopeId: string;
-  readonly store: SpillStore;
+  readonly callId: string;
+  readonly save: (text: string, extension: 'txt' | 'json') => Promise<SpillRef | undefined>;
   readonly maxInlineBytes: number;
 }): Promise<{ readonly replaced: unknown } | undefined> {
   const serialized = serialize(input.value);
@@ -173,11 +214,7 @@ async function spillOversizedResult(input: {
     leaf !== null && utf8ByteLength(leaf.text) > totalBytes - input.maxInlineBytes ? leaf : null;
   const target = inPlace === null ? serialized : inPlace.text;
 
-  const ref = await input.store.saveText({
-    scopeId: input.scopeId,
-    suggestedName: `${input.toolName}.txt`,
-    text: target,
-  });
+  const ref = await input.save(target, inPlace === null ? 'json' : 'txt');
 
   const fitted = fitReplacement({
     value: input.value,
@@ -190,6 +227,7 @@ async function spillOversizedResult(input: {
   // No in-place replacement fits; try the whole-result envelope before giving up
   // (a deep, wide result can be over the cap without any single string
   // dominating it, and the envelope's only fixed cost is two quote characters).
+  // The saved file then holds the string, which is still the whole payload.
   if (inPlace === null) return undefined;
   return fitReplacement({
     value: input.value,
@@ -201,31 +239,37 @@ async function spillOversizedResult(input: {
 }
 
 /**
- * Compose preview + notice within the cap and prove it, re-costing when JSON
+ * Compose preview + pointer within the cap and prove it, re-costing when JSON
  * escaping made the encoded form larger than the budget assumed.
  *
- * The reservation prices the notice at the WORST-CASE omission count (the whole
- * target), whose digit count bounds the real count's — so the reserved size is a
- * safe upper bound and the final notice is never longer than what was reserved
- * (donor :163-174). The proof loop then covers the one thing the reservation
- * cannot know: how many bytes JSON escaping adds to this particular text.
+ * The reservation prices the pointer at the WORST-CASE omission (the whole
+ * target, every line number at the total), whose digit counts bound the real
+ * ones — so the reserved size is a safe upper bound and the final pointer is
+ * never longer than what was reserved. The proof loop then covers the one thing
+ * the reservation cannot know: how many bytes JSON escaping adds to this text.
  */
 function fitReplacement(input: {
   readonly value: unknown;
   readonly path: readonly (string | number)[] | null;
   readonly target: string;
-  readonly ref: SpillRef;
+  readonly ref: SpillRef | undefined;
   readonly maxInlineBytes: number;
 }): { readonly replaced: unknown } | undefined {
   const targetBytes = utf8ByteLength(input.target);
-  const reserve = utf8ByteLength(spillNotice(targetBytes, input.ref.locator)) + 2;
+  const total = lineCount(input.target);
+  const worst = { from: total, to: total, total };
+  const reserve = utf8ByteLength(spillNotice(targetBytes, worst, input.ref?.locator)) + 2;
   const stub = input.path === null ? '""' : serialize(replaceAtPath(input.value, input.path, ''));
   if (stub === undefined) return undefined;
   let budget = input.maxInlineBytes - utf8ByteLength(stub) - reserve;
   for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt += 1) {
     if (budget < 0) return undefined;
     const preview = headTailPreview(input.target, budget);
-    const notice = spillNotice(preview.omittedBytes, input.ref.locator);
+    const notice = spillNotice(
+      preview.omittedBytes,
+      omittedLines(input.target, preview),
+      input.ref?.locator
+    );
     const text = preview.text.length > 0 ? `${preview.text}\n\n${notice}` : notice;
     const candidate = input.path === null ? text : replaceAtPath(input.value, input.path, text);
     const encoded = serialize(candidate);

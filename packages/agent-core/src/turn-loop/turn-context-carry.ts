@@ -48,6 +48,21 @@ export function carryTurnContext(
   );
 }
 
+/**
+ * Every appended turn-context block removed, for replaying a finished run as
+ * history (L2-4). A block belongs to the turn it was rendered for: history is
+ * replayed without it, exactly as the transcript holds that turn, so a later
+ * turn never reads an old clock or an old recall as current. A message that was
+ * only a block goes.
+ */
+export function withoutTurnContext(messages: readonly ModelMessage[]): readonly ModelMessage[] {
+  return messages.flatMap((message): ModelMessage[] => {
+    if (!carriesBlock(message) || message.role !== 'user') return [message];
+    const content = withoutBlock(message.content);
+    return content === null ? [] : [{ ...message, content }];
+  });
+}
+
 /** Remove every appended block except the newest; a message that was only a block goes. */
 function onlyNewestBlock(messages: readonly ModelMessage[]): readonly ModelMessage[] {
   const carriers = messages.flatMap((message, index) => (carriesBlock(message) ? [index] : []));

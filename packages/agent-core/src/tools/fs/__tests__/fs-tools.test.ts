@@ -21,6 +21,7 @@ import {
   MAX_SEARCH_RESULT_FILES,
 } from '../fs-tools.js';
 import { FS_GRANT_GATED_PERMISSION_KEYS, FS_OVERWRITE_PERMISSION_KEY } from '../permission-keys.js';
+import { READ_LIMIT_BYTES } from '../read-range.js';
 
 const HOME = '/Users/casey';
 
@@ -774,6 +775,52 @@ describe('fs.read', () => {
     })) as { ok: boolean; error?: { code: string } };
     expect(result.ok).toBe(false);
     expect(result.error?.code).toBe('out_of_grant');
+  });
+
+  // L2-4: a read is re-sent on every later step, so it is bounded like a spill.
+  const PATH = '/Users/casey/Design/big.log';
+  const BIG = Array.from({ length: 6_000 }, (_v, index) => `row ${index + 1} ${'x'.repeat(20)}`)
+    .join('\n');
+  const bigCtx = () => ({ port: makeFakePort({ [PATH]: BIG }), grants: [grant], homeDir: HOME });
+  type ReadResult = {
+    ok: boolean;
+    contents: string;
+    totalLines?: number;
+    startLine?: number;
+    endLine?: number;
+    notice?: string;
+  };
+
+  it('returns an excerpt of a file over the read limit, naming the lines it left out', async () => {
+    const result = (await toolOf('fs.read', bigCtx()).execute({ path: PATH })) as ReadResult;
+    expect(result.ok).toBe(true);
+    expect(new TextEncoder().encode(result.contents).byteLength).toBeLessThanOrEqual(READ_LIMIT_BYTES);
+    expect(result.contents.startsWith('row 1 ')).toBe(true);
+    expect(result.contents.endsWith('row 6000 xxxxxxxxxxxxxxxxxxxx')).toBe(true);
+    expect(result.totalLines).toBe(6_000);
+    expect(result.notice).toMatch(/about lines \d+–\d+ of 6000/u);
+  });
+
+  it('reads a line range, 1-based and inclusive', async () => {
+    const result = (await toolOf('fs.read', bigCtx()).execute({
+      path: PATH,
+      startLine: 3000,
+      endLine: 3002,
+    })) as ReadResult;
+    expect(result.contents).toBe(
+      ['row 3000 ', 'row 3001 ', 'row 3002 '].map((row) => `${row}${'x'.repeat(20)}`).join('\n')
+    );
+    expect(result).toMatchObject({ startLine: 3000, endLine: 3002, totalLines: 6_000 });
+  });
+
+  it('stops a range at the read limit and says where to continue', async () => {
+    const result = (await toolOf('fs.read', bigCtx()).execute({
+      path: PATH,
+      startLine: 1,
+    })) as ReadResult;
+    expect(new TextEncoder().encode(result.contents).byteLength).toBeLessThanOrEqual(READ_LIMIT_BYTES);
+    expect(result.endLine).toBeLessThan(6_000);
+    expect(result.notice).toContain(`Continue with startLine ${(result.endLine ?? 0) + 1}.`);
   });
 });
 

@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type ModelMessage, tool, type UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -321,9 +324,58 @@ describe('W0b turn guards', () => {
 
     expect(result.ok).toBe(true);
     expect(utf8ByteLength(JSON.stringify(observed))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
+    // No output directory is composed here, so the pointer says nothing was kept.
     expect((observed as { readonly stdout: string }).stdout).toContain(
-      'The full result was saved to '
+      'The full output could not be saved.'
     );
+  });
+
+  it('writes the full output to the directory the host names for the run (L2-4)', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'worksmith-tool-outputs-'));
+    const stdout = `HEAD-MARKER${'M'.repeat(SPILL_MAX_INLINE_BYTES * 2)}TAIL-MARK`;
+    const asked: unknown[] = [];
+    let observed: unknown;
+    try {
+      const result = await runAgentTurn(
+        { ...baseInput(), taskId: 'task-1' },
+        basePorts({
+          toolOutputs: {
+            directoryFor: async (input) => {
+              asked.push(input);
+              return directory;
+            },
+          },
+          toolRegistry: {
+            buildTools: async () => ({
+              'shell.run': tool({
+                description: 'run',
+                inputSchema: z.object({}),
+                execute: () => ({ ok: true, stdout }),
+              }),
+            }),
+          },
+          modelStepRunner: {
+            async runModelStep(input: ModelStepInput) {
+              const definition = input.tools['shell.run'] as {
+                execute: (toolInput: unknown, options: unknown) => Promise<unknown>;
+              };
+              observed = await definition.execute({}, { toolCallId: 'call-7' });
+              return step({ text: 'done' });
+            },
+          },
+        })
+      );
+
+      expect(result.ok).toBe(true);
+      expect(asked).toEqual([{ agentId: 'agent-1', taskId: 'task-1', runId: 'run-1' }]);
+      const path = join(directory, 'call-7.txt');
+      expect((observed as { readonly stdout: string }).stdout).toContain(
+        `The full output is saved at ${path}; read any part with fs.read`
+      );
+      expect(readFileSync(path, 'utf8')).toBe(stdout);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('leaves an ordinary multi-step turn alone', async () => {

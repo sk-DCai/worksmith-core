@@ -35,6 +35,7 @@ export type { RunAgentTurnError, RunAgentTurnErrorKind } from './turn-error-type
 
 import type { HistorySummarizerPort } from './history-summarizer.js';
 import type { MemoryReadPort, MemoryWritePort } from './memory-ports.js';
+import type { ToolOutputsPort } from './tool-outputs-port.js';
 
 export type { ProviderDescriptor } from '@worksmith/protocol';
 export type { CostMeter } from '../cost/cost-meter.js';
@@ -744,6 +745,10 @@ export interface RunAgentTurnPorts {
    * compositions keep today's behaviour; production names it via the manifest.
    */
   readonly runOrigin?: RunOriginPort;
+  /**
+   * L2-4: where oversized tool outputs are written in full (`tool-outputs-port.ts`).
+   */
+  readonly toolOutputs?: ToolOutputsPort;
 }
 
 // The memory port family moved to its own module at the ceiling; re-exported so

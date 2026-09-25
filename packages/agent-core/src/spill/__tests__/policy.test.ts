@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createLocalSpillStore, type SpillStore } from '../local-store.js';
+import { createDirectorySpillStore, type SpillStore } from '../local-store.js';
 import {
   createToolResultSpill,
   headTailPreview,
@@ -18,7 +18,7 @@ const roots: string[] = [];
 function tempStore(): SpillStore {
   const root = mkdtempSync(join(tmpdir(), 'worksmith-spill-policy-'));
   roots.push(root);
-  return createLocalSpillStore({ root });
+  return createDirectorySpillStore({ directory: async () => root });
 }
 
 afterEach(() => {
@@ -65,7 +65,7 @@ describe('headTailPreview', () => {
   });
 
   it('returns the text untouched when it already fits', () => {
-    expect(headTailPreview('short', 100)).toEqual({ text: 'short', omittedBytes: 0 });
+    expect(headTailPreview('short', 100)).toEqual({ text: 'short', omittedBytes: 0, headLength: 5 });
   });
 
   it('never cuts a multi-byte character in half', () => {
@@ -79,113 +79,144 @@ describe('headTailPreview', () => {
 
 describe('createToolResultSpill', () => {
   it('leaves a small result exactly as it was', async () => {
-    const spill = createToolResultSpill({ scopeId: 'run-1', store: tempStore() });
+    const spill = createToolResultSpill({ store: tempStore() });
     const result = { ok: true, contents: 'small' };
 
-    expect(await spill('fs.search', result)).toBe(result);
+    expect(await spill('fs.search', result, 'call-1')).toBe(result);
   });
 
   it('spills an oversized result and hands the model head, tail and the locator', async () => {
     const store = tempStore();
-    const spill = createToolResultSpill({ scopeId: 'run-1', store });
+    const spill = createToolResultSpill({ store });
     const text = oversized();
 
-    const replaced = await spill('shell.run', { ok: true, stdout: text });
+    const replaced = await spill('shell.run', { ok: true, stdout: text }, 'call-1');
 
     const serialized = JSON.stringify(replaced);
     expect(utf8ByteLength(serialized)).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
     const stdout = (replaced as { readonly stdout: string }).stdout;
     expect(stdout.startsWith('HEAD-MARKER')).toBe(true);
-    expect(stdout).toContain('TAIL-MARK\n\n(Omitted ');
-    expect(stdout).toContain('The full result was saved to ');
+    expect(stdout).toContain('TAIL-MARK\n\n(Excerpt: ');
+    expect(stdout).toContain('The full output is saved at ');
     // The surrounding shape survives, so `ok` still means what it meant.
     expect((replaced as { readonly ok: boolean }).ok).toBe(true);
 
-    const locator = /saved to (?<path>.+)\.\)$/u.exec(stdout)?.groups?.path as string;
+    const locator = /saved at (?<path>.+?); read any part/u.exec(stdout)?.groups?.path as string;
+    expect(locator.endsWith('/call-1.txt')).toBe(true);
     expect(await readFile(locator, 'utf8')).toBe(text);
   });
 
   it('keeps the notice inside the cap even when the whole result is one string', async () => {
-    const spill = createToolResultSpill({ scopeId: 'run-1', store: tempStore() });
+    const spill = createToolResultSpill({ store: tempStore() });
 
-    const replaced = await spill('fs.search', oversized());
+    const replaced = await spill('fs.search', oversized(), 'call-1');
 
     expect(typeof replaced).toBe('string');
     expect(utf8ByteLength(JSON.stringify(replaced))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
-    expect(replaced as string).toContain('The full result was saved to ');
+    expect(replaced as string).toContain('The full output is saved at ');
   });
 
   it('reports an omission count that matches what it actually dropped', async () => {
-    const spill = createToolResultSpill({ scopeId: 'run-1', store: tempStore() });
+    const spill = createToolResultSpill({ store: tempStore() });
     const text = oversized();
 
-    const replaced = (await spill('fs.search', text)) as string;
+    const replaced = (await spill('fs.search', text, 'call-1')) as string;
 
-    const omitted = Number(/Omitted (?<count>\d+) bytes/u.exec(replaced)?.groups?.count);
+    const omitted = Number(/Excerpt: (?<count>\d+) bytes/u.exec(replaced)?.groups?.count);
     const preview = replaced.slice(0, replaced.lastIndexOf('\n\n'));
     expect(omitted).toBe(utf8ByteLength(text) - utf8ByteLength(preview));
   });
 
   it('spills a result whose bulk is spread across many strings', async () => {
-    const spill = createToolResultSpill({ scopeId: 'run-1', store: tempStore() });
+    const spill = createToolResultSpill({ store: tempStore() });
     const matches = Array.from({ length: 200 }, (_value, index) => ({
       path: `/w/file-${index}.ts`,
       excerpt: 'y'.repeat(400),
     }));
 
-    const replaced = await spill('fs.search', { ok: true, matches });
+    const replaced = await spill('fs.search', { ok: true, matches }, 'call-1');
 
     expect(utf8ByteLength(JSON.stringify(replaced))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
-    expect(JSON.stringify(replaced)).toContain('The full result was saved to ');
+    expect(JSON.stringify(replaced)).toContain('The full output is saved at ');
   });
 
   it('never spills a read-family result', async () => {
-    const spill = createToolResultSpill({ scopeId: 'run-1', store: tempStore() });
+    const spill = createToolResultSpill({ store: tempStore() });
     const result = { ok: true, contents: oversized() };
 
-    expect(await spill('fs.read', result)).toBe(result);
+    expect(await spill('fs.read', result, 'call-1')).toBe(result);
   });
 
-  it('keeps the result inline when the store fails — a spill never fails the call', async () => {
+  it('still bounds the result when the store fails, and says nothing was kept', async () => {
     const warnings: string[] = [];
     const spill = createToolResultSpill({
-      scopeId: 'run-1',
       store: brokenStore,
       logger: { warn: (message) => warnings.push(message) },
     });
     const result = { ok: true, stdout: oversized() };
 
-    expect(await spill('shell.run', result)).toBe(result);
+    const replaced = await spill('shell.run', result, 'call-1');
+
+    // The call is still a success; only the model's view is bounded.
+    expect((replaced as { readonly ok: boolean }).ok).toBe(true);
+    expect(utf8ByteLength(JSON.stringify(replaced))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
+    expect(JSON.stringify(replaced)).toContain('The full output could not be saved.');
     expect(warnings).toEqual(['tool result spill failed']);
+  });
+
+  it('bounds the result without a store at all', async () => {
+    const spill = createToolResultSpill({});
+
+    const replaced = await spill('shell.run', { ok: true, stdout: oversized() }, 'call-1');
+
+    expect(utf8ByteLength(JSON.stringify(replaced))).toBeLessThanOrEqual(SPILL_MAX_INLINE_BYTES);
+    expect(JSON.stringify(replaced)).toContain('The full output could not be saved.');
+  });
+
+  it('names the lines it left out, so a range read can fetch them', async () => {
+    const lines = Array.from({ length: 4_000 }, (_value, index) => `line ${index + 1} ${'x'.repeat(20)}`);
+    const text = lines.join('\n');
+    const spill = createToolResultSpill({ store: tempStore() });
+
+    const replaced = (await spill('shell.run', text, 'call-1')) as string;
+
+    const match = /about lines (?<from>\d+)–(?<to>\d+) of (?<total>\d+)/u.exec(replaced)?.groups;
+    expect(Number(match?.total)).toBe(4_000);
+    const shown = replaced.slice(0, replaced.lastIndexOf('\n\n'));
+    // Every line outside the named range is shown whole; none inside it is.
+    const from = Number(match?.from);
+    const to = Number(match?.to);
+    expect(shown).toContain(`line ${from - 1} `);
+    expect(shown).toContain(`line ${to + 1} `);
+    expect(shown).not.toContain(`line ${from + 1} `);
+    expect(shown).not.toContain(`line ${to - 1} `);
   });
 
   it('keeps the result inline when the cap cannot hold even the notice', async () => {
     const spill = createToolResultSpill({
-      scopeId: 'run-1',
       store: tempStore(),
       maxInlineBytes: 8,
     });
     const result = { ok: true, stdout: 'z'.repeat(200) };
 
-    expect(await spill('shell.run', result)).toBe(result);
+    expect(await spill('shell.run', result, 'call-1')).toBe(result);
   });
 
   it('leaves an unserializable result alone', async () => {
-    const spill = createToolResultSpill({ scopeId: 'run-1', store: tempStore() });
+    const spill = createToolResultSpill({ store: tempStore() });
     const cyclic: Record<string, unknown> = { padding: oversized() };
     cyclic.self = cyclic;
 
-    expect(await spill('shell.run', cyclic)).toBe(cyclic);
+    expect(await spill('shell.run', cyclic, 'call-1')).toBe(cyclic);
   });
 
   it('is a no-op when the cap is configured away', async () => {
     const spill = createToolResultSpill({
-      scopeId: 'run-1',
       store: brokenStore,
       maxInlineBytes: 0,
     });
     const result = { ok: true, stdout: oversized() };
 
-    expect(await spill('shell.run', result)).toBe(result);
+    expect(await spill('shell.run', result, 'call-1')).toBe(result);
   });
 });
