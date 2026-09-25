@@ -6,6 +6,7 @@ import {
   agentThreadSchema,
 } from '../entities/index.js';
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
+import { handedOverContentSchema } from './artifact-content.js';
 import { defineChannel } from './channel.js';
 import { requestCap } from './channel-schemas.js';
 
@@ -59,6 +60,25 @@ const a2aChannelDefinitions = {
         })
         .strict()
     ),
+  }),
+  /**
+   * The person opens a file a message handed over (L5-5b). Still read-only:
+   * main asks the utility, which checks that THIS message carries exactly that
+   * version and that the recipient's grant is live, then reads as the person.
+   */
+  readHandedOver: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          messageId: runtimeIdSchema,
+          artifactId: runtimeIdSchema,
+          version: z.number().int().positive(),
+          contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+        })
+        .strict(),
+      'Handed-over read request'
+    ),
+    response: publicResponseSchema(handedOverContentSchema),
   }),
 } as const;
 

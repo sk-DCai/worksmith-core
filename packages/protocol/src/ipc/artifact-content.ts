@@ -183,6 +183,40 @@ export const artifactContentSchema = z.discriminatedUnion('status', [
 export type ArtifactContent = z.infer<typeof artifactContentSchema>;
 
 /**
+ * Why the person cannot open a handed-over file (L5-5b). Each is a different
+ * sentence in the panel:
+ * - `not_attached`: that message does not carry exactly that version;
+ * - `not_granted`: the recipient's read grant is gone (revoked), or never was;
+ * - `folder`: a folder version, which the panel does not open yet;
+ * - `unavailable`: Worksmith no longer holds the version's bytes intact.
+ */
+export const handedOverRefusalReasonSchema = z.enum([
+  'not_attached',
+  'not_granted',
+  'folder',
+  'unavailable',
+]);
+export type HandedOverRefusalReason = z.infer<typeof handedOverRefusalReasonSchema>;
+
+/**
+ * What the panel gets for a handed-over file: the same content the file panel
+ * draws (never editable: a handed-over version is not the person's file to
+ * save), or a hand-over refusal. `target` is the file's name as the message
+ * carried it; no path is ever sent.
+ */
+export const handedOverContentSchema = z.union([
+  artifactContentSchema,
+  z
+    .object({
+      status: z.literal('handover_refused'),
+      target: artifactTargetSchema,
+      reason: handedOverRefusalReasonSchema,
+    })
+    .strict(),
+]);
+export type HandedOverContent = z.infer<typeof handedOverContentSchema>;
+
+/**
  * The formats the panel can actually render, keyed by lowercase extension.
  *
  * This is a POLICY table shared by both ends so they cannot disagree: main uses

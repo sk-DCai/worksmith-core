@@ -79,7 +79,11 @@ import {
 } from '../../runtime/index.js';
 import { type accountChannels, withAccountChannels } from '../account-channels.js';
 import { agentLifecycleChannels } from '../agent-lifecycle-channels.js';
-import { artifactContentSchema, artifactReadRequestSchema } from '../artifact-content.js';
+import {
+  artifactContentSchema,
+  artifactReadRequestSchema,
+  handedOverContentSchema,
+} from '../artifact-content.js';
 import { type artifactChannels, withArtifactChannels } from '../artifact-document.js';
 import { automationChannels } from '../automation-channels.js';
 import { browserChannels } from '../browser-channels.js';
@@ -529,6 +533,20 @@ const channelMapBase = {
           })
           .strict()
       ),
+    }),
+    readHandedOver: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            messageId: runtimeIdSchema,
+            artifactId: runtimeIdSchema,
+            version: z.number().int().positive(),
+            contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
+          })
+          .strict(),
+        'Handed-over read request'
+      ),
+      response: publicResponseSchema(handedOverContentSchema),
     }),
   },
 
