@@ -11,7 +11,10 @@ import {
   projectUserMessageEvidence,
 } from '../memory/evidence-capture.js';
 import { renderStableSkillIndex } from '../prompts/stable-skill-index.js';
-import { appendVolatileUserContext } from '../prompts/volatile-context.js';
+import {
+  appendVolatileUserContext,
+  renderVolatileTurnContext,
+} from '../prompts/volatile-context.js';
 import { createDirectorySpillStore, type SpillStore } from '../spill/local-store.js';
 import { createToolResultSpill } from '../spill/policy.js';
 import { DelegationUpgradeRefusal } from '../tools/delegation/delegation-upgrade-refusal.js';
@@ -158,6 +161,7 @@ export async function prepareAgentTurn(input: {
     digestLimit: input.digestLimit,
     inventory: toolsResult.value.inventory,
     personPrompt,
+    runId: input.runId,
   });
   const prompt = await resolvePrompt(input.ports.promptBuilder, {
     agentId: input.turn.agentId,
@@ -186,10 +190,13 @@ export async function prepareAgentTurn(input: {
     ok: true,
     value: {
       history: historyResult.value,
-      userContent: appendVolatileUserContext(userContent, prompt.volatileContext),
+      userContent: appendVolatileUserContext(
+        userContent,
+        renderVolatileTurnContext([prompt.volatileContext, ...promptContext.skillRefusals])
+      ),
       modelId,
       instructions: prompt.instructions,
-      instructionFragments: prompt.instructionFragments,
+      instructionFragments: await skillUsageFragments(prompt, promptContext.skillVolatileSections),
       tools: toolsResult.value.tools,
       identity: buildRuntimeIdentityContext({
         agentId: input.turn.agentId,
@@ -329,12 +336,15 @@ async function loadPromptContext(input: {
     readonly capabilities: readonly string[];
   };
   readonly personPrompt: string | null;
+  readonly runId: string;
 }): Promise<{
   readonly skillContextSection: string | null;
   readonly verifiedSkillContext: LoadedSkillContext | null;
   readonly skillIndex: readonly SkillIndexEntry[] | null;
   readonly designSystem: string | null;
   readonly digestHits: readonly MemoryRecallSnippet[];
+  readonly skillVolatileSections: readonly { readonly name: string; readonly text: string }[];
+  readonly skillRefusals: readonly string[];
 }> {
   const { turn, ports } = input;
   const shared = {
@@ -345,7 +355,11 @@ async function loadPromptContext(input: {
   };
   const [skillContextSection, designSystem, digestHits] = await Promise.all([
     safeCall(ports.logger, 'skillContext.loadAvailableSkillsContext', () =>
-      ports.skillContext.loadAvailableSkillsContext({ ...shared, inventory: input.inventory })
+      ports.skillContext.loadAvailableSkillsContext({
+        ...shared,
+        runId: input.runId,
+        inventory: input.inventory,
+      })
     ),
     safeCall(ports.logger, 'designSystem.loadDesignSystem', () =>
       ports.designSystem.loadDesignSystem(shared)
@@ -369,18 +383,60 @@ async function loadPromptContext(input: {
       ? await safeCall(ports.logger, 'skillContext.readAttachedSkill', () =>
           loadMentionedSkills(
             ports.skillContext,
-            { ...shared, inventory: input.inventory },
+            { ...shared, runId: input.runId, inventory: input.inventory },
             mentionedSkillNames(personPrompt, skillIndex)
           )
         )
       : null;
+  for (const section of mentioned?.sections ?? []) {
+    if (section.name.startsWith('volatile:skill-refused:')) {
+      try {
+        ports.logger.warn('mentioned skill was not loaded', {
+          skillId: section.name.slice('volatile:skill-refused:'.length),
+          runId: input.runId,
+          ...safeLogContext('skill_load_refused'),
+        });
+      } catch {
+        // A diagnostic sink cannot erase the model-visible refusal.
+      }
+    }
+  }
   return {
     skillContextSection: typeof skillContextSection === 'string' ? skillContextSection : null,
-    verifiedSkillContext: verified.success ? verified.data : mentioned,
+    verifiedSkillContext: verified.success ? verified.data : (mentioned?.context ?? null),
     skillIndex,
     designSystem: designSystem ?? null,
     digestHits: digestHits ?? [],
+    skillVolatileSections: mentioned?.sections ?? [],
+    skillRefusals: mentioned?.refusals ?? [],
   };
+}
+
+/** Volatile names ride the frozen checkpoint's usage lane, never the stable prompt bytes. */
+async function skillUsageFragments(
+  prompt: Pick<PreparedAgentTurn, 'instructions' | 'instructionFragments'>,
+  sections: readonly { readonly name: string; readonly text: string }[]
+): Promise<PreparedAgentTurn['instructionFragments']> {
+  if (sections.length === 0) return prompt.instructionFragments;
+  const stable =
+    prompt.instructionFragments.length >= MODEL_USAGE_FRAGMENT_LIMIT - 1
+      ? [{ name: 'instructions (opaque)', hash: await canonicalHash(prompt.instructions) }]
+      : prompt.instructionFragments;
+  const slots = MODEL_USAGE_FRAGMENT_LIMIT - 1 - stable.length;
+  const individual = sections.slice(0, sections.length <= slots ? slots : slots - 1);
+  const hashed = await Promise.all(
+    individual.map(async ({ name, text }) => ({ name, hash: await canonicalHash(text) }))
+  );
+  if (individual.length === sections.length) return [...stable, ...hashed];
+  const remaining = sections.slice(individual.length);
+  return [
+    ...stable,
+    ...hashed,
+    {
+      name: `volatile:skills+${remaining.length}`,
+      hash: await canonicalHash(remaining),
+    },
+  ];
 }
 
 /** A provider's attached-skill index, validated at the boundary; an invalid one is dropped loudly. */

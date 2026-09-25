@@ -3,11 +3,19 @@ import {
   loadedSkillContextSchema,
   SKILL_LOADING_LIMITS,
 } from '@worksmith/protocol';
+import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.js';
 import type { SkillIndexEntry } from '../tools/skills/catalogue-port.js';
+import { reserveSkillRunCharacters } from '../tools/skills/skill-run-budget.js';
 import type { SkillContextProvider, SkillContextRequest } from './skill-context-port.js';
 
 // The composer inserts a skill as `/short-name ` (trigger-menu-model.ts `skillCommandId`).
-const MENTION = /(?:^|\s)\/([a-z][a-z0-9-]*)(?=$|[\s.,;:!?)])/gu;
+const MENTION = /(?:^|\s)\/([a-z0-9][a-z0-9-]*)(?=$|[\s.,;:!?)])/gu;
+
+export interface MentionedSkillLoad {
+  readonly context: LoadedSkillContext | null;
+  readonly sections: readonly { readonly name: string; readonly text: string }[];
+  readonly refusals: readonly string[];
+}
 
 /**
  * Catalogue names of attached skills the person mentioned as `/short-name`, in
@@ -32,24 +40,63 @@ export function mentionedSkillNames(
 /**
  * The verified bodies of the mentioned skills, for THIS turn's volatile block
  * only (L2-3). Each read goes back to the trusted catalogue; a skill that is no
- * longer available, or that would break the per-turn body budget, is skipped.
+ * longer available is skipped; budget refusals become model-visible sections.
  */
 export async function loadMentionedSkills(
   provider: SkillContextProvider,
   request: SkillContextRequest,
   names: readonly string[]
-): Promise<LoadedSkillContext | null> {
+): Promise<MentionedSkillLoad> {
   const read = provider.readAttachedSkill?.bind(provider);
-  if (read === undefined || names.length === 0) return null;
+  if (read === undefined || names.length === 0)
+    return { context: null, sections: [], refusals: [] };
   const skills: LoadedSkillContext['skills'][number][] = [];
-  let chars = 0;
-  for (const name of names.slice(0, SKILL_LOADING_LIMITS.skills)) {
+  const sections: { name: string; text: string }[] = [];
+  const refusals: string[] = [];
+  const refuse = (name: string, reason: string) => {
+    const text = `Skill ${name} was NOT loaded: ${reason}`;
+    refusals.push(text);
+    sections.push({ name: `volatile:skill-refused:${name}`, text });
+  };
+  for (const name of names) {
     const result = await read({ ...request, name });
     if (result.status !== 'available' || result.skill.id !== name) continue;
-    if (chars + result.skill.body.length > SKILL_LOADING_LIMITS.totalBodyChars) continue;
+    if (result.skill.body.length > SKILL_LOADING_LIMITS.bodyChars) {
+      refuse(name, 'the skill body exceeds the per-body instruction budget.');
+      continue;
+    }
+    const candidate = loadedSkillContextSchema.safeParse({
+      kind: 'verified-first-party',
+      skills: [...skills, result.skill],
+    });
+    if (!candidate.success) {
+      if (
+        loadedSkillContextSchema.safeParse({ kind: 'verified-first-party', skills: [result.skill] })
+          .success
+      )
+        refuse(name, 'the remaining skill text budget for this run is too small.');
+      continue;
+    }
+    if (buildVerifiedSkillContextFragment(candidate.data) === null) {
+      refuse(name, 'the volatile skill instruction section is full.');
+      continue;
+    }
+    const budget = reserveSkillRunCharacters(request, result.skill.body.length);
+    if (!budget.ok) {
+      refuse(
+        name,
+        budget.reason === 'over-budget'
+          ? 'the remaining skill text budget for this run is too small.'
+          : 'the trusted run identity is unavailable.'
+      );
+      continue;
+    }
     skills.push(result.skill);
-    chars += result.skill.body.length;
+    sections.push({
+      name: `volatile:skill:${name}`,
+      text: `Skill ${name} · version ${result.skill.version} · ${result.skill.contentHash}\n${result.skill.body}`,
+    });
   }
   const parsed = loadedSkillContextSchema.safeParse({ kind: 'verified-first-party', skills });
-  return parsed.success ? parsed.data : null;
+  return { context: parsed.success ? parsed.data : null, sections, refusals };
 }

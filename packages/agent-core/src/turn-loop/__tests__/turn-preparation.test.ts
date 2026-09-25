@@ -10,6 +10,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildCurrentTimeFragment } from '../../prompts/fragment-builders.js';
+import {
+  releaseSkillRunBudget,
+  reserveSkillRunCharacters,
+} from '../../tools/skills/skill-run-budget.js';
 import { canonicalHash } from '../canonical-hash.js';
 import { computeCapabilityEpoch } from '../capability-epoch.js';
 import { prepareAgentTurn } from '../turn-preparation.js';
@@ -156,6 +160,100 @@ describe('the prompt states the time', () => {
     expect(userText(later)).toContain(
       buildCurrentTimeFragment({ nowMs: MONDAY_AFTERNOON + 60_000, timeZone: zone })?.text
     );
+  });
+});
+
+describe('forced skill mention refusal', () => {
+  it('tells the model, logs a fixed receipt and freezes a volatile usage fragment', async () => {
+    const runId = 'runtime-mention-refusal';
+    const skillId = 'worksmith:planning';
+    const line = `Skill ${skillId} was NOT loaded: the remaining skill text budget for this run is too small.`;
+    const warnings: string[] = [];
+    try {
+      expect(reserveSkillRunCharacters({ runId, agentId: 'agent-1' }, 10_998).ok).toBe(true);
+      const result = await prepareAgentTurn({
+        turn: turn({ prompt: 'Use /planning for this.' }),
+        ports: ports({
+          skillContext: {
+            loadAvailableSkillsContext: async () => ({
+              kind: 'attached-skill-index',
+              entries: [{ name: skillId, description: 'Planning help' }],
+            }),
+            readAttachedSkill: async () => ({
+              status: 'available',
+              skill: {
+                id: skillId,
+                version: '1.0.0',
+                contentHash: `sha256:${'a'.repeat(64)}`,
+                body: 'read me',
+              },
+            }),
+          },
+          logger: {
+            info: () => {},
+            warn: (message) => {
+              warnings.push(message);
+              throw new Error('synthetic logging fault');
+            },
+            error: () => {},
+          },
+        }),
+        digestLimit: 5,
+        runId,
+        now: () => MONDAY_AFTERNOON,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(userText(result.value)).toContain(line);
+      expect(result.value.instructionFragments).toContainEqual({
+        name: `volatile:skill-refused:${skillId}`,
+        hash: await canonicalHash(line),
+      });
+      expect(warnings).toContain('mentioned skill was not loaded');
+    } finally {
+      releaseSkillRunBudget(runId);
+    }
+  });
+
+  it('collapses excess volatile skill names within the 32-fragment usage limit', async () => {
+    const runId = 'runtime-many-skill-mentions';
+    const names = Array.from({ length: 40 }, (_, index) => `worksmith:s${index}`);
+    try {
+      const result = await prepareAgentTurn({
+        turn: turn({
+          prompt: names.map((name) => `/${name.slice('worksmith:'.length)}`).join(' '),
+        }),
+        ports: ports({
+          skillContext: {
+            loadAvailableSkillsContext: async () => ({
+              kind: 'attached-skill-index',
+              entries: names.map((name) => ({ name, description: 'Short skill' })),
+            }),
+            readAttachedSkill: async ({ name }) => ({
+              status: 'available',
+              skill: {
+                id: name,
+                version: '1.0.0',
+                contentHash: `sha256:${'a'.repeat(64)}`,
+                body: 'x',
+              },
+            }),
+          },
+        }),
+        digestLimit: 5,
+        runId,
+        now: () => MONDAY_AFTERNOON,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(userText(result.value)).toContain('Skill worksmith:s39');
+      expect(result.value.instructionFragments.length).toBeLessThanOrEqual(31);
+      expect(
+        result.value.instructionFragments.some(({ name }) => /^volatile:skills\+\d+$/u.test(name))
+      ).toBe(true);
+    } finally {
+      releaseSkillRunBudget(runId);
+    }
   });
 });
 

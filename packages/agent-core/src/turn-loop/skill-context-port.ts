@@ -9,6 +9,8 @@ export interface SkillContextRequest {
     readonly capabilities: readonly string[];
   };
   readonly agentId: string;
+  /** Trusted runtime run identity, never inferred from task or conversation. */
+  readonly runId?: string;
   readonly conversationId: string;
   readonly taskId?: string;
   readonly projectId?: string;

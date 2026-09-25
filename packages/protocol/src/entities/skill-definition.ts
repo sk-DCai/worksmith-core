@@ -111,6 +111,7 @@ export type VerifiedSkill = z.infer<typeof verifiedSkillSchema>;
 
 /** Complete first-party bodies admitted into one turn; never a permission grant. */
 export const SKILL_LOADING_LIMITS = {
+  /** Legacy fixture size only; production loading is bounded by characters. */
   skills: 3,
   bodyChars: 6000,
   totalBodyChars: 11000,
@@ -130,8 +131,7 @@ export const loadedSkillContextSchema = z
           })
           .strict()
       )
-      .min(1)
-      .max(SKILL_LOADING_LIMITS.skills),
+      .min(1),
   })
   .strict()
   .refine(
