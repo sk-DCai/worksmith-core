@@ -10,6 +10,7 @@ import type { AskUserPermissionKey } from './ask-user/permission-keys.js';
 import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
 import type { CodePermissionKey } from './code/permission-keys.js';
 import type { DelegationPermissionKey } from './delegation/permission-keys.js';
+import type { TaskRelayPermissionKey } from './delegation/task-relay-port.js';
 import type { FetchPermissionKey } from './fetch/permission-keys.js';
 import type { FsPermissionKey, FsTargetFacts } from './fs/permission-keys.js';
 import type { MediaPermissionKey } from './media/permission-keys.js';
@@ -30,6 +31,7 @@ export type ToolPermissionKey =
   | CapabilityPermissionKey
   | CodePermissionKey
   | DelegationPermissionKey
+  | TaskRelayPermissionKey
   | FetchPermissionKey
   | A2APermissionKey
   | AskUserPermissionKey

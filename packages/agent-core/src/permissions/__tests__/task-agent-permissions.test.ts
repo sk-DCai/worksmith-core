@@ -42,3 +42,34 @@ describe('task agent permission', () => {
     expect(evaluatePermission(call, compiled).effect).toBe('ask');
   });
 });
+
+describe('task relay permissions (L1-4)', () => {
+  const relayCalls = ['task.status', 'task.message', 'task.stop'].map((permission) => ({
+    permission,
+    target: 'task:task-child',
+  }));
+
+  it.each([
+    'ask-before-changes',
+    'approve-in-granted',
+    'full-access',
+  ] as const)('allows the three relay tools with no card under %s', (posture) => {
+    const compiled = compileRulesetForAgent(input({ posture }));
+    for (const relay of relayCalls) {
+      expect(evaluatePermission(relay, compiled).effect).toBe('allow');
+      expect(standingGrantExpressible(relay.permission)).toBe(false);
+    }
+  });
+
+  it('states the allows as named default rules, so a later user rule can override them', () => {
+    const compiled = compileRulesetForAgent(input());
+    const ids = compiled.layers.flatMap((layer) => layer.rules.map((rule) => rule.id));
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'builtin:defaults:task.status',
+        'builtin:defaults:task.message',
+        'builtin:defaults:task.stop',
+      ])
+    );
+  });
+});

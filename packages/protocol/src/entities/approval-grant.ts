@@ -150,6 +150,11 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // per-call approval: no durable category or bounded target expresses a
   // standing right to create future child work without asking again.
   'runtime.delegate',
+  // L1-4's relay tools allow by default for this chat's own task agents; a card
+  // exists only where a user's rule made one, and "always" would name nothing.
+  'task.status',
+  'task.message',
+  'task.stop',
   // Asking the user a question is normally allowed outright (the compiler's
   // defaults layer), so a card exists only where a rule turned it into one —
   // and no durable category names "a question in the thread", so an "Always
