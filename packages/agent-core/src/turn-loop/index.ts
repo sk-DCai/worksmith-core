@@ -170,6 +170,7 @@ export {
   ModelDispatchError,
   ModelStreamStallError,
 } from './model-dispatch-error.js';
+export { boundedPublicToolInput } from './public-tool-input.js';
 export {
   formatProviderStreamDiagnostic,
   isProviderStreamDiagnostic,

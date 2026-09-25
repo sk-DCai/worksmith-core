@@ -4,7 +4,11 @@ import { describeUiMessageChunkRefusal, RUNTIME_LIMITS } from '../src/index.js';
 describe('describeUiMessageChunkRefusal', () => {
   it('returns nothing for a chunk the schema accepts', () => {
     expect(
-      describeUiMessageChunkRefusal({ type: 'tool-input-delta', toolCallId: 'c1', inputTextDelta: '{}' })
+      describeUiMessageChunkRefusal({
+        type: 'tool-input-delta',
+        toolCallId: 'c1',
+        inputTextDelta: '{}',
+      })
     ).toBeUndefined();
   });
 

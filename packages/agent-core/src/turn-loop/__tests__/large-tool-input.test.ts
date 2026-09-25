@@ -61,7 +61,11 @@ function orderRows(count: number): Cell[][] {
 function toolCallStream(args: string): LanguageModelV4StreamPart[] {
   const deltas: LanguageModelV4StreamPart[] = [];
   for (let offset = 0; offset < args.length; offset += 4_096) {
-    deltas.push({ type: 'tool-input-delta', id: 'call-1', delta: args.slice(offset, offset + 4_096) });
+    deltas.push({
+      type: 'tool-input-delta',
+      id: 'call-1',
+      delta: args.slice(offset, offset + 4_096),
+    });
   }
   return [
     { type: 'stream-start', warnings: [] },
@@ -83,28 +87,41 @@ function answerStream(): LanguageModelV4StreamPart[] {
   ];
 }
 
-function harness(rows: Cell[][]) {
-  const written: Cell[][][] = [];
+interface WriteArgs {
+  readonly path: string;
+  readonly rows?: Cell[][];
+  readonly contents?: string;
+}
+
+/**
+ * One `write` tool (a sheet's rows or a file's contents), and a model whose
+ * first generation is `firstStream` — by default one call carrying `args` — and
+ * whose second answers.
+ */
+function harness(args: WriteArgs, firstStream = toolCallStream(JSON.stringify(args))) {
+  const written: WriteArgs[] = [];
   const durability = createInMemoryTurnDurability();
   const tools = {
     write_sheet: tool({
-      description: 'Write a workbook.',
+      description: 'Write a workbook or a file.',
       inputSchema: z.object({
         path: z.string(),
-        rows: z.array(z.array(z.union([z.string(), z.number(), z.object({ formula: z.string() })]))),
+        rows: z
+          .array(z.array(z.union([z.string(), z.number(), z.object({ formula: z.string() })])))
+          .optional(),
+        contents: z.string().optional(),
       }),
-      execute: async (args) => {
-        written.push(args.rows as Cell[][]);
-        return { ok: true, rows: args.rows.length };
+      execute: async (received) => {
+        written.push(received as WriteArgs);
+        return { ok: true };
       },
     }),
   };
-  const args = JSON.stringify({ path: 'orders.xlsx', rows });
   let calls = 0;
   const model = new MockLanguageModelV4({
     doStream: async () => {
       calls += 1;
-      const chunks = calls === 1 ? toolCallStream(args) : answerStream();
+      const chunks = calls === 1 ? firstStream : answerStream();
       return { stream: simulateReadableStream({ chunks }) };
     },
   });
@@ -125,7 +142,12 @@ function harness(rows: Cell[][]) {
     toolLifecycle: createInMemoryToolLifecycle(),
     runtimeMetadata: { getRunId: () => 'run-1' },
     modelRouting: {
-      defaultModelByTask: { chat: MODEL_ID, plan: MODEL_ID, summary: MODEL_ID, tool_assist: MODEL_ID },
+      defaultModelByTask: {
+        chat: MODEL_ID,
+        plan: MODEL_ID,
+        summary: MODEL_ID,
+        tool_assist: MODEL_ID,
+      },
       candidateModelIds: [MODEL_ID],
       capabilitiesByModelId: { [MODEL_ID]: { image: true, file: true, audio: false } },
     },
@@ -147,7 +169,19 @@ function harness(rows: Cell[][]) {
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   };
-  return { durability, ports, written, argsBytes: Buffer.byteLength(args) };
+  return { durability, ports, written };
+}
+
+function publicInputs(run: ReturnType<typeof harness>): unknown[] {
+  return run.durability.chunks.flatMap(({ chunk }) =>
+    chunk.type === 'tool-input-available' ? [chunk.input] : []
+  );
+}
+
+function publicDeltas(run: ReturnType<typeof harness>): string[] {
+  return run.durability.chunks.flatMap(({ chunk }) =>
+    chunk.type === 'tool-input-delta' ? [chunk.inputTextDelta] : []
+  );
 }
 
 describe('a large tool input through the durable stream', () => {
@@ -156,8 +190,9 @@ describe('a large tool input through the durable stream', () => {
     ['a 1,200-row sheet (about 100 KB of arguments)', 1_200],
     // Under 64 KiB, but over the 256-item array rule of a public payload.
     ['a 365-row sheet like the tracer order book', 365],
-  ])('%s runs the tool and finishes the turn', async (_label, count) => {
-    const run = harness(orderRows(count));
+  ])('%s runs the tool with every row and finishes the turn', async (_label, count) => {
+    const rows = orderRows(count);
+    const run = harness({ path: 'orders.xlsx', rows });
     const result = await runAgentTurn(input, run.ports);
 
     expect(run.durability.attempts.map((attempt) => attempt.reason ?? attempt.status)).toEqual([
@@ -165,8 +200,70 @@ describe('a large tool input through the durable stream', () => {
       'completed',
     ]);
     expect(result.ok).toBe(true);
-    // The tool received the whole sheet, not a projection of it.
-    expect(run.written).toHaveLength(1);
-    expect(run.written[0]).toHaveLength(count + 1);
+    // The tool received the whole sheet, not the transcript's copy of it.
+    expect(run.written).toEqual([{ path: 'orders.xlsx', rows }]);
+  });
+
+  it('shows the transcript a plain marker in place of rows it cannot carry', async () => {
+    const run = harness({ path: 'orders.xlsx', rows: orderRows(365) });
+    await runAgentTurn(input, run.ports);
+
+    const [shown] = publicInputs(run);
+    expect(shown).toEqual({
+      path: 'orders.xlsx',
+      rows: expect.stringMatching(/^\[not shown here: \d+ KB\]$/),
+    });
+    // The replayed argument is the same bounded input, whole.
+    expect(JSON.parse(publicDeltas(run).join(''))).toEqual(shown);
+  });
+
+  it('writes a 100 KB file in full', async () => {
+    const contents = '<p>Opening hours</p>\n'.repeat(5_000);
+    expect(contents.length).toBeGreaterThan(100_000);
+    const run = harness({ path: 'site/index.html', contents });
+    const result = await runAgentTurn(input, run.ports);
+
+    expect(result.ok).toBe(true);
+    expect(run.written).toEqual([{ path: 'site/index.html', contents }]);
+  });
+
+  it('keeps an 88 KB sheet whole in the transcript, in deltas the stream accepts', async () => {
+    // 200 rows of long notes: over the 64 KiB a single delta may carry, but
+    // inside the payload rules, so nothing is summarised.
+    const note = 'Delivered to the side door before seven; invoice left with the manager. '.repeat(
+      6
+    );
+    const rows: Cell[][] = Array.from({ length: 200 }, (_, index) => [
+      `W${1001 + index}`,
+      note,
+      9.8,
+    ]);
+    const args = { path: 'notes.xlsx', rows };
+    expect(JSON.stringify(args).length).toBeGreaterThan(80_000);
+    const run = harness(args);
+    const result = await runAgentTurn(input, run.ports);
+
+    expect(result.ok).toBe(true);
+    expect(run.written).toEqual([args]);
+    expect(publicInputs(run)).toEqual([args]);
+    const deltas = publicDeltas(run);
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(JSON.parse(deltas.join(''))).toEqual(args);
+  });
+
+  it('a chunk the stream refuses names the rule it broke', async () => {
+    // One model text delta longer than a chunk may carry.
+    const run = harness({ path: 'unused' }, [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 'answer' },
+      { type: 'text-delta', id: 'answer', delta: 'x'.repeat(70_000) },
+      { type: 'text-end', id: 'answer' },
+      { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+    ]);
+    await runAgentTurn(input, run.ports);
+
+    expect(run.durability.attempts.map((attempt) => attempt.reason)).toEqual([
+      'durable stream refused a chunk: text-delta.delta: String must contain at most 65536 character(s)',
+    ]);
   });
 });
