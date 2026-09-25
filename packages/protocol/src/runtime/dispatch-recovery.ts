@@ -1,3 +1,4 @@
+import { PROVIDER_REGISTRY } from '../providers/registry.js';
 import type { RuntimeProviderId } from './provider-descriptor.js';
 
 /**
@@ -22,23 +23,30 @@ export const isRetrySafeDispatchCertainty = (
 
 /**
  * Routes on which a dispatch whose outcome is unknown may be RE-SENT after a
- * crash (L1-6, "retry-safe (own key)"): the person's own key, where the only
- * cost of a duplicate is tokens and a model call has no external effect. The
- * managed route keeps `outcome_unknown` (its billing and entitlement rules are
- * out of scope). Deliberately the own-key Bedrock route only, as the card says.
+ * crash (L1-6, CL-285): a re-send has no bill and no external effect.
+ *  - the person's own-key Bedrock route, where a duplicate costs only tokens;
+ *  - every provider that runs on this machine (`localOnly` in the registry:
+ *    llama.cpp, LM Studio, Ollama), where a duplicate costs nothing.
+ * The managed route keeps `outcome_unknown` (its billing and entitlement rules
+ * are out of scope), and other own-key providers are not widened here.
  */
 export const OWN_KEY_RESEND_SAFE_PROVIDER_IDS = [
   'bedrock',
 ] as const satisfies readonly RuntimeProviderId[];
 
-export const isOwnKeyResendSafeRoute = (providerId: string | null | undefined): boolean =>
+const LOCAL_PROVIDER_IDS: ReadonlySet<string> = new Set(
+  PROVIDER_REGISTRY.filter((provider) => provider.localOnly).map((provider) => provider.id)
+);
+
+export const isResendSafeRoute = (providerId: string | null | undefined): boolean =>
   providerId !== null &&
   providerId !== undefined &&
-  (OWN_KEY_RESEND_SAFE_PROVIDER_IDS as readonly string[]).includes(providerId);
+  ((OWN_KEY_RESEND_SAFE_PROVIDER_IDS as readonly string[]).includes(providerId) ||
+    LOCAL_PROVIDER_IDS.has(providerId));
 
 /**
  * Whether an INTERRUPTED model attempt may be sent again from its checkpoint:
- * its certainty is retry-safe, or it ran on an own-key resend-safe route. The
+ * its certainty is retry-safe, or it ran on a resend-safe route. The
  * one rule store recovery (requeue) and runtime resume (proceed) both apply, so
  * a run the store re-queues is never then refused at resume, or the reverse.
  */
@@ -46,5 +54,4 @@ export const isResendSafeModelAttempt = (attempt: {
   readonly dispatchCertainty: string | null | undefined;
   readonly providerId: string | null | undefined;
 }): boolean =>
-  isRetrySafeDispatchCertainty(attempt.dispatchCertainty) ||
-  isOwnKeyResendSafeRoute(attempt.providerId);
+  isRetrySafeDispatchCertainty(attempt.dispatchCertainty) || isResendSafeRoute(attempt.providerId);
