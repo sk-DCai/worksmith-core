@@ -9,6 +9,7 @@ import {
 import { type CapabilityEpoch, capabilityEpochTracker } from './capability-epoch.js';
 import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
 import { compactionTasks } from './compaction-task.js';
+import { classifyFailedDispatch } from './failed-dispatch.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -16,19 +17,15 @@ import {
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
 import {
-  classifyModelInterruption,
-  dispatchError,
   durableChunkRefusalDetail,
   isModelStreamStallError,
   isSafeToRetry,
-  ModelDispatchError,
-  withInterruption,
 } from './model-dispatch-error.js';
 import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
-import { classifyPreAcceptanceRejection, isModelContentChunk } from './pre-acceptance-rejection.js';
+import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { takeRelayedMessages } from './relayed-messages.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
@@ -427,44 +424,14 @@ export async function runAgentTurn(
           cause instanceof ToolLifecycleFailureError ||
           cause instanceof ToolOperationConflictError;
         const streamStalled = isModelStreamStallError(cause);
-        const reportedFailure = dispatchError(
+        const { modelFailure, preAcceptanceRejection, interruptionCause } = classifyFailedDispatch({
           cause,
-          interruptedDelivery || lifecycleFailure
-            ? 'accepted'
-            : dispatchRecorded
-              ? 'unknown'
-              : 'pre_acceptance'
-        );
-        // The dispatch marker is stamped `unknown` BEFORE the provider is called
-        // and is never revised, so a deterministic pre-generation refusal used to
-        // terminalize the run as outcome_unknown — a dead end in the UI for a
-        // failure that provably generated and billed nothing. Downgrade it here:
-        // the attempt becomes a no-spend pre-acceptance failure, so the run ends
-        // FAILED and the task stays retryable.
-        const preAcceptanceRejection =
-          reportedFailure.certainty === 'unknown' &&
-          !streamStalled &&
-          !duringCallCancellation &&
-          !modelContentStreamed
-            ? classifyPreAcceptanceRejection(cause)
-            : undefined;
-        // Which of the runner's failures this was. The runner throws three
-        // genuinely different things into this one catch — a durable chunk the
-        // run's own stream refused (`partial`), the inactivity watchdog, and
-        // anything else the provider stream did (`unknown`) — and every one of
-        // them used to reach the attempt row as the same sentence. The outcome
-        // is untouched by the classification: it only records WHY.
-        const interruptionCause = classifyModelInterruption({
-          cause,
-          certainty: reportedFailure.certainty,
-          modelOutputStreamed: modelContentStreamed,
+          delivered: interruptedDelivery || lifecycleFailure,
+          dispatchRecorded,
+          streamStalled,
+          cancelled: duringCallCancellation !== null,
+          modelContentStreamed,
         });
-        const modelFailure = withInterruption(
-          preAcceptanceRejection
-            ? new ModelDispatchError('pre_acceptance', reportedFailure.message, cause)
-            : reportedFailure,
-          interruptionCause
-        );
         // W0b checkpoint (b): the ledger refused this dispatch before the
         // credential lease. It is a `ModelDispatchError` like any other, so
         // everything below records it correctly — but the REASON is the point,
