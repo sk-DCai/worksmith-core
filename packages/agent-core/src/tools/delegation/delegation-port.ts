@@ -1,3 +1,5 @@
+import type { TaskRelayPort } from './task-relay-port.js';
+
 export interface DelegationParentIdentity {
   readonly runtimeRunId: string;
   readonly productRunId: string;
@@ -27,4 +29,9 @@ export type DurableDelegationOutcome =
 
 export interface DurableDelegationPort {
   enqueue(request: DurableDelegationRequest): Promise<DurableDelegationOutcome>;
+  /**
+   * L1-4: the main agent's relay to the task agents its conversation started.
+   * Offered wherever `start_task` is (never to a task agent itself).
+   */
+  readonly relay?: TaskRelayPort;
 }
