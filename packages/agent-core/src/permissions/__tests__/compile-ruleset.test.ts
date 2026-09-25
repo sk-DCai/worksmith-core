@@ -701,6 +701,20 @@ describe('compileRulesetForAgent', () => {
       ).toBe('allow');
     });
 
+    it('two shares of the same folder that disagree ask, in either order', () => {
+      const twin = { ...readOnly, id: 'folder-grant-twin', write: true };
+      for (const folderGrants of [
+        [readOnly, twin],
+        [twin, readOnly],
+      ]) {
+        const ruleset = compileRulesetForAgent(baseInput({ posture: 'full-access', folderGrants }));
+        expect(
+          evaluatePermission({ permission: 'fs.write', target: '/Users/jo/Notes/a.md' }, ruleset)
+            .effect
+        ).toBe('ask');
+      }
+    });
+
     it('the deeper share decides when one is inside the other, in either order', () => {
       const inner = (write: boolean) => ({
         id: 'folder-grant-inner',

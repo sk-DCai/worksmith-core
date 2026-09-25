@@ -568,9 +568,13 @@ function compilePostureLayer(
   return rules;
 }
 
-/** Orders folder grants shallowest first by path segments. */
+/**
+ * Orders folder grants shallowest first by path segments; at equal depth a Read
+ * only grant comes last, so it wins (last match) and asking wins a tie.
+ */
 function byPathDepth(left: FolderGrantRow, right: FolderGrantRow): number {
-  return left.path.split('/').length - right.path.split('/').length;
+  const depth = left.path.split('/').length - right.path.split('/').length;
+  return depth !== 0 ? depth : Number(right.write) - Number(left.write);
 }
 
 /**
