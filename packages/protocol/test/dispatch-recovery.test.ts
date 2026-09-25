@@ -22,17 +22,33 @@ describe('the shared dispatch-recovery rule (L1-6, CL-285)', () => {
   });
 
   it('lets an interrupted attempt resume by certainty or by route, never otherwise', () => {
-    expect(isResendSafeModelAttempt({ dispatchStage: 'dispatched', dispatchCertainty: 'unknown', providerId: 'ollama' })).toBe(
-      true
-    );
-    expect(isResendSafeModelAttempt({ dispatchStage: 'dispatched', dispatchCertainty: 'unknown', providerId: 'bedrock' })).toBe(
-      true
-    );
     expect(
-      isResendSafeModelAttempt({ dispatchStage: 'dispatched', dispatchCertainty: 'provider_idempotent', providerId: 'openai' })
+      isResendSafeModelAttempt({
+        dispatchStage: 'dispatched',
+        dispatchCertainty: 'unknown',
+        providerId: 'ollama',
+      })
     ).toBe(true);
     expect(
-      isResendSafeModelAttempt({ dispatchStage: 'dispatched', dispatchCertainty: 'unknown', providerId: 'worksmith-managed' })
+      isResendSafeModelAttempt({
+        dispatchStage: 'dispatched',
+        dispatchCertainty: 'unknown',
+        providerId: 'bedrock',
+      })
+    ).toBe(true);
+    expect(
+      isResendSafeModelAttempt({
+        dispatchStage: 'dispatched',
+        dispatchCertainty: 'provider_idempotent',
+        providerId: 'openai',
+      })
+    ).toBe(true);
+    expect(
+      isResendSafeModelAttempt({
+        dispatchStage: 'dispatched',
+        dispatchCertainty: 'unknown',
+        providerId: 'worksmith-managed',
+      })
     ).toBe(false);
   });
 
