@@ -231,7 +231,7 @@ export const taskRoutingStepSchema = z
   })
   .strict();
 
-/** An output C2 registered for one of the job's settled runs. */
+/** An output C2 registered for one of the job's runs, shown as soon as it is registered. */
 export const taskOutputStepSchema = z
   .object({
     ...common,
