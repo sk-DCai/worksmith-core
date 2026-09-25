@@ -102,6 +102,7 @@ export {
   outcomeUnknownRepairs,
   type RecordedToolOutcome,
   repairInterruptedToolCalls,
+  SETTLED_RESULT_NOT_KEPT,
   TOOL_NOT_STARTED,
   TOOL_NOT_STARTED_GUIDANCE,
   TOOL_OUTCOME_UNKNOWN,

@@ -74,6 +74,14 @@ export const TOOL_NOT_STARTED_GUIDANCE =
   'Retry it if it is still needed.';
 
 /**
+ * What the model is told about a call that settled before the crash when the
+ * store did not keep a readable result (L1-6 D6 F1). The call is still rebuilt:
+ * leaving it out would let the resumed step repeat the write under a new id.
+ */
+export const SETTLED_RESULT_NOT_KEPT =
+  "This call finished before the interruption, but its result wasn't kept. Don't repeat it.";
+
+/**
  * One interrupted tool call as the durable log describes it.
  *
  * `callStarted` is the discriminator and nothing else is: it means a durable
@@ -149,20 +157,17 @@ export function outcomeUnknownRepairs(
  * Classify every interrupted call and return the messages that close them.
  *
  * Pure and total: a call whose outcome IS recorded is not a crash casualty and
- * is dropped here — the donor deletes it from `pendingCalls` on `tool/result`
- * (`repair.ts:69`) for the same reason. An empty or fully settled input returns
- * no repairs and no messages, which is what makes running this on every resume
- * (including a clean one) a no-op rather than a hazard.
+ * raises no repair, but it is still rebuilt into the messages — with its kept
+ * result, or {@link SETTLED_RESULT_NOT_KEPT} — so the resumed step sees it
+ * happened. An empty input returns no repairs and no messages, which is what
+ * makes running this on every resume (including a clean one) a no-op.
  */
 export function repairInterruptedToolCalls(
   calls: readonly InterruptedToolCall[]
 ): CrashRepairResult {
-  // Unresolved calls get guidance; settled calls with a kept result are rebuilt
-  // from it. A settled call whose result the store did not keep is left out, as
-  // before: it neither needs repair nor has an answer to show.
-  const rebuilt = dedupeByCallId(calls).filter(
-    (call) => !call.outcomeRecorded || call.recorded !== undefined
-  );
+  // Unresolved calls get guidance; settled calls are rebuilt from their kept
+  // result, or with a fixed "finished, don't repeat it" when none was kept.
+  const rebuilt = dedupeByCallId(calls);
   if (rebuilt.length === 0) return { repairs: [], messages: [] };
   const repairs = rebuilt.filter((call) => !call.outcomeRecorded).map(repairFor);
   const guidance = new Map(repairs.map((repair) => [repair.toolCallId, repair.guidance]));
@@ -184,7 +189,7 @@ export function repairInterruptedToolCalls(
           type: 'tool-result' as const,
           toolCallId: call.toolCallId,
           toolName: call.toolName,
-          output: resultOutput(call.recorded, guidance.get(call.toolCallId)),
+          output: resultOutput(call, guidance.get(call.toolCallId)),
         })),
       },
     ],
@@ -192,8 +197,13 @@ export function repairInterruptedToolCalls(
 }
 
 /** The same output shape a committed step records: text for a string, else JSON. */
-function resultOutput(recorded: RecordedToolOutcome | undefined, guidance: string | undefined) {
-  if (recorded === undefined) return { type: 'error-text' as const, value: guidance ?? '' };
+function resultOutput(call: InterruptedToolCall, guidance: string | undefined) {
+  const { recorded } = call;
+  if (recorded === undefined) {
+    return call.outcomeRecorded
+      ? { type: 'text' as const, value: SETTLED_RESULT_NOT_KEPT }
+      : { type: 'error-text' as const, value: guidance ?? '' };
+  }
   if (recorded.kind === 'error') return { type: 'error-text' as const, value: recorded.message };
   return typeof recorded.value === 'string'
     ? { type: 'text' as const, value: recorded.value }

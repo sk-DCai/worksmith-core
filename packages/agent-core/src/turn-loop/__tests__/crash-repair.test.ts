@@ -5,6 +5,7 @@ import {
   isCrashRepairRetryable,
   outcomeUnknownRepairs,
   repairInterruptedToolCalls,
+  SETTLED_RESULT_NOT_KEPT,
   TOOL_NOT_STARTED,
   TOOL_NOT_STARTED_GUIDANCE,
   TOOL_OUTCOME_UNKNOWN,
@@ -72,7 +73,31 @@ describe('repairInterruptedToolCalls', () => {
       call({ toolCallId: 'call-2', callStarted: false, outcomeRecorded: true }),
     ]);
     expect(result.repairs).toEqual([]);
-    expect(result.messages).toEqual([]);
+  });
+
+  it('rebuilds a settled call whose result was not kept, telling the model not to repeat it (L1-6 D6 F1)', () => {
+    const result = repairInterruptedToolCalls([
+      call({ toolCallId: 'finished-unkept', callStarted: true, outcomeRecorded: true }),
+    ]);
+    expect(result.repairs).toEqual([]);
+    const [assistant, tool] = result.messages;
+    expect(assistant).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId: 'finished-unkept' }],
+    });
+    expect(tool).toMatchObject({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'finished-unkept',
+          output: { type: 'text', value: SETTLED_RESULT_NOT_KEPT },
+        },
+      ],
+    });
+    expect(SETTLED_RESULT_NOT_KEPT).toBe(
+      "This call finished before the interruption, but its result wasn't kept. Don't repeat it."
+    );
   });
 
   it('rebuilds settled calls from their recorded results beside the unresolved one, in order (L1-6, card v1.3)', () => {
@@ -107,7 +132,7 @@ describe('repairInterruptedToolCalls', () => {
       assistant?.role === 'assistant' && Array.isArray(assistant.content)
         ? assistant.content.map((part) => ('toolCallId' in part ? part.toolCallId : null))
         : null
-    ).toEqual(['wrote', 'unknown', 'said', 'denied']);
+    ).toEqual(['wrote', 'unknown', 'settled-unkept', 'said', 'denied']);
     expect(
       tool?.role === 'tool'
         ? tool.content.map((part) => (part.type === 'tool-result' ? part.output : null))
@@ -115,6 +140,7 @@ describe('repairInterruptedToolCalls', () => {
     ).toEqual([
       { type: 'json', value: { ok: true, bytes: 12 } },
       { type: 'error-text', value: TOOL_OUTCOME_UNKNOWN_GUIDANCE },
+      { type: 'text', value: SETTLED_RESULT_NOT_KEPT },
       { type: 'text', value: 'Sent.' },
       { type: 'error-text', value: 'The person denied this tool call. It was not run.' },
     ]);
