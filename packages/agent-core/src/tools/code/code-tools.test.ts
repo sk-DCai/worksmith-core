@@ -280,7 +280,7 @@ describe('code tools stay off until explicitly enabled', () => {
       reason: 'refused',
       refusal: 'protected_input',
       retryAllowed: false,
-      note: 'Code cannot run with these folders: one holds another name for a protected file, or holds too many files to check. Ask the person for a narrower folder.',
+      note: 'Code cannot run with these folders, so nothing ran: one holds another name for a protected file, or these folders and the protected places on this Mac (app data, browser profiles) hold too many files to check. If these folders are large, ask the person for a narrower one; otherwise tell the person.',
     });
   });
   it('tells the model a slow safety check may be tried once more later, not in a tight loop', async () => {
@@ -298,7 +298,7 @@ describe('code tools stay off until explicitly enabled', () => {
       reason: 'refused',
       refusal: 'protected_check_timed_out',
       retryAllowed: true,
-      note: 'The safety check on these folders took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, ask the person for a narrower folder.',
+      note: 'The safety check on these folders and the protected places on this Mac took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, tell the person, and ask for a narrower folder if these folders are large.',
     });
   });
   it('tells the model plainly when Python and Node could not be installed', async () => {
