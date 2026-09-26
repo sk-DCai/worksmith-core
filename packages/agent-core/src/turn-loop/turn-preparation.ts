@@ -423,19 +423,31 @@ async function skillUsageFragments(
       ? [{ name: 'instructions (opaque)', hash: await canonicalHash(prompt.instructions) }]
       : prompt.instructionFragments;
   const slots = MODEL_USAGE_FRAGMENT_LIMIT - 1 - stable.length;
-  const individual = sections.slice(0, sections.length <= slots ? slots : slots - 1);
+  const prioritized = [
+    ...sections.filter(({ name }) => name.startsWith('volatile:skill-refused:')),
+    ...sections.filter(({ name }) => !name.startsWith('volatile:skill-refused:')),
+  ];
+  const individual = prioritized.slice(0, prioritized.length <= slots ? slots : slots - 1);
   const hashed = await Promise.all(
     individual.map(async ({ name, text }) => ({ name, hash: await canonicalHash(text) }))
   );
-  if (individual.length === sections.length) return [...stable, ...hashed];
-  const remaining = sections.slice(individual.length);
+  if (individual.length === prioritized.length) return [...stable, ...hashed];
+  const remaining = prioritized.slice(individual.length);
+  const omittedRefusals = remaining.filter(({ name }) =>
+    name.startsWith('volatile:skill-refused:')
+  ).length;
   return [
     ...stable,
     ...hashed,
-    {
-      name: `volatile:skills+${remaining.length}`,
-      hash: await canonicalHash(remaining),
-    },
+    omittedRefusals > 0
+      ? {
+          name: `volatile:skill-refused+${omittedRefusals}`,
+          hash: await canonicalHash({ omittedCount: remaining.length, omittedSections: remaining }),
+        }
+      : {
+          name: `volatile:skills+${remaining.length}`,
+          hash: await canonicalHash(remaining),
+        },
   ];
 }
 

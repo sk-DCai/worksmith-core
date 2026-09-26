@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
 import { getGatedToolMetadata, hasFilesystemTarget } from '../../tool-metadata.js';
 import type { SkillCataloguePort } from '../catalogue-port.js';
 import { SKILL_READ_TARGET, SKILL_READ_TOOL_NAME } from '../permission-keys.js';
 import { buildSkillReadTools } from '../skill-read-tools.js';
+import { releaseSkillRunBudget } from '../skill-run-budget.js';
+
+const runId = 'runtime-skill-read-tool-test';
+afterEach(() => releaseSkillRunBudget(runId));
 
 const skill = {
   id: 'worksmith:planning',
@@ -23,7 +28,7 @@ const catalogue: SkillCataloguePort = {
 
 const tools = buildSkillReadTools({
   catalogue,
-  scope: () => ({ agentId: 'agent-1', inventory: { tools: [], capabilities: [] } }),
+  scope: () => ({ runId, agentId: 'agent-1', inventory: { tools: [], capabilities: [] } }),
 });
 const skillRead = tools[SKILL_READ_TOOL_NAME];
 const execute = async (input: unknown) => {
@@ -73,6 +78,38 @@ describe('skill.read', () => {
     });
     expect(installed).toMatchObject({ note: expect.stringContaining('grants no') });
     expect(installed).not.toMatchObject({ note: expect.stringContaining('first-party') });
+  });
+
+  it('frames a verified installed reference with its source when read as a file', async () => {
+    const bytes = new TextEncoder().encode('Check the totals.');
+    const fileCatalogue: SkillCataloguePort = {
+      ...catalogue,
+      readAttachedFile: async () => ({
+        status: 'available',
+        file: {
+          path: 'references/checklist.md',
+          bytes,
+          size: bytes.length,
+          sha256: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+          folderHash: `sha256:${'b'.repeat(64)}`,
+        },
+      }),
+    };
+    const fileTool = buildSkillReadTools({
+      catalogue: fileCatalogue,
+      scope: () => ({ runId, agentId: 'agent-1', inventory: { tools: [], capabilities: [] } }),
+    })[SKILL_READ_TOOL_NAME];
+    if (!fileTool?.execute) throw new Error('Missing skill.read');
+    expect(
+      await fileTool.execute(
+        { name: pack.id, path: 'references/checklist.md' },
+        { toolCallId: 'call-file', messages: [], context: {} }
+      )
+    ).toMatchObject({
+      ok: true,
+      file: { skill: pack.id, text: 'Check the totals.' },
+      note: expect.stringContaining('installed from a folder'),
+    });
   });
 
   it('refuses a skill the agent does not have', async () => {

@@ -255,6 +255,103 @@ describe('forced skill mention refusal', () => {
       releaseSkillRunBudget(runId);
     }
   });
+
+  it('keeps a late refusal visible in usage fragments before collapsing loads', async () => {
+    const runId = 'runtime-refusal-priority';
+    const loadedNames = Array.from({ length: 40 }, (_, index) => `worksmith:s${index}`);
+    const missing = 'pack:missing';
+    const names = [...loadedNames, missing];
+    try {
+      const result = await prepareAgentTurn({
+        turn: turn({
+          prompt: names.map((name) => `/${name.slice(name.indexOf(':') + 1)}`).join(' '),
+        }),
+        ports: ports({
+          skillContext: {
+            loadAvailableSkillsContext: async () => ({
+              kind: 'attached-skill-index',
+              entries: names.map((name) => ({ name, description: 'Short skill' })),
+            }),
+            readAttachedSkill: async ({ name }) =>
+              name === missing
+                ? { status: 'unavailable' }
+                : {
+                    status: 'available',
+                    skill: {
+                      id: name,
+                      version: '1.0.0',
+                      contentHash: `sha256:${'a'.repeat(64)}`,
+                      body: 'x',
+                    },
+                  },
+          },
+        }),
+        digestLimit: 5,
+        runId,
+        now: () => MONDAY_AFTERNOON,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const line = `Skill ${missing} was NOT loaded: the skill is unavailable to this agent.`;
+      expect(userText(result.value)).toContain(line);
+      expect(result.value.instructionFragments).toContainEqual({
+        name: `volatile:skill-refused:${missing}`,
+        hash: await canonicalHash(line),
+      });
+      expect(
+        result.value.instructionFragments.some(({ name }) => name.startsWith('volatile:skills+'))
+      ).toBe(true);
+    } finally {
+      releaseSkillRunBudget(runId);
+    }
+  });
+
+  it('aggregates excess refusals with every omitted id and count in the hash', async () => {
+    const runId = 'runtime-many-skill-refusals';
+    const names = Array.from({ length: 40 }, (_, index) => `pack:missing-${index}`);
+    try {
+      const result = await prepareAgentTurn({
+        turn: turn({ prompt: names.map((name) => `/${name.slice('pack:'.length)}`).join(' ') }),
+        ports: ports({
+          skillContext: {
+            loadAvailableSkillsContext: async () => ({
+              kind: 'attached-skill-index',
+              entries: names.map((name) => ({ name, description: 'Missing skill' })),
+            }),
+            readAttachedSkill: async () => ({ status: 'unavailable' }),
+          },
+        }),
+        digestLimit: 5,
+        runId,
+        now: () => MONDAY_AFTERNOON,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const line = (name: string) =>
+        `Skill ${name} was NOT loaded: the skill is unavailable to this agent.`;
+      for (const name of names) expect(userText(result.value)).toContain(line(name));
+      const individual = new Set(
+        result.value.instructionFragments
+          .filter(({ name }) => name.startsWith('volatile:skill-refused:'))
+          .map(({ name }) => name.slice('volatile:skill-refused:'.length))
+      );
+      const omitted = names.filter((name) => !individual.has(name));
+      expect(omitted.length).toBeGreaterThan(0);
+      expect(result.value.instructionFragments).toContainEqual({
+        name: `volatile:skill-refused+${omitted.length}`,
+        hash: await canonicalHash({
+          omittedCount: omitted.length,
+          omittedSections: omitted.map((name) => ({
+            name: `volatile:skill-refused:${name}`,
+            text: line(name),
+          })),
+        }),
+      });
+      expect(result.value.instructionFragments.length).toBeLessThanOrEqual(31);
+    } finally {
+      releaseSkillRunBudget(runId);
+    }
+  });
 });
 
 describe('the capability epoch does not move with the clock', () => {

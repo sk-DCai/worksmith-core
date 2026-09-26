@@ -138,7 +138,7 @@ export async function readAttachedSkill(
       typeof result.skill.body === 'string' &&
       result.skill.body.length > SKILL_LOADING_LIMITS.bodyChars;
     const context = loadedSkillContextSchema.safeParse({
-      kind: 'verified-first-party',
+      kind: parsed.data.name.startsWith('pack:') ? 'verified-installed' : 'verified-first-party',
       skills: [
         bodyTooLong
           ? { ...result.skill, body: result.skill.body.slice(0, SKILL_LOADING_LIMITS.bodyChars) }

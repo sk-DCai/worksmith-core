@@ -40,7 +40,7 @@ export function mentionedSkillNames(
 /**
  * The verified bodies of the mentioned skills, for THIS turn's volatile block
  * only (L2-3). Each read goes back to the trusted catalogue; a skill that is no
- * longer available is skipped; budget refusals become model-visible sections.
+ * longer available gets a model-visible refusal in the volatile section.
  */
 export async function loadMentionedSkills(
   provider: SkillContextProvider,
@@ -48,8 +48,7 @@ export async function loadMentionedSkills(
   names: readonly string[]
 ): Promise<MentionedSkillLoad> {
   const read = provider.readAttachedSkill?.bind(provider);
-  if (read === undefined || names.length === 0)
-    return { context: null, sections: [], refusals: [] };
+  if (names.length === 0) return { context: null, sections: [], refusals: [] };
   const skills: LoadedSkillContext['skills'][number][] = [];
   const sections: { name: string; text: string }[] = [];
   const refusals: string[] = [];
@@ -59,22 +58,35 @@ export async function loadMentionedSkills(
     sections.push({ name: `volatile:skill-refused:${name}`, text });
   };
   for (const name of names) {
-    const result = await read({ ...request, name });
-    if (result.status !== 'available' || result.skill.id !== name) continue;
+    let result: Awaited<ReturnType<NonNullable<typeof read>>> | undefined;
+    try {
+      result = await read?.({ ...request, name });
+    } catch {
+      // Catalogue errors carry private details; the refusal stays generic.
+    }
+    if (result?.status !== 'available' || result.skill?.id !== name) {
+      refuse(name, 'the skill is unavailable to this agent.');
+      continue;
+    }
+    if (typeof result.skill.body !== 'string') {
+      refuse(name, 'the skill failed verification.');
+      continue;
+    }
     if (result.skill.body.length > SKILL_LOADING_LIMITS.bodyChars) {
       refuse(name, 'the skill body exceeds the per-body instruction budget.');
       continue;
     }
+    const kind = [...skills, result.skill].some((skill) => skill.id.startsWith('pack:'))
+      ? 'verified-installed'
+      : 'verified-first-party';
     const candidate = loadedSkillContextSchema.safeParse({
-      kind: 'verified-first-party',
+      kind,
       skills: [...skills, result.skill],
     });
     if (!candidate.success) {
-      if (
-        loadedSkillContextSchema.safeParse({ kind: 'verified-first-party', skills: [result.skill] })
-          .success
-      )
+      if (loadedSkillContextSchema.safeParse({ kind, skills: [result.skill] }).success)
         refuse(name, 'the remaining skill text budget for this run is too small.');
+      else refuse(name, 'the skill failed verification.');
       continue;
     }
     if (buildVerifiedSkillContextFragment(candidate.data) === null) {
@@ -97,6 +109,11 @@ export async function loadMentionedSkills(
       text: `Skill ${name} · version ${result.skill.version} · ${result.skill.contentHash}\n${result.skill.body}`,
     });
   }
-  const parsed = loadedSkillContextSchema.safeParse({ kind: 'verified-first-party', skills });
+  const parsed = loadedSkillContextSchema.safeParse({
+    kind: skills.some((skill) => skill.id.startsWith('pack:'))
+      ? 'verified-installed'
+      : 'verified-first-party',
+    skills,
+  });
   return { context: parsed.success ? parsed.data : null, sections, refusals };
 }

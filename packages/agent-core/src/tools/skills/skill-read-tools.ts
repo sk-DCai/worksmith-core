@@ -55,7 +55,12 @@ export function buildSkillReadTools(context: SkillReadToolContext): ToolSet {
     inputSchema: skillReadInputSchema,
     execute: async (input) => {
       const result = await readAttachedSkill(context.catalogue, context.scope(), input);
-      return result.ok ? { ...result, note: skillGuidanceNote(result.skill.id) } : result;
+      return result.ok
+        ? {
+            ...result,
+            note: skillGuidanceNote('skill' in result ? result.skill.id : result.file.skill),
+          }
+        : result;
     },
   });
   return {

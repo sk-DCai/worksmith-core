@@ -57,4 +57,27 @@ describe('mentioned skill loading', () => {
       },
     ]);
   });
+
+  it('records an unavailable or mismatched selected id instead of silently dropping it', async () => {
+    const names = ['pack:detached', 'pack:disabled', 'pack:removed', 'pack:changed'];
+    const unavailable: SkillContextProvider = {
+      loadAvailableSkillsContext: async () => null,
+      readAttachedSkill: async ({ name }) =>
+        name === 'pack:changed'
+          ? { status: 'available', skill: skill('pack:other', 'wrong body') }
+          : { status: 'unavailable' },
+    };
+    const result = await loadMentionedSkills(unavailable, request, names);
+    expect(result.sections.map(({ name }) => name)).toEqual(
+      names.map((name) => `volatile:skill-refused:${name}`)
+    );
+    expect(result.refusals).toHaveLength(names.length);
+    expect(result.refusals.every((line) => line.includes('was NOT loaded:'))).toBe(true);
+  });
+
+  it('labels a mixed verified context as installed when it contains a pack', async () => {
+    const result = await loadMentionedSkills(provider, request, ['worksmith:one', 'pack:two']);
+    expect(result.context?.kind).toBe('verified-installed');
+    expect(result.context?.skills.map(({ id }) => id)).toEqual(['worksmith:one', 'pack:two']);
+  });
 });

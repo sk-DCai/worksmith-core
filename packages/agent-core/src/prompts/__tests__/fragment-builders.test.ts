@@ -6,6 +6,7 @@ import {
   buildCurrentTimeFragment,
   buildDesignSystemFragment,
   buildSkillContextFragment,
+  buildVerifiedSkillContextFragment,
   DESIGN_SYSTEM_MAX_CHARS,
   DESIGN_SYSTEM_TAG,
   SKILL_CONTEXT_MAX_CHARS,
@@ -15,6 +16,24 @@ import {
   UNTRUSTED_SKILL_CONTEXT_NOTICE,
 } from '../fragment-builders.js';
 import { PROMPT_FRAGMENT_TEXT_MAX_CHARS } from '../prompt-fragment.js';
+
+describe('verified installed skill fragment', () => {
+  it('names folder-installed guidance without claiming it is first-party', () => {
+    const fragment = buildVerifiedSkillContextFragment({
+      kind: 'verified-installed',
+      skills: [
+        {
+          id: 'pack:reports',
+          version: '1.0.0',
+          contentHash: `sha256:${'a'.repeat(64)}`,
+          body: 'Inspect the report.',
+        },
+      ],
+    });
+    expect(fragment?.text).toContain('installed');
+    expect(fragment?.text).not.toContain('first-party');
+  });
+});
 
 /**
  * F-60. Skill context and design-system text are both authored in files this
