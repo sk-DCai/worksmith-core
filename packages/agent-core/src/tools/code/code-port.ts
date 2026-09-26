@@ -32,6 +32,13 @@ export class CodeRunRefusedError extends Error {
       // code.publish of a scratch file no finished code.run in this job wrote, or
       // whose bytes changed since (CL-470): nothing was published.
       | 'not_from_finished_run'
+      // code.publish's target is not a file in a folder this agent can edit, or
+      // it sits in a Worksmith folder: nothing was admitted or written (CL-470).
+      | 'target_unavailable'
+      // A versioned publish found a file at the target that code.publish did not
+      // put there (one written with fs.write, say), or bytes that changed under
+      // it; the check runs before any write, so nothing was published (CL-470).
+      | 'target_conflict'
       /** The run has no C1 episode: another job in the task is live (CL-291). */
       | 'publication_waits_for_job'
   ) {

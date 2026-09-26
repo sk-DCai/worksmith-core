@@ -48,6 +48,26 @@ describe('code tools stay off until explicitly enabled', () => {
     });
   });
 
+  // CL-470: a publish that didn't happen is a refusal the model can act on.
+  it.each([
+    'target_conflict',
+    'target_unavailable',
+    'not_from_finished_run',
+  ] as const)('returns %s as a plain refusal that says nothing was published', async (reason) => {
+    const context = fixture();
+    vi.mocked(context.port.publish).mockRejectedValueOnce(new CodeRunRefusedError(reason));
+    const tools = buildCodeTools({ ...context, enabled: true });
+    await expect(
+      execute(tools, 'code.publish', { path: 'book.xlsx', target: '/granted/book.xlsx' })
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: 'refused',
+      refusal: reason,
+      retryAllowed: false,
+      note: expect.stringContaining('Nothing was published'),
+    });
+  });
+
   it('registers nothing by default, without a port, or outside Full access', () => {
     const context = fixture();
     expect(buildCodeTools(context)).toEqual({});

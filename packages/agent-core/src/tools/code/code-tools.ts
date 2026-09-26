@@ -96,6 +96,10 @@ const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
     'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.',
   not_from_finished_run:
     "This file isn't from a finished code run in this job, or it changed since. Nothing was published; run the script again, then publish.",
+  target_unavailable:
+    "Nothing was published: the target isn't a file in a folder this agent can edit, or it's inside a Worksmith folder. Publish to a path in a Read and edit folder.",
+  target_conflict:
+    "Nothing was published: a file is already at the target that code.publish didn't put there (written with fs.write, say), or it changed during the publish. If that file already holds what you want, you're done; otherwise publish to a new file name.",
   publication_waits_for_job:
     'Another job in this task is still running. Publishing waits until it finishes.',
 };
