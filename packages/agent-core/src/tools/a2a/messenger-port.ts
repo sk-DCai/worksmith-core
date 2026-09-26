@@ -190,6 +190,8 @@ export type AgentMessageDelivery =
        * — model or user — could act on it.
        */
       readonly reason?: string;
+      /** `already_waiting` (L8-1): the colleague the job already waits on, by name. */
+      readonly waitingOn?: string;
     };
 
 /** The delivery boundary injected into `message_agent`. */

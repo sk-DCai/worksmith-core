@@ -22,7 +22,7 @@ import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definit
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { AgentMessengerToolContext } from './messenger-context.js';
 import { A2A_MESSAGE_PERMISSION_KEY } from './permission-keys.js';
-import { REFUSAL_NOTES } from './refusal-notes.js';
+import { alreadyWaitingNote, REFUSAL_NOTES } from './refusal-notes.js';
 import { summarizeAgentMessage } from './summaries.js';
 
 /**
@@ -81,7 +81,10 @@ export function buildRequestTools(ctx: AgentMessengerToolContext): ToolSet {
           ok: false as const,
           waiting: false as const,
           refusal,
-          note: REFUSAL_NOTES[refusal],
+          note:
+            refusal === 'already_waiting' && !outcome.delivered
+              ? alreadyWaitingNote(outcome.waitingOn)
+              : REFUSAL_NOTES[refusal],
           ...(!outcome.delivered && outcome.knownAgents !== undefined
             ? { agents: outcome.knownAgents }
             : {}),

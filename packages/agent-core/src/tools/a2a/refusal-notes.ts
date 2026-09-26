@@ -33,5 +33,11 @@ export const REFUSAL_NOTES: Readonly<Record<AgentMessageRefusal, string>> = {
   chain_cycle:
     'Nothing was sent: that agent is itself waiting on an answer further back in this chain, so asking it would go round in a circle. Answer with what you have instead.',
   already_waiting:
-    'Nothing was sent: this job is already waiting on one colleague. Ask one colleague at a time.',
+    'Nothing was sent: this job is already waiting for an answer. Ask one colleague at a time.',
 };
+
+/** The `already_waiting` note, naming the colleague when the job waits on one. */
+export const alreadyWaitingNote = (colleague: string | undefined): string =>
+  colleague === undefined
+    ? REFUSAL_NOTES.already_waiting
+    : `Nothing was sent: you're already waiting for ${colleague}'s answer; ask one colleague at a time.`;

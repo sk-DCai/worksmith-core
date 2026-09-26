@@ -96,6 +96,19 @@ describe('request_from_agent', () => {
     expect(String(result.note)).toContain(words);
   });
 
+  it('names the colleague the job already waits on, plainly', async () => {
+    const { execute } = harness({
+      delivered: false,
+      refusal: 'already_waiting',
+      threadId: null,
+      waitingOn: 'Ops',
+    });
+    const result = await execute({ toAgent: 'Bea', message: 'Hi' });
+    expect(result.note).toBe(
+      "Nothing was sent: you're already waiting for Ops's answer; ask one colleague at a time."
+    );
+  });
+
   it('refuses a deadline past the maximum at the schema', () => {
     const { tools } = harness(delivered);
     const schema = (

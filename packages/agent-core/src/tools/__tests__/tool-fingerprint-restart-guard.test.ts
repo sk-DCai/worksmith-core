@@ -24,6 +24,7 @@ function standIn(): unknown {
 const BUILDERS = [
   ['a2a/messenger-tools.js', 'buildAgentMessengerTools'],
   ['a2a/handover-tools.js', 'buildHandoverReadTools'],
+  ['a2a/request-tools.js', 'buildRequestTools'],
   ['ask-user/ask-user-tools.js', 'buildAskUserTools'],
   ['capabilities/capability-tools.js', 'buildCapabilityTools'],
   ['code/code-tools.js', 'buildCodeTools'],
