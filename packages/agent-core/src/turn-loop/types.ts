@@ -3,6 +3,7 @@
 import {
   type ModelUsageObservationInput,
   type ProviderDescriptor,
+  startRunSkillIdsSchema,
   TRANSCRIPT_LIMITS,
   type UsageFragments,
 } from '@worksmith/protocol';
@@ -54,6 +55,7 @@ export const RunAgentTurnInputSchema = z
     conversationId: z.string().min(1),
     inputMessageId: z.string().min(1),
     prompt: z.string(),
+    skillIds: startRunSkillIdsSchema.optional(),
     hasAttachments: z.boolean(),
     attachmentIds: z
       .array(z.string().min(1))

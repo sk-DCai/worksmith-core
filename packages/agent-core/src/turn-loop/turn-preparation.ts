@@ -378,13 +378,19 @@ async function loadPromptContext(input: {
   const verified = loadedSkillContextSchema.safeParse(skillContextSection);
   const skillIndex = attachedSkillIndex(skillContextSection, ports.logger);
   const personPrompt = input.personPrompt;
+  const selectedNames =
+    turn.skillIds === undefined
+      ? skillIndex && personPrompt
+        ? mentionedSkillNames(personPrompt, skillIndex)
+        : []
+      : turn.skillIds;
   const mentioned =
-    skillIndex && personPrompt
+    selectedNames.length > 0
       ? await safeCall(ports.logger, 'skillContext.readAttachedSkill', () =>
           loadMentionedSkills(
             ports.skillContext,
             { ...shared, runId: input.runId, inventory: input.inventory },
-            mentionedSkillNames(personPrompt, skillIndex)
+            selectedNames
           )
         )
       : null;
