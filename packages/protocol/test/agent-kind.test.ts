@@ -8,7 +8,7 @@ const website = {
   skills: ['worksmith:website'],
   instructions: 'Build a website and check the result.',
   folder: 'website',
-  model: { providerId: 'bedrock', modelId: 'us.openai.gpt-6-sol', effort: 'high' },
+  model: { modelId: 'gpt-6-sol', effort: 'high' },
   proposedPosture: 'full-access',
   apps: [],
 } as const;
@@ -22,7 +22,8 @@ describe('agent kind schema', () => {
   it('rejects unknown keys and incomplete model data', () => {
     expect(agentKindSchema.safeParse({ ...website, hiddenGrant: true }).success).toBe(false);
     expect(
-      agentKindSchema.safeParse({ ...website, model: { ...website.model, key: 'secret' } }).success
+      agentKindSchema.safeParse({ ...website, model: { ...website.model, providerId: 'bedrock' } })
+        .success
     ).toBe(false);
     expect(agentKindSchema.safeParse({ ...website, model: { modelId: 'gpt-6-sol' } }).success).toBe(
       false

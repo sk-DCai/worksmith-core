@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+import { runtimeModelIdSchema } from '../runtime/provider-descriptor.js';
 import {
   agentDescriptionSchema,
   agentNameSchema,
@@ -37,7 +37,7 @@ export const agentKindSchema = z
     folder: z.union([z.literal('ask'), kindSlugSchema]),
     model: z
       .object({
-        providerId: runtimeProviderIdSchema,
+        /** Provider-neutral kind choice; the applier selects a connected source. */
         modelId: runtimeModelIdSchema,
         effort: modelEffortSchema,
       })
