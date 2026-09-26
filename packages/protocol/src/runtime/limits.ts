@@ -93,17 +93,28 @@ export function withSerializedByteCap<T extends z.ZodTypeAny>(
   });
 }
 
+/**
+ * Whether one character is a control character protocol text may not carry:
+ * C0 except tab, line feed and carriage return, plus DEL.
+ */
+export function isDisallowedTextControlCharacter(character: string): boolean {
+  const codePoint = character.codePointAt(0) ?? 0;
+  return (
+    (codePoint <= 0x1f && codePoint !== 0x09 && codePoint !== 0x0a && codePoint !== 0x0d) ||
+    codePoint === 0x7f
+  );
+}
+
 function hasDisallowedTextControlCharacter(value: string): boolean {
   for (const character of value) {
-    const codePoint = character.codePointAt(0) ?? 0;
-    if (
-      (codePoint <= 0x1f && codePoint !== 0x09 && codePoint !== 0x0a && codePoint !== 0x0d) ||
-      codePoint === 0x7f
-    ) {
-      return true;
-    }
+    if (isDisallowedTextControlCharacter(character)) return true;
   }
   return false;
+}
+
+/** Whether `key` may name a member of a protocol JSON object ({@link jsonValueSchema}). */
+export function isJsonObjectKeyAllowed(key: string): boolean {
+  return key.length <= RUNTIME_LIMITS.jsonKeyCharacters && !hasDisallowedTextControlCharacter(key);
 }
 
 export function boundedTextSchema(maximumBytes = RUNTIME_LIMITS.textBytes) {
@@ -340,7 +351,7 @@ export const jsonValueSchema = z.unknown().superRefine((root, context) => {
       return;
     }
     for (const key of keys) {
-      if (key.length > RUNTIME_LIMITS.jsonKeyCharacters || hasDisallowedTextControlCharacter(key)) {
+      if (!isJsonObjectKeyAllowed(key)) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
           fatal: true,
