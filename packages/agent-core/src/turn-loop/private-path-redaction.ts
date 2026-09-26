@@ -23,8 +23,10 @@
 // runs on to the next hard stop (a line break, a quote or backtick, a closer,
 // the end), trading a few swallowed words for no leaked name. Two things that
 // look like an end but sit inside real names are not trusted there: a closing
-// bracket whose opener is inside the match ("Merger (Plan) Acme Corp"), and an
-// all-digit "extension" ("Release 1.2 notes", "10.41.22 PM").
+// bracket, unless it matches a bracket opened just before the path ("(/Users/jo/
+// Docs) failed"): "Merger (Plan) Acme Corp" and "Course/1) Intro" keep theirs
+// inside the match. Nor is an all-digit "extension" ("Release 1.2 notes",
+// "10.41.22 PM").
 //
 // Accepted residuals: a real `.ext` followed by words reads exactly like a
 // path followed by a sentence, so "Report.pdf, March copy.pdf" still shows
@@ -104,12 +106,18 @@ const WHITESPACE = /^\s$/u;
 const LINE_BREAK = /[\r\n\u2028\u2029]/u;
 /**
  * Where a record's tentative match ends: nothing inside a file name looks like
- * these. A closing bracket ends it too, but only when its opener is outside the
- * match ({@link BRACKET_CLOSERS}).
+ * these. A closing bracket ends it too, but only the one that matches a bracket
+ * opened just before the path ({@link outerCloser}).
  */
 const HARD_STOP = /[\r\n\u2028\u2029"'`<>]/u;
-const BRACKET_OPENERS = new Set(['(', '[', '{']);
-const BRACKET_CLOSERS = new Set([')', ']', '}']);
+/** Each opening bracket and the closer that matches it. */
+const BRACKET_PAIRS = new Map([
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+]);
+const BRACKET_CLOSERS = new Set(BRACKET_PAIRS.values());
+const QUOTES = new Set(['"', "'", '`']);
 const LETTER = /\p{L}/u;
 /** Sentence punctuation that may follow a path without being part of its name. */
 const TRAILING_PUNCTUATION = new Set([',', '.', ';', ':', '!', '?']);
@@ -163,12 +171,18 @@ function pathEnd(
 ): number {
   let index = rootEnd;
   let depth = 0;
+  const outer = outerCloser(value, start);
   // The first space-free run is the path as the old rule saw it: always whole.
-  // A record ends it early only at a closer whose opener came before the path:
-  // "(/Users/jo/Docs) failed".
+  // A record ends it early only at the closer of a bracket opened just before
+  // the path: "(/Users/jo/Docs) failed".
   while (index < value.length && isPathCharacter(value.charAt(index))) {
     const character = value.charAt(index);
-    if (stops === 'record' && closesOutside(value, index, depth)) break;
+    if (
+      stops === 'record' &&
+      closesOuter(character, depth, outer) &&
+      !isAlnum(value.charAt(index + 1))
+    )
+      break;
     meter.steps += 1;
     depth = bracketDepth(depth, character);
     index += 1;
@@ -180,18 +194,19 @@ function pathEnd(
           from: index,
           depth,
           limit: Math.min(value.length, start + MAX_INLINE_MATCH_CHARS),
+          outer,
           stops,
         },
         meter
       )
     : { end: index, endDepth: depth, stop: index, stopDepth: depth };
-  if (stops === 'prose' || endsVisibly(value, rootEnd, scan, meter)) return scan.end;
+  if (stops === 'prose' || endsVisibly(value, { rootEnd, outer }, scan, meter)) return scan.end;
   // The scan stopped at nothing a record can trust: hide on to the next hard stop.
   let hardStop = scan.stop;
   depth = scan.stopDepth;
   while (hardStop < value.length && !HARD_STOP.test(value.charAt(hardStop))) {
     const character = value.charAt(hardStop);
-    if (BRACKET_CLOSERS.has(character) && depth === 0) break;
+    if (closesOuter(character, depth, outer)) break;
     meter.steps += 1;
     depth = bracketDepth(depth, character);
     hardStop += 1;
@@ -209,16 +224,28 @@ interface SpaceScan {
 
 /** Open brackets inside the match after `character`: an opener adds one, a closer takes one. */
 function bracketDepth(depth: number, character: string): number {
-  if (BRACKET_OPENERS.has(character)) return depth + 1;
+  if (BRACKET_PAIRS.has(character)) return depth + 1;
   if (BRACKET_CLOSERS.has(character)) return Math.max(0, depth - 1);
   return depth;
 }
 
-/** A closing bracket at `index` whose opener is outside the match, ending a word. */
-function closesOutside(value: string, index: number, depth: number): boolean {
-  return (
-    depth === 0 && BRACKET_CLOSERS.has(value.charAt(index)) && !isAlnum(value.charAt(index + 1))
-  );
+/**
+ * The closer of a bracket opened just before the path that starts at `start`
+ * (a quote may sit between them, as in `("/Users/…")`), or '' when the path
+ * was not opened by a bracket.
+ */
+function outerCloser(value: string, start: number): string {
+  const before = value.charAt(start - 1);
+  const opener = QUOTES.has(before) ? value.charAt(start - 2) : before;
+  return BRACKET_PAIRS.get(opener) ?? '';
+}
+
+/**
+ * Whether `character` closes the bracket opened before the path: no bracket
+ * inside the match is open. Any other closer is part of the name ("1) Intro").
+ */
+function closesOuter(character: string, depth: number, outer: string): boolean {
+  return depth === 0 && outer !== '' && character === outer;
 }
 
 /**
@@ -233,21 +260,23 @@ function extendAcrossSpaces(
     readonly from: number;
     readonly depth: number;
     readonly limit: number;
+    readonly outer: string;
     readonly stops: InlinePathStops;
   },
   meter: PathScanMeter
 ): SpaceScan {
-  const { from, limit, stops } = scan;
+  const { from, limit, outer, stops } = scan;
   let depth = scan.depth;
   let end = from;
   let endDepth = depth;
   let dot = -1;
   let index = from;
-  // A record trusts a closing bracket as the end only when it opened before the path.
+  // A record trusts a closing bracket as the end only when it closes the bracket
+  // opened before the path.
   const closes = (character: string): boolean =>
     CLOSERS.has(character) &&
     !isAlnum(value.charAt(index + 1)) &&
-    (stops === 'prose' || !BRACKET_CLOSERS.has(character) || depth === 0);
+    (stops === 'prose' || !BRACKET_CLOSERS.has(character) || closesOuter(character, depth, outer));
   while (index < limit) {
     meter.steps += 1;
     const character = value.charAt(index);
@@ -282,15 +311,15 @@ function extendAcrossSpaces(
 
 /**
  * Whether a record can trust `end` as where the path stops: the path is
- * followed by the end of the value, a line break, a delimiter or a bracket
- * opened before it, or it ends in a `/` or a `.ext` holding a letter and only
+ * followed by the end of the value, a line break, a delimiter or the closer
+ * of a bracket opened before it, or it ends in a `/` or a `.ext` holding a letter and only
  * sentence punctuation and a space come after it. "…/report.pdf, then emailed
  * it" ends visibly; "…/My Documents", "…/Invoice, March.pdf", "…/Merger (Plan)
  * Acme Corp" and "…/Release 1.2 notes" do not.
  */
 function endsVisibly(
   value: string,
-  rootEnd: number,
+  { rootEnd, outer }: { readonly rootEnd: number; readonly outer: string },
   { end, endDepth }: SpaceScan,
   meter: PathScanMeter
 ): boolean {
@@ -301,7 +330,7 @@ function endsVisibly(
   }
   const next = value.charAt(after);
   if (next === '' || HARD_STOP.test(next)) return true;
-  if (BRACKET_CLOSERS.has(next)) return endDepth === 0;
+  if (BRACKET_CLOSERS.has(next)) return closesOuter(next, endDepth, outer);
   if (!WHITESPACE.test(next)) return false;
   // Step back over the punctuation or closer the first run swallowed ("report.pdf,").
   let last = end;

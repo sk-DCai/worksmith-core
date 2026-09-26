@@ -113,8 +113,13 @@ describe('inline path redaction in non-prose text', () => {
     expect(publicToolText("open '/Users/jo/My Files/Q3 report' failed")).toBe(
       "open '[REDACTED_PATH]' failed"
     );
+    expect(publicToolText('see (/Users/jo/My Files/Q3 report) for details')).toBe(
+      'see ([REDACTED_PATH]) for details'
+    );
+    // PRIV-2: a bracket opened further back may be part of the name ("1) Intro"),
+    // so a record hides on past its closer rather than trust it.
     expect(publicToolText('(see /Users/jo/My Files/Q3 report) for details')).toBe(
-      '(see [REDACTED_PATH]) for details'
+      '(see [REDACTED_PATH]'
     );
   });
 

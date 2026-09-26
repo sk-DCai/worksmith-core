@@ -123,6 +123,37 @@ describe('a bracket or a version number inside the name is not its end (R #430)'
   });
 });
 
+describe('an unmatched closer inside the name is part of it (R #430 delta)', () => {
+  it.each([
+    [
+      "ENOENT: no such file or directory, open '/Users/jo/Course/1) Intro/Lecture Notes.pdf'",
+      `ENOENT: no such file or directory, open '${P}'`,
+    ],
+    ['open /Users/jo/Course/1) Intro/Lecture Notes.pdf failed', `open ${P} failed`],
+    ['open "/Users/jo/Tax/b) Receipts/Acme Invoice.pdf" failed', `open "${P}" failed`],
+    ['open /Users/jo/Tax/b) Receipts/Acme Invoice.pdf failed', `open ${P} failed`],
+    ["open '/Users/jo/Private)/Clients/Acme Deal.pdf' done", `open '${P}' done`],
+    ['open /Users/jo/Private)/Clients/Acme Deal.pdf done', `open ${P} done`],
+    ['open /Users/jo/a) Secret Name', `open ${P}`],
+    ['open /Users/jo/a]b} Secret', `open ${P}`],
+    ['at /Users/jo/proj/src/a).ts:3:4', `at ${P}`],
+  ])('%s', (raw, expected) => {
+    expect(publicToolText(raw)).toBe(expected);
+  });
+
+  it.each([
+    ['open /Users/jo/Q3 (draft).xlsx failed', `open ${P} failed`],
+    ["open '/Users/jo/Q3 (draft).xlsx' failed", `open '${P}' failed`],
+    ['open (/Users/jo/a] b) failed', `open (${P}) failed`],
+    ['open (/Users/jo/Docs) failed', `open (${P}) failed`],
+    ['open ("/Users/jo/My Docs") failed', `open ("${P}") failed`],
+    ['open [/Users/jo/Docs] failed', `open [${P}] failed`],
+    ['open [/Users/jo/Docs) Secret] failed', `open [${P}] failed`],
+  ])('ends at the closer that matches a bracket opened before the path: %s', (raw, expected) => {
+    expect(publicToolText(raw)).toBe(expected);
+  });
+});
+
 describe('prose keeps the PRIV-1 rules (F-67)', () => {
   it.each(LEAKS)('durable prose with %s is redacted exactly as before', (_shape, raw, priv1) => {
     expect(durableProse(raw)).toBe(priv1);
@@ -167,6 +198,7 @@ describe('linear scan (D-18), counted rather than timed', () => {
     ['nested brackets', '/Users/jo/', '(((a [b {c '],
     ['closers with no opener', '', '/tmp/a) b] c} '],
     ['brackets opened and closed', '', '/tmp/a (b) [c] {d} '],
+    ['bracketed roots with stray closers', '', '(/tmp/a) b] c) '],
     ['spans past the cap', '', `/tmp/${'w '.repeat(600)}\n`],
   ] as const;
 
