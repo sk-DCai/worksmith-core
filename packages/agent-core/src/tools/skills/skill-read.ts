@@ -6,6 +6,7 @@ import {
   skillDefinitionSchema,
 } from '@worksmith/protocol';
 import { z } from 'zod';
+import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import type { SkillCataloguePort, SkillCatalogueScope } from './catalogue-port.js';
 import { reserveSkillRunCharacters } from './skill-run-budget.js';
 
@@ -20,9 +21,18 @@ const manifestRelativePath = z
     'Path must name a file inside the skill manifest'
   );
 
-export const skillReadInputSchema = z
-  .object({ name: skillDefinitionSchema.shape.id.max(128), path: manifestRelativePath.optional() })
-  .strict();
+// The path refine makes this schema validate at runtime, so it needs a stable
+// identity or a resumed run's tool fingerprint would move on every restart.
+// Change the identity whenever the accepted input changes.
+export const skillReadInputSchema = registerToolSchemaSemanticIdentity(
+  z
+    .object({
+      name: skillDefinitionSchema.shape.id.max(128),
+      path: manifestRelativePath.optional(),
+    })
+    .strict(),
+  'skill.read.input@v1'
+);
 export type SkillReadInput = z.infer<typeof skillReadInputSchema>;
 
 export type SkillReadResult =

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { SkillCataloguePort, SkillCatalogueScope } from './catalogue-port.js';
 import {
@@ -21,9 +22,11 @@ const scriptPath = z
       path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
   );
 
-export const skillStageInputSchema = z
-  .object({ name: skillReadInputSchema.shape.name, path: scriptPath })
-  .strict();
+// Stable identity for the same reason as skill.read's (the path refine).
+export const skillStageInputSchema = registerToolSchemaSemanticIdentity(
+  z.object({ name: skillReadInputSchema.shape.name, path: scriptPath }).strict(),
+  'skill.stage.input@v1'
+);
 
 export interface SkillStageToolContext {
   readonly catalogue: SkillCataloguePort;
