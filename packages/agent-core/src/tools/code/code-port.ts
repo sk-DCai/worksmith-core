@@ -19,9 +19,12 @@ export class CodeRunRefusedError extends Error {
       | 'not_a_scratch_file'
       | 'too_many_files'
       | 'publication_not_applied'
-      // A granted file is another name (a hard link) for a protected file, or the
-      // check could not finish: the job does not start (L3-2, C3 CX-039).
+      // A granted file is another name (a hard link) for a protected file, or a
+      // folder holds too many files to check: the job does not start (L3-2, C3 CX-039).
       | 'protected_input'
+      // That check ran out of time (a busy disk, say): nothing ran, and the same
+      // folder may pass on the next try.
+      | 'protected_check_timed_out'
       // The first-use Python and Node installation failed; nothing ran (L3-5).
       | 'toolchain_unavailable'
       // A usable folder contains protected files (the home folder, app data): C3 §1.

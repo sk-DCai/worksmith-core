@@ -260,7 +260,25 @@ describe('code tools stay off until explicitly enabled', () => {
       reason: 'refused',
       refusal: 'protected_input',
       retryAllowed: false,
-      note: 'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.',
+      note: 'Code cannot run with these folders: one holds another name for a protected file, or holds too many files to check. Ask the person for a narrower folder.',
+    });
+  });
+  it('tells the model a safety check that took too long may simply be tried again', async () => {
+    const context = fixture();
+    vi.mocked(context.port.run).mockRejectedValueOnce(
+      new CodeRunRefusedError('protected_check_timed_out')
+    );
+    await expect(
+      execute(buildCodeTools({ ...context, enabled: true }), 'code.run', {
+        language: 'python',
+        script: '1',
+      })
+    ).resolves.toMatchObject({
+      ok: false,
+      reason: 'refused',
+      refusal: 'protected_check_timed_out',
+      retryAllowed: true,
+      note: 'The safety check on these folders took too long, so nothing ran. Try again; if it keeps happening, ask the person for a narrower folder.',
     });
   });
   it('tells the model plainly when Python and Node could not be installed', async () => {

@@ -87,7 +87,9 @@ const unavailable = () => ({
 const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
   publication_not_applied: 'Publication was not applied. A new admitted attempt may retry.',
   protected_input:
-    'Code cannot run with these folders: one holds another name for a protected file, or it could not be checked in time. Ask the person for a narrower folder.',
+    'Code cannot run with these folders: one holds another name for a protected file, or holds too many files to check. Ask the person for a narrower folder.',
+  protected_check_timed_out:
+    'The safety check on these folders took too long, so nothing ran. Try again; if it keeps happening, ask the person for a narrower folder.',
   toolchain_unavailable:
     'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
   grant_too_broad:
@@ -108,7 +110,8 @@ function failure(error: unknown, operation: 'run' | 'publish') {
       ok: false as const,
       reason: 'refused' as const,
       refusal: error.reason,
-      retryAllowed: error.reason === 'publication_not_applied',
+      retryAllowed:
+        error.reason === 'publication_not_applied' || error.reason === 'protected_check_timed_out',
       note:
         REFUSAL_NOTES[error.reason] ??
         (operation === 'run'
