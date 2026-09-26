@@ -285,6 +285,12 @@ export type ArtifactOpenAction = z.infer<typeof artifactOpenActionSchema>;
  * - `not_openable` — reveal is fine, but this extension is not on the launch
  *   allowlist. The panel keeps offering reveal.
  * - `refused_by_os` — the shell declined (no handler, or the OS said no).
+ * - `changed_since` — reveal only: the file is a registered version whose bytes
+ *   on disk no longer match it, so Finder would show something the agent did
+ *   not make (L5-4, CL-162). The panel keeps offering Open.
+ * - `folder_artifact` — reveal only: a C4 folder output (a site). Its retained
+ *   snapshot is private app data and its root may be gone; it opens from its
+ *   card instead.
  */
 export const artifactOpenRefusalSchema = z.enum([
   'not_in_task',
@@ -292,6 +298,8 @@ export const artifactOpenRefusalSchema = z.enum([
   'not_found',
   'not_openable',
   'refused_by_os',
+  'changed_since',
+  'folder_artifact',
 ]);
 export type ArtifactOpenRefusal = z.infer<typeof artifactOpenRefusalSchema>;
 

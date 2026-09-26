@@ -96,15 +96,37 @@ export type Footprint = z.infer<typeof footprintSchema>;
 
 /**
  * A cold transcript asks only for run ids that are already visible in its
- * bounded read model. One reference per id keeps the utility response bounded
- * independently of the size of the task-global footprint ledger.
+ * bounded read model. A bounded number of references per id keeps the utility
+ * response bounded independently of the size of the task-global ledger.
  */
 export const TRANSCRIPT_ARTIFACT_REFERENCE_LIMIT = 64;
 
+/**
+ * L5-4: how many files one run can name in the transcript. The message shows
+ * the first six as cards and the rest behind "and N more files".
+ */
+export const TRANSCRIPT_ARTIFACT_FILES_PER_RUN = 24;
+
+/** The whole response's bound, across every requested run. */
+export const TRANSCRIPT_ARTIFACT_REFERENCE_MAX = 256;
+
+/**
+ * One file (or C4 folder) a run produced. `artifact` is present when the output
+ * is a registered C2 version — the newest version of that artifact this run
+ * made — and absent for a legacy output only the footprint ledger knows about.
+ */
 export const transcriptArtifactReferenceSchema = z
   .object({
     runtimeRunId: idSchema,
     footprint: footprintSchema,
+    artifact: z
+      .object({
+        artifactId: idSchema,
+        version: z.number().int().positive(),
+        kind: z.enum(['file', 'folder']),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type TranscriptArtifactReference = z.infer<typeof transcriptArtifactReferenceSchema>;
