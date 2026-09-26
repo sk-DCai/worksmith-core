@@ -408,6 +408,19 @@ describe('redactProviderErrorMessage', () => {
     expect(redacted).toBe('Type validation failed: Value: {…');
   });
 
+  // PRIV-1 (CL-455): a provider or SDK error can quote a local file path, and
+  // this line had no path rule at all.
+  it('hides a private path whole, spaces and all, and keeps the words around it', () => {
+    expect(
+      redactProviderErrorMessage(
+        "ENOENT: no such file or directory, open '/Users/jo/Work/Coffee Cart Sales Tracker.xlsx'"
+      )
+    ).toBe("ENOENT: no such file or directory, open '[REDACTED_PATH]'");
+    expect(
+      redactProviderErrorMessage('could not attach /Users/jo/My Files/Q3 report.pdf\n  at upload')
+    ).toBe('could not attach [REDACTED_PATH] at upload');
+  });
+
   it('truncates to ~200 characters after redaction', () => {
     const redacted = redactProviderErrorMessage('word '.repeat(100));
     expect(redacted).toHaveLength(200);

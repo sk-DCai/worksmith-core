@@ -43,14 +43,17 @@ import { summarizeAskUser } from './summaries.js';
  * Why the tool's cap is BELOW the durable schema's 1024: the transcript
  * writers read the SANITIZED public copy of the tool output, and the public
  * pass can make a string LONGER — a short private path like `/tmp/x` (6 chars)
- * becomes `[REDACTED_PATH]` (15 chars). A card string admitted at exactly the
- * durable cap and then inflated past it fails the strict promotion parse, and
- * the card is dropped silently — the exact outcome the head-of-file note calls
- * the worst of the three. The 24-char headroom absorbs a couple of short-path
- * redactions per string, which is the realistic shape; a string that is
- * substantially MADE of redactable paths can still overflow it, and that
- * residual is accepted rather than pricing every honest question down to ~400
- * characters (the worst-case inflation ratio is ~2.6×).
+ * or `~/x` (3 chars) becomes `[REDACTED_PATH]` (15 chars). A card string
+ * admitted at exactly the durable cap and then inflated past it fails the
+ * strict promotion parse, and the card is dropped silently — the exact outcome
+ * the head-of-file note calls the worst of the three. The 24-char headroom
+ * absorbs a couple of short-path redactions per string, which is the realistic
+ * shape; a string that is substantially MADE of redactable paths can still
+ * overflow it, and that residual is accepted rather than pricing every honest
+ * question down to ~250 characters (with the `~/` root, PRIV-1, the worst-case
+ * inflation ratio is ~4×: `~/a ` → `[REDACTED_PATH] `). Whole-path redaction
+ * never makes a string longer than the single-token rule did for the same
+ * path: it replaces more of the path with the same 15 chars.
  */
 const REDACTION_HEADROOM_CHARACTERS = 24;
 export const ASK_USER_TEXT_CHARACTERS =

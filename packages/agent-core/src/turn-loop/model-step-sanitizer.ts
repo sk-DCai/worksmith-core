@@ -1,16 +1,10 @@
 import { readSafeToolError, runtimeIdSchema, runtimeModelIdSchema } from '@worksmith/protocol';
+import { redactPrivatePaths } from './private-path-redaction.js';
 import { signedReasoningReplay } from './signed-reasoning-replay.js';
 import type { ModelStepResult } from './types.js';
 
 export const SAFE_DURABLE_MODEL_ERROR_TEXT = 'The model or tool operation did not complete.';
 
-// The trailing class excludes the backtick as well as quotes/angle-brackets so a
-// path wrapped in a markdown inline-code span (`` `/Users/…` ``) terminates the
-// match AT the closing delimiter instead of eating it — otherwise the redaction
-// leaves the span open (F-67 / the F-54 family). Still a single negated class
-// with one `*`: linear, no backtracking (D-18).
-const PRIVATE_PATH_PATTERN =
-  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\/(?:Users|home|tmp|var|private|etc|opt|root|workspace)\/)[^\s"'`<>]*/gu;
 const PREFIXED_SECRET_PATTERN = /\b(?:sk|pk|api|token|secret)[-_][A-Za-z0-9._-]{8,}\b/giu;
 const BEARER_SECRET_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+=*\b/giu;
 const STRUCTURAL_STRING_KEYS = new Set(['kind', 'state', 'type']);
@@ -291,7 +285,11 @@ function sanitizeStringField(
   // and is excluded here, so it still redacts.
   const isPublicProse =
     !preserveReplayPayload && !replayPayload && (fieldName === 'text' || fieldName === 'delta');
-  return isPublicProse ? scrubbed : scrubbed.replace(PRIVATE_PATH_PATTERN, '[REDACTED_PATH]');
+  // Everything else hides each private path WHOLE, spaces included (PRIV-1): a
+  // value that is a path becomes the placeholder, and a path inside longer text
+  // ends at its last separator, extension or closing delimiter, so a markdown
+  // code span keeps its closing backtick (F-67 / the F-54 family).
+  return isPublicProse ? scrubbed : redactPrivatePaths(scrubbed);
 }
 
 /**
