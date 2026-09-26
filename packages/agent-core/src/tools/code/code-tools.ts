@@ -94,6 +94,8 @@ const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
     'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
   grant_too_broad:
     'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.',
+  not_from_finished_run:
+    "This file isn't from a finished code run in this job, or it changed since. Nothing was published; run the script again, then publish.",
   publication_waits_for_job:
     'Another job in this task is still running. Publishing waits until it finishes.',
 };

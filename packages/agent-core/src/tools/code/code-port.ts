@@ -29,6 +29,9 @@ export class CodeRunRefusedError extends Error {
       | 'toolchain_unavailable'
       // A usable folder contains protected files (the home folder, app data): C3 §1.
       | 'grant_too_broad'
+      // code.publish of a scratch file no finished code.run in this job wrote, or
+      // whose bytes changed since (CL-470): nothing was published.
+      | 'not_from_finished_run'
       /** The run has no C1 episode: another job in the task is live (CL-291). */
       | 'publication_waits_for_job'
   ) {
