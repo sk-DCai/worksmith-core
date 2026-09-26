@@ -89,7 +89,7 @@ const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
   protected_input:
     'Code cannot run with these folders: one holds another name for a protected file, or holds too many files to check. Ask the person for a narrower folder.',
   protected_check_timed_out:
-    'The safety check on these folders took too long, so nothing ran. Try again; if it keeps happening, ask the person for a narrower folder.',
+    'The safety check on these folders took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, ask the person for a narrower folder.',
   toolchain_unavailable:
     'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
   grant_too_broad:

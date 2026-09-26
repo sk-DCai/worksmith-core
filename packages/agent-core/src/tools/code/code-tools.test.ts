@@ -283,7 +283,7 @@ describe('code tools stay off until explicitly enabled', () => {
       note: 'Code cannot run with these folders: one holds another name for a protected file, or holds too many files to check. Ask the person for a narrower folder.',
     });
   });
-  it('tells the model a safety check that took too long may simply be tried again', async () => {
+  it('tells the model a slow safety check may be tried once more later, not in a tight loop', async () => {
     const context = fixture();
     vi.mocked(context.port.run).mockRejectedValueOnce(
       new CodeRunRefusedError('protected_check_timed_out')
@@ -298,7 +298,7 @@ describe('code tools stay off until explicitly enabled', () => {
       reason: 'refused',
       refusal: 'protected_check_timed_out',
       retryAllowed: true,
-      note: 'The safety check on these folders took too long, so nothing ran. Try again; if it keeps happening, ask the person for a narrower folder.',
+      note: 'The safety check on these folders took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, ask the person for a narrower folder.',
     });
   });
   it('tells the model plainly when Python and Node could not be installed', async () => {
