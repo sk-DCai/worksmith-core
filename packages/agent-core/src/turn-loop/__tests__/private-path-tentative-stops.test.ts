@@ -95,6 +95,34 @@ describe('no file-name word leaks past a hidden path in a non-prose field', () =
   });
 });
 
+describe('a bracket or a version number inside the name is not its end (R #430)', () => {
+  it.each([
+    ['open /Users/jo/Merger (Plan) Acme Corp', `open ${P}`],
+    ['cat: /Users/jo/Q3 (draft), Budget.xlsx: No such file', `cat: ${P}`],
+    ['cat: /Users/jo/Report, final (copy) v2.docx: No such file', `cat: ${P}`],
+    ['open /Users/jo/Payroll [2026], Salaries.xlsx: denied', `open ${P}`],
+    ['open /Users/jo/Plan {A}, Secret Merger.key: denied', `open ${P}`],
+    ['failed to open /Users/jo/Release 1.2 notes', `failed to open ${P}`],
+    ['ls: /Users/jo/Release 1.2 notes: No such file or directory', `ls: ${P}`],
+    ['open /Users/jo/Screenshot 2026-09-26 at 10.41.22\u202fPM failed', `open ${P}`],
+  ])('%s', (raw, expected) => {
+    expect(publicToolText(raw)).toBe(expected);
+  });
+
+  it.each([
+    ['open (/Users/jo/My Documents) failed', `open (${P}) failed`],
+    ['open (/Users/jo/Docs) failed', `open (${P}) failed`],
+    ['open [/Users/jo/a b/c d] failed', `open [${P}] failed`],
+    [
+      'python /Users/jo/My Scripts/run.py: [Errno 2] No such file',
+      `python ${P}: [Errno 2] No such file`,
+    ],
+    ['open /Users/jo/Report (final).pdf now', `open ${P} now`],
+  ])('keeps the words after a bracket opened before the path: %s', (raw, expected) => {
+    expect(publicToolText(raw)).toBe(expected);
+  });
+});
+
 describe('prose keeps the PRIV-1 rules (F-67)', () => {
   it.each(LEAKS)('durable prose with %s is redacted exactly as before', (_shape, raw, priv1) => {
     expect(durableProse(raw)).toBe(priv1);
@@ -136,6 +164,9 @@ describe('linear scan (D-18), counted rather than timed', () => {
     ['commas inside names', '', '/tmp/a, b '],
     ['double spaces', '', '/tmp/a  b '],
     ['punctuation after an extension', '', '/tmp/a.b,,,,,, x '],
+    ['nested brackets', '/Users/jo/', '(((a [b {c '],
+    ['closers with no opener', '', '/tmp/a) b] c} '],
+    ['brackets opened and closed', '', '/tmp/a (b) [c] {d} '],
     ['spans past the cap', '', `/tmp/${'w '.repeat(600)}\n`],
   ] as const;
 
