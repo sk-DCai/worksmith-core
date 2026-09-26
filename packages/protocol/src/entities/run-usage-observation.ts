@@ -3,6 +3,7 @@ import { runUsageTokensSchema } from './run-usage.js';
 
 /** Persistence/validation schemas only; channels, handlers and renderers use RunUsage/Page instead. */
 export const MODEL_USAGE_FRAGMENT_LIMIT = 32;
+export const USAGE_FRAGMENT_NAME_MAX = 120;
 
 // Two independently valid lists fit RunUsage's 64 changed names without loss.
 const fingerprint = z.string().regex(/^sha256:[a-f0-9]{64}$/u);
@@ -10,7 +11,7 @@ export const usageFragmentsSchema = z
   .array(
     z
       .object({
-        name: z.string().min(1).max(120),
+        name: z.string().min(1).max(USAGE_FRAGMENT_NAME_MAX),
         hash: fingerprint,
       })
       .strict()
@@ -86,7 +87,7 @@ export const priceProvenanceSchema = z
 
 export const usageComparisonSchema = z
   .object({
-    changedFragments: z.array(z.string().min(1).max(120)).max(64),
+    changedFragments: z.array(z.string().min(1).max(USAGE_FRAGMENT_NAME_MAX)).max(64),
     history: z.union([z.literal('same'), z.literal('appended'), z.number().int().nonnegative()]),
   })
   .strict();

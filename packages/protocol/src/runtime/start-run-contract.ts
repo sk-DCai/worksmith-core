@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { approvalPostureSchema, DEFAULT_AGENT_ID } from '../entities/agent.js';
+import { USAGE_FRAGMENT_NAME_MAX } from '../entities/run-usage-observation.js';
 import { skillDefinitionSchema } from '../entities/skill-definition.js';
 import { TRANSCRIPT_LIMITS } from '../entities/transcript-message.js';
 import {
@@ -61,9 +62,15 @@ export const runFolderScopeSchema = z.discriminatedUnion('mode', [
 ]);
 export type RunFolderScope = z.infer<typeof runFolderScopeSchema>;
 
+/** The producer and admission share this prefix; names must fit durable usage observations. */
+export const SKILL_REFUSAL_FRAGMENT_PREFIX = 'volatile:skill-refused:';
+export const SKILL_FRAGMENT_ID_MAX = USAGE_FRAGMENT_NAME_MAX - SKILL_REFUSAL_FRAGMENT_PREFIX.length;
+export const START_RUN_SKILL_IDS_MAX = 16;
+
 /** Keep unavailable choices representable so the turn can record each refusal. */
 export const startRunSkillIdsSchema = z
-  .array(skillDefinitionSchema.shape.id.max(128))
+  .array(skillDefinitionSchema.shape.id.max(SKILL_FRAGMENT_ID_MAX))
+  .max(START_RUN_SKILL_IDS_MAX)
   .refine((ids) => new Set(ids).size === ids.length, 'Skill ids must be unique');
 
 export const startRunRequestSchema = withSerializedByteCap(

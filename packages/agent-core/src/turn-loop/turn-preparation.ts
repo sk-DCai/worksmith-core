@@ -2,6 +2,7 @@ import {
   type LoadedSkillContext,
   loadedSkillContextSchema,
   MODEL_USAGE_FRAGMENT_LIMIT,
+  SKILL_REFUSAL_FRAGMENT_PREFIX,
 } from '@worksmith/protocol';
 import type { ModelMessage, ToolSet, UserContent } from 'ai';
 import { buildRuntimeIdentityContext } from '../agents/identity-context.js';
@@ -395,10 +396,10 @@ async function loadPromptContext(input: {
         )
       : null;
   for (const section of mentioned?.sections ?? []) {
-    if (section.name.startsWith('volatile:skill-refused:')) {
+    if (section.name.startsWith(SKILL_REFUSAL_FRAGMENT_PREFIX)) {
       try {
         ports.logger.warn('mentioned skill was not loaded', {
-          skillId: section.name.slice('volatile:skill-refused:'.length),
+          skillId: section.name.slice(SKILL_REFUSAL_FRAGMENT_PREFIX.length),
           runId: input.runId,
           ...safeLogContext('skill_load_refused'),
         });
@@ -430,8 +431,8 @@ async function skillUsageFragments(
       : prompt.instructionFragments;
   const slots = MODEL_USAGE_FRAGMENT_LIMIT - 1 - stable.length;
   const prioritized = [
-    ...sections.filter(({ name }) => name.startsWith('volatile:skill-refused:')),
-    ...sections.filter(({ name }) => !name.startsWith('volatile:skill-refused:')),
+    ...sections.filter(({ name }) => name.startsWith(SKILL_REFUSAL_FRAGMENT_PREFIX)),
+    ...sections.filter(({ name }) => !name.startsWith(SKILL_REFUSAL_FRAGMENT_PREFIX)),
   ];
   const individual = prioritized.slice(0, prioritized.length <= slots ? slots : slots - 1);
   const hashed = await Promise.all(
@@ -440,7 +441,7 @@ async function skillUsageFragments(
   if (individual.length === prioritized.length) return [...stable, ...hashed];
   const remaining = prioritized.slice(individual.length);
   const omittedRefusals = remaining.filter(({ name }) =>
-    name.startsWith('volatile:skill-refused:')
+    name.startsWith(SKILL_REFUSAL_FRAGMENT_PREFIX)
   ).length;
   return [
     ...stable,

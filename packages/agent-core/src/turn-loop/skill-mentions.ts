@@ -2,6 +2,7 @@ import {
   type LoadedSkillContext,
   loadedSkillContextSchema,
   SKILL_LOADING_LIMITS,
+  SKILL_REFUSAL_FRAGMENT_PREFIX,
 } from '@worksmith/protocol';
 import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.js';
 import type { SkillIndexEntry } from '../tools/skills/catalogue-port.js';
@@ -55,7 +56,7 @@ export async function loadMentionedSkills(
   const refuse = (name: string, reason: string) => {
     const text = `Skill ${name} was NOT loaded: ${reason}`;
     refusals.push(text);
-    sections.push({ name: `volatile:skill-refused:${name}`, text });
+    sections.push({ name: `${SKILL_REFUSAL_FRAGMENT_PREFIX}${name}`, text });
   };
   for (const name of names) {
     let result: Awaited<ReturnType<NonNullable<typeof read>>> | undefined;

@@ -1,3 +1,8 @@
+import {
+  SKILL_FRAGMENT_ID_MAX,
+  SKILL_REFUSAL_FRAGMENT_PREFIX,
+  usageFragmentsSchema,
+} from '@worksmith/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { prepareAgentTurn } from '../turn-preparation.js';
 import { RunAgentTurnInputSchema, type RunAgentTurnPorts } from '../types.js';
@@ -127,5 +132,19 @@ describe('authoritative structured skill choices', () => {
         prepared.instructionFragments.some(({ name }) => name === `volatile:skill-refused:${id}`)
       ).toBe(true);
     }
+  });
+
+  it('records the longest accepted unattached ID in a valid usage observation shape', async () => {
+    const id = `pack:${'a'.repeat(SKILL_FRAGMENT_ID_MAX - 'pack:'.length)}`;
+    expect(id).toHaveLength(97);
+    expect(RunAgentTurnInputSchema.safeParse(turn([id])).success).toBe(true);
+    const { read, prepared } = await prepare([id], [id]);
+    expect(read.mock.calls.map(([input]) => input.name)).toEqual([id]);
+    expect(
+      prepared.instructionFragments.some(
+        ({ name }) => name === `${SKILL_REFUSAL_FRAGMENT_PREFIX}${id}`
+      )
+    ).toBe(true);
+    expect(usageFragmentsSchema.safeParse(prepared.instructionFragments).success).toBe(true);
   });
 });
