@@ -480,3 +480,12 @@ export function parseDurableUiMessageChunk(chunk: unknown): UIMessageChunk {
   const rule = describeUiMessageChunkRefusal(chunk) ?? 'unknown rule';
   throw new Error(`${UI_MESSAGE_CHUNK_SHAPE_REFUSAL_PREFIX}${rule}`);
 }
+
+/**
+ * L1-7c: the quiet `data-*` part a model step opens with when it was re-sent
+ * because its stream dropped after the reply had started. The retried reply
+ * replaces the dropped words; this part marks where they were, in the live
+ * stream and in the settled transcript alike. It is UI-only: no model message
+ * ever carries it.
+ */
+export const CONNECTION_DROP_PART_TYPE = 'data-connection-drop' as const;

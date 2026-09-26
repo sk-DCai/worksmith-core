@@ -108,8 +108,7 @@ const LEAKY_MESSAGE = [
 
 /**
  * The runner's own scripted transport: the provider stream carries an error
- * chunk, after some model text when `afterText` (so an own-key route does not
- * re-send it as a transport failure, L1-7b).
+ * chunk, after some model text when `afterText`.
  */
 function scriptedStreamErrorRunner(error: unknown, afterText = false): ModelStepRunner {
   const text = [
@@ -152,6 +151,16 @@ describe('the R21 line: a run that settles outcome_unknown says why, once, redac
         logger,
         turnDurability: durability,
         modelStepRunner: scriptedStreamErrorRunner(apiCallError(529, LEAKY_MESSAGE), true),
+        // A route that is not resend-safe: on own-key Bedrock a transient error
+        // after text, with no tool call dispatched, is re-sent (L1-7c).
+        providerDescriptor: {
+          describe: async ({ modelId }) => ({
+            providerId: 'openai',
+            modelId,
+            keyReference: 'keychain:provider:test',
+            options: {},
+          }),
+        },
       })
     );
 
@@ -163,7 +172,7 @@ describe('the R21 line: a run that settles outcome_unknown says why, once, redac
     expect(line).toMatchObject({
       runId: 'run-1',
       attemptId: durability.attempts[0]?.attemptId,
-      providerId: 'bedrock',
+      providerId: 'openai',
       modelId: MODEL_ID,
       errorName: 'AI_APICallError',
       statusCode: 529,
@@ -172,7 +181,7 @@ describe('the R21 line: a run that settles outcome_unknown says why, once, redac
     const formatted = formatProviderStreamDiagnostic(line as ProviderStreamDiagnostic);
     expect(formatted).toContain('[model-stream] run=run-1 ');
     expect(formatted).toContain(
-      ' provider=bedrock model=anthropic/claude-test error=AI_APICallError'
+      ' provider=openai model=anthropic/claude-test error=AI_APICallError'
     );
     expect(formatted).toContain(' status=529 code=overloaded_error transport=none message="');
     for (const secret of [

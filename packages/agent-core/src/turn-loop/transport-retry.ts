@@ -1,11 +1,13 @@
 // Own-key transport resilience (L1-7b).
 //
 // A dispatch on a resend-safe route (the person's own-key Bedrock, or a model
-// on this machine: `isResendSafeRoute`) that fails in the TRANSPORT before any
-// model output arrived is sent again after a wait, for as long as the run's
-// budget allows: a dropped connection, a reset, DNS, TLS, a socket timeout, or
-// a 5xx, 429 or 408 answer. Re-sending there costs only tokens (L1-6). The
-// managed route, anything after model output started, a stall, a provider
+// on this machine: `isResendSafeRoute`) that fails in the TRANSPORT is sent
+// again after a wait, for as long as the run's budget allows: a dropped
+// connection, a reset, DNS, TLS, a socket timeout, or a 5xx, 429 or 408 answer.
+// Re-sending there costs only tokens (L1-6). That holds before any model output
+// arrived (L1-7b) and, since L1-7c, after it too, while the step is RESEND-SAFE:
+// no tool call of the step has been dispatched (see `isRetryableTransportFailure`).
+// The managed route, a step whose tool call was dispatched, a stall, a provider
 // verdict about the request (4xx) and the local fragment-limit refusal are never
 // retried here. A committed effect is never re-run: the retry resends the
 // step's model call from its checkpoint, whose tool results are already durable.
@@ -52,6 +54,8 @@ export interface TransportFailure {
   readonly cause: unknown;
   readonly providerId: string;
   readonly modelContentStreamed: boolean;
+  /** Whether a tool call of this step began executing (L1-7c). */
+  readonly toolCallDispatched: boolean;
 }
 
 /** `not_transport`: the normal recovery path decides. `exhausted`: stop, the model is unreachable. */
@@ -60,10 +64,20 @@ export type TransportRetryDecision =
   | { readonly kind: 'retry'; readonly delayMs: number }
   | { readonly kind: 'exhausted' };
 
-/** Whether this failure is one a transport retry may resend. */
+/**
+ * Whether this failure is one a transport retry may resend.
+ *
+ * L1-7c, ruling CL-532: a step cut AFTER its reply started is RESEND-SAFE when
+ * no tool call from it has been dispatched, meaning no tool execute started (an
+ * effect intent is only ever recorded inside one). Streamed text and reasoning,
+ * and a tool-call part still streaming, are thrown away and re-asked. Once a
+ * call was dispatched the step keeps today's path (`outcome_unknown`, L1-8b).
+ * A cut before any output keeps L1-7b's rule unchanged.
+ */
 export function isRetryableTransportFailure(failure: TransportFailure): boolean {
   if (!isResendSafeRoute(failure.providerId)) return false;
-  if (failure.modelContentStreamed || isModelStreamStallError(failure.cause)) return false;
+  if (failure.modelContentStreamed && failure.toolCallDispatched) return false;
+  if (isModelStreamStallError(failure.cause)) return false;
   const status = apiCallStatusCode(failure.cause);
   if (status === undefined) return hasTransportErrorCode(failure.cause);
   if (status < 500 && status !== 408 && status !== 429) return false;

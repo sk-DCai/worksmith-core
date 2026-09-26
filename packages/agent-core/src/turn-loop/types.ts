@@ -344,6 +344,17 @@ export interface ModelStepInput extends ForcedToolStep {
    * suppressing its required start/start-step prefix.
    */
   readonly resumeStreamMode?: 'continue' | 'reset';
+  /**
+   * L1-7c: called when a tool call of this dispatch begins executing, before
+   * its `execute` (and so before any effect intent). The turn loop reads it to
+   * decide whether a stream cut after the reply started is resend-safe.
+   */
+  readonly onToolExecutionStart?: () => void;
+  /**
+   * L1-7c: this dispatch re-sends a step whose stream dropped mid-reply, so its
+   * UI message opens with the quiet connection-drop part.
+   */
+  readonly connectionDropNotice?: true;
 }
 
 export interface StepSnapshot {

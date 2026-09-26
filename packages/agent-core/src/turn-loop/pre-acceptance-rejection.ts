@@ -21,6 +21,8 @@
  *    is a mid-stream interrupt whatever its status code.
  */
 
+import { CONNECTION_DROP_PART_TYPE } from '@worksmith/protocol';
+
 /** Why the provider refused. A closed vocabulary — never provider prose. */
 export type PreAcceptanceRejectionKind = 'invalid_request' | 'credential' | 'rate_limited';
 
@@ -46,9 +48,11 @@ const MAX_CAUSE_DEPTH = 8;
 /**
  * UI chunk types that are stream scaffolding rather than model output. A run that
  * has only produced these has produced nothing: the provider request can still
- * have failed whole.
+ * have failed whole. The connection-drop notice (L1-7c) is the app's own line,
+ * written before the re-sent request is even answered.
  */
 const NON_CONTENT_CHUNK_TYPES: ReadonlySet<string> = new Set([
+  CONNECTION_DROP_PART_TYPE,
   'start',
   'start-step',
   'finish-step',
@@ -61,7 +65,7 @@ const NON_CONTENT_CHUNK_TYPES: ReadonlySet<string> = new Set([
 /**
  * True once the provider has streamed something the model actually generated.
  * Structural on the chunk's discriminant so this module stays free of both the
- * protocol and the AI SDK chunk unions.
+ * protocol's and the AI SDK's chunk unions.
  */
 export function isModelContentChunk(chunk: { readonly type: string }): boolean {
   return !NON_CONTENT_CHUNK_TYPES.has(chunk.type);

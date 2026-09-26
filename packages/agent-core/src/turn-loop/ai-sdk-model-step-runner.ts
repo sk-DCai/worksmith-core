@@ -32,6 +32,7 @@ import {
   settlementForFailure,
   settlementForResult,
 } from './attempt-spend-checkpoint.js';
+import { withConnectionDropNotice } from './connection-drop-notice.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
 import { createMessageBreakChunkTransform } from './message-break-stream.js';
 import {
@@ -671,6 +672,7 @@ async function dispatchModelStep(
     }, windowMs);
   };
   const pauseStallTimerForTool = () => {
+    input.onToolExecutionStart?.();
     activeToolExecutions += 1;
     if (stallTimer !== null) clearTimeout(stallTimer);
     stallTimer = null;
@@ -761,7 +763,7 @@ async function dispatchModelStep(
   // (Observed live: a local provider connection died mid-stream and the
   // run sat "working" indefinitely.)
   const { stream: collectStream, persist: persistOwedChunk } = persistBeforeCollection(
-    rawUiStream,
+    input.connectionDropNotice ? withConnectionDropNotice(rawUiStream) : rawUiStream,
     input,
     options,
     lifecycle,

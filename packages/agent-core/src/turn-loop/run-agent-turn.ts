@@ -319,6 +319,8 @@ export async function runAgentTurn(
     let dispatchProvider: ProviderDescriptor = currentCheckpoint.provider;
     let attemptedProviders: readonly ProviderDispatchRef[] = [];
     const transportRetry = createTransportRetry({ budgetMs: transportBudgetMs, now });
+    // L1-7c: set once a dispatch of this step was cut mid-reply and re-sent.
+    let connectionDropNotice = false;
     for (let dispatch = 0; dispatch < maxAttempts.value; dispatch += 1) {
       const beforeDispatch = await checkCancellation(ports);
       if (beforeDispatch) return ok(beforeDispatch);
@@ -340,6 +342,7 @@ export async function runAgentTurn(
       // A failure that arrives before this flips can still be a whole-request
       // refusal; one that arrives after it is a mid-stream interrupt.
       let modelContentStreamed = false;
+      let toolCallDispatched = false;
       try {
         await ports.turnDurability.recordModelDispatch(attempt.attemptId, {
           stage: 'dispatched',
@@ -377,6 +380,10 @@ export async function runAgentTurn(
               Object.keys(tools).map((toolName) => [toolName, currentCheckpoint.runtimeContext])
             ),
             abortSignal: ports.cancellation.abortSignal,
+            onToolExecutionStart: () => {
+              toolCallDispatched = true;
+            },
+            ...(connectionDropNotice ? { connectionDropNotice: true as const } : {}),
             ...(resumeUiMessage
               ? {
                   resumeUiMessage,
@@ -517,16 +524,20 @@ export async function runAgentTurn(
         if (spendRefusal !== undefined) {
           return err(safeTurnError(ATTEMPT_SPEND_REFUSAL_TURN_ERROR[spendRefusal]));
         }
-        // L1-7b: an own-key or local dispatch cut in its transport before any
-        // model output is re-sent after a wait, on its own time budget rather
-        // than the step's attempts (`transport-retry.ts`).
+        // L1-7b: an own-key or local dispatch cut in its transport is re-sent
+        // after a wait, on its own time budget rather than the step's attempts
+        // (`transport-retry.ts`). THE ONE DECISION POINT for L1-7c: a cut after
+        // the reply started is resend-safe only while no tool call of this step
+        // was dispatched (no tool execute started, so no effect intent exists).
         const transport = transportRetry.next({
           cause,
           providerId: dispatchProvider.providerId,
           modelContentStreamed,
+          toolCallDispatched,
         });
         if (transport.kind === 'exhausted') return err(safeTurnError('model_unreachable'));
         if (transport.kind === 'retry') {
+          connectionDropNotice ||= modelContentStreamed;
           await waitForBackoff(transport.delayMs, ports.cancellation.abortSignal);
           currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
             checkpoint: currentCheckpoint,

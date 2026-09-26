@@ -20,11 +20,12 @@ const http = (statusCode: number, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(`HTTP ${statusCode}`), { statusCode, url: 'https://x.test', ...extra });
 const failure = (
   cause: unknown,
-  overrides: Partial<{ providerId: string; streamed: boolean }> = {}
+  overrides: Partial<{ providerId: string; streamed: boolean; dispatched: boolean }> = {}
 ) => ({
   cause,
   providerId: overrides.providerId ?? 'bedrock',
   modelContentStreamed: overrides.streamed ?? false,
+  toolCallDispatched: overrides.dispatched ?? false,
 });
 
 describe('which failures a transport retry may resend (L1-7b)', () => {
@@ -58,7 +59,14 @@ describe('which failures a transport retry may resend (L1-7b)', () => {
   it.each<readonly [string, TransportFailure]>([
     ['the managed route', failure(reset(), { providerId: 'worksmith-managed' })],
     ['another own-key provider', failure(reset(), { providerId: 'openai' })],
-    ['a failure after model output started', failure(reset(), { streamed: true })],
+    [
+      'a cut after model output started once a tool call was dispatched',
+      failure(reset(), { streamed: true, dispatched: true }),
+    ],
+    [
+      'a cut after model output started on the managed route',
+      failure(reset(), { providerId: 'worksmith-managed', streamed: true }),
+    ],
     ['a 400', failure(http(400))],
     ['a 401', failure(http(401))],
     [
@@ -76,6 +84,16 @@ describe('which failures a transport retry may resend (L1-7b)', () => {
     ),
   ])('never resends %s', (_label, input) => {
     expect(isRetryableTransportFailure(input)).toBe(false);
+  });
+
+  // L1-7c: streamed words and an undispatched tool-call part are safe to re-ask.
+  it('resends a cut after model output started when no tool call was dispatched', () => {
+    expect(isRetryableTransportFailure(failure(reset(), { streamed: true }))).toBe(true);
+    expect(isRetryableTransportFailure(failure(http(503), { streamed: true }))).toBe(true);
+  });
+
+  it('keeps the before-first-byte rule as it was, whatever ran before the dispatch', () => {
+    expect(isRetryableTransportFailure(failure(reset(), { dispatched: true }))).toBe(true);
   });
 
   it('resends on a local model too', () => {

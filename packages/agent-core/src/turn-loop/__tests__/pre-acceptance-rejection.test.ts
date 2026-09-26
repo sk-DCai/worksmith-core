@@ -1,3 +1,4 @@
+import { CONNECTION_DROP_PART_TYPE } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -81,6 +82,9 @@ describe('isModelContentChunk', () => {
       { type: 'finish' },
       { type: 'error', errorText: 'x' },
       { type: 'abort', reason: 'x' },
+      // L1-7c: the app's own connection-drop line, written before the re-sent
+      // request is answered, is not model output.
+      { type: CONNECTION_DROP_PART_TYPE, data: {} },
     ];
 
     for (const chunk of scaffolding) expect(isModelContentChunk(chunk)).toBe(false);
