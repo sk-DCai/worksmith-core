@@ -27,7 +27,11 @@ interface ToolPartRecord {
   readonly input?: unknown;
   readonly rawInput?: unknown;
   readonly output?: unknown;
-  readonly approval?: { readonly id: string; readonly approved?: boolean; readonly reason?: string };
+  readonly approval?: {
+    readonly id: string;
+    readonly approved?: boolean;
+    readonly reason?: string;
+  };
 }
 
 /**

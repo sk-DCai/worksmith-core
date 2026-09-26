@@ -64,9 +64,7 @@ describe('settledStepsReplay', () => {
     const replayed = settledStepsReplay({ settledUiMessages: [original, second] });
 
     expect(replayed.filter((chunk) => chunk.type === 'start')).toHaveLength(2);
-    const firstEnd = replayed.findIndex(
-      (chunk, index) => index > 0 && chunk.type === 'start'
-    );
+    const firstEnd = replayed.findIndex((chunk, index) => index > 0 && chunk.type === 'start');
     expect(await read(replayed.slice(0, firstEnd))).toEqual(original);
     expect(await read(replayed.slice(firstEnd))).toEqual(second);
   });
