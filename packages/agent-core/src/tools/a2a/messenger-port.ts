@@ -12,6 +12,8 @@
 // can widen the other: the port cannot invent a sender, and the tool cannot
 // reach another agent's inbox.
 
+import type { EffectIntentSlot } from '../../jobs/effect-slot.js';
+
 /**
  * Advisory provenance for the message row: WHERE the send came from.
  *
@@ -67,6 +69,21 @@ export interface AgentMessageDeliveryRequest {
   readonly provenance: AgentMessageProvenance | null;
   /** Files handed over with the message; absent or empty for a plain message. */
   readonly attachments?: readonly AgentMessageAttachmentRequest[];
+  /**
+   * The sender's RUNTIME run, from trusted state (the delivery scope). It is
+   * what places the send in a chain of asks, and what tells a reply sent back
+   * to an asker (Q3) from a new message (L8-1).
+   */
+  readonly senderRunId?: string;
+  /**
+   * L8-1 `request_from_agent`: the asker's job waits for this delivery's
+   * answer, up to the deadline. Absent for `message_agent`.
+   */
+  readonly request?: {
+    readonly deadlineMinutes: number;
+    /** The call's C1 slot (null: the run holds no episode), from the runtime. */
+    readonly effectSlot: EffectIntentSlot | null;
+  };
 }
 
 /**
@@ -114,7 +131,13 @@ export type AgentMessageRefusal =
   | 'recipient_unready'
   | 'hop_limit'
   | 'attachment_unavailable'
-  | 'delivery_failed';
+  | 'delivery_failed'
+  /** L8-1: the chain of asks this one would join has used its hop budget. */
+  | 'chain_budget'
+  /** L8-1: the recipient is already waiting on an answer further up this chain. */
+  | 'chain_cycle'
+  /** L8-1: this job is already waiting on a colleague; ask one at a time. */
+  | 'already_waiting';
 
 /**
  * What the delivery service did.
@@ -132,6 +155,13 @@ export type AgentMessageDelivery =
       readonly recipientName: string;
       /** Echoed back so the note can promise a reply only when one was asked for. */
       readonly replyExpected: boolean;
+      /** The delivery's durable id; a request's answer resumes the job by it (L8-1). */
+      readonly deliveryId?: string;
+      /**
+       * Q3 (L8-1): the message went to the agent whose request this run is
+       * answering, so it was recorded as the reply and started nothing.
+       */
+      readonly asReply?: true;
     }
   | {
       readonly delivered: false;

@@ -78,6 +78,24 @@ export const A2A_DELIVERY_LIMITS = {
   contextMessages: 10,
 } as const;
 
+/** The tool an agent calls to ask a colleague and wait for the answer (L8-1). */
+export const REQUEST_FROM_AGENT_TOOL_NAME = 'request_from_agent';
+
+/**
+ * The bounds on a CHAIN of asks (L8-1). The pair bound above cannot see
+ * A→B→C→A; a chain can. Every delivery made from a run that a chain started or
+ * resumed carries that chain's id one hop further on, and a person's message
+ * starts a new chain.
+ */
+export const A2A_CHAIN_LIMITS = {
+  /** The most asks one chain may make, counting the first. */
+  hops: 4,
+  /** How long an ask waits for its answer when the agent names no deadline. */
+  defaultDeadlineMinutes: 30,
+  /** The longest an ask may wait. */
+  maxDeadlineMinutes: 120,
+} as const;
+
 /**
  * The canonical key for a pair: both ids sorted, joined by a separator that
  * cannot occur inside a runtime id (`runtimeIdSchema` admits only alphanumerics

@@ -25,20 +25,18 @@
 // once the message is DURABLE and the run is enqueued, and says so plainly; the
 // reply lands in the pair thread, which both agents' desks read — and which the
 // sender's next turn is handed as context (`pair-reply-context.ts`), so the
-// agent that asked can relay the answer when the user comes back for it.
+// agent that asked can relay the answer when the user comes back for it. When
+// the job cannot finish without the answer, `request_from_agent` (L8-1,
+// request-tools.ts) is the waiting twin: the job pauses and resumes with it.
 
 import { A2A_LIMITS } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
-import type { HandoverReadPort } from './handover-port.js';
 import { buildHandoverReadTools } from './handover-tools.js';
-import type {
-  AgentMessageProvenance,
-  AgentMessageRefusal,
-  AgentMessengerPort,
-} from './messenger-port.js';
+import type { AgentMessengerToolContext } from './messenger-context.js';
 import { A2A_MESSAGE_PERMISSION_KEY, MESSAGE_AGENT_TOOL_NAME } from './permission-keys.js';
+import { REFUSAL_NOTES } from './refusal-notes.js';
 import { summarizeAgentMessage } from './summaries.js';
 
 /** The most files one message may hand over. */
@@ -99,74 +97,19 @@ const messageAgentInputSchema = z
 type MessageAgentInput = z.infer<typeof messageAgentInputSchema>;
 
 /**
- * Who is sending, resolved from trusted state rather than from tool input.
- *
- * `provenance` is a FUNCTION, not a value, for the reason the capability catalog
- * is (F-13): the tool set is built once per turn and then executes many calls,
- * while the run identity a message should be stamped with is resolved from live
- * gate state. A snapshot taken at build time would stamp a resumed call with the
- * wrong run — or, worse, with a run that had not been created yet.
- */
-export interface AgentMessageSender {
-  readonly agentId: string;
-  readonly provenance?: () => AgentMessageProvenance | null;
-  /** Trusted runtime-run scope used with the SDK tool-call id for retries. */
-  readonly deliveryScope?: () => string | null;
-  /**
-   * What this run last observed at a path (its file receipts), for handing a
-   * file over (L5-5). A function for F-13's reason: it must answer for the call
-   * being executed, not for the moment the tool set was built.
-   */
-  readonly observedContent?: (path: string) => string | null | undefined;
-}
-
-/** Runtime-only context threaded into {@link buildAgentMessengerTools}. */
-export interface AgentMessengerToolContext {
-  readonly messenger: AgentMessengerPort;
-  readonly sender: AgentMessageSender;
-  /**
-   * Reads versions handed over to THIS run's agent (L5-5). Bound by
-   * composition to the running agent; `read_handover` exists only when wired.
-   */
-  readonly handover?: HandoverReadPort;
-}
-
-/**
  * The model-facing description. It states the four things a model would
  * otherwise assume wrongly — that the answer comes back here, that the recipient
  * is a subordinate, that it can address itself, and that the peer's words are
  * authoritative — because each wrong assumption costs a whole turn.
  */
-const MESSAGE_AGENT_DESCRIPTION = `Send a message to another agent in this workspace, by its name. The other agent starts its own piece of work to handle it, under its own model and its own permissions — it is a colleague, not a helper you control, and it may refuse. The answer does NOT come back here: this returns as soon as the message is delivered, and the other agent's reply is written into the shared thread between the two of you. That thread is shown to you at the start of your next turn, so the user can ask you later what the other agent said. You cannot message yourself. Use this to ask for something that is genuinely another agent's job, not to split up your own work. To hand over a file you wrote, list it in attachments by its absolute path: the other agent can then read that exact version of it, and nothing else of yours.`;
-
-/**
- * The sentence the model reads for each refusal. Compile-time constants: these
- * ride back as an ordinary result field rather than through the safe-tool-error
- * catalog, because a refused delivery is a normal outcome of a tool that
- * SUCCEEDED at deciding — nothing broke, and `{delivered:false}` says so without
- * asking the sanitizer to make an exception.
- */
-const REFUSAL_NOTES: Readonly<Record<AgentMessageRefusal, string>> = {
-  unknown_agent:
-    'No agent in this workspace has that name, so nothing was sent. Use one of the names listed here, or tell the user the agent they meant does not exist.',
-  ambiguous_agent:
-    'More than one agent answers to that name, so nothing was sent rather than guessing which colleague you meant. Say which one, using the exact id shown in the list.',
-  self_message:
-    'That is this agent’s own name, and an agent cannot message itself. Do the work directly instead.',
-  recipient_paused:
-    'That agent is paused, so it would never pick the message up. Nothing was sent — tell the user it needs to be resumed first.',
-  recipient_unready:
-    'That agent cannot start work right now — its model is not available on this machine — so nothing was sent and nothing was recorded. Do not try again: tell the user which agent it was and that its model needs setting up in that agent’s settings.',
-  attachment_unavailable:
-    'Nothing was sent: a file in attachments is not one this agent made, or it no longer exists. You can only hand over files you wrote yourself. If the user wants someone else’s file shared, ask the user to share it.',
-  hop_limit:
-    'You and that agent have exchanged too many messages in the last hour, so this one was not sent. Stop here and report what you have; sending again will be refused the same way.',
-  delivery_failed:
-    'The message was recorded in the thread you share, but that agent could not be started, so nobody is acting on it. Do not try again — tell the user this agent could not reach that one.',
-};
+const MESSAGE_AGENT_DESCRIPTION = `Send a message to another agent in this workspace, by its name. The other agent starts its own piece of work to handle it, under its own model and its own permissions — it is a colleague, not a helper you control, and it may refuse. The answer does NOT come back here: this returns as soon as the message is delivered, and the other agent's reply is written into the shared thread between the two of you. That thread is shown to you at the start of your next turn, so the user can ask you later what the other agent said. You cannot message yourself. Use this to ask for something that is genuinely another agent's job, not to split up your own work. If you need the answer to finish this job, use \`request_from_agent\` instead. To hand over a file you wrote, list it in attachments by its absolute path: the other agent can then read that exact version of it, and nothing else of yours.`;
 
 const DELIVERED_WITH_REPLY = (recipient: string): string =>
   `Delivered to ${recipient}, which is now working on it. The answer is not returned here: ${recipient}'s reply is written into the thread the two of you share, and that thread is shown to you at the start of your next turn. Finish what you can without it, and tell the user the answer will be with you the next time they message you.`;
+
+/** Q3 (L8-1): a message back to the agent whose request this run is answering. */
+const DELIVERED_AS_REPLY = (recipient: string): string =>
+  `Delivered to ${recipient} as your reply to what they asked you. They are waiting for it, so nothing new was started for them.`;
 
 const DELIVERED_NO_REPLY = (recipient: string): string =>
   `Delivered to ${recipient}, which is now working on it. You did not ask for an answer, so do not wait for one; anything ${recipient} says is recorded in the thread the two of you share.`;
@@ -194,6 +137,7 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
         body: input.message,
         expectReply,
         provenance: ctx.sender.provenance?.() ?? null,
+        senderRunId: scope,
         ...(input.attachments === undefined || input.attachments.length === 0
           ? {}
           : {
@@ -227,9 +171,11 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
         ok: true as const,
         delivered: true as const,
         threadId: outcome.threadId,
-        note: outcome.replyExpected
-          ? DELIVERED_WITH_REPLY(outcome.recipientName)
-          : DELIVERED_NO_REPLY(outcome.recipientName),
+        note: outcome.asReply
+          ? DELIVERED_AS_REPLY(outcome.recipientName)
+          : outcome.replyExpected
+            ? DELIVERED_WITH_REPLY(outcome.recipientName)
+            : DELIVERED_NO_REPLY(outcome.recipientName),
       };
     },
   });
@@ -257,4 +203,5 @@ export function buildAgentMessengerTools(ctx: AgentMessengerToolContext): ToolSe
   };
 }
 
+export type { AgentMessageSender, AgentMessengerToolContext } from './messenger-context.js';
 export { MESSAGE_AGENT_TOOL_NAME };

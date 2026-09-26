@@ -37,12 +37,15 @@ import type { ToolEvidenceSummaryKind } from '../capability-boundary/tool-eviden
  *                             thread seam (tools/a2a/thread-context.ts) precisely
  *                             because it is not ours; a memory row minted from it
  *                             inherits that.
+ *  - `request_from_agent`   — the same, with the colleague's answer returned as
+ *                             the call's own result (L8-1).
  */
 const EXTERNAL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'web.fetch',
   'search_capabilities',
   'execute_capability',
   'message_agent',
+  'request_from_agent',
 ]);
 
 /**

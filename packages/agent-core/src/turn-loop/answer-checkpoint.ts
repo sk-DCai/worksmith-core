@@ -7,6 +7,9 @@
 // answer run starts from the asking run's FINAL checkpoint, with that tool
 // result replaced by the person's answer: the model reads its own question
 // answered and carries on from where it stopped.
+//
+// L8-1 reuses the same seed for `request_from_agent`: the colleague's answer
+// replaces that call's result (`seedToolResultCheckpoint`).
 
 import { ASK_USER_TOOL_NAME } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
@@ -28,8 +31,48 @@ export async function seedAnsweredQuestionCheckpoint(
   prior: TurnCheckpoint,
   input: { readonly runId: string; readonly inputMessageId: string; readonly answer: string }
 ): Promise<TurnCheckpoint | undefined> {
-  const messages = replaceLastAskUserResult(prior.messages, answeredQuestionResult(input.answer));
-  if (messages === undefined) return undefined;
+  return seedToolResultCheckpoint(prior, {
+    runId: input.runId,
+    inputMessageId: input.inputMessageId,
+    matches: (part) => part.toolName === ASK_USER_TOOL_NAME,
+    output: { type: 'text', value: answeredQuestionResult(input.answer) },
+  });
+}
+
+/** A tool result's output as a model message carries it. */
+export type SeededToolOutput =
+  | { readonly type: 'text'; readonly value: string }
+  | { readonly type: 'json'; readonly value: JsonObject };
+
+type JsonObject = { readonly [key: string]: JsonValueLike };
+type JsonValueLike = string | number | boolean | null | JsonObject | readonly JsonValueLike[];
+
+/**
+ * The general form (L8-1): the LAST tool result `matches` accepts is replaced
+ * by `output`, and a `followUp` (the person's own message, when they spoke
+ * while the run waited) is appended as the next user turn. Returns undefined
+ * when no result matches.
+ */
+export async function seedToolResultCheckpoint(
+  prior: TurnCheckpoint,
+  input: {
+    readonly runId: string;
+    readonly inputMessageId: string;
+    readonly matches: (part: {
+      readonly toolName: string;
+      readonly toolCallId: string;
+      readonly output: unknown;
+    }) => boolean;
+    readonly output: SeededToolOutput;
+    readonly followUp?: string;
+  }
+): Promise<TurnCheckpoint | undefined> {
+  const replaced = replaceLastToolResult(prior.messages, input.matches, input.output);
+  if (replaced === undefined) return undefined;
+  const messages: ModelMessage[] =
+    input.followUp === undefined
+      ? replaced
+      : [...replaced, { role: 'user', content: input.followUp }];
   const provider =
     prior.provider.runId === undefined ? prior.provider : { ...prior.provider, runId: input.runId };
   const {
@@ -64,23 +107,28 @@ export async function seedAnsweredQuestionCheckpoint(
   };
 }
 
-function replaceLastAskUserResult(
+function replaceLastToolResult(
   messages: readonly ModelMessage[],
-  text: string
+  matches: Parameters<typeof seedToolResultCheckpoint>[1]['matches'],
+  output: SeededToolOutput
 ): ModelMessage[] | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role !== 'tool') continue;
     const at = message.content.findLastIndex(
-      (part) => part.type === 'tool-result' && part.toolName === ASK_USER_TOOL_NAME
+      (part) =>
+        part.type === 'tool-result' &&
+        matches({ toolName: part.toolName, toolCallId: part.toolCallId, output: part.output })
     );
     if (at === -1) continue;
     const content = message.content.map((part, position) =>
-      position === at && part.type === 'tool-result'
-        ? { ...part, output: { type: 'text' as const, value: text } }
-        : part
+      position === at && part.type === 'tool-result' ? { ...part, output } : part
     );
-    return [...messages.slice(0, index), { ...message, content }, ...messages.slice(index + 1)];
+    return [
+      ...messages.slice(0, index),
+      { ...message, content } as ModelMessage,
+      ...messages.slice(index + 1),
+    ];
   }
   return undefined;
 }

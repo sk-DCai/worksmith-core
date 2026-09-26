@@ -4,5 +4,8 @@ export * from './messenger-port.js';
 export * from './messenger-tools.js';
 export * from './pair-reply-context.js';
 export * from './permission-keys.js';
+export * from './refusal-notes.js';
+export * from './request-answer.js';
+export * from './request-tools.js';
 export * from './summaries.js';
 export * from './thread-context.js';

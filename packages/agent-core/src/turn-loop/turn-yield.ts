@@ -31,14 +31,46 @@
 //    the resumed step terminal) read this one predicate off the same message
 //    history, so they cannot disagree.
 
-import { ASK_USER_TOOL_NAME } from '@worksmith/protocol';
+import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
 import { hasErroredToolCalls, hasResolvedToolCalls } from './turn-checkpoint.js';
 import { stepToolNames } from './turn-helpers.js';
 import type { ModelStepResult } from './types.js';
 
-/** The closed set of tools whose RESOLVED call yields the turn to the user. */
-export const TURN_YIELDING_TOOL_NAMES: ReadonlySet<string> = new Set([ASK_USER_TOOL_NAME]);
+/**
+ * The closed set of tools whose RESOLVED call yields the turn: to the user
+ * (`ask_user`), or to a colleague whose answer resumes the job (L8-1
+ * `request_from_agent`, which yields only when its ask was delivered and now
+ * waits; a refused ask leaves the model to carry on).
+ */
+export const TURN_YIELDING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ASK_USER_TOOL_NAME,
+  REQUEST_FROM_AGENT_TOOL_NAME,
+]);
+
+/** Whether a `request_from_agent` result says the job now waits for its answer. */
+function requestWaits(output: unknown): boolean {
+  if (output === null || typeof output !== 'object') return false;
+  // A live step's result is the tool's own object; a model message wraps it as `json`.
+  const record = output as { readonly waiting?: unknown; readonly type?: unknown; value?: unknown };
+  if (record.type === 'json') return requestWaits(record.value);
+  return record.waiting === true;
+}
+
+function stepResultWaits(step: unknown): boolean {
+  if (step === null || typeof step !== 'object') return false;
+  const results = (step as { readonly toolResults?: unknown }).toolResults;
+  return (
+    Array.isArray(results) &&
+    results.some(
+      (result: unknown) =>
+        result !== null &&
+        typeof result === 'object' &&
+        (result as { readonly toolName?: unknown }).toolName === REQUEST_FROM_AGENT_TOOL_NAME &&
+        requestWaits((result as { readonly output?: unknown }).output)
+    )
+  );
+}
 
 /**
  * Whether this step's tool calls include a turn-yielding one.
@@ -53,7 +85,11 @@ export const TURN_YIELDING_TOOL_NAMES: ReadonlySet<string> = new Set([ASK_USER_T
  * `ask_user` call produced no card and must keep its ordinary outcome.
  */
 export function stepYieldsTurnToUser(step: unknown): boolean {
-  return stepToolNames(step).some((name) => TURN_YIELDING_TOOL_NAMES.has(name));
+  return stepToolNames(step).some((name) =>
+    name === REQUEST_FROM_AGENT_TOOL_NAME
+      ? stepResultWaits(step)
+      : TURN_YIELDING_TOOL_NAMES.has(name)
+  );
 }
 
 /**
@@ -115,6 +151,7 @@ const GENUINE_RESULT_OUTPUT_TYPES: ReadonlySet<unknown> = new Set(['text', 'json
 function settledWithGenuineOutput(result: HistoryPart): boolean {
   const output = result.output;
   if (output === null || typeof output !== 'object') return false;
+  if (result.toolName === REQUEST_FROM_AGENT_TOOL_NAME) return requestWaits(output);
   return GENUINE_RESULT_OUTPUT_TYPES.has((output as { readonly type?: unknown }).type);
 }
 
@@ -203,7 +240,8 @@ export function resumeYieldsTurnToUser(messages: readonly ModelMessage[]): boole
       if (settledWithGenuineOutput(result)) return true;
       continue;
     }
-    if (approvedCallIds.has(toolCallId)) return true;
+    // An approved ask may still be refused when it runs, so only its result can say it waits.
+    if (approvedCallIds.has(toolCallId) && toolName !== REQUEST_FROM_AGENT_TOOL_NAME) return true;
   }
   return false;
 }

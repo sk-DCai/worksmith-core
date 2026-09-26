@@ -8,7 +8,12 @@ export {
   type ToolApprovalResolver,
   type ToolApprovalStatusValue,
 } from './ai-sdk-model-step-runner.js';
-export { answeredQuestionResult, seedAnsweredQuestionCheckpoint } from './answer-checkpoint.js';
+export {
+  answeredQuestionResult,
+  type SeededToolOutput,
+  seedAnsweredQuestionCheckpoint,
+  seedToolResultCheckpoint,
+} from './answer-checkpoint.js';
 export { assistantMessageIdFor } from './assistant-message-id.js';
 export {
   type AssembledPart,
