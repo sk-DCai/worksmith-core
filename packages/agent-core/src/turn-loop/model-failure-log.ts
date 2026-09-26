@@ -60,7 +60,8 @@ const REDACTED = '[…]';
 // then addresses and URLs; and finally any long opaque token that survived —
 // a bare bearer token pasted into a message has no label to match on. Local
 // paths go before all of it, on the raw text: the inline path rule ends a path
-// at a line break or a double space, which the whitespace collapse would erase.
+// at a line break, which the whitespace collapse would erase; an error line is a
+// record, so a name with no visible end is hidden up to that break (PRIV-2).
 const JSON_BODY = /\{[\s\S]*\}/g;
 /** A body the provider or SDK cut off mid-way has no closing brace; it is a body all the same. */
 const UNCLOSED_JSON_BODY = /\{[^}]*$/;
@@ -85,7 +86,7 @@ const OPAQUE_TOKEN = /(?=[A-Za-z0-9_\-+/=]*[0-9+/])[A-Za-z0-9_\-+/=]{20,}/g;
  * removed.
  */
 export function redactProviderErrorMessage(raw: string): string {
-  const redacted = redactPrivatePathsInline(raw)
+  const redacted = redactPrivatePathsInline(raw, 'record')
     .replace(/\s+/g, ' ')
     .replace(JSON_BODY, `{${ELLIPSIS}}`)
     .replace(UNCLOSED_JSON_BODY, `{${ELLIPSIS}`)

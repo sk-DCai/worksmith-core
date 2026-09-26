@@ -283,13 +283,16 @@ function sanitizeStringField(
   // `delta` is prose-only in the chunk union (a tool argument streams as
   // `inputTextDelta`, blanked above); a tool OUTPUT's `text` is a replay payload
   // and is excluded here, so it still redacts.
-  const isPublicProse =
-    !preserveReplayPayload && !replayPayload && (fieldName === 'text' || fieldName === 'delta');
+  const isProse = !replayPayload && (fieldName === 'text' || fieldName === 'delta');
+  if (isProse && !preserveReplayPayload) return scrubbed;
   // Everything else hides each private path WHOLE, spaces included (PRIV-1): a
   // value that is a path becomes the placeholder, and a path inside longer text
   // ends at its last separator, extension or closing delimiter, so a markdown
-  // code span keeps its closing backtick (F-67 / the F-54 family).
-  return isPublicProse ? scrubbed : redactPrivatePaths(scrubbed);
+  // code span keeps its closing backtick (F-67 / the F-54 family). Durable prose
+  // ends a path at the first stop that could also sit inside a name, so its
+  // sentence still reads; every other field hides on to the next hard stop
+  // instead, so no word of the name leaks (PRIV-2).
+  return redactPrivatePaths(scrubbed, isProse ? 'prose' : 'record');
 }
 
 /**

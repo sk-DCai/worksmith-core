@@ -43,9 +43,13 @@ describe('the private-path matcher', () => {
   it('caps the space-crossing part of one match at 1,024 characters', () => {
     const words = 'word '.repeat(300);
     const value = `x /Users/jo/${words}end.txt`;
-    const redacted = redactPrivatePathsInline(value);
+    const redacted = redactPrivatePathsInline(value, 'prose');
     // The extension found no boundary inside the cap, so it stops at the first run.
     expect(redacted.startsWith(`x ${PRIVATE_PATH_PLACEHOLDER} word`)).toBe(true);
+    // A record has no end to stop at either, so it hides on to the next hard stop.
+    expect(redactPrivatePathsInline(`${value}\nnext`, 'record')).toBe(
+      `x ${PRIVATE_PATH_PLACEHOLDER}\nnext`
+    );
   });
 
   it('returns the same string when there is nothing to hide', () => {
