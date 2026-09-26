@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { idSchema, isoTimestampSchema } from './common.js';
 import { grantModeSchema } from './ruleset.js';
+import { usageFragmentsSchema } from './run-usage-observation.js';
 
 /**
  * The Log chip's read model (D-A8, narrowed): "every tool call, file touch, and
@@ -25,6 +26,7 @@ export const AGENT_ACTIVITY_LIMITS = {
   verbCharacters: 64,
   targetCharacters: 512,
   detailCharacters: 512,
+  skillFragments: 16,
 } as const;
 
 /**
@@ -120,6 +122,10 @@ export const agentActivityEntrySchema = z
     grantMode: grantModeSchema.nullable().optional(),
     /** Approval settlement time; null while waiting, omitted for other sources. */
     resolvedAt: isoTimestampSchema.nullable().optional(),
+    /** Persisted model-usage skill records, bounded for the Log; absent on older rows. */
+    skillFragments: usageFragmentsSchema.max(AGENT_ACTIVITY_LIMITS.skillFragments).optional(),
+    /** Skill items not shown by the bounded list, including cut aggregate counts. */
+    skillFragmentsOmittedCount: z.number().int().nonnegative().safe().optional(),
   })
   .strict();
 export type AgentActivityEntry = z.infer<typeof agentActivityEntrySchema>;
