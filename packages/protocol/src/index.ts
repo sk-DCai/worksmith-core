@@ -5,6 +5,7 @@ export {
   SKILL_LOADING_LIMITS,
   type SkillDefinition,
   skillDefinitionSchema,
+  skillTurnBudgetFromKindTotals,
   skillUnavailableReasonSchema,
   type VerifiedSkill,
   verifiedSkillSchema,

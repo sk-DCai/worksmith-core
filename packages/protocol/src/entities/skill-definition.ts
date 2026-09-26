@@ -109,12 +109,18 @@ export const verifiedSkillSchema = z.discriminatedUnion('status', [
 ]);
 export type VerifiedSkill = z.infer<typeof verifiedSkillSchema>;
 
+/** Freeze the per-turn default from measured kind pack totals once those packs land. */
+export function skillTurnBudgetFromKindTotals(kindTotals: readonly number[]): number {
+  return kindTotals.reduce((budget, total) => Math.max(budget, total), 11000);
+}
+
 /** Complete first-party bodies admitted into one turn; never a permission grant. */
 export const SKILL_LOADING_LIMITS = {
   /** Legacy fixture size only; production loading is bounded by characters. */
   skills: 3,
   bodyChars: 6000,
-  totalBodyChars: 11000,
+  // L6-1 will supply measured kind totals after its first-party packs merge.
+  totalBodyChars: skillTurnBudgetFromKindTotals([]),
   fragmentChars: 14000,
 } as const;
 export const loadedSkillContextSchema = z

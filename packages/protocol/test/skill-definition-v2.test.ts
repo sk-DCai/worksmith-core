@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   loadedSkillContextSchema,
+  SKILL_LOADING_LIMITS,
   skillDefinitionSchema,
+  skillTurnBudgetFromKindTotals,
 } from '../src/entities/skill-definition.js';
 
 const hash = `sha256:${'a'.repeat(64)}`;
@@ -26,6 +28,14 @@ const base = {
 };
 
 describe('Agent Skills v2 definition', () => {
+  it('pins the current skill budget and chooses the largest measured kind total', () => {
+    expect(SKILL_LOADING_LIMITS.bodyChars).toBe(6000);
+    expect(SKILL_LOADING_LIMITS.totalBodyChars).toBe(11000);
+    expect(skillTurnBudgetFromKindTotals([])).toBe(11000);
+    expect(skillTurnBudgetFromKindTotals([3000, 9000, 10999])).toBe(11000);
+    expect(skillTurnBudgetFromKindTotals([9200, 15000, 12000])).toBe(15000);
+  });
+
   it('admits an installed loaded body with the same bounded context contract', () => {
     const context = {
       kind: 'verified-installed',
