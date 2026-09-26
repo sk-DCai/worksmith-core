@@ -62,7 +62,9 @@ const GRANTED_FOLDER_LIST_BUDGET = 600;
  * to them in the form the product taught — and `~/…` is a form the tools accept,
  * because `expandHomePath` resolves it before the grant check.
  */
-export function grantedFoldersNote(grants: readonly FolderGrant[], homeDir?: string): string {
+export function grantedFoldersNote(all: readonly FolderGrant[], homeDir?: string): string {
+  // A folder the person turned off (no read, no write) is not one the agent may use.
+  const grants = all.filter((grant) => grant.read || grant.write);
   if (grants.length === 0) {
     return 'No folder is granted to this agent yet, so every path is refused until someone grants one.';
   }

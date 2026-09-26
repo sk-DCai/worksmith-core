@@ -30,6 +30,18 @@ describe('grantedFoldersNote', () => {
     expect(note).toContain('/data/reference (read only)');
   });
 
+  it('leaves out a folder the person turned off (S-10)', () => {
+    const note = grantedFoldersNote([
+      grant('/data/reference', false),
+      { ...grant('/data/private', false), read: false },
+    ]);
+    expect(note).toContain('/data/reference (read only)');
+    expect(note).not.toContain('/data/private');
+    expect(grantedFoldersNote([{ ...grant('/data/private', false), read: false }])).toContain(
+      'No folder is granted'
+    );
+  });
+
   it('says so when nothing is granted, rather than leaving the model to guess', () => {
     expect(grantedFoldersNote([], '/Users/sam')).toBe(
       'No folder is granted to this agent yet, so every path is refused until someone grants one.'
