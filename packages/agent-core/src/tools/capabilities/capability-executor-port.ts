@@ -66,6 +66,12 @@ export type CapabilityFileSave =
 export interface CapabilityFileAccess {
   read(path: string): Promise<CapabilityFileRead>;
   /**
+   * Remove a staged download once it has served its purpose. Only a regular
+   * file inside the host's private download folder is removed; anything else is
+   * refused (false) and reported, never deleted.
+   */
+  discard(path: string): Promise<boolean>;
+  /**
    * Publish a file the host downloaded into its PRIVATE scratch to `target`.
    * `provenance` names where the bytes came from; it is evidence, never a path.
    */
