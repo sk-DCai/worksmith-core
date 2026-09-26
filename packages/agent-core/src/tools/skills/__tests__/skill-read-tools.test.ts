@@ -67,7 +67,9 @@ describe('skill.read', () => {
     expect(installed).toMatchObject({
       ok: true,
       skill: pack,
-      note: expect.stringMatching(/^Workflow guidance from a skill the person installed from a folder\./u),
+      note: expect.stringMatching(
+        /^Workflow guidance from a skill the person installed from a folder\./u
+      ),
     });
     expect(installed).toMatchObject({ note: expect.stringContaining('grants no') });
     expect(installed).not.toMatchObject({ note: expect.stringContaining('first-party') });

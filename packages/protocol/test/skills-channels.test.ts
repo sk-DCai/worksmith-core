@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { skillsChannels } from './skills-channels.js';
+import { skillsChannels } from '../src/ipc/skills-channels.js';
 
 describe('installed-skill IPC request authority', () => {
   it('accepts an empty install request and refuses every renderer-supplied folder path', () => {
