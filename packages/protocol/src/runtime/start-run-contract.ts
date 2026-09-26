@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { approvalPostureSchema, DEFAULT_AGENT_ID } from '../entities/agent.js';
+import { skillDefinitionSchema } from '../entities/skill-definition.js';
 import { TRANSCRIPT_LIMITS } from '../entities/transcript-message.js';
 import {
   boundedTextSchema,
@@ -60,6 +61,11 @@ export const runFolderScopeSchema = z.discriminatedUnion('mode', [
 ]);
 export type RunFolderScope = z.infer<typeof runFolderScopeSchema>;
 
+/** Keep unavailable choices representable so the turn can record each refusal. */
+export const startRunSkillIdsSchema = z
+  .array(skillDefinitionSchema.shape.id.max(128))
+  .refine((ids) => new Set(ids).size === ids.length, 'Skill ids must be unique');
+
 export const startRunRequestSchema = withSerializedByteCap(
   z
     .object({
@@ -116,6 +122,8 @@ export const startRunRequestSchema = withSerializedByteCap(
        * {@link runFolderScopeSchema} for why a subset can only narrow.
        */
       folderScope: runFolderScopeSchema.optional(),
+      /** Present, including [], is authoritative over slash mentions in the text. */
+      skillIds: startRunSkillIdsSchema.optional(),
       /**
        * B3 (additive; absent = today): the approval posture THIS run is gated
        * under (agent-desk plan §1 invariant 5 — approval posture is per chat).
