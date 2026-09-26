@@ -91,6 +91,13 @@ export interface ToolSummary {
    * a place. `web.fetch` reports an origin here.
    */
   readonly target?: string;
+  /**
+   * The room the approval row may give THIS card's arguments, when one value
+   * must be shown whole for the decision to be informed (L7-5, CL-577: the new
+   * instructions an agent wants to give itself). Absent means the gate's usual
+   * compact card; the gate caps it either way.
+   */
+  readonly redactedArgsBytes?: number;
 }
 
 /**

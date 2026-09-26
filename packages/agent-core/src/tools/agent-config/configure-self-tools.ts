@@ -122,7 +122,10 @@ export function summarizeConfigureSelf(
         ? 'Let this agent change its own name or description?'
         : 'Let this agent rewrite its own instructions? It follows them in every later conversation.',
     redactedArgs,
-    ...(instructions === null ? {} : { permissionKey: AGENT_CONFIGURE_PERSONA_PERMISSION_KEY }),
+    // The whole new text and the other lines fit in 8 KB of card JSON.
+    ...(instructions === null
+      ? {}
+      : { permissionKey: AGENT_CONFIGURE_PERSONA_PERMISSION_KEY, redactedArgsBytes: 8_192 }),
     // Medium, argued: nothing leaves the machine and nothing runs, but the
     // instructions steer every later run of this agent, which is more than a
     // ping (low) and less than starting other work.
