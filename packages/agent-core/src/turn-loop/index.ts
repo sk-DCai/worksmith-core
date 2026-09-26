@@ -187,7 +187,7 @@ export {
   sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
 export { prepareStepMessages, selectTaskActiveToolNames } from './prepare-task-step.js';
-export { boundedPublicToolInput } from './public-tool-input.js';
+export { boundedPublicPayload } from './public-tool-input.js';
 export {
   createRateLimitObservationMiddleware,
   isEmptyRateLimitObservation,

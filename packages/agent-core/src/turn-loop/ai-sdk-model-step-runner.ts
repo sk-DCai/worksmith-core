@@ -45,7 +45,7 @@ import {
   createModelUsageObservationMiddleware,
 } from './model-usage-observation.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
-import { boundedPublicToolInput, splitUtf8 } from './public-tool-input.js';
+import { boundedPublicPayload, splitUtf8 } from './public-tool-input.js';
 import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
@@ -302,7 +302,7 @@ function persistBeforeCollection(
     // once validation has produced tool-input-available, publish one complete
     // JSON delta synthesized from that already-redacted public input.
     if (chunk.type === 'tool-input-delta') return null;
-    const projected = boundToolInput(sanitizePublicChunk(chunk));
+    const projected = boundToolPayload(sanitizePublicChunk(chunk));
     if (projected.type === 'tool-input-start') {
       const persisted = await persistPrepared(projected);
       if (persisted) openPublicToolInputs.add(projected.toolCallId);
@@ -408,10 +408,15 @@ function persistBeforeCollection(
   return { stream: piped, persist };
 }
 
-/** A tool-input chunk's durable copy keeps its input inside the stream's chunk rules. */
-function boundToolInput(chunk: UIMessageChunk): UIMessageChunk {
-  if (chunk.type !== 'tool-input-available' && chunk.type !== 'tool-input-error') return chunk;
-  return { ...chunk, input: boundedPublicToolInput(chunk) };
+/** A tool chunk's durable copy keeps its input or output inside the stream's chunk rules. */
+function boundToolPayload(chunk: UIMessageChunk): UIMessageChunk {
+  if (chunk.type === 'tool-input-available' || chunk.type === 'tool-input-error') {
+    return { ...chunk, input: boundedPublicPayload(chunk.input) };
+  }
+  if (chunk.type === 'tool-output-available') {
+    return { ...chunk, output: boundedPublicPayload(chunk.output) };
+  }
+  return chunk;
 }
 
 class DurableChunkPersistenceError extends Error {

@@ -98,7 +98,11 @@ interface WriteArgs {
  * first generation is `firstStream` — by default one call carrying `args` — and
  * whose second answers.
  */
-function harness(args: WriteArgs, firstStream = toolCallStream(JSON.stringify(args))) {
+function harness(
+  args: WriteArgs,
+  firstStream = toolCallStream(JSON.stringify(args)),
+  output: (received: WriteArgs) => unknown = () => ({ ok: true })
+) {
   const written: WriteArgs[] = [];
   const durability = createInMemoryTurnDurability();
   const tools = {
@@ -113,7 +117,7 @@ function harness(args: WriteArgs, firstStream = toolCallStream(JSON.stringify(ar
       }),
       execute: async (received) => {
         written.push(received as WriteArgs);
-        return { ok: true };
+        return output(received as WriteArgs);
       },
     }),
   };
@@ -211,7 +215,7 @@ describe('a large tool input through the durable stream', () => {
     const [shown] = publicInputs(run);
     expect(shown).toEqual({
       path: 'orders.xlsx',
-      rows: expect.stringMatching(/^\[not shown here: \d+ KB\]$/),
+      rows: expect.stringMatching(/^\[not shown here: [\d.]+ KB\]$/),
     });
     // The replayed argument is the same bounded input, whole.
     expect(JSON.parse(publicDeltas(run).join(''))).toEqual(shown);
@@ -249,6 +253,34 @@ describe('a large tool input through the durable stream', () => {
     const deltas = publicDeltas(run);
     expect(deltas.length).toBeGreaterThan(1);
     expect(JSON.parse(deltas.join(''))).toEqual(args);
+  });
+
+  it('a tool that reads back 400 rows finishes the turn, and the model gets them all', async () => {
+    // The live rerun of this fix: the job wrote its workbook, read it back with
+    // `sheet.read`, and the 400-row OUTPUT broke the same payload rule. It is
+    // under the 32 KB spill cap, so nothing bounded it before the stream did.
+    const rows = Array.from({ length: 400 }, (_, index) => [`W${1001 + index}`, index]);
+    const run = harness({ path: 'orders.xlsx' }, undefined, () => ({
+      ok: true,
+      rowCount: 401,
+      rows,
+    }));
+    const result = await runAgentTurn(input, run.ports);
+
+    expect(run.durability.attempts.map((attempt) => attempt.reason ?? attempt.status)).toEqual([
+      'completed',
+      'completed',
+    ]);
+    expect(result.ok).toBe(true);
+    const outputs = run.durability.chunks.flatMap(({ chunk }) =>
+      chunk.type === 'tool-output-available' ? [chunk.output] : []
+    );
+    expect(outputs).toEqual([
+      { ok: true, rowCount: 401, rows: expect.stringMatching(/^\[not shown here: [\d.]+ KB\]$/) },
+    ]);
+    // The checkpoint the next generation reads keeps the full read.
+    expect(JSON.stringify(run.durability.checkpoints.at(-1)?.messages)).toContain('W1400');
+    expect(JSON.stringify(rows).length).toBeLessThan(32_000);
   });
 
   it('a chunk the stream refuses names the rule it broke', async () => {

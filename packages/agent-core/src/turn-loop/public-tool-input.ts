@@ -1,21 +1,16 @@
 import { boundedPayloadSchema, RUNTIME_LIMITS, utf8ByteLength } from '@worksmith/protocol';
-import type { UIMessageChunk } from 'ai';
 
 /**
- * The durable, public copy of a tool call's input, kept inside the stream's
- * chunk rules.
+ * The durable, public copy of a tool call's input and a tool's output, kept
+ * inside the stream's chunk rules.
  *
  * Only the run's durable stream (the transcript, replay and crash repair) sees
- * what this returns. The tool executes with the SDK's own input and the
- * checkpoint keeps the collector's, so a sheet the model wrote in full is
- * written in full whatever the transcript shows (wave 1 tracer rob-t01: a
- * 365-row `fs.write_sheet` call broke these rules and the whole job died).
+ * what this returns. The tool executes with the SDK's own input, the model reads
+ * the SDK's own output, and the checkpoint keeps both, so a sheet the model
+ * wrote in full is written in full whatever the transcript shows (wave 1 tracer
+ * rob-t01: a 365-row `fs.write_sheet` call broke these rules and the whole job
+ * died; the live rerun then hit the same rule on a 400-row `sheet.read`).
  */
-
-type ToolInputChunk = Extract<
-  UIMessageChunk,
-  { type: 'tool-input-available' | 'tool-input-error' }
->;
 
 /** A top-level scalar at most this long is shown as it is; anything larger is summarised. */
 const MAX_SHOWN_FIELD_BYTES = 1_024;
@@ -67,24 +62,24 @@ function isShownScalar(value: unknown): boolean {
 }
 
 /**
- * The input a tool-input chunk may carry durably. Unchanged when it already
- * fits the protocol's payload rules (256 KiB, 256 items per array, 4,096
- * nodes). Otherwise small top-level scalars (a `path`, a sheet name) stay and
- * every other field reads `[not shown here: 412 KB]`; an input that is not
- * an object, or still does not fit, becomes that marker alone. Deterministic,
- * and it names no key the model wrote below the top level.
+ * The value a tool chunk may carry durably: a tool call's `input`, or a tool's
+ * `output`. Unchanged when it already fits the protocol's payload rules (256
+ * KiB, 256 items per array, 4,096 nodes). Otherwise small top-level scalars (a
+ * `path`, `ok`, `bytesWritten`) stay and every other field reads
+ * `[not shown here: 412 KB]`; a value that is not an object, or still does not
+ * fit, becomes that marker alone. Deterministic, and it names no key the model
+ * or tool wrote below the top level.
  */
-export function boundedPublicToolInput(chunk: ToolInputChunk): unknown {
-  const input: unknown = chunk.input;
-  if (fits(input)) return input;
-  if (typeof input === 'object' && input !== null && !Array.isArray(input)) {
+export function boundedPublicPayload(value: unknown): unknown {
+  if (fits(value)) return value;
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
     const shown = Object.fromEntries(
-      Object.entries(input).map(([key, value]) => [
+      Object.entries(value).map(([key, field]) => [
         key,
-        isShownScalar(value) ? value : notShown(value),
+        isShownScalar(field) ? field : notShown(field),
       ])
     );
     if (fits(shown)) return shown;
   }
-  return notShown(input);
+  return notShown(value);
 }
