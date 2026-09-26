@@ -194,6 +194,7 @@ describe('prepareAgentTurn skill context', () => {
       agentId: 'agent-1',
       conversationId: 'conv-1',
       taskId: 'task-1',
+      runId: 'run-1',
       inventory: { tools: [], capabilities: [] },
     });
   });
