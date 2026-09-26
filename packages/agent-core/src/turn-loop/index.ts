@@ -170,7 +170,6 @@ export {
   ModelDispatchError,
   ModelStreamStallError,
 } from './model-dispatch-error.js';
-export { boundedPublicToolInput } from './public-tool-input.js';
 export {
   formatProviderStreamDiagnostic,
   isProviderStreamDiagnostic,
@@ -188,6 +187,7 @@ export {
   sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
 export { prepareStepMessages, selectTaskActiveToolNames } from './prepare-task-step.js';
+export { boundedPublicToolInput } from './public-tool-input.js';
 export {
   createRateLimitObservationMiddleware,
   isEmptyRateLimitObservation,
