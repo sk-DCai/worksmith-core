@@ -7,11 +7,18 @@
 // person's behalf. It is never rememberable (approval-grant.ts): no durable
 // grant category describes "may rename itself".
 
-/** The permission key a self-configuration is judged under. */
-export type AgentConfigPermissionKey = 'agent.configure';
+/**
+ * The keys a self-configuration is judged under: `agent.configure` for a new
+ * name or description, and `agent.configure.persona` for any call that rewrites
+ * the agent's instructions (CL-577). Instructions steer every later run, so a
+ * prompt-injected agent rewriting them would persist the injection; that key
+ * ALWAYS asks, Full access included, and is never rememberable either.
+ */
+export type AgentConfigPermissionKey = 'agent.configure' | 'agent.configure.persona';
 
-/** The one key in {@link AgentConfigPermissionKey}, as a value. */
 export const AGENT_CONFIGURE_PERMISSION_KEY: AgentConfigPermissionKey = 'agent.configure';
+export const AGENT_CONFIGURE_PERSONA_PERMISSION_KEY: AgentConfigPermissionKey =
+  'agent.configure.persona';
 
 /** The tool id the model calls and every registration site keys on. */
 export const CONFIGURE_SELF_TOOL_NAME = 'configure_self';

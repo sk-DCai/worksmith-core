@@ -56,6 +56,7 @@ export const BROADENABLE_KEYS = [
   ...SCHEDULE_CHANGE_KEYS,
   // L7-5: under Full access an agent may rename and describe itself without a
   // card; the change still leaves a note in the conversation for the person.
+  // Its instructions (`agent.configure.persona`) are NOT here: they always ask.
   'agent.configure',
 ] as const;
 
@@ -127,11 +128,20 @@ export function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
-    // L7-5: an agent changing its own name, description or instructions asks,
-    // showing the before and after; its instructions steer every later run.
+    // L7-5: an agent changing its own name or description asks, showing the
+    // before and after; Full access broadens it (BROADENABLE_KEYS).
     {
       id: builtinRuleId('defaults', 'agent.configure'),
       permission: 'agent.configure',
+      pattern: '**',
+      action: 'ask',
+    },
+    // CL-577: rewriting its own instructions ALWAYS asks, Full access included,
+    // so an injected instruction cannot persist itself into every later run.
+    // Deliberately absent from BROADENABLE_KEYS.
+    {
+      id: builtinRuleId('defaults', 'agent.configure.persona'),
+      permission: 'agent.configure.persona',
       pattern: '**',
       action: 'ask',
     },

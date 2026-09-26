@@ -192,6 +192,8 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // durable category describes "may change its own profile", so a minted row
   // would claim folder consent nobody gave.
   'agent.configure',
+  // CL-577: rewriting its own instructions asks every time, Full access included.
+  'agent.configure.persona',
 ];
 
 /**

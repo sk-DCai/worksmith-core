@@ -20,6 +20,7 @@ import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata, type ToolSummary } from '../tool-metadata.js';
 import {
   AGENT_CONFIGURE_PERMISSION_KEY,
+  AGENT_CONFIGURE_PERSONA_PERMISSION_KEY,
   CONFIGURE_SELF_TARGET,
   CONFIGURE_SELF_TOOL_NAME,
 } from './permission-keys.js';
@@ -75,8 +76,10 @@ const DESCRIPTION = [
   'Nothing else about you (model, folders, permissions, apps) can change this way.',
 ].join(' ');
 
-/** How much of a long value the card shows on each side of the arrow. */
+/** How much of a value the card shows on each side of the arrow. */
 const ECHO_CHARS = { name: 60, description: 200, instructions: 280 } as const;
+/** New instructions are shown whole (the persona's own bound), never excerpted. */
+const INSTRUCTIONS_CHARS = 2_000;
 
 /** `old → new`, or just the new value when the old one is unknown or the same. */
 function changeLine(
@@ -90,7 +93,12 @@ function changeLine(
   return previous === null || previous === next ? next : `${previous} → ${next}`;
 }
 
-/** The card: each field the call sets, shown before and after. Never throws. */
+/**
+ * The card. A name or description shows `before → after`. New instructions are
+ * shown WHOLE, with an excerpt of the old ones beside them, and move the call to
+ * `agent.configure.persona`, which always asks (CL-577): the person reads exactly
+ * what the agent wants to tell itself for every later run. Never throws.
+ */
 export function summarizeConfigureSelf(
   input: unknown,
   current: ConfigureSelfProfile | null
@@ -98,13 +106,23 @@ export function summarizeConfigureSelf(
   const source =
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
   const redactedArgs: Record<string, string> = {};
-  for (const field of ['name', 'description', 'instructions'] as const) {
+  for (const field of ['name', 'description'] as const) {
     const line = changeLine(field, current?.[field] ?? null, source[field]);
     if (line !== null) redactedArgs[field] = line;
   }
+  const instructions = echoToolArgument(source.instructions, INSTRUCTIONS_CHARS);
+  if (instructions !== null) {
+    redactedArgs.instructions = instructions;
+    const before = echoToolArgument(current?.instructions, ECHO_CHARS.instructions);
+    if (before !== null) redactedArgs.instructionsBefore = before;
+  }
   return {
-    question: 'Let this agent change its own name, description or instructions?',
+    question:
+      instructions === null
+        ? 'Let this agent change its own name or description?'
+        : 'Let this agent rewrite its own instructions? It follows them in every later conversation.',
     redactedArgs,
+    ...(instructions === null ? {} : { permissionKey: AGENT_CONFIGURE_PERSONA_PERMISSION_KEY }),
     // Medium, argued: nothing leaves the machine and nothing runs, but the
     // instructions steer every later run of this agent, which is more than a
     // ping (low) and less than starting other work.

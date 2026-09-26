@@ -62,14 +62,14 @@ describe('grantSubtreePattern', () => {
 });
 
 describe('compileRulesetForAgent', () => {
-  it('locks the compiled ruleset bytes after adding the agent.configure default', () => {
+  it('locks the compiled ruleset bytes after adding the agent.configure defaults', () => {
     const baseline = baseInput({ agentId: 'byte-lock' });
     const cases = [
       {
         name: 'default / ask-before-changes',
         input: baseline,
-        byteLength: 2971,
-        sha256: 'bb19f0efd8550dd52356c43977518e6cf685b941fbaaaae494e57aba2415ea35',
+        byteLength: 3090,
+        sha256: 'b00400b20b2fd6597ed36866dca7c1846cc0f1900f9e3544df244923b3713402',
       },
       {
         name: 'auto-review / approve-in-granted',
@@ -79,8 +79,8 @@ describe('compileRulesetForAgent', () => {
           permissionTier: 'auto-review',
           folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
         }),
-        byteLength: 3090,
-        sha256: '05177594b5da19341a0fa00ccda581d9b409304942c6ba5fec2113b429565a7b',
+        byteLength: 3209,
+        sha256: 'c7cf2b8507daf902ff8ece6cfe7c1921edec0bdf954ef92e8233b9296b98707b',
       },
       {
         name: 'full-access / full-access',
@@ -112,8 +112,8 @@ describe('compileRulesetForAgent', () => {
           capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
           hardlineWritePatterns: ['/sample/private/**'],
         }),
-        byteLength: 6954,
-        sha256: '3c060b8fd6e0c87c0ffee8be8b924310c0a395a8c471df10c6b57e6941cadeaf',
+        byteLength: 7073,
+        sha256: 'cc2c5b1d7875aedcc3a8d11e71e17867c482973e6fa47adc27c2fb893768a111',
       },
     ];
 
@@ -973,6 +973,25 @@ describe('compileRulesetForAgent', () => {
   });
 
   // L7-5: an agent changing its own name, description or instructions.
+  // CL-577: rewriting its own instructions could persist a prompt injection into
+  // every later run, so a persona change asks even under Full access.
+  describe('an agent rewriting its own instructions always asks (agent.configure.persona)', () => {
+    const persona = { permission: 'agent.configure.persona', target: 'agent:self' };
+
+    it('asks under every posture and tier, Full access included', () => {
+      for (const input of [
+        baseInput(),
+        baseInput({ posture: 'approve-in-granted' }),
+        baseInput({ posture: 'full-access' }),
+        baseInput({ posture: 'full-access', permissionTier: 'full-access' }),
+      ]) {
+        expect(evaluatePermission(persona, compileRulesetForAgent(input))).toMatchObject({
+          effect: 'ask',
+        });
+      }
+    });
+  });
+
   describe('an agent configuring itself asks, unless under Full access (agent.configure)', () => {
     const configure = { permission: 'agent.configure', target: 'agent:self' };
 

@@ -108,6 +108,8 @@ describe('standingGrantExpressible', () => {
     // L7-5: an agent renaming itself is never remembered.
     expect(standingGrantExpressible('agent.configure')).toBe(false);
     expect(chatScopedGrantExpressible('agent.configure')).toBe(false);
+    expect(standingGrantExpressible('agent.configure.persona')).toBe(false);
+    expect(chatScopedGrantExpressible('agent.configure.persona')).toBe(false);
   });
 
   it('names exactly the keys the grant vocabulary cannot express', () => {
@@ -136,6 +138,7 @@ describe('standingGrantExpressible', () => {
       'skill.stage',
       'artifact.read',
       'agent.configure',
+      'agent.configure.persona',
     ]);
   });
 });
