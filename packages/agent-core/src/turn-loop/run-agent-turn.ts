@@ -297,6 +297,8 @@ export async function runAgentTurn(
     // again from the smaller checkpoint with a fresh attempt budget.
     let overflowRecovered = false;
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
+    // L1-7d: the stream generation already showing this step's settled prefix.
+    const streamGeneration = currentCheckpoint.generation;
     // Whether THIS dispatch is the resume EXPECTED to end the turn on a
     // yielding tool (turn-yield.ts): the approved call settles during the SDK's
     // resume replay, attributed to the suspended step in history, so the
@@ -384,6 +386,9 @@ export async function runAgentTurn(
               toolCallDispatched = true;
             },
             ...(connectionDropNotice ? { connectionDropNotice: true as const } : {}),
+            ...(currentCheckpoint.generation === streamGeneration
+              ? {}
+              : { settledUiMessages: currentCheckpoint.uiMessages }),
             ...(resumeUiMessage
               ? {
                   resumeUiMessage,
@@ -395,8 +400,8 @@ export async function runAgentTurn(
               : {}),
             ...(ports.turnDurability.writeChunk
               ? {
-                  persistChunk: (chunk) => {
-                    if (isModelContentChunk(chunk)) modelContentStreamed = true;
+                  persistChunk: (chunk, written) => {
+                    if (!written && isModelContentChunk(chunk)) modelContentStreamed = true;
                     return (
                       ports.turnDurability.writeChunk?.({
                         runId,

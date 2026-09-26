@@ -58,6 +58,7 @@ import {
   postResumeMessageOpening,
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
+import { settledStepsReplay } from './settled-steps-replay.js';
 import { suppressedGenerationMiddleware } from './suppressed-generation-middleware.js';
 import {
   agentIdFromRuntimeContext,
@@ -278,12 +279,15 @@ function persistBeforeCollection(
   // public streams split — the collector below keeps the raw generation, and
   // the turn loop applies the matching collected-side split at finalization.
   const messageBreaks = createMessageBreakChunkTransform();
+  // L1-7d: written ahead of this dispatch's own `start`, marked as not its output.
+  let settledReplay = settledStepsReplay(input);
+  let replaying = false;
   const persistPrepared = async (chunk: UIMessageChunk): Promise<UIMessageChunk | null> => {
     let last: UIMessageChunk | null = null;
     for (const normalized of normalizeRunLifecycleChunk(chunk, lifecycle)) {
       for (const emitted of messageBreaks(normalized)) {
         try {
-          await input.persistChunk?.(emitted);
+          await input.persistChunk?.(emitted, replaying ? { replayed: true } : undefined);
         } catch (cause) {
           const failure = new DurableChunkPersistenceError(cause);
           onDurableFailure(failure);
@@ -363,6 +367,13 @@ function persistBeforeCollection(
             if (await persist(closure)) controller.enqueue(closure);
           }
           deniedAwaitingOutput.clear();
+        }
+        if (rawChunk.type === 'start' && settledReplay.length > 0) {
+          const replay = settledReplay;
+          settledReplay = [];
+          replaying = true;
+          for (const chunk of replay) await persist(chunk);
+          replaying = false;
         }
         const normalized = await persist(rawChunk);
         if (rawChunk.type === 'tool-approval-response' && !rawChunk.approved) {

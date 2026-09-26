@@ -329,7 +329,15 @@ export interface ModelStepInput extends ForcedToolStep {
   readonly runtimeContext: RuntimeIdentityContext;
   readonly toolsContext: Readonly<Record<string, RuntimeIdentityContext>>;
   readonly abortSignal: AbortSignal;
-  readonly persistChunk?: (chunk: UIMessageChunk) => Promise<void>;
+  /**
+   * Writes one chunk to the run's durable stream. `written.replayed` marks a
+   * chunk the runner rebuilt from settled steps (L1-7d), which is never output
+   * of THIS dispatch.
+   */
+  readonly persistChunk?: (
+    chunk: UIMessageChunk,
+    written?: { readonly replayed: true }
+  ) => Promise<void>;
   /**
    * The suspended assistant UI message this dispatch CONTINUES. Set only when
    * the checkpoint resumes a resolved tool approval: the SDK's UI stream then
@@ -357,6 +365,12 @@ export interface ModelStepInput extends ForcedToolStep {
    * UI message opens with the quiet connection-drop part.
    */
   readonly connectionDropNotice?: true;
+  /**
+   * L1-7d: this dispatch opens a stream generation a provider retry reset, so
+   * the run's settled UI messages are written first, ahead of its own `start`,
+   * and the steps that already finished stay on screen.
+   */
+  readonly settledUiMessages?: readonly UIMessage[];
 }
 
 export interface StepSnapshot {
