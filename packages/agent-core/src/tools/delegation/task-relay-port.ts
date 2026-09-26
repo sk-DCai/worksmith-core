@@ -46,12 +46,12 @@ export interface TaskRelayPort {
 }
 
 /**
- * NOT WIRED (L1-4 v1.8): the question relay moves to L1-8b, which owns the
- * suspension and its wait id. When it lands, a task's `ask_user` is relayed up
- * and the answer comes back through this seam, keyed by the wait id. The answer
- * is ONLY the person's own typed composer message (R's F1): the trusted side
- * refuses any answer without a person-authored source message, so the main
- * agent's model can never answer a task's question on the person's behalf.
+ * L1-8b: a task's question is answered on the TRUSTED side, never through a
+ * relay tool. The wait is keyed by its id; the desktop's `task-answer.ts`
+ * consumes it only for the person's own typed composer message in that task,
+ * and refuses every other origin, so the main agent's model can never answer a
+ * task's question on the person's behalf (R's F1). This shape stays the seam's
+ * contract; no model-facing tool implements it.
  */
 export interface TaskQuestionRelayPort {
   deliverAnswer(input: {
