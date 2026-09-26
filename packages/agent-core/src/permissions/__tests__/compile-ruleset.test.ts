@@ -62,14 +62,14 @@ describe('grantSubtreePattern', () => {
 });
 
 describe('compileRulesetForAgent', () => {
-  it('locks the compiled ruleset bytes after adding the skill.stage default', () => {
+  it('locks the compiled ruleset bytes after adding the agent.configure default', () => {
     const baseline = baseInput({ agentId: 'byte-lock' });
     const cases = [
       {
         name: 'default / ask-before-changes',
         input: baseline,
-        byteLength: 2868,
-        sha256: '1471a4dbcd6b0126151697feaf0db164d1c1d1b46e8b9fc78ccd1a27c8cc423f',
+        byteLength: 2971,
+        sha256: 'bb19f0efd8550dd52356c43977518e6cf685b941fbaaaae494e57aba2415ea35',
       },
       {
         name: 'auto-review / approve-in-granted',
@@ -79,8 +79,8 @@ describe('compileRulesetForAgent', () => {
           permissionTier: 'auto-review',
           folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
         }),
-        byteLength: 2987,
-        sha256: '95293103d874e112a3ec74d5631c1ac882efcfdd551d73bb74396761c9ab2039',
+        byteLength: 3090,
+        sha256: '05177594b5da19341a0fa00ccda581d9b409304942c6ba5fec2113b429565a7b',
       },
       {
         name: 'full-access / full-access',
@@ -112,8 +112,8 @@ describe('compileRulesetForAgent', () => {
           capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
           hardlineWritePatterns: ['/sample/private/**'],
         }),
-        byteLength: 6622,
-        sha256: '3d1aaa53d113b1f99fe36e46304b09cece6801d08566261ad76d137cba1ab207',
+        byteLength: 6954,
+        sha256: '3c060b8fd6e0c87c0ffee8be8b924310c0a395a8c471df10c6b57e6941cadeaf',
       },
     ];
 
@@ -969,6 +969,39 @@ describe('compileRulesetForAgent', () => {
       expect(
         evaluatePermission({ permission: 'schedule.delete', target: 'schedule:x' }, full)
       ).toMatchObject({ effect: 'ask' });
+    });
+  });
+
+  // L7-5: an agent changing its own name, description or instructions.
+  describe('an agent configuring itself asks, unless under Full access (agent.configure)', () => {
+    const configure = { permission: 'agent.configure', target: 'agent:self' };
+
+    it('asks by default, whatever the posture short of Full access', () => {
+      for (const posture of ['ask-before-changes', 'approve-in-granted'] as const) {
+        const ruleset = compileRulesetForAgent(baseInput({ posture }));
+        expect(evaluatePermission(configure, ruleset)).toMatchObject({ effect: 'ask' });
+      }
+      expect(layerOf(compileRulesetForAgent(baseInput()), 'defaults')?.rules).toEqual(
+        expect.arrayContaining([
+          {
+            id: 'builtin:defaults:agent.configure',
+            permission: 'agent.configure',
+            pattern: '**',
+            action: 'ask',
+          },
+        ])
+      );
+    });
+
+    it('runs without a card under Full access, posture or tier', () => {
+      for (const input of [
+        baseInput({ posture: 'full-access' }),
+        baseInput({ permissionTier: 'full-access' }),
+      ]) {
+        expect(evaluatePermission(configure, compileRulesetForAgent(input))).toMatchObject({
+          effect: 'allow',
+        });
+      }
     });
   });
 

@@ -40,6 +40,7 @@ const BUILDERS = [
   ['shell/shell-tools.js', 'buildShellTools'],
   ['skills/skill-read-tools.js', 'buildSkillReadTools'],
   ['skills/skill-stage-tools.js', 'buildSkillStageTools'],
+  ['agent-config/configure-self-tools.js', 'buildConfigureSelfTools'],
 ] as const;
 
 async function fingerprintsInFreshProcess() {

@@ -51,6 +51,7 @@ export * from './spend-status.js';
 export * from './task.js';
 export * from './task-step.js';
 export * from './task-turn.js';
+export * from './transcript-agent-configured.js';
 export * from './transcript-attachment-resource.js';
 export * from './transcript-crash-repair.js';
 export * from './transcript-message.js';

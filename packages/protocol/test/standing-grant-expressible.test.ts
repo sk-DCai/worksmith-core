@@ -105,6 +105,9 @@ describe('standingGrantExpressible', () => {
     // where a rule made one — and an "Always allow" there would mint a
     // `folder_access` row claiming consent about files nobody gave.
     expect(standingGrantExpressible('notify.user')).toBe(false);
+    // L7-5: an agent renaming itself is never remembered.
+    expect(standingGrantExpressible('agent.configure')).toBe(false);
+    expect(chatScopedGrantExpressible('agent.configure')).toBe(false);
   });
 
   it('names exactly the keys the grant vocabulary cannot express', () => {
@@ -132,6 +135,7 @@ describe('standingGrantExpressible', () => {
       'skill.read',
       'skill.stage',
       'artifact.read',
+      'agent.configure',
     ]);
   });
 });

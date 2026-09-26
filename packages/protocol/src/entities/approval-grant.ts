@@ -188,6 +188,10 @@ export const NON_GRANTABLE_PERMISSION_KEYS: readonly string[] = [
   // names "one exact version another agent shared", so a minted row would claim
   // folder consent nobody gave. Same F-59 pair as `a2a.message` above.
   'artifact.read',
+  // L7-5: an agent renaming or re-instructing itself is decided per call; no
+  // durable category describes "may change its own profile", so a minted row
+  // would claim folder consent nobody gave.
+  'agent.configure',
 ];
 
 /**

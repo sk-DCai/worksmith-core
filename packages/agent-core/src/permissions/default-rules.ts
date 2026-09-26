@@ -54,6 +54,9 @@ export const BROADENABLE_KEYS = [
   'runtime.delegate',
   ...CODE_KEYS,
   ...SCHEDULE_CHANGE_KEYS,
+  // L7-5: under Full access an agent may rename and describe itself without a
+  // card; the change still leaves a note in the conversation for the person.
+  'agent.configure',
 ] as const;
 
 /**
@@ -121,6 +124,14 @@ export function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
     {
       id: builtinRuleId('defaults', 'runtime.delegate'),
       permission: 'runtime.delegate',
+      pattern: '**',
+      action: 'ask',
+    },
+    // L7-5: an agent changing its own name, description or instructions asks,
+    // showing the before and after; its instructions steer every later run.
+    {
+      id: builtinRuleId('defaults', 'agent.configure'),
+      permission: 'agent.configure',
       pattern: '**',
       action: 'ask',
     },

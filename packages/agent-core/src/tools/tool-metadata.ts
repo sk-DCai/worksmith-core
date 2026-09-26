@@ -6,6 +6,7 @@
 
 import type { RiskProfile } from '@worksmith/protocol';
 import type { A2APermissionKey, ArtifactPermissionKey } from './a2a/permission-keys.js';
+import type { AgentConfigPermissionKey } from './agent-config/permission-keys.js';
 import type { AskUserPermissionKey } from './ask-user/permission-keys.js';
 import type { CapabilityPermissionKey } from './capabilities/permission-keys.js';
 import type { CodePermissionKey } from './code/permission-keys.js';
@@ -39,7 +40,8 @@ export type ToolPermissionKey =
   | MediaPermissionKey
   | SchedulePermissionKey
   | NotifyPermissionKey
-  | SkillPermissionKey;
+  | SkillPermissionKey
+  | AgentConfigPermissionKey;
 
 /**
  * What KIND of thing a gated tool's target names, and therefore which of the

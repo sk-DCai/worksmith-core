@@ -515,6 +515,13 @@ export const transcriptAppendKey = {
    */
   routineRemoved: (input: { readonly automationId: string; readonly runId: string }): string =>
     `routine-removed:${input.automationId}:${input.runId}`,
+  /**
+   * One applied `configure_self` call (L7-5): the agent changed its own name,
+   * description or instructions. Keyed by the CALL, so a replayed call writes
+   * the note once and a second, deliberate change writes its own.
+   */
+  agentConfigured: (input: { readonly runId: string; readonly toolCallId: string }): string =>
+    `agent-config:${input.runId}:${input.toolCallId}`,
   /** One delivered agent-to-agent message. */
   a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
   /**

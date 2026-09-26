@@ -46,6 +46,7 @@ export * from './shared/result.js';
 export * from './spill/index.js';
 export * from './task-promotion/index.js';
 export * from './tools/a2a/index.js';
+export * from './tools/agent-config/index.js';
 export * from './tools/ask-user/index.js';
 export * from './tools/capabilities/index.js';
 export * from './tools/code/index.js';
