@@ -1,6 +1,7 @@
 import type { ToolSet } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { sanitizeDurableModelValue } from '../../turn-loop/model-step-sanitizer.js';
+import { fingerprintTools } from '../../turn-loop/turn-checkpoint.js';
 import { getGatedToolMetadata } from '../tool-metadata.js';
 import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
 import { buildCodeTools, codeRunInputSchema } from './code-tools.js';
@@ -320,5 +321,24 @@ describe('code tools stay off until explicitly enabled', () => {
     await expect(
       execute(tools, 'code.publish', { path: 'book.xlsx', target: '/granted/book.xlsx' })
     ).resolves.toMatchObject({ ok: false, reason: 'outcome_unknown' });
+  });
+});
+
+// CL-426: a resumed turn rebuilds its tools and refuses the resume unless their
+// fingerprint matches the checkpoint's (run-agent-turn.ts). code.run's schema
+// refines its input, so it needs a stable identity or no code job could resume.
+describe('code tool definitions across a rebuild', () => {
+  it('fingerprint the same when built twice, as a resumed turn rebuilds them', async () => {
+    const context = { ...fixture(), enabled: true, toolchain: 'Python and Node.' };
+    const before = await fingerprintTools(buildCodeTools(context));
+    const after = await fingerprintTools(buildCodeTools(context));
+    expect(after).toBe(before);
+  });
+
+  it('change fingerprint when the time limit changes', async () => {
+    const context = { ...fixture(), enabled: true };
+    expect(await fingerprintTools(buildCodeTools({ ...context, maximumSeconds: 60 }))).not.toBe(
+      await fingerprintTools(buildCodeTools(context))
+    );
   });
 });

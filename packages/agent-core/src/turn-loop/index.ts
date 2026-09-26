@@ -262,6 +262,8 @@ export {
   TRANSPORT_RETRY_MAX_WAIT_MS,
   transportRetryBudgetMs,
 } from './transport-retry.js';
+/** The tool-set fingerprint a resumed turn must match (CL-426 guards it across rebuilds). */
+export { fingerprintTools } from './turn-checkpoint.js';
 export {
   type CompactionSurface,
   createTurnCompactionHooks,

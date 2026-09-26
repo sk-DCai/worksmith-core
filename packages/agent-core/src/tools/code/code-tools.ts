@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
@@ -17,8 +18,14 @@ export const scratchRelativePathSchema = z
       path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
   );
 
+/**
+ * code.run's input. Its refinements are invisible to the provider JSON Schema,
+ * so the tool fingerprint a resumed turn must match (run-agent-turn.ts) reads
+ * this semantic identity instead. BUMP the version whenever the accepted input
+ * changes (a field, a limit, a refinement): a resumed job must then be refused.
+ */
 export function codeRunInputSchema(maximumSeconds: number) {
-  return z
+  const schema = z
     .object({
       language: z.enum(['python', 'node']),
       script: z.string().min(1).max(131_072).optional(),
@@ -38,6 +45,7 @@ export function codeRunInputSchema(maximumSeconds: number) {
     .refine((value) => (value.script === undefined) !== (value.path === undefined), {
       message: 'Provide one inline script or one scratch path.',
     });
+  return registerToolSchemaSemanticIdentity(schema, `code.run.input@v1:max=${maximumSeconds}`);
 }
 
 export const codePublishInputSchema = z
