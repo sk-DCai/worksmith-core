@@ -11,9 +11,8 @@
 // can widen the other: the port cannot invent a capability, and the tool cannot
 // open a connection.
 //
-// NOTHING IN THIS REPO IMPLEMENTS THIS PORT YET. That is the honest state of
-// the slice — the facade, the catalog and the permission model are real, and
-// the client that would speak to a live app is deliberately not here.
+// The desktop Composio executor implements it; files cross it only through
+// the run's `CapabilityFileAccess`, which the host binds per run.
 
 import type { SafeToolError } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
@@ -28,6 +27,58 @@ export interface CapabilityExecutionRequest {
   readonly timeoutMs: number;
   /** Characters KEPT of the answer; the total produced is still counted. */
   readonly maxTextChars: number;
+  /** The model's call id: the publication of a returned file is keyed by it (C1). */
+  readonly toolCallId?: string;
+  /** Arguments declared `file`: their values are PATHS the host reads through the grants. */
+  readonly fileArguments?: readonly string[];
+  /** Where the model asked a file the app returns to be saved (inside its writable grants). */
+  readonly saveTo?: string;
+  /**
+   * The run's file access, bound by the host's per-run composition and NEVER by
+   * the tool. Absent, a call that carries or returns a file is refused.
+   */
+  readonly files?: CapabilityFileAccess;
+}
+
+/** A file read for sending, or why it could not be. */
+export type CapabilityFileRead =
+  | {
+      readonly ok: true;
+      readonly name: string;
+      readonly mimeType: string;
+      readonly bytes: Uint8Array;
+    }
+  | { readonly ok: false; readonly reason: 'out_of_grant' | 'too_large' | 'unreadable' };
+
+/** A returned file saved (and registered) at the model's target, or why not. */
+export type CapabilityFileSave =
+  | { readonly ok: true; readonly path: string; readonly version: number }
+  | {
+      readonly ok: false;
+      readonly reason: 'out_of_grant' | 'target_conflict' | 'too_large' | 'not_saved';
+    };
+
+/**
+ * The run's file bridge (L8-6a). Reads go through the run's READABLE folder
+ * grants; saves go to a target inside its WRITABLE grants and are registered as
+ * outputs, so no app bytes ever land at a path the grants do not cover.
+ */
+export interface CapabilityFileAccess {
+  read(path: string): Promise<CapabilityFileRead>;
+  /**
+   * Publish a file the host downloaded into its PRIVATE scratch to `target`.
+   * `provenance` names where the bytes came from; it is evidence, never a path.
+   */
+  save(input: {
+    readonly sourcePath: string;
+    readonly target: string;
+    readonly toolCallId: string;
+    readonly provenance: {
+      readonly app: string;
+      readonly capability: string;
+      readonly remoteId: string;
+    };
+  }): Promise<CapabilityFileSave>;
 }
 
 /**
@@ -69,6 +120,8 @@ export interface CapabilityExecutionOutcome {
    * with no account model, or a call refused before any row was chosen.
    */
   readonly connectionId?: string;
+  /** Files the app returned that were saved at the model's target (L8-6a). */
+  readonly savedFiles?: readonly { readonly path: string; readonly version: number }[];
 }
 
 /**

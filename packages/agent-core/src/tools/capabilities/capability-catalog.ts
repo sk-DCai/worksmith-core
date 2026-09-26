@@ -54,7 +54,16 @@ const DEFAULT_SEARCH_LIMIT = 10;
  */
 export type CapabilityEffect = 'read' | 'write' | 'unknown';
 
-export type CapabilityParameterType = 'string' | 'number' | 'boolean' | 'array' | 'object';
+/**
+ * `file` is this product's own kind, not the app's: an argument the app marks
+ * file-uploadable takes the PATH of a file in the agent's folders, and the host
+ * reads it through the run's folder grants before anything is sent (L8-6a).
+ */
+export type CapabilityParameterType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'file';
+
+/** What a `file` argument tells the model, ahead of whatever the app wrote. */
+export const FILE_PARAMETER_NOTE =
+  'The path of a file in a folder you can read; it is read from there and sent to the app.';
 
 /** One declared argument, in the shape a caller needs to supply it. */
 export interface CapabilityParameter {
@@ -262,12 +271,24 @@ function readParameters(inputSchema: unknown): readonly CapabilityParameter[] | 
   for (const [name, rawProperty] of Object.entries(properties).slice(0, MAX_PARAMETERS)) {
     const property = readRecord(rawProperty);
     if (property === null) return null;
-    const type = declaredType(property);
+    // Composio marks a staged-file argument `file_uploadable`; it becomes a path
+    // the host reads through the grants, never an object the model fills in.
+    const type = property.file_uploadable === true ? 'file' : declaredType(property);
     if (type === null) {
       if (required.has(name)) return null;
       continue;
     }
-    const description = normalizeUntrustedText(property.description, CAPABILITY_SUMMARY_MAX_CHARS);
+    const appDescription = normalizeUntrustedText(
+      property.description,
+      CAPABILITY_SUMMARY_MAX_CHARS
+    );
+    const description =
+      type === 'file'
+        ? normalizeUntrustedText(
+            `${FILE_PARAMETER_NOTE} ${appDescription}`,
+            CAPABILITY_SUMMARY_MAX_CHARS
+          )
+        : appDescription;
     const allowedValues = type === 'string' ? allowedValuesOf(property) : null;
     parameters.push({
       name,
@@ -344,6 +365,13 @@ export function buildCapabilityCatalog(input: BuildCapabilityCatalogInput): Capa
 /* ------------------------------------------------------------------------- *
  * Lookup and search
  * ------------------------------------------------------------------------- */
+
+/** The names of a capability's `file` arguments, in declaration order. */
+export function fileArgumentNames(descriptor: CapabilityDescriptor): readonly string[] {
+  return descriptor.parameters
+    .filter((parameter) => parameter.type === 'file')
+    .map((parameter) => parameter.name);
+}
 
 /** The exact descriptor a `<source>/<capability>` string addresses, or null. */
 export function findCapability(
@@ -436,6 +464,8 @@ function typeMatches(type: CapabilityParameterType, value: unknown): boolean {
   switch (type) {
     case 'string':
       return typeof value === 'string';
+    case 'file':
+      return typeof value === 'string' && value.length > 0;
     case 'number':
       return typeof value === 'number' && Number.isFinite(value);
     case 'boolean':
@@ -500,5 +530,6 @@ export function validateCapabilityArguments(
 }
 
 function articleFor(type: CapabilityParameterType): string {
+  if (type === 'file') return 'the path of a file';
   return type === 'array' || type === 'object' ? `an ${type}` : `a ${type}`;
 }

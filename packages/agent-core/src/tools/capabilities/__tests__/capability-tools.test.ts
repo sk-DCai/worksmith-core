@@ -318,3 +318,98 @@ describe('a capability result crosses both sanitizer passes intact', () => {
     );
   });
 });
+
+describe('file arguments and returned files (L8-6a)', () => {
+  const drive: CapabilitySourceSnapshot = {
+    sourceId: 'composio',
+    sourceName: 'Google Drive',
+    capabilities: [
+      {
+        id: 'GOOGLEDRIVE_UPLOAD_FILE',
+        title: 'Upload file',
+        inputSchema: {
+          type: 'object',
+          required: ['file_to_upload'],
+          properties: {
+            file_to_upload: {
+              type: 'object',
+              file_uploadable: true,
+              description: 'The file.',
+              properties: { name: { type: 'string' }, s3key: { type: 'string' } },
+            },
+            folder_to_upload_to: { type: 'string' },
+          },
+        },
+      },
+    ],
+  };
+
+  it('declares a file-uploadable argument as a file path, not an object to fill in', () => {
+    const catalog = buildCapabilityCatalog({ sources: [drive] });
+    expect(catalog.descriptors[0]?.parameters[0]).toMatchObject({
+      name: 'file_to_upload',
+      type: 'file',
+      required: true,
+    });
+    expect(catalog.descriptors[0]?.parameters[0]?.description).toContain('path of a file');
+  });
+
+  it('hands the executor the file arguments, the target and the call id', async () => {
+    const seen: CapabilityExecutionRequest[] = [];
+    const built = tools(
+      executorReturning(
+        {
+          ok: true,
+          value: {
+            text: 'ok',
+            textChars: 2,
+            textTruncated: false,
+            refused: false,
+            savedFiles: [{ path: '/granted/Totals.csv', version: 1 }],
+          },
+        },
+        seen
+      ),
+      [drive]
+    );
+    const execute = (
+      built[CAPABILITY_EXECUTE_TOOL_NAME] as {
+        execute: (value: unknown, options: unknown) => Promise<unknown>;
+      }
+    ).execute;
+    const result = (await execute(
+      {
+        capability: 'composio/GOOGLEDRIVE_UPLOAD_FILE',
+        arguments: { file_to_upload: '/granted/book.xlsx' },
+        saveTo: '/granted/Totals.csv',
+      },
+      { toolCallId: 'call-7' }
+    )) as Record<string, unknown>;
+
+    expect(seen[0]).toMatchObject({
+      arguments: { file_to_upload: '/granted/book.xlsx' },
+      fileArguments: ['file_to_upload'],
+      saveTo: '/granted/Totals.csv',
+      toolCallId: 'call-7',
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      savedFiles: [{ path: '/granted/Totals.csv', version: 1 }],
+    });
+  });
+
+  it('rejects a file argument that is not a path', async () => {
+    const seen: CapabilityExecutionRequest[] = [];
+    const built = tools(executorReturning(succeeded('ok'), seen), [drive]);
+    const result = await call(built[CAPABILITY_EXECUTE_TOOL_NAME], {
+      capability: 'composio/GOOGLEDRIVE_UPLOAD_FILE',
+      arguments: { file_to_upload: { s3key: 'forged' } },
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      problems: ['file_to_upload must be the path of a file'],
+    });
+    expect(seen).toHaveLength(0);
+  });
+});
