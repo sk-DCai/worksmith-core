@@ -329,11 +329,7 @@ export interface ModelStepInput extends ForcedToolStep {
   readonly runtimeContext: RuntimeIdentityContext;
   readonly toolsContext: Readonly<Record<string, RuntimeIdentityContext>>;
   readonly abortSignal: AbortSignal;
-  /**
-   * Writes one chunk to the run's durable stream. `written.replayed` marks a
-   * chunk the runner rebuilt from settled steps (L1-7d), which is never output
-   * of THIS dispatch.
-   */
+  /** Durable write; `replayed` marks a chunk rebuilt from settled steps, not this dispatch's (L1-7d). */
   readonly persistChunk?: (
     chunk: UIMessageChunk,
     written?: { readonly replayed: true }
@@ -366,9 +362,8 @@ export interface ModelStepInput extends ForcedToolStep {
    */
   readonly connectionDropNotice?: true;
   /**
-   * L1-7d: this dispatch opens a stream generation a provider retry reset, so
-   * the run's settled UI messages are written first, ahead of its own `start`,
-   * and the steps that already finished stay on screen.
+   * L1-7d: this dispatch opens a generation a provider retry reset, so the run's
+   * settled UI messages are written ahead of its own `start` and stay on screen.
    */
   readonly settledUiMessages?: readonly UIMessage[];
 }
