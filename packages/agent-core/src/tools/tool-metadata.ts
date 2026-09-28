@@ -125,6 +125,13 @@ export interface GatedToolMetadata {
    */
   readonly targetKindFor?: (input: unknown) => ToolTargetKind;
   /**
+   * The call may only CREATE a file (L8-2b's `publish_copy`): a destination the
+   * deepest share makes read-only, or one that already exists, is refused as a
+   * result by the gate's folder preflight, before any card is drawn. Never ask a
+   * question the act itself will refuse.
+   */
+  readonly newFileOnly?: boolean;
+  /**
    * Author the plain-language approval question from validated tool input plus
    * whatever the gate could learn about the target on disk. `facts` is optional
    * so an un-probed caller keeps the input-only wording.

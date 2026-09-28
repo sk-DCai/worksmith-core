@@ -21,7 +21,7 @@
 
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
-import { summarizeWrite } from '../fs/summaries.js';
+import { type FsSummaryContext, summarizeWrite } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 
 export const PUBLISH_COPY_TOOL_NAME = 'publish_copy';
@@ -78,8 +78,15 @@ const REFUSAL_NOTES: Readonly<Record<PublishCopyRefusal, string>> = {
   not_saved: 'The copy could not be saved. Try again, or tell the user.',
 };
 
-/** The `publish_copy` tool over a port bound to the running agent. */
-export function buildPublishCopyTools(port: PublishCopyPort): ToolSet {
+/**
+ * The `publish_copy` tool over a port bound to the running agent. `context` is
+ * the fs tools' own card context (home folder and live grants), so the card
+ * names the destination folder exactly as a new file's card does.
+ */
+export function buildPublishCopyTools(
+  port: PublishCopyPort,
+  context: FsSummaryContext = {}
+): ToolSet {
   const publishCopy = tool({
     description: PUBLISH_COPY_DESCRIPTION,
     inputSchema: publishCopyInputSchema,
@@ -101,12 +108,15 @@ export function buildPublishCopyTools(port: PublishCopyPort): ToolSet {
     [PUBLISH_COPY_TOOL_NAME]: attachGatedToolMetadata(publishCopy, {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
+      // A read-only share or an existing destination is refused before any card.
+      newFileOnly: true,
       // Never reclassified to `fs.overwrite`: a copy onto an existing file is
-      // refused at the act, so the question is always about a new file.
+      // refused before the card (`newFileOnly`), so the question is always about
+      // a new file.
       summarize: (input) => {
         const parsed = publishCopyInputSchema.safeParse(input);
         const path = parsed.success ? parsed.data.path : '(unknown file)';
-        const card = summarizeWrite(path);
+        const card = summarizeWrite(path, context);
         return {
           ...card,
           question: card.question.replace(

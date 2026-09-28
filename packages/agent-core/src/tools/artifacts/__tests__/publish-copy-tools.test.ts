@@ -34,6 +34,17 @@ describe('publish_copy is a file write on its destination', () => {
     );
   });
 
+  it('names the destination on the card as a new file’s card does, and is create-only', () => {
+    const metadata = getGatedToolMetadata(
+      buildPublishCopyTools(
+        { publish: async () => ({ ok: false, reason: 'not_saved' }) },
+        { homeDir: '/Users/a', grants: [{ path: '/Users/a/Atlas' }] }
+      )[PUBLISH_COPY_TOOL_NAME]
+    );
+    expect(metadata?.newFileOnly).toBe(true);
+    expect(metadata?.summarize(input).redactedArgs).toEqual({ path: '~/Atlas/prices.csv' });
+  });
+
   it('passes the call id to the port and returns the saved file', async () => {
     calls.length = 0;
     const tool = tools({ ok: true, path: input.path, artifactId: 'copy-1', version: 1 })[
