@@ -71,11 +71,14 @@ export interface OnboardingKind {
   readonly proposesFullAccess: boolean;
   /** The model family the kind asks for (the applier pins it when it can). */
   readonly modelId: string;
+  /** The folder the applier makes under the agent's workspace; its path reaches the model. */
+  readonly folder: string;
 }
 
 export const ONBOARDING_KINDS: Readonly<Record<OnboardingKindId, OnboardingKind>> = {
   website: {
     id: 'website',
+    folder: 'website',
     label: 'Website',
     needsCode: false,
     proposesFullAccess: true,
@@ -83,6 +86,7 @@ export const ONBOARDING_KINDS: Readonly<Record<OnboardingKindId, OnboardingKind>
   },
   spreadsheets: {
     id: 'spreadsheets',
+    folder: 'spreadsheets',
     label: 'Spreadsheets',
     needsCode: true,
     proposesFullAccess: true,
@@ -90,6 +94,7 @@ export const ONBOARDING_KINDS: Readonly<Record<OnboardingKindId, OnboardingKind>
   },
   invoices: {
     id: 'invoices',
+    folder: 'invoices',
     label: 'Invoices',
     needsCode: true,
     proposesFullAccess: true,
@@ -169,6 +174,7 @@ export const ONBOARDING_CARDS: Readonly<Record<OnboardingCardId, OnboardingCard>
       {
         actionId: 'setup.posture.full-access',
         label: 'Full access',
+        detail: 'Run scripts, ask only to delete or send',
         effect: { kind: 'confirm-full-access' },
       },
     ],
