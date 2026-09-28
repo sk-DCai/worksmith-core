@@ -24,7 +24,10 @@ function transcript(): readonly ModelMessage[] {
   const older = Array.from({ length: 400 }, (_unused, index) =>
     index % 2 === 0
       ? ({ role: 'user', content: `question ${index} ${'q'.repeat(300)}` } satisfies ModelMessage)
-      : ({ role: 'assistant', content: `answer ${index} ${'a'.repeat(300)}` } satisfies ModelMessage)
+      : ({
+          role: 'assistant',
+          content: `answer ${index} ${'a'.repeat(300)}`,
+        } satisfies ModelMessage)
   );
   return [
     ...older,

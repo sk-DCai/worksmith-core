@@ -112,7 +112,10 @@ export function isBedrockAdaptiveEffortModel(modelId: string): boolean {
  * 'high' stays selectable but is never its default. `undefined` for every other
  * route, which keeps its caller's own default.
  */
-export function defaultEffortFor(providerId: string, modelId: string): 'medium' | 'high' | undefined {
+export function defaultEffortFor(
+  providerId: string,
+  modelId: string
+): 'medium' | 'high' | undefined {
   if (providerId !== 'bedrock') return undefined;
   if (isBedrockAdaptiveEffortModel(modelId)) return 'medium';
   if (isBedrockSolEffortModel(modelId)) return 'high';
