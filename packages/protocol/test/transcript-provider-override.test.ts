@@ -15,7 +15,17 @@ const part = {
   sourceRevision: 'a'.repeat(64),
 } as const;
 describe('provider override history', () => {
-  it('new notices name the current model', () => {
+  it('new notices name the default Opus 5.5 model (M-1)', () => {
+    const body = createTranscriptProviderOverrideBody({
+      ...part,
+      toModelId: 'global.anthropic.claude-opus-5-5',
+    });
+    expect(body.text).toContain('Claude Opus 5.5');
+    expect(readTranscriptProviderOverride(body)?.toModelId).toBe(
+      'global.anthropic.claude-opus-5-5'
+    );
+  });
+  it('keeps naming GPT-6 Sol on notices written while Sol was the default', () => {
     const body = createTranscriptProviderOverrideBody(part);
     expect(body.text).toContain('GPT-6 Sol');
     expect(readTranscriptProviderOverride(body)?.toModelId).toBe('us.openai.gpt-6-sol');

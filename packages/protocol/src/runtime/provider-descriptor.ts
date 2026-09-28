@@ -106,14 +106,17 @@ export function isBedrockAdaptiveEffortModel(modelId: string): boolean {
 }
 
 /**
- * Bedrock reasoning routes that run at 'high' when a run carries no effort of
- * its own (L2-2e for Sol, M-1 for Opus 5.5, whose own default is 'medium').
+ * A route's own default effort, used when a run or a new agent names none. GPT-6
+ * Sol runs at 'high' (L2-2e). Claude Opus 5.5 runs at 'medium' (CL-782, Saad
+ * 2026-09-28: "opus 5.5 inside worksmith should be run on low or medium effort");
+ * 'high' stays selectable but is never its default. `undefined` for every other
+ * route, which keeps its caller's own default.
  */
-export function defaultsToHighEffort(providerId: string, modelId: string): boolean {
-  return (
-    providerId === 'bedrock' &&
-    (isBedrockSolEffortModel(modelId) || isBedrockAdaptiveEffortModel(modelId))
-  );
+export function defaultEffortFor(providerId: string, modelId: string): 'medium' | 'high' | undefined {
+  if (providerId !== 'bedrock') return undefined;
+  if (isBedrockAdaptiveEffortModel(modelId)) return 'medium';
+  if (isBedrockSolEffortModel(modelId)) return 'high';
+  return undefined;
 }
 
 /** Only the GPT-6 Sol Bedrock route accepts this model-specific option. */

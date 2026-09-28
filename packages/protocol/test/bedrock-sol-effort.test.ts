@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BEDROCK_SOL_REASONING_EFFORTS,
+  defaultEffortFor,
   EFFORT_IDS,
   mapEffortToProviderOption,
   providerDescriptorSchema,
@@ -55,5 +56,21 @@ describe('Bedrock Sol model-specific effort boundary', () => {
     expect(mapEffortToProviderOption('ultra', 'openai-effort')).toEqual({
       reasoningEffort: 'high',
     });
+  });
+});
+
+// CL-782: each Bedrock reasoning route has its own default effort. Opus 5.5 runs
+// at 'medium' ('high' is never its default); Sol keeps 'high' (L2-2e).
+describe('defaultEffortFor', () => {
+  it.each([
+    ['bedrock', 'global.anthropic.claude-opus-5-5', 'medium'],
+    ['bedrock', 'us.anthropic.claude-opus-5-5', 'medium'],
+    ['bedrock', 'us.openai.gpt-6-sol', 'high'],
+    ['bedrock', 'global.openai.gpt-6-sol', 'high'],
+    ['bedrock', 'us.anthropic.claude-opus-5', undefined],
+    ['worksmith-managed', 'global.anthropic.claude-opus-5-5', undefined],
+    ['anthropic', 'claude-opus-5-5', undefined],
+  ] as const)('%s %s defaults to %s', (providerId, modelId, effort) => {
+    expect(defaultEffortFor(providerId, modelId)).toBe(effort);
   });
 });
