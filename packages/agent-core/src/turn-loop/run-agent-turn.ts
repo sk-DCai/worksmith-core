@@ -30,7 +30,7 @@ import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { takeRelayedMessages } from './relayed-messages.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
-import { routedDispatch } from './routing-directive.js';
+import { routedDispatch, sealedMessages } from './routing-directive.js';
 import {
   DEFAULT_DIGEST_LIMIT,
   DEFAULT_MAX_MODEL_ATTEMPTS,
@@ -714,7 +714,7 @@ export async function runAgentTurn(
             }),
           })
         : [...currentCheckpoint.uiMessages, ...stepResult.uiMessages];
-    const messages = [...currentCheckpoint.messages, ...stepResult.responseMessages];
+    const messages = sealedMessages(turn, currentCheckpoint, stepResult, resumeUiMessage);
     const execution: TurnExecutionResult = {
       uiMessages,
       steps,

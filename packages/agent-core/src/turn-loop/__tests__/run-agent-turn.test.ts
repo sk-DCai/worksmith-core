@@ -2330,8 +2330,36 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
     expect(firstBlock).toContain('WORKSMITH_TURN_CONTEXT');
     expect(firstBlock.split(HINT)).toHaveLength(2);
     expect(JSON.stringify(model.calls[0]?.messages).split(HINT)).toHaveLength(2);
-    expect(JSON.stringify(model.calls[1]?.messages)).not.toContain(HINT);
+    // F2: the hint stays in the turn's history for every later step, once.
+    expect(JSON.stringify(model.calls[1]?.messages).split(HINT)).toHaveLength(2);
     expect(JSON.stringify(model.calls[0]?.instructions)).not.toContain(HINT);
+  });
+
+  // F2 (#460): Opus 5.5 binds each replayed thinking block to the exact history
+  // before it, so step 1 must resend step 0's request byte for byte and only
+  // append. Deleting the hint after step 0 edited the message under step 0's
+  // thinking block: a 400 on an enforced account, a cache miss on any other.
+  it("keeps step 1's request prefix byte-identical to step 0's up to the new content", async () => {
+    const model = runner((input) =>
+      input.forcedToolName === 'start_task'
+        ? stepResult({
+            finishReason: 'tool-calls',
+            toolCalls: [{ toolCallId: 'call-1' }],
+            toolResults: [{ toolCallId: 'call-1', output: 'queued' }],
+          })
+        : stepResult({ text: 'Started it.' })
+    );
+    await runAgentTurn(
+      baseInput({ routingHint: HINT, firstStepTool: 'start_task' }),
+      basePorts({ modelStepRunner: model, toolRegistry: startTaskTool })
+    );
+    const [first, second] = model.calls;
+    if (first === undefined || second === undefined) throw new Error('expected two steps');
+    expect(second.messages.length).toBeGreaterThan(first.messages.length);
+    expect(JSON.stringify(second.messages.slice(0, first.messages.length))).toBe(
+      JSON.stringify(first.messages)
+    );
+    expect(second.instructions).toBe(first.instructions);
   });
 
   it('re-applies the directive when the first step is re-dispatched before it is sealed', async () => {
@@ -2399,6 +2427,11 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
     expect(suspending.calls.map((c) => c.forcedToolName)).toEqual(['start_task']);
     expect(resumed.calls.length).toBeGreaterThan(0);
     expect(resumed.calls.every((c) => c.forcedToolName === undefined)).toBe(true);
+    // The resumed step replays the suspended step's request as its prefix, hint included.
+    const suspended = suspending.calls[0]?.messages ?? [];
+    for (const c of resumed.calls) {
+      expect(JSON.stringify(c.messages.slice(0, suspended.length))).toBe(JSON.stringify(suspended));
+    }
   });
 
   it('leaves an unrouted turn exactly as it was', async () => {

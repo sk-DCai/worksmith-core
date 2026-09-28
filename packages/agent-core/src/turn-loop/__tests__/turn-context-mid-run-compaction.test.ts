@@ -280,7 +280,7 @@ describe('the turn context survives a mid-run compaction (L2-3)', () => {
     expect(blockText(step.messages)).toBe(blockText(seen[0]?.messages ?? []));
   });
 
-  it('a routing hint rides the first step only, inside the block, and never after a compaction (L1-1)', async () => {
+  it('a routing hint rides inside the block for the whole turn; only step 0 is forced (L1-1, #460 F2)', async () => {
     const HINT = 'Routing note: start a task agent for it with start_task.';
     const seen: ModelStepInput[] = [];
     const result = await runAgentTurn(
@@ -296,12 +296,16 @@ describe('the turn context survives a mid-run compaction (L2-3)', () => {
     expect(blocks(first.messages)).toHaveLength(1);
     expect(blockText(first.messages).split(HINT)).toHaveLength(2);
     expect(first.forcedToolName).toBe('start_task');
-    // Once step 0 has sealed, no start-task instruction reaches the model,
-    // including after the mid-run compaction re-attaches the block.
+    // Once step 0 has sealed, the hint stays in the history it was sent in
+    // (append-only: Opus 5.5 binds thinking to that prefix), exactly once, also
+    // in the block a mid-run compaction re-attaches; only the forcing ends.
     for (const later of [second, compacted]) {
-      expect(JSON.stringify(later.messages)).not.toContain(HINT);
+      expect(blockText(later.messages).split(HINT)).toHaveLength(2);
       expect(later.forcedToolName).toBeUndefined();
     }
+    expect(JSON.stringify(second.messages.slice(0, first.messages.length))).toBe(
+      JSON.stringify(first.messages)
+    );
     expect(JSON.stringify(compacted.messages[0]?.content)).toContain(SUMMARY_OPEN);
     expect(blockText(compacted.messages)).toContain(FACT);
   });

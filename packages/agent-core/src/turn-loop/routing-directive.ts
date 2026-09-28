@@ -10,17 +10,21 @@ import type { StepSnapshot } from './types.js';
  * L1-1: the trusted routing directive a composer message may carry into its run.
  *
  * Admission decides it (never the renderer, never the model) and freezes it in
- * the run's start snapshot, so every resume re-derives the same directive. Both
- * halves apply to the FIRST model step's dispatches only, read from the
- * checkpoint: while no model step is sealed, a retried or crashed dispatch gets
- * them again (the model has not answered yet); once a step is sealed, an
- * approval resume and every later step never see them.
+ * the run's start snapshot, so every resume re-derives the same directive. It
+ * is applied to the FIRST model step's dispatches, read from the checkpoint:
+ * while no model step is sealed, a retried or crashed dispatch gets it again
+ * (the model has not answered yet).
  *
  * - `routingHint` is added as the last section of this turn's
- *   <WORKSMITH_TURN_CONTEXT> block (L2-3) at dispatch time. It is never written
- *   into the checkpoint, so a mid-run compaction, which re-attaches the block
- *   byte for byte, cannot carry a "start a task" instruction into later steps.
- * - `firstStepTool` forces that tool on the first step.
+ *   <WORKSMITH_TURN_CONTEXT> block (L2-3). When step 0 seals, the messages it
+ *   was dispatched with are what the checkpoint keeps ({@link sealedMessages}),
+ *   so the hint stays in the turn's history for every later step, resume and
+ *   mid-run compaction (#460 F2). History only grows at the end (L2-4): Claude
+ *   Opus 5.5 binds each replayed thinking block to the exact messages before
+ *   it, and deleting the hint after step 0 edited the message under step 0's
+ *   thinking (a 400 on an enforced account, a cache miss on any other). The
+ *   next turn's history drops the whole block, hint included, as before.
+ * - `firstStepTool` forces that tool on the first step only.
  *
  * Neither applies when the newest user message is one the main chat relayed
  * (L1-4): the directive was decided for the person's own message, not for it.
@@ -68,4 +72,21 @@ export function forcedToolChoice(
   return supportsForcedToolChoice(input.provider)
     ? { toolChoice: { type: 'tool' as const, toolName: input.forcedToolName } }
     : { toolChoice: 'auto' as const };
+}
+
+/**
+ * The checkpoint messages a completed step seals: the messages it was
+ * dispatched with, then its response, so the next step's request starts with
+ * this one's byte for byte (#460 F2).
+ */
+export function sealedMessages(
+  turn: Parameters<typeof routedDispatch>[0],
+  checkpoint: Parameters<typeof routedDispatch>[1],
+  step: { readonly responseMessages: readonly ModelMessage[] },
+  resumeUiMessage: object | undefined
+): ModelMessage[] {
+  return [
+    ...routedDispatch(turn, checkpoint, resumeUiMessage !== undefined).messages,
+    ...step.responseMessages,
+  ];
 }
