@@ -170,9 +170,11 @@ export const DEFAULT_STALL_TIMEOUT_MS = 120_000;
  * Pre-first-chunk default. Deliberately much larger than the between-chunk
  * window: nothing has been observed yet, so silence here is expected rather
  * than diagnostic, while a dead socket is still bounded instead of hanging the
- * run forever.
+ * run forever. 600 s is 2× the 277.7 s pre-first-chunk silence of a step that
+ * still completed during a provider latency window on 2026-09-28 07:29–07:58
+ * UTC (RT-1; run-2026-09-24/evidence/RT-1/).
  */
-export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 300_000;
+export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 600_000;
 
 /** Locked to the protocol's canonical, non-reflective UI error strings. */
 export const SAFE_UI_CHUNK_ERROR_TEXT = {
