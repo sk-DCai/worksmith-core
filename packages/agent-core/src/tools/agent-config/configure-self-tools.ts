@@ -45,15 +45,14 @@ const encoder = new TextEncoder();
 const byteLength = (text: string): number => encoder.encode(text).length;
 
 /**
- * The most a `before → after` line can take on the card: both sides at their
- * echo bound, every UTF-16 unit three bytes (the UTF-8 worst case), an ellipsis
- * on each side, the arrow, and its key.
+ * The most the NEW side of a line can take on the card: the value at its echo
+ * bound, every UTF-16 unit three bytes (exact for well-formed text), an
+ * ellipsis, and its key. The OLD side is what the agent is called now, which
+ * the schema cannot see; the card measures it for real and shortens it to fit
+ * (`summarizeConfigureSelf`), never the new text.
  */
 const worstLineBytes = (field: 'name' | 'description'): number =>
-  byteLength(`,"${field}":""`) +
-  2 * ECHO_CHARS[field] * 3 +
-  2 * byteLength('…') +
-  byteLength(' → ');
+  byteLength(`,"${field}":""`) + ECHO_CHARS[field] * 3 + byteLength('…');
 
 /**
  * Whether a call's card can show its new instructions WHOLE beside the lines it
@@ -77,14 +76,30 @@ export function personaCardFits(
 }
 
 /**
- * Instructions that say something: the persona's own bound, and neither blank
- * nor carrying a control character (CL-617: "   " or "\u0001" would otherwise
- * wipe the persona while echoing to nothing on the card).
+ * No unpaired surrogate (CL-620). JSON writes one as a six-byte `\uXXXX` escape,
+ * so an ill-formed value would beat the card's three-byte budget. In `u` mode
+ * `\p{Cs}` matches only a LONE surrogate, so this is `String.prototype.isWellFormed`
+ * (ES2024, which the desktop's ES2023 lib does not type).
  */
-const instructionsSchema = agentPersonaSchema.refine(
-  (value) => value.trim().length > 0 && ![...value].some(isDisallowedTextControlCharacter),
-  { message: 'Instructions need some words, and no control characters.' }
-);
+const wellFormed = (value: string): boolean => !/\p{Cs}/u.test(value);
+const WELL_FORMED = { message: 'Use plain text: this contains a broken character.' };
+
+/** Nothing a reader would see: whitespace, control and format (zero-width) characters. */
+const INVISIBLE = /[\s\p{Cc}\p{Cf}]/gu;
+
+/**
+ * Instructions that say something (CL-617, CL-620): the persona's own bound,
+ * well formed, no control characters, and not made only of invisible ones, so
+ * "   ", "\u0001" or a zero-width space cannot wipe the persona while echoing to
+ * nothing on the card.
+ */
+const instructionsSchema = agentPersonaSchema
+  .refine(wellFormed, WELL_FORMED)
+  .refine(
+    (value) =>
+      value.replace(INVISIBLE, '').length > 0 && ![...value].some(isDisallowedTextControlCharacter),
+    { message: 'Instructions need some words, and no control characters.' }
+  );
 
 /**
  * The refinements ("at least one field", the instructions' content, the card's
@@ -94,8 +109,8 @@ const instructionsSchema = agentPersonaSchema.refine(
 export const configureSelfInputSchema = registerToolSchemaSemanticIdentity(
   z
     .object({
-      name: agentNameSchema.optional(),
-      description: agentDescriptionSchema.optional(),
+      name: agentNameSchema.refine(wellFormed, WELL_FORMED).optional(),
+      description: agentDescriptionSchema.refine(wellFormed, WELL_FORMED).optional(),
       /** The agent's instructions: its persona, as the roster edits it. */
       instructions: instructionsSchema.optional(),
     })
@@ -142,17 +157,25 @@ const DESCRIPTION = [
   'Nothing else about you (model, folders, permissions, apps) can change this way.',
 ].join(' ');
 
-/** `old → new`, or just the new value when the old one is unknown or the same. */
+/**
+ * `old → new`, or just the new value when the old one is unknown, the same, or
+ * given no room (`oldChars` 0). The old side is context; the new side is what
+ * is approved, so only the old side is ever shortened.
+ */
 function changeLine(
   field: ConfigureSelfField,
   before: string | null,
-  after: unknown
+  after: unknown,
+  oldChars: number = ECHO_CHARS[field]
 ): string | null {
   const next = echoToolArgument(after, ECHO_CHARS[field]);
   if (next === null) return null;
-  const previous = echoToolArgument(before, ECHO_CHARS[field]);
+  const previous = oldChars === 0 ? null : echoToolArgument(before, oldChars);
   return previous === null || previous === next ? next : `${previous} → ${next}`;
 }
+
+/** How much of the OLD name and description the card tries, longest first. */
+const OLD_SIDE_CHARS = [undefined, 20, 0] as const;
 
 /**
  * The card. A name or description shows `before → after`. ANY call carrying the
@@ -174,9 +197,14 @@ export function summarizeConfigureSelf(
     redactedArgs.instructions =
       echoToolArgument(source.instructions, INSTRUCTIONS_CHARS) ?? '(no words)';
   }
-  for (const field of ['name', 'description'] as const) {
-    const line = changeLine(field, current?.[field] ?? null, source[field]);
-    if (line !== null) redactedArgs[field] = line;
+  // The real card lines, measured as the row stores them: the old side is
+  // shortened, then dropped, until the whole card fits (CL-620).
+  for (const oldChars of OLD_SIDE_CHARS) {
+    for (const field of ['name', 'description'] as const) {
+      const line = changeLine(field, current?.[field] ?? null, source[field], oldChars);
+      if (line !== null) redactedArgs[field] = line;
+    }
+    if (byteLength(JSON.stringify(redactedArgs)) <= CONFIGURE_SELF_CARD_BYTES) break;
   }
   const before = echoToolArgument(current?.instructions, ECHO_CHARS.instructions);
   if (persona && before !== null) {

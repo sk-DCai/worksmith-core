@@ -174,3 +174,48 @@ describe('the card never cuts the new instructions', () => {
     expect(personaCardFits({ instructions: cjk(1_000) }, 4_096)).toBe(true);
   });
 });
+
+// CL-620: an unpaired surrogate is written as a six-byte JSON escape, so R's
+// probe beat the three-byte budget. The new side is refused ill-formed; the old
+// side (what the agent is called now) is measured as the card really writes it.
+describe('ill-formed text never cuts the card (CL-620)', () => {
+  const cjk = (count: number) => '新'.repeat(count);
+
+  it.each([
+    ['name', '\ud800'.repeat(60)],
+    ['description', 'ok \udc00'],
+    ['instructions', `Be kind.\ud800`],
+  ])('refuses an ill-formed %s at the schema', (field, value) => {
+    expect(configureSelfInputSchema.safeParse({ [field]: value }).success).toBe(false);
+  });
+
+  it('shows the whole new instructions even when the current name and description are ill-formed', () => {
+    const input = { name: cjk(60), description: cjk(200), instructions: cjk(1_999).concat('X') };
+    expect(configureSelfInputSchema.safeParse(input).success).toBe(true);
+    const summary = getGatedToolMetadata(
+      harness({
+        current: () => ({
+          name: '\udc00'.repeat(60),
+          description: '\udc00'.repeat(200),
+          instructions: '\udc00'.repeat(2_000),
+        }),
+      }).definition
+    )?.summarize?.(input);
+    const args = summary?.redactedArgs ?? {};
+    expect(args.instructions).toBe(input.instructions);
+    expect(String(args.name)).toContain(input.name);
+    expect(String(args.description)).toContain(input.description);
+    expect(new TextEncoder().encode(JSON.stringify(args)).length).toBeLessThanOrEqual(
+      CONFIGURE_SELF_CARD_BYTES
+    );
+  });
+
+  // The promoted NIT: invisible characters alone are as empty as blanks.
+  it.each([
+    '\u200b',
+    '\u2060\ufeff',
+    ' \u200b\n\t',
+  ])('refuses instructions %j made only of invisible characters', (value) => {
+    expect(configureSelfInputSchema.safeParse({ instructions: value }).success).toBe(false);
+  });
+});
