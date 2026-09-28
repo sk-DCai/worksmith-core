@@ -51,6 +51,24 @@ describe('curation shares a project fact by content, not phrasing', () => {
     expect(draft.authorAgentId).toBeUndefined();
   });
 
+  it.each([
+    'Remember: Saad is allergic to nuts',
+    "remember that Priya's daughter starts school in May",
+    "Remember: Omar's mobile number is on the team sheet",
+    'Remember: Lena prefers tea to coffee',
+  ])('keeps "%s", a named person’s own details, in the agent’s own memory', (text) => {
+    const draft = draftOf(teach(text));
+    expect(draft.scope).toEqual({ kind: 'agent', agentId: 'agent-atlas' });
+    expect(draft.authorAgentId).toBeUndefined();
+  });
+
+  it('still shares a plain fact about the work', () => {
+    expect(draftOf(teach("Remember: the client's invoices are due on the 30th")).scope).toEqual({
+      kind: 'project',
+      projectId: 'project-q3',
+    });
+  });
+
   it('keeps every fact agent-scoped in a run with no project', () => {
     const draft = draftOf(teach("Remember: the client's currency is GBP", { projectId: null }));
     expect(draft.scope).toEqual({ kind: 'agent', agentId: 'agent-atlas' });
