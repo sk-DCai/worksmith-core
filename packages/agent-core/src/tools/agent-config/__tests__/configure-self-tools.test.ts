@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { getGatedToolMetadata } from '../../tool-metadata.js';
 import {
   buildConfigureSelfTools,
+  CONFIGURE_SELF_CARD_BYTES,
   type ConfigureSelfChange,
   type ConfigureSelfToolContext,
   configureSelfInputSchema,
+  personaCardFits,
 } from '../configure-self-tools.js';
 import {
   AGENT_CONFIGURE_PERMISSION_KEY,
@@ -120,5 +122,55 @@ describe('configure_self is gated under its own key, with a before-and-after car
       instructionsBefore: 'Be kind.',
     });
     expect(summary?.question).toMatch(/instructions/iu);
+  });
+});
+
+// CL-617 FIX 1: a persona that echoes to nothing must still be the persona key,
+// and a blank or control-character persona is refused at the schema.
+describe('instructions that say nothing are refused, and still always ask', () => {
+  it.each(['', '   ', '\u0001', ' \u0001 '])('refuses instructions %j at the schema', (value) => {
+    expect(configureSelfInputSchema.safeParse({ name: 'X', instructions: value }).success).toBe(
+      false
+    );
+  });
+
+  it.each(['', '   ', '\u0001'])('judges instructions %j under the persona key', (value) => {
+    const summary = getGatedToolMetadata(harness().definition)?.summarize?.({
+      name: 'X',
+      instructions: value,
+    });
+    expect(summary?.permissionKey).toBe(AGENT_CONFIGURE_PERSONA_PERMISSION_KEY);
+  });
+});
+
+// CL-617 FIX 2 (R's probe): the longest name, description and instructions,
+// all three-byte characters, changed together. The card keeps every line, and
+// the instructions whole.
+describe('the card never cuts the new instructions', () => {
+  const cjk = (count: number) => '書'.repeat(count);
+
+  it('shows the whole new instructions with the name and description, within the card budget', () => {
+    const input = { name: cjk(60), description: cjk(200), instructions: cjk(1_999).concat('X') };
+    expect(configureSelfInputSchema.safeParse(input).success).toBe(true);
+    const summary = getGatedToolMetadata(
+      harness({
+        current: () => ({ name: cjk(60), description: cjk(200), instructions: cjk(2_000) }),
+      }).definition
+    )?.summarize?.(input);
+    const args = summary?.redactedArgs ?? {};
+    expect(args.instructions).toBe(input.instructions);
+    expect(args.name).toContain(input.name);
+    expect(args.description).toContain(input.description);
+    expect(new TextEncoder().encode(JSON.stringify(args)).length).toBeLessThanOrEqual(
+      CONFIGURE_SELF_CARD_BYTES
+    );
+  });
+
+  it('refuses a change whose card could not show the instructions whole', () => {
+    const input = { name: cjk(60), description: cjk(200), instructions: cjk(2_000) };
+    expect(personaCardFits(input, CONFIGURE_SELF_CARD_BYTES)).toBe(true);
+    // A smaller budget stands in for a future longer bound: the guard refuses.
+    expect(personaCardFits(input, 4_096)).toBe(false);
+    expect(personaCardFits({ instructions: cjk(1_000) }, 4_096)).toBe(true);
   });
 });
