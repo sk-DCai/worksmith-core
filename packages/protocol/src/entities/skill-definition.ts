@@ -120,8 +120,8 @@ export const SKILL_LOADING_LIMITS = {
   skills: 3,
   bodyChars: 6000,
   // L6-1 measured each kind's attached verified body on the three-pack catalogue:
-  // website 5,526; spreadsheets 5,545; invoices 5,772 characters.
-  totalBodyChars: skillTurnBudgetFromKindTotals([5_526, 5_545, 5_772]),
+  // website 5,526; spreadsheets 5,545; invoices 5,778 characters.
+  totalBodyChars: skillTurnBudgetFromKindTotals([5_526, 5_545, 5_778]),
   fragmentChars: 14000,
 } as const;
 export const loadedSkillContextSchema = z
