@@ -333,10 +333,10 @@ describe('two gated tool calls in one model step (F-62)', () => {
     expect(checkpoint?.steps).toContainEqual({});
     if (maxSteps === 1) {
       expect(settled).toMatchObject({ ok: false, error: { kind: 'step_limit_exceeded' } });
-      expect(checkpoint).toMatchObject({
-        stepIndex: 3,
-        terminalError: { kind: 'step_limit_exceeded' },
-      });
+      // RT-3: the limit's last step commits without a terminal error, so the
+      // job can be continued from it.
+      expect(checkpoint).toMatchObject({ stepIndex: 3 });
+      expect(checkpoint?.terminalError).toBeUndefined();
       expect(JSON.stringify(checkpoint?.messages)).not.toContain(FINAL_TEXT);
     } else {
       expect(settled).toMatchObject({ ok: true });

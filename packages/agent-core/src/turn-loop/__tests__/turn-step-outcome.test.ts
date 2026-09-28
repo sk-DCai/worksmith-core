@@ -36,7 +36,6 @@ function classify(
     steps,
     pendingSuspension: null,
     resumeYieldSettled: false,
-    maxSteps: 5,
     modelId: 'test-model',
     turnGuards: { observe },
     ...overrides,
@@ -71,15 +70,14 @@ describe('completed-step outcome classification', () => {
     expect(observe).not.toHaveBeenCalled();
   });
 
-  it('lets a healthy ask_user yield at the final permitted step without consulting guards', () => {
-    const { outcome, observe } = classify(toolResult(ASK_USER_TOOL_NAME), { maxSteps: 1 });
+  it('lets a healthy ask_user yield without consulting guards', () => {
+    const { outcome, observe } = classify(toolResult(ASK_USER_TOOL_NAME));
     expect(outcome).toEqual({ yieldedToUser: true, guardTrip: null, durableStepError: undefined });
     expect(observe).not.toHaveBeenCalled();
   });
 
-  it('lets suspension take precedence over a yielding tool and the step limit', () => {
+  it('lets suspension take precedence over a yielding tool', () => {
     const { outcome, observe } = classify(toolResult(ASK_USER_TOOL_NAME), {
-      maxSteps: 1,
       pendingSuspension: { kind: 'approval', toolName: ASK_USER_TOOL_NAME, toolCallId: 'call-1' },
     });
     expect(outcome).toEqual({ yieldedToUser: false, guardTrip: null, durableStepError: undefined });
@@ -89,21 +87,27 @@ describe('completed-step outcome classification', () => {
   it('uses the settled history signal instead of the current tool name for approval replay', () => {
     const { outcome, observe } = classify(result({ ...toolResult(), approvalReplay: true }), {
       resumeYieldSettled: true,
-      maxSteps: 1,
     });
     expect(outcome.yieldedToUser).toBe(true);
     expect(outcome.durableStepError).toBeUndefined();
     expect(observe).not.toHaveBeenCalled();
   });
 
+  // RT-3: the step limit is no longer a durable step error, so a completed
+  // tool step commits normally and a guard trip keeps its own kind.
+  it('commits a healthy tool step without a durable error', () => {
+    const { outcome } = classify(toolResult());
+    expect(outcome.durableStepError).toBeUndefined();
+  });
+
   it.each([
-    ['repetition_detected', 'step_limit_exceeded'],
-    ['tool_failures_exceeded', 'tool_failures_exceeded'],
-  ] as const)('preserves %s precedence at the step limit', (kind, expected) => {
+    'repetition_detected',
+    'tool_failures_exceeded',
+  ] as const)('keeps a %s guard trip as the step error', (kind) => {
     const trip = { kind, reasonCode: 'test-guard' };
-    const { outcome, observe } = classify(toolResult(), { maxSteps: 1 }, trip);
+    const { outcome, observe } = classify(toolResult(), {}, trip);
     expect(outcome.guardTrip).toBe(trip);
-    expect(outcome.durableStepError?.kind).toBe(expected);
+    expect(outcome.durableStepError?.kind).toBe(kind);
     expect(observe).toHaveBeenCalledTimes(1);
   });
 

@@ -1299,7 +1299,9 @@ describe('runAgentTurn resumable coordinator', () => {
     if (!result.ok) expect(result.error.kind).toBe('step_limit_exceeded');
     expect(model.calls).toHaveLength(1);
     expect(durability.checkpoints[0]?.maxSteps).toBe(1);
-    expect(durability.checkpoints.at(-1)?.terminalError?.kind).toBe('step_limit_exceeded');
+    // RT-3: the limit's last step commits like any other, so nothing is lost.
+    expect(durability.checkpoints.at(-1)).toMatchObject({ stepIndex: 1 });
+    expect(durability.checkpoints.at(-1)?.terminalError).toBeUndefined();
 
     const shouldNotRun = runner(() => stepResult());
     const resumed = await runAgentTurn(
@@ -1311,6 +1313,17 @@ describe('runAgentTurn resumable coordinator', () => {
     if (!resumed.ok) expect(resumed.error.kind).toBe('step_limit_exceeded');
     expect(shouldNotRun.calls).toHaveLength(0);
     expect(durability.checkpoints.at(-1)?.maxSteps).toBe(1);
+
+    // A Continue grants another allowance of the frozen size: step 2 runs.
+    const continued = runner(() => stepResult());
+    const granted = await runAgentTurn(
+      baseInput(),
+      basePorts({ modelStepRunner: continued, turnDurability: durability }),
+      { stepAllowanceGrants: 1 }
+    );
+    expect(granted.ok, JSON.stringify(granted)).toBe(true);
+    expect(continued.calls).toHaveLength(1);
+    expect(continued.calls[0]?.maxSteps).toBe(2);
   });
 
   it('completes the turn when a resolved ask_user call yields to the user', async () => {
@@ -2193,6 +2206,46 @@ describe('runAgentTurn interruption reason', () => {
       reason: 'model stream stalled after partial model output',
       billing: { status: 'unknown_after_interrupt' },
     });
+  });
+});
+
+describe('a stall on a resend-safe route (RT-3)', () => {
+  const bedrockPorts = (modelStepRunner: ModelStepRunner, durability = createInMemoryTurnDurability()) =>
+    basePorts({
+      modelStepRunner,
+      turnDurability: durability,
+      providerDescriptor: {
+        describe: async ({ modelId }) => ({
+          providerId: 'bedrock',
+          modelId,
+          keyReference: 'keychain:provider:bedrock',
+          options: {},
+        }),
+      },
+    });
+
+  it('ends the step as model_unreachable when no tool call was dispatched, without failing the run', async () => {
+    const durability = createInMemoryTurnDurability();
+    const failRun = vi.spyOn(durability, 'failModelAttemptAndRun');
+    const model = runner(() => {
+      throw new ModelStreamStallError(600_000);
+    });
+    const result = await runAgentTurn(baseInput(), bedrockPorts(model, durability));
+    expect(result).toMatchObject({ ok: false, error: { kind: 'model_unreachable' } });
+    // Never re-sent inside the step: the runtime recovers it from the checkpoint.
+    expect(model.calls).toHaveLength(1);
+    expect(durability.attempts[0]).toMatchObject({ status: 'interrupted', certainty: 'unknown' });
+    expect(failRun).not.toHaveBeenCalled();
+  });
+
+  it('ends the step as model_outcome_unknown once a tool call was dispatched', async () => {
+    const model = runner((input) => {
+      input.onToolExecutionStart?.();
+      throw new ModelStreamStallError(600_000);
+    });
+    const result = await runAgentTurn(baseInput(), bedrockPorts(model));
+    expect(result).toMatchObject({ ok: false, error: { kind: 'model_outcome_unknown' } });
+    expect(model.calls).toHaveLength(1);
   });
 });
 
