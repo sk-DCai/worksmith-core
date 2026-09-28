@@ -13,8 +13,16 @@ import type { ApprovalPosture } from './agent.js';
  * exactly that action's effect. The label is only what the person saw and what
  * reads back as their answer.
  *
- * FULL ACCESS IS NOT HERE. A posture effect is typed to exclude `full-access`,
- * so no set-up card can grant it; L7-4 adds it behind its own confirm.
+ * FULL ACCESS HAS ONE PATH. A posture effect is typed to exclude
+ * `full-access`; the only action that can reach it is the posture card's
+ * third option, whose own effect (`confirm-full-access`) the renderer sends
+ * only from the card's confirm state, and the trusted side refuses unless the
+ * answered kind proposes it (L7-4).
+ *
+ * THE KIND CARD COMES FIRST (L7-4). Choosing a kind runs L6-1's trusted
+ * applier (skills, instructions, folder, model) and writes the kind's
+ * description; "Something else" writes nothing and hands over to the purpose
+ * question.
  *
  * TONE IS A FIXED SENTENCE (CL-634 ruling 1). A tone action appends one
  * sentence from this catalogue to the agent's instructions: the app writes it
@@ -22,7 +30,7 @@ import type { ApprovalPosture } from './agent.js';
  * SKIP IS AN ACTION (ruling 5): each card has one that writes nothing.
  */
 
-export const ONBOARDING_CARD_IDS = ['setup.posture', 'setup.tone'] as const;
+export const ONBOARDING_CARD_IDS = ['setup.posture', 'setup.tone', 'setup.kind'] as const;
 export const onboardingCardIdSchema = z.enum(ONBOARDING_CARD_IDS);
 export type OnboardingCardId = z.infer<typeof onboardingCardIdSchema>;
 
@@ -34,17 +42,71 @@ export const ONBOARDING_ACTION_IDS = [
   'setup.tone.warm',
   'setup.tone.formal',
   'setup.tone.skip',
+  'setup.kind.website',
+  'setup.kind.spreadsheets',
+  'setup.kind.invoices',
+  'setup.kind.other',
+  'setup.kind.skip',
+  'setup.posture.full-access',
 ] as const;
 export const onboardingActionIdSchema = z.enum(ONBOARDING_ACTION_IDS);
 export type OnboardingActionId = z.infer<typeof onboardingActionIdSchema>;
 
 /**
+ * The kinds of specialist the kind card offers (L7-4). These are catalogue
+ * literals because the kind data lives in `@worksmith/skills`, which depends on
+ * this package; a desktop test pins every field here to the loaded kinds and
+ * each pack's required tools.
+ */
+export const ONBOARDING_KIND_IDS = ['website', 'spreadsheets', 'invoices'] as const;
+export type OnboardingKindId = (typeof ONBOARDING_KIND_IDS)[number];
+
+export interface OnboardingKind {
+  readonly id: OnboardingKindId;
+  /** The kind's name, as the card shows it. */
+  readonly label: string;
+  /** Its packs need `code.run`, so it does nothing useful until Full access. */
+  readonly needsCode: boolean;
+  /** Its proposed posture is Full access, so the posture card offers it. */
+  readonly proposesFullAccess: boolean;
+  /** The model family the kind asks for (the applier pins it when it can). */
+  readonly modelId: string;
+}
+
+export const ONBOARDING_KINDS: Readonly<Record<OnboardingKindId, OnboardingKind>> = {
+  website: {
+    id: 'website',
+    label: 'Website',
+    needsCode: false,
+    proposesFullAccess: true,
+    modelId: 'claude-opus-5-5',
+  },
+  spreadsheets: {
+    id: 'spreadsheets',
+    label: 'Spreadsheets',
+    needsCode: true,
+    proposesFullAccess: true,
+    modelId: 'claude-opus-5-5',
+  },
+  invoices: {
+    id: 'invoices',
+    label: 'Invoices',
+    needsCode: true,
+    proposesFullAccess: true,
+    modelId: 'claude-opus-5-5',
+  },
+};
+
+/**
  * What choosing an action writes: a posture (never `full-access`), one fixed
- * tone sentence appended to the instructions, or nothing (`skip`).
+ * tone sentence appended to the instructions, a kind (L6-1's applier), the
+ * confirmed Full access, or nothing (`skip`).
  */
 export type OnboardingEffect =
   | { readonly kind: 'posture'; readonly posture: Exclude<ApprovalPosture, 'full-access'> }
   | { readonly kind: 'tone'; readonly sentence: string }
+  | { readonly kind: 'apply-kind'; readonly kindId: OnboardingKindId }
+  | { readonly kind: 'confirm-full-access' }
   | { readonly kind: 'skip' };
 
 /**
@@ -102,6 +164,13 @@ export const ONBOARDING_CARDS: Readonly<Record<OnboardingCardId, OnboardingCard>
         detail: 'Propose, wait for a yes',
         effect: { kind: 'posture', posture: 'ask-before-changes' },
       },
+      // L7-4: offered only after a kind that proposes it, and sent only from
+      // the card's confirm state.
+      {
+        actionId: 'setup.posture.full-access',
+        label: 'Full access',
+        effect: { kind: 'confirm-full-access' },
+      },
     ],
     skip: {
       actionId: 'setup.posture.skip',
@@ -133,7 +202,34 @@ export const ONBOARDING_CARDS: Readonly<Record<OnboardingCardId, OnboardingCard>
     skip: { actionId: 'setup.tone.skip', label: ONBOARDING_SKIP_LABEL, effect: { kind: 'skip' } },
     allowFreeText: false,
   },
+  'setup.kind': {
+    id: 'setup.kind',
+    title: 'What will I mostly work on?',
+    options: [
+      ...ONBOARDING_KIND_IDS.map(
+        (kindId): OnboardingOption => ({
+          actionId: `setup.kind.${kindId}`,
+          label: ONBOARDING_KINDS[kindId].label,
+          effect: { kind: 'apply-kind', kindId },
+        })
+      ),
+      {
+        actionId: 'setup.kind.other',
+        label: 'Something else',
+        detail: "I'll ask what you need",
+        effect: { kind: 'skip' },
+      },
+    ],
+    skip: { actionId: 'setup.kind.skip', label: ONBOARDING_SKIP_LABEL, effect: { kind: 'skip' } },
+    allowFreeText: false,
+  },
 };
+
+/** The kind a kind-card answer chose, or null ("Something else", the ✕, or another card). */
+export function onboardingKindOf(actionId: string): OnboardingKind | null {
+  const kindId = ONBOARDING_KIND_IDS.find((id) => actionId === `setup.kind.${id}`);
+  return kindId === undefined ? null : ONBOARDING_KINDS[kindId];
+}
 
 /**
  * The option a click names, or null when the pair is not in the catalogue — a
@@ -227,6 +323,8 @@ export const onboardingActionResultSchema = z.discriminatedUnion('outcome', [
         'card_not_open',
         'card_answered',
         'instructions_full',
+        'not_offered',
+        'kind_unavailable',
       ]),
     })
     .strict(),
@@ -249,5 +347,8 @@ export const ONBOARDING_REFUSAL_TEXT: Readonly<
   card_answered: 'This question was already answered another way.',
   instructions_full:
     "Its instructions are at their 2,000-character limit, so the tone wasn't added. Shorten them in the agent's settings, or choose Skip.",
+  not_offered: "Full access isn't offered for this agent, so nothing was changed.",
+  kind_unavailable:
+    "That kind couldn't be set up just now, so nothing was changed. Try again, or choose Something else.",
   not_saved: "That didn't save. Try again.",
 };

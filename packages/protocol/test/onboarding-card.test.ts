@@ -16,15 +16,15 @@ import {
  * here, by the app, and never by the words on the card.
  */
 describe('the onboarding card catalogue', () => {
-  it('is closed: two cards, seven actions (a skip each), each action on exactly one card', () => {
-    expect(Object.keys(ONBOARDING_CARDS)).toEqual(['setup.posture', 'setup.tone']);
+  it('is closed: three cards, a skip each, each action on exactly one card', () => {
+    expect(Object.keys(ONBOARDING_CARDS)).toEqual(['setup.posture', 'setup.tone', 'setup.kind']);
     const onCards = Object.values(ONBOARDING_CARDS).flatMap((card) => [
       ...card.options.map((option) => option.actionId),
       card.skip.actionId,
     ]);
     expect([...onCards].sort()).toEqual([...ONBOARDING_ACTION_IDS].sort());
     expect(new Set(onCards).size).toBe(onCards.length);
-    expect(onboardingActionIdSchema.safeParse('setup.posture.full-access').success).toBe(false);
+    expect(onboardingActionIdSchema.safeParse('setup.posture.always').success).toBe(false);
   });
 
   /** Full access is L7-4's, behind its confirm — never a set-up card's click. */
@@ -36,6 +36,11 @@ describe('the onboarding card catalogue', () => {
     );
     expect(postures).toEqual(['approve-in-granted', 'ask-before-changes']);
     expect(postures).not.toContain('full-access');
+    // Its one action carries only the confirm effect, which the plain writer refuses.
+    const confirms = Object.values(ONBOARDING_CARDS).flatMap((card) =>
+      card.options.filter((option) => option.effect.kind === 'confirm-full-access')
+    );
+    expect(confirms.map((option) => option.actionId)).toEqual(['setup.posture.full-access']);
   });
 
   // CL-634 ruling 1: tone is one fixed catalogue sentence, never model words.
@@ -70,7 +75,8 @@ describe('the onboarding card catalogue', () => {
     );
     expect(onboardingAction('setup.posture', 'setup.tone.brief')).toBeNull();
     expect(onboardingAction('setup.kind', 'setup.posture.approve-in-granted')).toBeNull();
-    expect(onboardingAction('setup.posture', 'setup.posture.full-access')).toBeNull();
+    expect(onboardingAction('setup.kind', 'setup.posture.full-access')).toBeNull();
+    expect(onboardingAction('setup.folder', 'setup.posture.skip')).toBeNull();
   });
 });
 
@@ -94,7 +100,8 @@ describe('the setup-card transcript part', () => {
 
   it('refuses an unknown card, and words standing in for the catalogue', () => {
     expect(
-      transcriptSetupCardPartSchema.safeParse({ type: 'setup-card', cardId: 'setup.kind' }).success
+      transcriptSetupCardPartSchema.safeParse({ type: 'setup-card', cardId: 'setup.folder' })
+        .success
     ).toBe(false);
     // The card's words come from the catalogue; a part may not carry its own.
     expect(
