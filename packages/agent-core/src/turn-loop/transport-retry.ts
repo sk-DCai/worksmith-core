@@ -9,7 +9,8 @@
 // no tool call of the step has been dispatched (see `isRetryableTransportFailure`).
 // The managed route, a step whose tool call was dispatched, a stall, a provider
 // verdict about the request (4xx) and the local fragment-limit refusal are never
-// retried here. A committed effect is never re-run: the retry resends the
+// retried here. (RT-3: a stall on a resend-safe route is recovered from the
+// checkpoint by the runtime instead, `stallTurnErrorKind`.) A committed effect is never re-run: the retry resends the
 // step's model call from its checkpoint, whose tool results are already durable.
 
 import { isResendSafeRoute, type RunAdmissionLane } from '@worksmith/protocol';

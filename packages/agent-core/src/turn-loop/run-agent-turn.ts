@@ -10,7 +10,7 @@ import { createTurnCompaction } from './boundary-compaction.js';
 import { type CapabilityEpoch, capabilityEpochTracker } from './capability-epoch.js';
 import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
 import { compactionTasks } from './compaction-task.js';
-import { classifyFailedDispatch } from './failed-dispatch.js';
+import { classifyFailedDispatch, stallTurnErrorKind } from './failed-dispatch.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -278,6 +278,7 @@ export async function runAgentTurn(
   }
 
   const turnGuards = createTurnGuards();
+  const stepLimit = checkpoint.maxSteps * (1 + (options.stepAllowanceGrants ?? 0));
   let currentCheckpoint: TurnCheckpoint = checkpoint;
   let overflowRetries = 0;
   while (true) {
@@ -286,7 +287,7 @@ export async function runAgentTurn(
     currentCheckpoint = await takeRelayedMessages(ports.turnDurability, currentCheckpoint);
     const resumeUiMessage = approvalResumeUiMessage(currentCheckpoint);
     // Approval replay settles existing calls without spending a model step.
-    if (!resumeUiMessage && modelStepCount(currentCheckpoint.steps) >= currentCheckpoint.maxSteps) {
+    if (!resumeUiMessage && modelStepCount(currentCheckpoint.steps) >= stepLimit) {
       return err(safeTurnError('step_limit_exceeded'));
     }
 
@@ -373,7 +374,7 @@ export async function runAgentTurn(
               : {}),
             ...routedDispatch(turn, currentCheckpoint, resumeUiMessage !== undefined),
             priorSteps: currentCheckpoint.steps,
-            maxSteps: currentCheckpoint.maxSteps,
+            maxSteps: stepLimit,
             tools,
             activeTools: currentCheckpoint.activeTools,
             maxOutputTokens: currentCheckpoint.maxOutputTokens,
@@ -475,7 +476,10 @@ export async function runAgentTurn(
           failure: modelFailure,
           duringCallCancellation: duringCallCancellation !== null,
         });
-        if (streamStalled && !duringCallCancellation) {
+        const stallKind = streamStalled
+          ? stallTurnErrorKind(dispatchProvider.providerId, toolCallDispatched)
+          : undefined;
+        if (stallKind === 'model_stream_failed' && !duringCallCancellation) {
           await ports.turnDurability.failModelAttemptAndRun({
             ...interruption,
             error: safeTurnError('model_stream_failed'),
@@ -515,13 +519,9 @@ export async function runAgentTurn(
         ) {
           return err(safeTurnError('tool_lifecycle_failed'));
         }
-        // A watchdog fire is not an outcome that needs human reconciliation:
-        // the stream provably never completed, so the turn has failed. Keep its
-        // billing unknown without parking the whole run in outcome_unknown
-        // (which would leave the task UI non-terminal).
-        if (streamStalled) {
-          return err(safeTurnError('model_stream_failed'));
-        }
+        // RT-3: a watchdog fire is recovered from the checkpoint, never re-sent
+        // here (`stallTurnErrorKind`); off a resend-safe route it fails the turn.
+        if (stallKind) return err(safeTurnError(stallKind));
         // A refused reservation is a workspace DECISION, and nothing about it
         // changes inside this run: a retry would only mint a second refused
         // attempt and a second identical row. Stop here, under the kind that
@@ -730,7 +730,6 @@ export async function runAgentTurn(
       steps,
       pendingSuspension,
       resumeYieldSettled,
-      maxSteps: currentCheckpoint.maxSteps,
       modelId: dispatchProvider.modelId,
       turnGuards,
     });

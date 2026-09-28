@@ -1,5 +1,4 @@
 import { safeTurnError } from './safe-errors.js';
-import { modelStepCount } from './tool-step-outcome.js';
 import { finishReasonError, liveToolStepHasFailure } from './turn-checkpoint.js';
 import type { TurnGuards } from './turn-guards.js';
 import { liveStepYieldsTurnToUser } from './turn-yield.js';
@@ -11,7 +10,6 @@ export function classifyCompletedStep({
   steps,
   pendingSuspension,
   resumeYieldSettled,
-  maxSteps,
   modelId,
   turnGuards,
 }: {
@@ -19,7 +17,6 @@ export function classifyCompletedStep({
   readonly steps: readonly StepSnapshot[];
   readonly pendingSuspension: SuspensionInfo | null;
   readonly resumeYieldSettled: boolean;
-  readonly maxSteps: number;
   readonly modelId: string;
   readonly turnGuards: TurnGuards;
 }) {
@@ -43,12 +40,6 @@ export function classifyCompletedStep({
       : stepResult.finishReason === 'tool-calls'
         ? liveStepYieldsTurnToUser(stepResult)
         : stepResult.finishReason === 'stop' && resumeYieldSettled);
-  const reachedStepLimit =
-    stepResult.finishReason === 'tool-calls' &&
-    !pendingSuspension &&
-    !unresolvedToolFailure &&
-    !yieldedToUser &&
-    modelStepCount(steps) >= maxSteps;
   // Not consulted for a step that is already terminal for another reason: a
   // suspended approval reports no text and calls nothing, and reading it as
   // "the model said nothing" would log the wrong cause for a healthy pause.
@@ -65,14 +56,17 @@ export function classifyCompletedStep({
   // tool-calls shapes keep their more specific kinds. What must never happen
   // again is a failing finish reason reaching the commit as a plain terminal
   // finish, because that writes the run `completed` (F-22).
+  //
+  // RT-3: reaching the step limit is NOT one of them. The limit's last step
+  // commits like any other, so its tool results are durable, and the loop's
+  // step-limit check then ends the run segment, which the runtime parks
+  // resumable (`step_limit_reached`) instead of failing it.
   const durableStepError: RunAgentTurnError | undefined = unresolvedToolFailure
     ? safeTurnError('tool_calls_unresolved')
-    : reachedStepLimit && guardTrip?.kind !== 'tool_failures_exceeded'
-      ? safeTurnError('step_limit_exceeded')
-      : pendingSuspension
-        ? undefined
-        : guardTrip
-          ? safeTurnError(guardTrip.kind)
-          : (finishReasonError(stepResult.finishReason) ?? undefined);
+    : pendingSuspension
+      ? undefined
+      : guardTrip
+        ? safeTurnError(guardTrip.kind)
+        : (finishReasonError(stepResult.finishReason) ?? undefined);
   return { yieldedToUser, guardTrip, durableStepError };
 }

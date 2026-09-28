@@ -9,9 +9,11 @@ import type { TurnCompactionOptions } from './turn-compaction.js';
  * Step ceiling for one turn. A step is one provider generation plus that
  * generation's tool batch, so this bounds how many times a run may loop through
  * the model — the runaway-cost guard. Raised from 50 for genuinely long agentic
- * work: hitting it is a HARD failure (`step_limit_exceeded` terminalizes the
- * turn and discards the work), so a ceiling low enough to be reached by real
- * multi-file work is a bug, not a safety net. Cost is bounded by three other
+ * work. Since RT-3 hitting it PAUSES a job rather than failing it: the last
+ * step commits, the run parks resumable (`step_limit_reached`), and the
+ * person's Continue grants another allowance (`stepAllowanceGrants`). A run
+ * with no job to park still fails, so a ceiling low enough to be reached by
+ * real multi-file work is a bug, not a safety net. Cost is bounded by three other
  * controls that fire long before this one — per-step `maxOutputTokens`, the
  * inactivity watchdog, and user cancellation — and typical turns settle in well
  * under twenty steps, so raising the ceiling changes worst-case spend only for
@@ -41,6 +43,12 @@ export const DEFAULT_MAX_OVERFLOW_RETRIES = 2;
 export interface RunAgentTurnOptions {
   readonly maxOutputTokens?: number;
   readonly maxSteps?: number;
+  /**
+   * RT-3: how many further step allowances this run was granted, one per
+   * Continue. The limit is the checkpoint's `maxSteps` times one plus this, so
+   * the frozen checkpoint (whose hash includes `maxSteps`) never changes.
+   */
+  readonly stepAllowanceGrants?: number;
   readonly maxModelAttempts?: number;
   readonly digestLimit?: number;
   readonly now?: () => number;

@@ -17,6 +17,7 @@ export const publicErrorCodeSchema = z.enum([
   'spend_ceiling_reached',
   'model_unpriced',
   'progress_stalled',
+  'step_limit_reached',
   'runtime_unavailable',
   'model_unreachable',
   'stream_gap',
@@ -160,6 +161,16 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    */
   progress_stalled: {
     message: 'The agent stopped making progress, so this run was ended.',
+    retryable: false,
+  },
+  /**
+   * RT-3 (D1): the run used its whole step allowance without finishing. A job
+   * parks resumable instead and never shows this; a run with no job to park
+   * ends here. Not the product breaking, and not retryable: the same request
+   * would spend the same allowance again.
+   */
+  step_limit_reached: {
+    message: 'Stopped after 120 steps without finishing.',
     retryable: false,
   },
   runtime_unavailable: {

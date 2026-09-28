@@ -1,3 +1,4 @@
+import { isResendSafeRoute } from '@worksmith/protocol';
 import {
   classifyModelInterruption,
   dispatchError,
@@ -58,4 +59,22 @@ export function classifyFailedDispatch(input: FailedDispatchInput) {
     interruptionCause
   );
   return { modelFailure, preAcceptanceRejection, interruptionCause };
+}
+
+/**
+ * RT-3: how a watchdog stall ends the step. A stall is never re-sent inside the
+ * step; on a resend-safe route (own-key Bedrock, local) it is recovered from the
+ * checkpoint instead. With no tool call of the step dispatched it is
+ * `model_unreachable`, which the runtime re-queues as a C1 recovery episode
+ * under the L1-8a bound. With one dispatched it is `model_outcome_unknown`,
+ * which goes through the same crash-repair path an app crash takes, so a
+ * committed effect is reused and never re-run. Any other route (managed) keeps
+ * failing the run (D5).
+ */
+export function stallTurnErrorKind(
+  providerId: string,
+  toolCallDispatched: boolean
+): 'model_unreachable' | 'model_outcome_unknown' | 'model_stream_failed' {
+  if (!isResendSafeRoute(providerId)) return 'model_stream_failed';
+  return toolCallDispatched ? 'model_outcome_unknown' : 'model_unreachable';
 }
