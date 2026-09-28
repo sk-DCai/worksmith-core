@@ -47,6 +47,15 @@ export type OnboardingEffect =
   | { readonly kind: 'tone'; readonly sentence: string }
   | { readonly kind: 'skip' };
 
+/**
+ * The description every new agent is born with, until it describes itself
+ * (L7-2 PR B). The driver reads an EXACT match of it as "not yet described",
+ * and only to decide when to draw the first set-up card; the card and answer
+ * rows are the record of progress, so setting this text again later restarts
+ * nothing.
+ */
+export const ONBOARDING_SEED_DESCRIPTION = 'Still being set up.';
+
 /** The words a skip reads as, in the person's answer row. */
 export const ONBOARDING_SKIP_LABEL = 'Skip';
 

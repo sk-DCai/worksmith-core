@@ -79,7 +79,17 @@ const agentMutableFields = {
  * A creation request: every mutable field is required, and the server assigns the
  * identity/timestamps. `paused` is not creatable — a new agent is always active.
  */
-export const agentCreateRequestSchema = z.object(agentMutableFields).strict();
+export const agentCreateRequestSchema = z
+  .object({
+    ...agentMutableFields,
+    /**
+     * L7-2: `false` creates the agent WITHOUT the in-conversation set-up (L7-6's
+     * created agents, and the offline fallback that runs the local script).
+     * Not a column: it only decides whether the create starts the driver.
+     */
+    onboard: z.literal(false).optional(),
+  })
+  .strict();
 export type AgentCreateRequest = z.infer<typeof agentCreateRequestSchema>;
 
 /**
