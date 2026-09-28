@@ -229,3 +229,22 @@ export const onboardingActionResultSchema = z.discriminatedUnion('outcome', [
     .strict(),
 ]);
 export type OnboardingActionResult = z.infer<typeof onboardingActionResultSchema>;
+
+type OnboardingRefusalReason = Extract<OnboardingActionResult, { outcome: 'refused' }>['reason'];
+
+/**
+ * What a set-up card says when its click did not take effect (#451 D6): one
+ * plain sentence per refusal the writer returns, and one for a click that never
+ * reached it. The card reopens beside it, so the person can choose again.
+ */
+export const ONBOARDING_REFUSAL_TEXT: Readonly<
+  Record<OnboardingRefusalReason | 'not_saved', string>
+> = {
+  unknown_action: "That choice isn't available any more.",
+  agent_not_found: "This agent isn't here any more, so nothing was changed.",
+  card_not_open: "This question isn't open any more, so nothing was changed.",
+  card_answered: 'This question was already answered another way.',
+  instructions_full:
+    "Its instructions are at their 2,000-character limit, so the tone wasn't added. Shorten them in the agent's settings, or choose Skip.",
+  not_saved: "That didn't save. Try again.",
+};
