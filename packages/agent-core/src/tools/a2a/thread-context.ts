@@ -110,25 +110,44 @@ export function buildThreadContextPrompt(input: ThreadContextPromptInput): strin
   lines.push('', `${input.senderName} now says:`, wrapUntrusted(input.message), '');
   const attachments = input.attachments ?? [];
   if (attachments.length > 0) {
-    // The ids are Worksmith's and go outside the wrapper, so the recipient can
-    // copy them into `read_handover` exactly; each name is the sender's words
-    // and stays inside it, flattened to one line.
     lines.push(
       `${input.senderName} handed you ${attachments.length === 1 ? 'a file' : `${attachments.length} files`} with this message. Read one with read_handover, giving its artifactId and version exactly as listed:`
     );
-    for (const attachment of attachments) {
-      lines.push(
-        `- artifactId ${attachment.artifactId}, version ${attachment.version}: ${wrapUntrusted(flattenName(attachment.name))}`
-      );
-    }
-    lines.push('');
+    lines.push(...handedOverFileLines(attachments), '');
   }
   lines.push(
     input.expectReply
-      ? `Answer ${input.senderName}. Whatever you say in reply is written back into this thread, so address it to ${input.senderName} directly and keep it to what they asked for.`
+      ? `Answer ${input.senderName}. Whatever you say in reply is written back into this thread, so address it to ${input.senderName} directly and keep it to what they asked for. ${DATA_AS_FILES_SENTENCE(input.senderName)}`
       : `${input.senderName} did not ask for an answer. Do whatever this needs on your side; anything you say is still written back into the thread, so keep it short.`
   );
   return lines.join('\n');
+}
+
+/**
+ * L8-3: figures travel as files, never as a long reply. A reply is cut at
+ * 8,000 characters, and a table retyped into prose loses its numbers; a file the
+ * recipient publishes itself is handed to the asker with its reply (L8-2).
+ */
+export const DATA_AS_FILES_SENTENCE = (senderName: string): string =>
+  `If your answer includes tables or figures, put them in a data file you publish yourself (CSV, JSON or a workbook), then summarise it here and name the file: the files you make while answering are handed to ${senderName} with your reply.`;
+
+/**
+ * One line per handed-over version: the ids are Worksmith's and go outside the
+ * wrapper, so the reader can copy them into `read_handover` exactly; each name
+ * is the sender's words and stays inside it, flattened to one line.
+ */
+export function handedOverFileLines(
+  attachments: readonly ThreadContextAttachment[]
+): readonly string[] {
+  return attachments.map(
+    (attachment) =>
+      `- artifactId ${attachment.artifactId}, version ${attachment.version}: ${untrustedFileName(attachment.name)}`
+  );
+}
+
+/** A handed-over file's name as prompt text: one bounded line, wrapped as untrusted. */
+export function untrustedFileName(name: string): string {
+  return wrapUntrusted(flattenName(name));
 }
 
 /** One line, bounded: a file name is echoed, never rendered as text that runs on. */

@@ -13,12 +13,31 @@ import {
   UNTRUSTED_AGENT_MESSAGE_NOTICE,
   UNTRUSTED_AGENT_MESSAGE_OPEN,
   UNTRUSTED_AGENT_MESSAGE_TAG,
+  untrustedFileName,
 } from './thread-context.js';
+
+/**
+ * One file handed over with an answer (L8-2): an exact version granted to the
+ * asker, which it reads with `read_handover` by `artifactId` and `version`.
+ * A type alias, not an interface, so the result stays a JSON value.
+ */
+export type RequestAnswerArtifact = {
+  /** The colleague's own file name: NOT trusted, so the result carries it wrapped. */
+  readonly name: string;
+  readonly kind: 'file' | 'folder';
+  readonly artifactId: string;
+  readonly version: number;
+};
 
 /** How a wait ended, with what the result needs to say. */
 export type RequestAnswer =
   /** The colleague answered: its reply run's closing words, or a message it sent back (Q3). */
-  | { readonly kind: 'reply' | 'explicit'; readonly body: string }
+  | {
+      readonly kind: 'reply' | 'explicit';
+      readonly body: string;
+      /** The files that came with the answer (L8-2), newest first. */
+      readonly artifacts: readonly RequestAnswerArtifact[];
+    }
   /** The colleague's run finished without a word. */
   | { readonly kind: 'empty' }
   /** The colleague's run failed or was stopped; `reason` is the app's notice. */
@@ -32,14 +51,28 @@ export type RequestAnswerResult =
       readonly answered: true;
       readonly from: string;
       readonly reply: string;
-      /** Files handed over with the answer (L8-2); empty until that lands. */
-      readonly artifacts: readonly never[];
+      /** Files handed over with the answer (L8-2). A checkpoint from before L8-2 carries []. */
+      readonly artifacts: readonly RequestAnswerArtifact[];
     }
   | {
       readonly answered: false;
       readonly reason: 'no-reply' | 'failed' | 'deadline' | 'person-spoke';
       readonly note: string;
     };
+
+/**
+ * What a defensively cut A2A body ends with (L8-3): the ask, a message sent
+ * back, and this re-slice are already bounded upstream, so it should never show;
+ * when it does, it says only what happened. The desktop clamp uses it too.
+ */
+export const MESSAGE_CLAMP_NOTE = `\n\n[Message cut at ${A2A_LIMITS.bodyCharacters.toLocaleString('en-GB')} characters.]`;
+
+/** A body within the thread bound, never cut without the note. */
+function withinBound(body: string): string {
+  return body.length <= A2A_LIMITS.bodyCharacters
+    ? body
+    : `${body.slice(0, A2A_LIMITS.bodyCharacters - MESSAGE_CLAMP_NOTE.length)}${MESSAGE_CLAMP_NOTE}`;
+}
 
 export function requestAnswerResult(input: {
   readonly from: string;
@@ -53,10 +86,13 @@ export function requestAnswerResult(input: {
         answered: true,
         from,
         reply: `${UNTRUSTED_AGENT_MESSAGE_NOTICE}\n${UNTRUSTED_AGENT_MESSAGE_OPEN}${escapeDelimiterTags(
-          answer.body.slice(0, A2A_LIMITS.bodyCharacters),
+          withinBound(answer.body),
           [UNTRUSTED_AGENT_MESSAGE_TAG]
         )}${UNTRUSTED_AGENT_MESSAGE_CLOSE}`,
-        artifacts: [],
+        artifacts: answer.artifacts.map((artifact) => ({
+          ...artifact,
+          name: untrustedFileName(artifact.name),
+        })),
       };
     case 'empty':
       return {

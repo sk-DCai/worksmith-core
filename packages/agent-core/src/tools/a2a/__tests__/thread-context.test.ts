@@ -91,4 +91,16 @@ describe('the closing instruction matches what was asked for', () => {
     expect(prompt).toContain('did not ask for an answer');
     expect(prompt).toContain('written back into the thread');
   });
+
+  // L8-3: figures travel as a file the recipient publishes, which L8-2 hands to
+  // the asker with the reply; only an answer that is owed says so.
+  it('tells a recipient that owes an answer to send tables and figures as a data file', () => {
+    const owed = buildThreadContextPrompt({ ...base, message: 'send the price list' });
+    expect(owed).toContain(
+      'If your answer includes tables or figures, put them in a data file you publish yourself (CSV, JSON or a workbook)'
+    );
+    expect(owed).toContain('handed to Atlas with your reply');
+    const fyi = buildThreadContextPrompt({ ...base, message: 'fyi', expectReply: false });
+    expect(fyi).not.toContain('data file');
+  });
 });

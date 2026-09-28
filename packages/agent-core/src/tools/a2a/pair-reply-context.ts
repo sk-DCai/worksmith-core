@@ -45,6 +45,8 @@
 import type { ModelMessage } from 'ai';
 import { escapeDelimiterTags } from '../../shared/untrusted-text.js';
 import {
+  handedOverFileLines,
+  type ThreadContextAttachment,
   UNTRUSTED_AGENT_MESSAGE_CLOSE,
   UNTRUSTED_AGENT_MESSAGE_NOTICE,
   UNTRUSTED_AGENT_MESSAGE_OPEN,
@@ -115,6 +117,8 @@ export const PAIR_REPLY_RECORD_NOTE =
 export interface PairReplyAnswer {
   readonly from: 'peer' | 'app';
   readonly body: string;
+  /** Files the peer handed over with this answer (L8-2), granted to this agent. */
+  readonly attachments?: readonly ThreadContextAttachment[];
 }
 
 /** One message THIS conversation sent, with what the ledger ties to it. */
@@ -186,6 +190,7 @@ export function buildPairReplyContextMessages(
       for (const answer of ask.answers) {
         if (answer.from === 'peer') {
           lines.push(`${exchange.peerName} answered:`, wrapUntrusted(answer.body));
+          lines.push(...handedOverLines(exchange.peerName, answer.attachments ?? []));
         } else {
           lines.push('Worksmith noted:', answer.body);
         }
@@ -222,7 +227,14 @@ function withinBlockBudget(exchanges: readonly PairReplyExchange[]): readonly Pa
       const ask = window[index];
       if (ask === undefined) continue;
       const cost =
-        ask.body.length + ask.answers.reduce((total, answer) => total + answer.body.length, 0);
+        ask.body.length +
+        ask.answers.reduce(
+          (total, answer) =>
+            total +
+            answer.body.length +
+            handedOverLines('', answer.attachments ?? []).join('\n').length,
+          0
+        );
       if (spent + cost > PAIR_REPLY_CONTEXT_LIMITS.blockCharacters) break;
       spent += cost;
       asks.unshift(ask);
@@ -240,9 +252,21 @@ function withinBlockBudget(exchanges: readonly PairReplyExchange[]): readonly Pa
 function clampAsk(ask: PairReplyAsk): PairReplyAsk {
   return {
     body: clampMessage(ask.body),
-    answers: ask.answers.map((answer) => ({ from: answer.from, body: clampMessage(answer.body) })),
+    answers: ask.answers.map((answer) => ({ ...answer, body: clampMessage(answer.body) })),
     owed: ask.owed,
   };
+}
+
+/** The files an answer handed over, as `read_handover` takes them (L8-2); none, no lines. */
+function handedOverLines(
+  peerName: string,
+  attachments: readonly ThreadContextAttachment[]
+): readonly string[] {
+  if (attachments.length === 0) return [];
+  return [
+    `${peerName} handed you ${attachments.length === 1 ? 'a file' : `${attachments.length} files`} with this answer. Read one with read_handover, giving its artifactId and version exactly as listed:`,
+    ...handedOverFileLines(attachments),
+  ];
 }
 
 /** Clamp one relayed message, disclosing the cut rather than hiding it. */
