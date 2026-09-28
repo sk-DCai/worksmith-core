@@ -65,6 +65,15 @@ export const memoryItemSchema = z
     writtenBy: z.enum(['user', 'agent']),
     pinned: z.boolean(),
     provenance: memoryItemDeepLinkSchema.optional(),
+    /**
+     * L8-4: set when this fact is shared on a project, naming it, so the person
+     * sees which facts the agent's colleagues on that project also recall.
+     * Absent on the agent's own facts (and on every row read before L8-4).
+     */
+    sharedProject: z
+      .object({ name: z.string().min(1).max(200) })
+      .strict()
+      .optional(),
     status: memoryItemStatusSchema,
     version: nonnegativeSafeIntegerSchema,
     createdAt: isoTimestampSchema,

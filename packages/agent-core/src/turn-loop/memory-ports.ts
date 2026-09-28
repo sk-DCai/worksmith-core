@@ -39,6 +39,12 @@ export interface DurableMemorySnippet {
    * back as the fail-closed default and are fenced.
    */
   readonly provenanceKind?: MemoryProvenanceKind;
+  /**
+   * L8-4: set on a fact shared on the run's project, naming the agent it was
+   * taught to (`self` when that is the recalling agent). The prompt renders
+   * these in their own block, fenced and attributed; absent on the agent's own.
+   */
+  readonly sharedBy?: { readonly agentName: string; readonly self: boolean };
 }
 
 export interface EvidenceMemorySnippet {

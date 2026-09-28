@@ -29,6 +29,7 @@ import {
 } from '@worksmith/protocol';
 import { isMemoryContentEligible } from './content-quality.js';
 import type { MemoryItemDraft } from './memory-store-port.js';
+import { isProjectFact } from './project-fact.js';
 import type { MemoryScope } from './scope.js';
 import { teachDraftFacets } from './teach-shape.js';
 import { EXPLICIT_TEACH_PERSISTENCE_LIMIT, extractTeachCandidates } from './teach-signal.js';
@@ -69,6 +70,11 @@ export interface CurationEvidenceRecord {
    * signal. Generated evidence remains ineligible at every status.
    */
   readonly runStatus?: 'completed' | 'failed' | 'stopped' | 'unknown';
+  /**
+   * L8-4: the project the evidence's run worked on, when it had one. A taught
+   * fact about the project's work is then shared on the project (`project-fact.ts`).
+   */
+  readonly projectId?: string | null;
 }
 
 /** Provenance carried onto a promoted draft (D10 part-level shape). */
@@ -114,8 +120,16 @@ export const CURATION_MAX_PROMOTIONS_PER_CONVERSATION = EXPLICIT_TEACH_PERSISTEN
 // Strip it so the teach grammar sees the raw prompt line.
 const USER_SAID_PREFIX_RE = /^User said:\s*/u;
 
-function evidenceScope(agentId: string): MemoryScope {
-  return { kind: 'agent', agentId };
+/**
+ * Where a taught fact is filed: the agent's own memory, or (L8-4) the project's,
+ * when the run worked on one and the fact is about the project's work. Decided on
+ * content, never phrasing; the person, their preferences and the agent itself
+ * always stay agent-scoped.
+ */
+function evidenceScope(record: CurationEvidenceRecord, content: string): MemoryScope {
+  return record.projectId && isProjectFact(content)
+    ? { kind: 'project', projectId: record.projectId }
+    : { kind: 'agent', agentId: record.agentId };
 }
 
 function messageIdFromRefs(record: CurationEvidenceRecord): string | undefined {
@@ -151,8 +165,10 @@ export function consolidatedProvenance(
 }
 
 function promotionDraft(record: CurationEvidenceRecord, content: string): MemoryItemDraft {
+  const scope = evidenceScope(record, content);
   return {
-    scope: evidenceScope(record.agentId),
+    scope,
+    ...(scope.kind === 'project' ? { authorAgentId: record.agentId } : {}),
     // A stated preference is filed as one (type + category + modality); anything
     // else keeps the conservative fact defaults.
     ...teachDraftFacets(content, { type: 'fact', modality: 'fact' }),

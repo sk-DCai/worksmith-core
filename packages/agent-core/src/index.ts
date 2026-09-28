@@ -25,6 +25,7 @@ export * from './memory/redact-sensitive.js';
 export * from './memory/retrieval/digest-builder.js';
 export * from './memory/retrieval/weight-and-budget.js';
 export * from './memory/scope.js';
+export * from './memory/project-fact.js';
 export * from './memory/teach-shape.js';
 export * from './memory/teach-signal.js';
 export * from './memory/threat-scan.js';

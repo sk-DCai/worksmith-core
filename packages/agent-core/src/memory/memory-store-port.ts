@@ -53,6 +53,12 @@ export const MemoryItemSchema = z
      * unrelated draft constructor, including ones this wave must not touch.
      */
     provenanceKind: memoryProvenanceKindSchema.optional(),
+    /**
+     * L8-4: the agent a PROJECT-scope fact was taught to, so its colleagues see
+     * who noted it and its own memory view can list it. Absent on every other
+     * row (an agent's own facts need no author: the scope already names it).
+     */
+    authorAgentId: z.string().min(1).optional(),
   })
   .strict();
 export type MemoryItem = z.infer<typeof MemoryItemSchema>;

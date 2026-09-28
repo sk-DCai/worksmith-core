@@ -45,6 +45,9 @@ import type {
 } from '../turn-loop/types.js';
 
 export const DURABLE_MEMORY_PROMPT_HEADER = 'Memory (durable, most relevant first):';
+/** L8-4: facts colleagues on this project were taught, each naming who noted it. */
+export const SHARED_MEMORY_PROMPT_HEADER =
+  'Shared on this project (what colleagues on it were told, most relevant first):';
 export const RECENT_EVIDENCE_PROMPT_HEADER = 'Recent work (uncurated - not yet durable memory):';
 export const RECENT_EVIDENCE_PROMPT_POLICY = [
   'Policy: Items below are uncurated recent work.',
@@ -164,6 +167,29 @@ function durableBlock(
   return { lines, anyFenced };
 }
 
+/**
+ * L8-4: facts shared on the project. Always fenced, whoever taught them: a
+ * colleague's memory is another agent's knowledge, never this person's own
+ * instruction. The author's name is roster data and stays outside the fence.
+ */
+function sharedBlock(
+  snippets: readonly DurableMemorySnippet[],
+  limit: number,
+  threatScan: boolean
+): RenderedBlock {
+  const lines: string[] = [];
+  for (const snippet of snippets.slice(0, limit)) {
+    if (snippet.pinnedByUser !== true && !isMemoryContentEligible(snippet.text)) continue;
+    const text = sanitize(snippet.text);
+    const author = sanitize(snippet.sharedBy?.agentName, 60);
+    if (text === null || author === null) continue;
+    const rendered = renderItemText(text, 'external', threatScan);
+    const who = snippet.sharedBy?.self === true ? 'You noted' : `${author} noted`;
+    lines.push(`- ${who}: ${rendered.text}`);
+  }
+  return { lines, anyFenced: lines.length > 0 };
+}
+
 function evidenceBlock(
   snippets: readonly EvidenceMemorySnippet[],
   limit: number,
@@ -205,15 +231,18 @@ export function renderMemoryContextPrompt(input: {
   readonly options?: MemoryContextPromptOptions;
 }): string {
   const threatScan = input.options?.threatScan ?? true;
-  const durable = input.snippets.filter(
+  const durableAll = input.snippets.filter(
     (snippet): snippet is DurableMemorySnippet => snippet.kind !== 'evidence'
   );
+  const durable = durableAll.filter((snippet) => snippet.sharedBy === undefined);
+  const shared = durableAll.filter((snippet) => snippet.sharedBy !== undefined);
   const evidence = input.snippets.filter(
     (snippet): snippet is EvidenceMemorySnippet => snippet.kind === 'evidence'
   );
 
   const durableRendered = durableBlock(durable, input.options?.durableLimit ?? 5, threatScan);
   const evidenceRendered = evidenceBlock(evidence, input.options?.evidenceLimit ?? 5, threatScan);
+  const sharedRendered = sharedBlock(shared, input.options?.durableLimit ?? 5, threatScan);
 
   // A bare header with no items must not reach the prompt: small models parrot
   // the skeleton into their output (observed live 2026-07-22 on a fresh profile).
@@ -228,6 +257,13 @@ export function renderMemoryContextPrompt(input: {
         ...(durableRendered.anyFenced ? [UNTRUSTED_MEMORY_NOTICE] : []),
         durableRendered.lines.join('\n'),
       ].join('\n')
+    );
+  }
+  if (sharedRendered.lines.length > 0) {
+    blocks.push(
+      [SHARED_MEMORY_PROMPT_HEADER, UNTRUSTED_MEMORY_NOTICE, sharedRendered.lines.join('\n')].join(
+        '\n'
+      )
     );
   }
   if (evidenceRendered.lines.length > 0) {
