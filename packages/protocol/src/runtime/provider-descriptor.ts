@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { BEDROCK_SOL_REASONING_EFFORTS } from './effort-capability.js';
+import {
+  BEDROCK_ANTHROPIC_REASONING_EFFORTS,
+  BEDROCK_SOL_REASONING_EFFORTS,
+} from './effort-capability.js';
 import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
 
 /** Credential authority is LOCKED in docs/contracts/w1-runtime.md §5. */
@@ -90,10 +93,40 @@ export const openAIProviderOptionsSchema = commonProviderOptionsSchema
   })
   .strict();
 
+/** The GPT-6 Sol Bedrock profiles, whose effort is Converse `reasoning.effort`. */
+export function isBedrockSolEffortModel(modelId: string): boolean {
+  return modelId === 'us.openai.gpt-6-sol' || modelId === 'global.openai.gpt-6-sol';
+}
+
+/** The Claude Opus 5.5 Bedrock profiles, whose effort drives adaptive thinking (M-1). */
+export function isBedrockAdaptiveEffortModel(modelId: string): boolean {
+  return (
+    modelId === 'global.anthropic.claude-opus-5-5' || modelId === 'us.anthropic.claude-opus-5-5'
+  );
+}
+
+/**
+ * Bedrock reasoning routes that run at 'high' when a run carries no effort of
+ * its own (L2-2e for Sol, M-1 for Opus 5.5, whose own default is 'medium').
+ */
+export function defaultsToHighEffort(providerId: string, modelId: string): boolean {
+  return (
+    providerId === 'bedrock' &&
+    (isBedrockSolEffortModel(modelId) || isBedrockAdaptiveEffortModel(modelId))
+  );
+}
+
 /** Only the GPT-6 Sol Bedrock route accepts this model-specific option. */
 export const bedrockSolProviderOptionsSchema = commonProviderOptionsSchema
   .extend({
     reasoningEffort: z.enum(BEDROCK_SOL_REASONING_EFFORTS).optional(),
+  })
+  .strict();
+
+/** Claude Opus 5.5 on Bedrock: effort only, never 'none' (thinking can't be disabled). */
+export const bedrockAnthropicEffortProviderOptionsSchema = commonProviderOptionsSchema
+  .extend({
+    reasoningEffort: z.enum(BEDROCK_ANTHROPIC_REASONING_EFFORTS).optional(),
   })
   .strict();
 
@@ -137,11 +170,10 @@ const managedProviderOptionsSchema = z
   .strict();
 
 const providerOptionProfile = (providerId: RuntimeProviderId, modelId: string) => {
-  if (
-    providerId === 'bedrock' &&
-    (modelId === 'us.openai.gpt-6-sol' || modelId === 'global.openai.gpt-6-sol')
-  )
+  if (providerId === 'bedrock' && isBedrockSolEffortModel(modelId))
     return bedrockSolProviderOptionsSchema;
+  if (providerId === 'bedrock' && isBedrockAdaptiveEffortModel(modelId))
+    return bedrockAnthropicEffortProviderOptionsSchema;
   if (providerId === 'worksmith-managed') return managedProviderOptionsSchema;
   if (providerId === 'anthropic') return anthropicProviderOptionsSchema;
   // Both OpenAI seats take the same option profile: the Responses API reads the

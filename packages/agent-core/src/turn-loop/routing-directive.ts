@@ -1,3 +1,4 @@
+import { supportsForcedToolChoice } from '@worksmith/protocol';
 import type { ModelMessage, UserContent } from 'ai';
 import { withVolatileSection } from '../prompts/volatile-context.js';
 import { isRelayedMessage } from './relayed-messages.js';
@@ -54,9 +55,17 @@ export function routedDispatch(
 
 /** The SDK `toolChoice` for a forced step; a tool the step cannot offer is never forced. */
 export function forcedToolChoice(
-  input: ForcedToolStep & { readonly activeTools: readonly string[] }
+  input: ForcedToolStep & {
+    readonly activeTools: readonly string[];
+    readonly provider: { readonly providerId: string; readonly modelId: string };
+  }
 ) {
-  return input.forcedToolName !== undefined && input.activeTools.includes(input.forcedToolName)
+  if (input.forcedToolName === undefined || !input.activeTools.includes(input.forcedToolName)) {
+    return {};
+  }
+  // M-1: a model that rejects a forced choice (Claude Opus 5.5) runs this step
+  // on 'auto'; the routing hint in its turn context already names the tool.
+  return supportsForcedToolChoice(input.provider)
     ? { toolChoice: { type: 'tool' as const, toolName: input.forcedToolName } }
-    : {};
+    : { toolChoice: 'auto' as const };
 }

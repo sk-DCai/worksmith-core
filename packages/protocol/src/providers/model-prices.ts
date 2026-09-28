@@ -279,6 +279,38 @@ const modelPriceData = [
   },
 ] as const;
 
+/**
+ * Vendor LIST rates for models this app reaches only through a host whose own
+ * rate is unconfirmed (M-1). They sit apart from {@link MODEL_PRICES}, which
+ * prices only catalogue routes, and are read as a same-model list ESTIMATE:
+ * a cost line priced from one reads as unconfirmed.
+ *
+ * Claude Opus 5.5: Anthropic's first-party list rate, read 2026-09-28. It is
+ * NOT a confirmed Bedrock rate (see the `bedrock` note above).
+ */
+const vendorListPriceData = [
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-opus-5-5',
+    inputMicrocentsPerMillionTokens: 4 * USD,
+    outputMicrocentsPerMillionTokens: 20 * USD,
+    cacheReadMicrocentsPerMillionTokens: 0.2 * USD,
+    cacheWriteMicrocentsPerMillionTokens: 5 * USD,
+    source: ANTHROPIC_SOURCE,
+  },
+] as const;
+
+const VENDOR_LIST_PRICES: readonly ModelPrice[] = Object.freeze(
+  z.array(modelPriceSchema).parse(vendorListPriceData)
+);
+
+/** A vendor list estimate by `vendor/model` id (e.g. `anthropic/claude-opus-5-5`). */
+export function vendorListPrice(vendorModelId: string): ModelPrice | undefined {
+  return VENDOR_LIST_PRICES.find(
+    (price) => `${price.providerId}/${price.modelId}` === vendorModelId
+  );
+}
+
 /** Frozen price table. Parsed once so a malformed rate fails at load. */
 export const MODEL_PRICES: readonly ModelPrice[] = Object.freeze(
   z

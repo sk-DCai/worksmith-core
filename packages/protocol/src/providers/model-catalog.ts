@@ -47,6 +47,11 @@ export const modelCatalogEntrySchema = z
     audio: z.boolean(),
     /** Explicitly unpriced routes must never borrow another provider’s rate. */
     pricingStatus: z.literal('price-unconfirmed').optional(),
+    /**
+     * `false` for a model that answers a forced tool choice (`any`/`tool`) with a
+     * 400, such as Claude Opus 5.5. Absent means forcing is supported.
+     */
+    forcedToolChoice: z.literal(false).optional(),
   })
   .strict()
   .superRefine((entry, context) => {
@@ -157,6 +162,25 @@ const modelCatalogData = [
     image: true,
     file: true,
     audio: false,
+  },
+  {
+    // M-1 (Saad, 2026-09-28): the default model on a person's own Bedrock key.
+    // The GLOBAL inference profile: the US profile answered 503 on every call
+    // when probed, and global carries no regional premium. Known trade-off:
+    // global routing may serve a request from any AWS region, so there is no
+    // US-only data residency. Effort is its only reasoning control (thinking is
+    // always adaptive), and it rejects a forced tool choice.
+    providerId: 'bedrock',
+    modelId: 'global.anthropic.claude-opus-5-5',
+    displayName: 'Claude Opus 5.5 (Bedrock)',
+    contextLimit: 1_000_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'bedrock-anthropic-effort',
+    allowedEfforts: ALL_EFFORTS,
+    image: true,
+    file: true,
+    audio: false,
+    forcedToolChoice: false,
   },
   {
     // AWS GPT-6 Sol pricing remains unconfirmed after checking its published
@@ -470,4 +494,20 @@ export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze(
  */
 export function catalogHasProvider(providerId: string): boolean {
   return MODEL_CATALOG.some((entry) => entry.providerId === providerId);
+}
+
+/**
+ * Whether a provider/model pair accepts a forced tool choice. Unknown models
+ * are assumed to, as every model did before Claude Opus 5.5 (M-1).
+ */
+export function supportsForcedToolChoice(model: {
+  readonly providerId: string;
+  readonly modelId: string;
+}): boolean {
+  return !MODEL_CATALOG.some(
+    (entry) =>
+      entry.providerId === model.providerId &&
+      entry.modelId === model.modelId &&
+      entry.forcedToolChoice === false
+  );
 }

@@ -9,6 +9,7 @@ import {
   modelPriceMicrocents,
   modelPricesExpireOn,
   PROVIDER_REGISTRY,
+  vendorListPrice,
 } from '../src/index.js';
 
 const MICROCENTS_PER_USD = 100_000_000;
@@ -75,6 +76,19 @@ describe('model price table', () => {
       expect(Number.isSafeInteger(price.inputMicrocentsPerMillionTokens)).toBe(true);
       expect(Number.isSafeInteger(price.outputMicrocentsPerMillionTokens)).toBe(true);
     }
+  });
+
+  // M-1: Opus 5.5 is reached only through Bedrock, whose rate is unconfirmed, so its
+  // Anthropic list rate is an estimate kept out of the catalogue price table.
+  it('keeps the Opus 5.5 list rate as a vendor estimate, not a catalogue route price', () => {
+    expect(vendorListPrice('anthropic/claude-opus-5-5')).toMatchObject({
+      inputMicrocentsPerMillionTokens: 400_000_000,
+      outputMicrocentsPerMillionTokens: 2_000_000_000,
+      cacheReadMicrocentsPerMillionTokens: 20_000_000,
+      cacheWriteMicrocentsPerMillionTokens: 500_000_000,
+    });
+    expect(modelPrice('anthropic', 'claude-opus-5-5')).toBeUndefined();
+    expect(modelPrice('bedrock', 'global.anthropic.claude-opus-5-5')).toBeUndefined();
   });
 
   it('records no duplicate provider/model rows', () => {

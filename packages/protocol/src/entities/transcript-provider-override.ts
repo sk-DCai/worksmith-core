@@ -16,11 +16,15 @@ import { TRANSCRIPT_BODY_VERSION, type TranscriptBody } from './transcript-messa
  * WHICH connection the run used, not merely which provider.
  */
 export const TRANSCRIPT_PROVIDER_OVERRIDE_PART_TYPE = 'provider-override';
+// Rows written by older builds keep the model and sentence they recorded.
+const SOL_MODEL_ID = 'us.openai.gpt-6-sol';
 const LEGACY_MODEL_ID = 'us.openai.gpt-5.6-sol';
 const LEGACY_OVERRIDE_TEXT =
   'This run uses GPT-5.6 Sol on your AWS Bedrock key because you are not signed in to Worksmith.';
-export const TRANSCRIPT_PROVIDER_OVERRIDE_TEXT =
+const SOL_OVERRIDE_TEXT =
   'This run uses GPT-6 Sol on your AWS Bedrock key because you are not signed in to Worksmith.';
+export const TRANSCRIPT_PROVIDER_OVERRIDE_TEXT =
+  'This run uses Claude Opus 5.5 on your AWS Bedrock key because you are not signed in to Worksmith.';
 export const PROVIDER_OVERRIDE_REASON = 'own_key_unattended';
 
 export const transcriptProviderOverridePartSchema = z
@@ -30,7 +34,7 @@ export const transcriptProviderOverridePartSchema = z
     fromProviderId: z.literal('worksmith-managed'),
     fromModelId: z.string().min(1),
     toProviderId: z.literal('bedrock'),
-    toModelId: z.enum([FIRST_USE_PERSONAL_BEDROCK_MODEL_ID, LEGACY_MODEL_ID]),
+    toModelId: z.enum([FIRST_USE_PERSONAL_BEDROCK_MODEL_ID, SOL_MODEL_ID, LEGACY_MODEL_ID]),
     sourceId: z.string().min(1),
     sourceRevision: z.string().regex(/^[a-f0-9]{64}$/u),
   })
@@ -41,7 +45,7 @@ export const transcriptProviderOverrideBodySchema = z
   .object({
     v: z.literal(TRANSCRIPT_BODY_VERSION),
     parts: z.tuple([transcriptProviderOverridePartSchema]),
-    text: z.enum([TRANSCRIPT_PROVIDER_OVERRIDE_TEXT, LEGACY_OVERRIDE_TEXT]),
+    text: z.enum([TRANSCRIPT_PROVIDER_OVERRIDE_TEXT, SOL_OVERRIDE_TEXT, LEGACY_OVERRIDE_TEXT]),
   })
   .strict()
   .refine((body) => body.text === overrideText(body.parts[0].toModelId), {
@@ -49,7 +53,8 @@ export const transcriptProviderOverrideBodySchema = z
   });
 
 function overrideText(modelId: TranscriptProviderOverridePart['toModelId']): string {
-  return modelId === LEGACY_MODEL_ID ? LEGACY_OVERRIDE_TEXT : TRANSCRIPT_PROVIDER_OVERRIDE_TEXT;
+  if (modelId === LEGACY_MODEL_ID) return LEGACY_OVERRIDE_TEXT;
+  return modelId === SOL_MODEL_ID ? SOL_OVERRIDE_TEXT : TRANSCRIPT_PROVIDER_OVERRIDE_TEXT;
 }
 export type TranscriptProviderOverrideBody = z.infer<typeof transcriptProviderOverrideBodySchema>;
 

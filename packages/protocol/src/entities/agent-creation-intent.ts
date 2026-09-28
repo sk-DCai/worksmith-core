@@ -26,10 +26,15 @@ export const creationModelSelectionSchema = z.discriminatedUnion('kind', [
 ]);
 export type CreationModelSelection = z.infer<typeof creationModelSelectionSchema>;
 
-export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'us.openai.gpt-6-sol';
+/** M-1: Claude Opus 5.5 on the global Bedrock profile (was GPT-6 Sol, then GPT-5.6 Sol). */
+export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'global.anthropic.claude-opus-5-5';
 // Recovery must retain the model and paid-attempt identity captured by older builds.
 export function isFirstUsePersonalBedrockModel(modelId: string): boolean {
-  return modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID || modelId === 'us.openai.gpt-5.6-sol';
+  return (
+    modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID ||
+    modelId === 'us.openai.gpt-6-sol' ||
+    modelId === 'us.openai.gpt-5.6-sol'
+  );
 }
 export function isUnboundFirstUseModelSelection(selection: CreationModelSelection | null): boolean {
   return (

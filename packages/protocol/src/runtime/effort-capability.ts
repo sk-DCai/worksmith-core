@@ -24,6 +24,9 @@ export type EffortId = z.infer<typeof effortIdSchema>;
  * provider option is shaped (see runtime/provider-descriptor.ts):
  * - `none`             — no reasoning control; effort is dropped.
  * - `openai-effort`    — a 4-level reasoningEffort enum.
+ * - `bedrock-openai-effort` — GPT-6 Sol's Converse reasoning.effort enum.
+ * - `bedrock-anthropic-effort` — Claude Opus 5.5's adaptive-thinking effort
+ *   on Bedrock (effort is its only reasoning control).
  * - `anthropic-budget` — a reasoningBudgetTokens count.
  * - `gemini-budget`    — a thinkingBudget count.
  */
@@ -31,6 +34,7 @@ export const REASONING_CONTROLS = [
   'none',
   'openai-effort',
   'bedrock-openai-effort',
+  'bedrock-anthropic-effort',
   'anthropic-budget',
   'gemini-budget',
 ] as const;
@@ -57,6 +61,24 @@ const BEDROCK_SOL_EFFORT_BY_ID: Readonly<Record<EffortId, BedrockSolReasoningEff
   'extra-high': 'xhigh',
   ultra: 'max',
 };
+
+/** Claude Opus 5.5 efforts on Bedrock, verified live 2026-09-28 (M-1). No 'none': thinking can't be disabled. */
+export const BEDROCK_ANTHROPIC_REASONING_EFFORTS = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+export type BedrockAnthropicReasoningEffort = (typeof BEDROCK_ANTHROPIC_REASONING_EFFORTS)[number];
+const BEDROCK_ANTHROPIC_EFFORT_BY_ID: Readonly<Record<EffortId, BedrockAnthropicReasoningEffort>> =
+  {
+    light: 'low',
+    medium: 'medium',
+    high: 'high',
+    'extra-high': 'xhigh',
+    ultra: 'max',
+  };
 
 /**
  * The per-family option produced from a renderer effort. Exactly one field is
@@ -102,6 +124,8 @@ export function mapEffortToProviderOption(
   switch (control) {
     case 'bedrock-openai-effort':
       return { reasoningEffort: BEDROCK_SOL_EFFORT_BY_ID[effort] };
+    case 'bedrock-anthropic-effort':
+      return { reasoningEffort: BEDROCK_ANTHROPIC_EFFORT_BY_ID[effort] };
     case 'openai-effort':
       return { reasoningEffort: OPENAI_EFFORT_BY_ID[effort] };
     case 'anthropic-budget':
