@@ -522,6 +522,18 @@ export const transcriptAppendKey = {
    */
   agentConfigured: (input: { readonly runId: string; readonly toolCallId: string }): string =>
     `agent-config:${input.runId}:${input.toolCallId}`,
+  /**
+   * One set-up card Worksmith drew for an agent (L7-2). Keyed by the agent and
+   * the card, so the driver can re-draw it on every start and it lands once.
+   */
+  onboardingCard: (input: { readonly agentId: string; readonly cardId: string }): string =>
+    `onboarding-card:${input.agentId}:${input.cardId}`,
+  /**
+   * The person's one answer to that card (L7-2). Its existence is what makes
+   * the card answered, so a replayed click lands once.
+   */
+  onboardingAnswer: (input: { readonly agentId: string; readonly cardId: string }): string =>
+    `onboarding-answer:${input.agentId}:${input.cardId}`,
   /** One delivered agent-to-agent message. */
   a2a: (threadMessageId: string): string => `a2a:${threadMessageId}`,
   /**

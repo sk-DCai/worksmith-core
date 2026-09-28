@@ -4,6 +4,8 @@ import {
   ONBOARDING_CARDS,
   onboardingAction,
   onboardingActionIdSchema,
+  readSetupAnswer,
+  transcriptAppendKey,
   transcriptInteractivePartFromUiPart,
   transcriptSetupCardPartSchema,
 } from '../src/index.js';
@@ -14,11 +16,12 @@ import {
  * here, by the app, and never by the words on the card.
  */
 describe('the onboarding card catalogue', () => {
-  it('is closed: two cards, five actions, each action on exactly one card', () => {
+  it('is closed: two cards, seven actions (a skip each), each action on exactly one card', () => {
     expect(Object.keys(ONBOARDING_CARDS)).toEqual(['setup.posture', 'setup.tone']);
-    const onCards = Object.values(ONBOARDING_CARDS).flatMap((card) =>
-      card.options.map((option) => option.actionId)
-    );
+    const onCards = Object.values(ONBOARDING_CARDS).flatMap((card) => [
+      ...card.options.map((option) => option.actionId),
+      card.skip.actionId,
+    ]);
     expect([...onCards].sort()).toEqual([...ONBOARDING_ACTION_IDS].sort());
     expect(new Set(onCards).size).toBe(onCards.length);
     expect(onboardingActionIdSchema.safeParse('setup.posture.full-access').success).toBe(false);
@@ -35,10 +38,30 @@ describe('the onboarding card catalogue', () => {
     expect(postures).not.toContain('full-access');
   });
 
-  it('gives the tone card no trusted write: its answer is only words for the agent', () => {
+  // CL-634 ruling 1: tone is one fixed catalogue sentence, never model words.
+  it('gives each tone one fixed sentence to append, and each skip no write at all', () => {
     for (const option of ONBOARDING_CARDS['setup.tone'].options) {
-      expect(option.effect).toEqual({ kind: 'none' });
+      expect(option.effect.kind).toBe('tone');
+      if (option.effect.kind === 'tone') expect(option.effect.sentence.length).toBeLessThan(100);
     }
+    for (const card of Object.values(ONBOARDING_CARDS)) {
+      expect(card.skip).toMatchObject({ label: 'Skip', effect: { kind: 'skip' } });
+      expect(card.allowFreeText).toBe(false);
+    }
+  });
+
+  it('finds a card’s skip as its own action, and only on that card', () => {
+    expect(onboardingAction('setup.tone', 'setup.tone.skip')?.effect).toEqual({ kind: 'skip' });
+    expect(onboardingAction('setup.posture', 'setup.tone.skip')).toBeNull();
+  });
+
+  it('spells the card and answer keys once, per agent and card', () => {
+    expect(transcriptAppendKey.onboardingCard({ agentId: 'a1', cardId: 'setup.tone' })).toBe(
+      'onboarding-card:a1:setup.tone'
+    );
+    expect(transcriptAppendKey.onboardingAnswer({ agentId: 'a1', cardId: 'setup.tone' })).toBe(
+      'onboarding-answer:a1:setup.tone'
+    );
   });
 
   it('refuses an action that is not on the card it claims, or a card that does not exist', () => {
@@ -52,24 +75,21 @@ describe('the onboarding card catalogue', () => {
 });
 
 describe('the setup-card transcript part', () => {
-  it('names its card by id, and records an answer only when it has one', () => {
+  it('names its card by id and nothing else: its answer is the person’s own row', () => {
     expect(
       transcriptSetupCardPartSchema.parse({ type: 'setup-card', cardId: 'setup.tone' })
     ).toEqual({ type: 'setup-card', cardId: 'setup.tone' });
     expect(
-      transcriptSetupCardPartSchema.safeParse({
-        type: 'setup-card',
-        cardId: 'setup.tone',
-        answer: { kind: 'action', actionId: 'setup.tone.warm' },
-      }).success
-    ).toBe(true);
+      readSetupAnswer({
+        parts: [{ type: 'setup-answer', cardId: 'setup.tone', actionId: 'setup.tone.warm' }],
+      })
+    ).toEqual({ type: 'setup-answer', cardId: 'setup.tone', actionId: 'setup.tone.warm' });
+    // An answer naming another card's action is no answer.
     expect(
-      transcriptSetupCardPartSchema.safeParse({
-        type: 'setup-card',
-        cardId: 'setup.tone',
-        answer: { kind: 'skipped' },
-      }).success
-    ).toBe(true);
+      readSetupAnswer({
+        parts: [{ type: 'setup-answer', cardId: 'setup.tone', actionId: 'setup.posture.skip' }],
+      })
+    ).toBeNull();
   });
 
   it('refuses an unknown card, and words standing in for the catalogue', () => {

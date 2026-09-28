@@ -39,6 +39,8 @@ import {
   isoTimestampSchema,
   memoryReceiptEntrySchema,
   nonnegativeSafeIntegerSchema,
+  onboardingActionRequestSchema,
+  onboardingActionResultSchema,
   projectSchema,
   runUsagePageSchema,
   scheduleDefSchema,
@@ -579,6 +581,15 @@ const channelMapBase = {
         'Agent-activity request'
       ),
       response: publicResponseSchema(agentActivityPageSchema),
+    }),
+    /**
+     * L7-2 (ruling D1): one click on a set-up card Worksmith itself drew. The
+     * utility runs the action's trusted writer only on that agent's open card,
+     * once, and answers with a plain outcome (a refusal is not an error).
+     */
+    onboardingAction: defineChannel({
+      request: requestCap(onboardingActionRequestSchema, 'Onboarding-action request'),
+      response: publicResponseSchema(onboardingActionResultSchema),
     }),
   },
 

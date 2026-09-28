@@ -396,6 +396,7 @@ describe('channelMap.agents', () => {
       'getTranscriptRetention',
       'list',
       'listActivity',
+      'onboardingAction',
       'update',
     ]);
     for (const channel of Object.values(agents)) {
