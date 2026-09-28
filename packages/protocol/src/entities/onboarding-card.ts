@@ -56,6 +56,13 @@ export type OnboardingEffect =
  */
 export const ONBOARDING_SEED_DESCRIPTION = 'Still being set up.';
 
+/**
+ * The task every set-up turn of an agent runs under (L7-2 PR B). A fixed id, so
+ * the desk can open the new agent's chat on it before the utility's first
+ * turn lands: the conversation is the agent's either way.
+ */
+export const onboardingTaskId = (agentId: string): string => `onboarding-${agentId}`;
+
 /** The words a skip reads as, in the person's answer row. */
 export const ONBOARDING_SKIP_LABEL = 'Skip';
 
