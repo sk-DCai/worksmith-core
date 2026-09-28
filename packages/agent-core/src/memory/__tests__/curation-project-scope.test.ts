@@ -62,6 +62,32 @@ describe('curation shares a project fact by content, not phrasing', () => {
     expect(draft.authorAgentId).toBeUndefined();
   });
 
+  it.each([
+    'Sam is off sick',
+    'Sam has cancer',
+    "Sam's partner is Alex",
+    'Sam takes insulin',
+    'Sam is on maternity leave',
+    "Sam's number is 07700 900123",
+    'she is back from leave on Monday',
+    'his car is the blue one in bay 4',
+  ])('keeps "%s", about a named person or he/she, in the agent’s own memory', (fact) => {
+    expect(isProjectFact(fact)).toBe(false);
+    expect(draftOf(teach(`Remember: ${fact}`)).scope).toEqual({
+      kind: 'agent',
+      agentId: 'agent-atlas',
+    });
+  });
+
+  it.each([
+    "The client's invoices are due on the 30th",
+    'Prices are shown in GBP',
+    'Invoices go out on the 1st',
+    'Q3 pages use the blue theme',
+  ])('still shares "%s", a fact about the work', (fact) => {
+    expect(isProjectFact(fact)).toBe(true);
+  });
+
   it('still shares a plain fact about the work', () => {
     expect(draftOf(teach("Remember: the client's invoices are due on the 30th")).scope).toEqual({
       kind: 'project',

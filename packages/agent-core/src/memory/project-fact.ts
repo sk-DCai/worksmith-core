@@ -13,13 +13,16 @@
 // a fact about a named person's own life, told in the third person: their health
 // or family ("Sam is allergic to nuts"), wherever it appears, and their likes or
 // contact details when a name is attached ("Lena prefers tea", "Omar's mobile …").
-// A classifier this simple errs toward keeping a fact private.
+// Any fact whose subject is a named person ("Sam is off sick", "Sam's partner is
+// Alex") or a he/she stays private too, whatever it says. A classifier this
+// simple errs toward keeping a fact private, so a fact about a named client
+// ("Acme's invoices …") also stays with the agent that was told it.
 
 import { classifyTeachShape } from './teach-shape.js';
 
-/** First- and second-person words: the fact is about the person or the agent. */
+/** Personal pronouns (first, second, and he/she): the fact is about someone. */
 const PERSONAL_RE =
-  /\b(?:i|i['’](?:m|ve|ll|d)|me|my|mine|myself|you|you['’](?:re|ve|ll|d)|your|yours|yourself)\b/iu;
+  /\b(?:i|i['’](?:m|ve|ll|d)|me|my|mine|myself|you|you['’](?:re|ve|ll|d)|your|yours|yourself|he|he['’](?:s|ll|d)|she|she['’](?:s|ll|d)|him|his|himself|her|hers|herself)\b/iu;
 
 /** Health and family: personal whoever they are about. */
 const HEALTH_OR_FAMILY_RE =
@@ -78,11 +81,25 @@ const namesAPerson = (text: string): boolean =>
     (word) => !NOT_A_NAME.has(word.replace(/['’]s$/u, '').toLowerCase())
   );
 
+/**
+ * Whether the fact's subject is a named person: it opens with a name ("Sam is
+ * …", "Sam's partner …"). A capitalised plural ("Invoices go out …") or a
+ * determiner ("The client's …") is not a name.
+ */
+function opensWithAName(text: string): boolean {
+  const first = /^([A-Z][a-z]+)(['’]s)?\b/u.exec(text);
+  if (first === null) return false;
+  const [, word = '', possessive] = first;
+  if (NOT_A_NAME.has(word.toLowerCase())) return false;
+  return possessive !== undefined || !word.endsWith('s');
+}
+
 /** Whether a taught fact is about the project's work, and so shared on the project. */
 export function isProjectFact(content: string): boolean {
   const normalized = content.normalize('NFKC').trim();
   if (normalized.length === 0) return false;
   if (classifyTeachShape(normalized) === 'preference') return false;
   if (PERSONAL_RE.test(normalized) || HEALTH_OR_FAMILY_RE.test(normalized)) return false;
+  if (opensWithAName(normalized)) return false;
   return !(PREFERENCE_OR_CONTACT_RE.test(normalized) && namesAPerson(normalized));
 }
