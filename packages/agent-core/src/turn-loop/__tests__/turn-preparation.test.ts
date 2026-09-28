@@ -396,3 +396,61 @@ describe('the capability epoch does not move with the clock', () => {
     );
   });
 });
+
+// An approval or pause resumes the run in process and prepares the turn again;
+// the chosen skill's body is the same one, so it must not be charged twice.
+describe('re-preparing a turn after an approval resume (L4-3b)', () => {
+  it.each([
+    ['a large body', 5_545],
+    ['a small body', 3_000],
+  ])('keeps %s charged once and still admits a later skill that fits', async (_, size) => {
+    const runId = `runtime-resume-skill-${size}`;
+    const skillId = 'worksmith:spreadsheets';
+    const warnings: string[] = [];
+    const prepare = () =>
+      prepareAgentTurn({
+        turn: turn({ prompt: 'Tidy this sheet.', skillIds: [skillId] }),
+        ports: ports({
+          skillContext: {
+            loadAvailableSkillsContext: async () => ({
+              kind: 'attached-skill-index',
+              entries: [{ name: skillId, description: 'Spreadsheet help' }],
+            }),
+            readAttachedSkill: async () => ({
+              status: 'available',
+              skill: {
+                id: skillId,
+                version: '2.0.0',
+                contentHash: `sha256:${'a'.repeat(64)}`,
+                body: 's'.repeat(size),
+              },
+            }),
+          },
+          logger: { info: () => {}, warn: (message) => warnings.push(message), error: () => {} },
+        }),
+        digestLimit: 5,
+        runId,
+        now: () => MONDAY_AFTERNOON,
+      });
+    const scope = { runId, agentId: 'agent-1' };
+    try {
+      expect((await prepare()).ok).toBe(true);
+      expect(reserveSkillRunCharacters(scope, 0).loadedThisTurn).toBe(size);
+
+      const resumed = await prepare();
+
+      expect(resumed.ok).toBe(true);
+      if (!resumed.ok) return;
+      expect(userText(resumed.value)).not.toContain('was NOT loaded');
+      expect(warnings).not.toContain('mentioned skill was not loaded');
+      expect(reserveSkillRunCharacters(scope, 0).loadedThisTurn).toBe(size);
+      // A genuinely new body that fits under the true 11,000 is still admitted.
+      expect(reserveSkillRunCharacters(scope, 5_400)).toMatchObject({
+        ok: true,
+        loadedThisTurn: size + 5_400,
+      });
+    } finally {
+      releaseSkillRunBudget(runId);
+    }
+  });
+});

@@ -6,7 +6,7 @@ import {
 } from '@worksmith/protocol';
 import { buildVerifiedSkillContextFragment } from '../prompts/fragment-builders.js';
 import type { SkillIndexEntry } from '../tools/skills/catalogue-port.js';
-import { reserveSkillRunCharacters } from '../tools/skills/skill-run-budget.js';
+import { hasSkillBodyInFull, reserveSkillRunCharacters } from '../tools/skills/skill-run-budget.js';
 import type { SkillContextProvider, SkillContextRequest } from './skill-context-port.js';
 
 // The composer inserts a skill as `/short-name ` (trigger-menu-model.ts `skillCommandId`).
@@ -94,7 +94,9 @@ export async function loadMentionedSkills(
       refuse(name, 'the volatile skill instruction section is full.');
       continue;
     }
-    const budget = reserveSkillRunCharacters(request, result.skill.body.length, result.skill);
+    // A resume re-prepares the turn: a body this run already holds in full is not charged again.
+    const charge = hasSkillBodyInFull(request, result.skill) ? 0 : result.skill.body.length;
+    const budget = reserveSkillRunCharacters(request, charge, result.skill);
     if (!budget.ok) {
       refuse(
         name,
