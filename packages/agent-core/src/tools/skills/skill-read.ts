@@ -8,7 +8,7 @@ import {
 import { z } from 'zod';
 import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import type { SkillCataloguePort, SkillCatalogueScope } from './catalogue-port.js';
-import { reserveSkillRunCharacters } from './skill-run-budget.js';
+import { hasSkillBodyInFull, reserveSkillRunCharacters } from './skill-run-budget.js';
 
 const manifestRelativePath = z
   .string()
@@ -48,6 +48,15 @@ export type SkillReadResult =
         readonly sha256: string;
         readonly folderHash: string;
       };
+    }
+  | {
+      readonly ok: true;
+      readonly alreadyLoaded: {
+        readonly skill: string;
+        readonly version: string;
+        readonly contentHash: string;
+      };
+      readonly message: string;
     }
   | { readonly ok: false; readonly reason: 'unavailable'; readonly message: string }
   | {
@@ -167,6 +176,15 @@ export async function readAttachedSkill(
             'The skill body exceeds the per-body instruction budget.'
           )
         : unavailable();
+    }
+    // A body this run already carries in full (a chosen or /mentioned skill) is not charged twice.
+    if (hasSkillBodyInFull(scope, result.skill)) {
+      const { id, version, contentHash } = result.skill;
+      return {
+        ok: true,
+        alreadyLoaded: { skill: id, version, contentHash },
+        message: `Skill ${id} is already in your instructions for this turn, in full. Follow it from there; its body is not sent again.`,
+      };
     }
     const budget = reserveSkillRunCharacters(scope, result.skill.body.length);
     if (!budget.ok)

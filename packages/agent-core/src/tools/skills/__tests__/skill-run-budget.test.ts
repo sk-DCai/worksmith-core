@@ -38,4 +38,16 @@ describe('process-local skill character budget', () => {
     firstProcess.release(run.runId);
     expect(firstProcess.reserve(run, 11)).toMatchObject({ ok: true, loadedThisTurn: 11 });
   });
+
+  it('remembers a whole body only for its run, agent and exact hash', () => {
+    const ledger = createSkillRunBudgetLedger(11);
+    const body = { id: 'worksmith:planning', contentHash: `sha256:${'a'.repeat(64)}` };
+    expect(ledger.reserve(run, 6, body)).toMatchObject({ ok: true, loadedThisTurn: 6 });
+    expect(ledger.hasInFull(run, body)).toBe(true);
+    expect(ledger.hasInFull(run, { ...body, contentHash: `sha256:${'b'.repeat(64)}` })).toBe(false);
+    expect(ledger.hasInFull({ ...run, agentId: 'agent-2' }, body)).toBe(false);
+    expect(ledger.hasInFull({ ...run, runId: 'runtime-run-2' }, body)).toBe(false);
+    ledger.release(run.runId);
+    expect(ledger.hasInFull(run, body)).toBe(false);
+  });
 });

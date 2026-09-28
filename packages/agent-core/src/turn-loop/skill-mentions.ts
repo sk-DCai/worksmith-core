@@ -94,7 +94,7 @@ export async function loadMentionedSkills(
       refuse(name, 'the volatile skill instruction section is full.');
       continue;
     }
-    const budget = reserveSkillRunCharacters(request, result.skill.body.length);
+    const budget = reserveSkillRunCharacters(request, result.skill.body.length, result.skill);
     if (!budget.ok) {
       refuse(
         name,
