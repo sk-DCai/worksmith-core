@@ -2210,7 +2210,10 @@ describe('runAgentTurn interruption reason', () => {
 });
 
 describe('a stall on a resend-safe route (RT-3)', () => {
-  const bedrockPorts = (modelStepRunner: ModelStepRunner, durability = createInMemoryTurnDurability()) =>
+  const bedrockPorts = (
+    modelStepRunner: ModelStepRunner,
+    durability = createInMemoryTurnDurability()
+  ) =>
     basePorts({
       modelStepRunner,
       turnDurability: durability,
