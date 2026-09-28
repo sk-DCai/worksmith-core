@@ -31,6 +31,9 @@ describe('Agent Skills v2 definition', () => {
   it('pins the current skill budget and chooses the largest measured kind total', () => {
     expect(SKILL_LOADING_LIMITS.bodyChars).toBe(6000);
     expect(SKILL_LOADING_LIMITS.totalBodyChars).toBe(11000);
+    expect(skillTurnBudgetFromKindTotals([5_526, 5_545, 5_772])).toBe(
+      SKILL_LOADING_LIMITS.totalBodyChars
+    );
     expect(skillTurnBudgetFromKindTotals([])).toBe(11000);
     expect(skillTurnBudgetFromKindTotals([3000, 9000, 10999])).toBe(11000);
     expect(skillTurnBudgetFromKindTotals([9200, 15000, 12000])).toBe(15000);
