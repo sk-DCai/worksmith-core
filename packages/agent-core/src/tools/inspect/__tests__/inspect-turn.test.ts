@@ -224,7 +224,9 @@ describe('inspect_output pictures through a real turn', () => {
     expect(JSON.stringify(taught.upsert.mock.calls)).not.toContain('paid twice');
   });
 
-  it('a run checkpointed before the tool joined is refused cleanly on resume', async () => {
+  // RESUME-TOOLS-1: nothing in the checkpoint was left open, so the run adopts
+  // the tools this process built, the new one included, and finishes.
+  it('a run checkpointed before the tool joined carries on with it on resume', async () => {
     const durability = createInMemoryTurnDurability();
     // The tool set as it was before L5-6: the same run, without inspect_output.
     const before = await fingerprintTools({});
@@ -253,9 +255,9 @@ describe('inspect_output pictures through a real turn', () => {
     });
     const { result, prompts, tools } = await runTurn(undefined, { durability });
     expect(await fingerprintTools(tools)).not.toBe(before);
-    expect(result).toMatchObject({ ok: false, error: { kind: 'validation' } });
-    // Nothing was dispatched and nothing ran: no model call, no new attempt.
-    expect(prompts).toHaveLength(0);
-    expect(durability.attempts).toHaveLength(0);
+    expect(result.ok).toBe(true);
+    // The resumed steps ran on the rebuilt set: the picture, the note, the answer.
+    expect(prompts).toHaveLength(3);
+    expect(durability.checkpoints.at(-1)?.toolDefinitionHash).toBe(await fingerprintTools(tools));
   });
 });

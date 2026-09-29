@@ -27,6 +27,7 @@ import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
+import { selectTaskActiveToolNames } from './prepare-task-step.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { takeRelayedMessages } from './relayed-messages.js';
 import { adoptResumeTools } from './resume-tool-drift.js';
@@ -151,7 +152,7 @@ export async function runAgentTurn(
   const availableToolNames = Object.keys(tools);
   const toolDefinitionHash = await fingerprintTools(tools);
   // RESUME-TOOLS-1: a changed tool set is adopted only when no step is open;
-  // from here on this process's fingerprint is the one every commit writes.
+  // from here on this process's tools, names and fingerprint are the ones used.
   const drift = adoptResumeTools(checkpoint, toolDefinitionHash, availableToolNames, ports.logger);
   if (!drift.ok) return drift;
 
@@ -378,7 +379,7 @@ export async function runAgentTurn(
             priorSteps: currentCheckpoint.steps,
             maxSteps: stepLimit,
             tools,
-            activeTools: currentCheckpoint.activeTools,
+            activeTools: selectTaskActiveToolNames({ availableToolNames }),
             maxOutputTokens: currentCheckpoint.maxOutputTokens,
             runtimeContext: currentCheckpoint.runtimeContext,
             toolsContext: Object.fromEntries(
