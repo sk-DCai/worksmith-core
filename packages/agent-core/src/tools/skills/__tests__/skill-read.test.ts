@@ -3,7 +3,7 @@ import type { LoadedSkillContext } from '@worksmith/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillCataloguePort, SkillCatalogueScope } from '../catalogue-port.js';
 import { readAttachedSkill } from '../skill-read.js';
-import { releaseSkillRunBudget } from '../skill-run-budget.js';
+import { releaseSkillRunBudget, reserveSkillReadCharacters } from '../skill-run-budget.js';
 
 const skill: LoadedSkillContext['skills'][number] = {
   id: 'worksmith:planning',
@@ -29,7 +29,7 @@ function fixture() {
 }
 
 describe('attached skill read boundary', () => {
-  it('shares the run budget across reference text and a later body read', async () => {
+  it('charges reference text and a later body read to one on-demand lane', async () => {
     const { catalogue, readAttached } = fixture();
     const bytes = new TextEncoder().encode('x'.repeat(6001));
     const sha256 = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
@@ -52,10 +52,12 @@ describe('attached skill read boundary', () => {
       skill: { ...skill, body: 'y'.repeat(5000) },
     });
     expect(await readAttachedSkill(attached, scope, { name: skill.id })).toMatchObject({
-      ok: false,
-      refused: 'over-budget',
-      budget: 11000,
-      loadedThisTurn: 6001,
+      ok: true,
+      skill: { body: 'y'.repeat(5000) },
+    });
+    expect(reserveSkillReadCharacters(scope, 0)).toMatchObject({
+      budget: 64000,
+      loadedThisTurn: 11001,
     });
   });
 

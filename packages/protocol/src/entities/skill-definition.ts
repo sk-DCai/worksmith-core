@@ -114,14 +114,22 @@ export function skillTurnBudgetFromKindTotals(kindTotals: readonly number[]): nu
   return kindTotals.reduce((budget, total) => Math.max(budget, total), 11000);
 }
 
-/** Complete first-party bodies admitted into one turn; never a permission grant. */
+/** Skill text admitted into one run, in characters; never a permission grant. */
 export const SKILL_LOADING_LIMITS = {
   /** Legacy fixture size only; production loading is bounded by characters. */
   skills: 3,
+  /** One skill body, placed in instructions or read with skill.read. */
   bodyChars: 6000,
+  // Bodies PLACED in a run's instructions (a chosen or /mentioned skill).
   // L6-1 measured each kind's attached verified body on the three-pack catalogue:
   // website 5,526; spreadsheets 5,545; invoices 5,778 characters.
   totalBodyChars: skillTurnBudgetFromKindTotals([5_526, 5_545, 5_778]),
+  // Skill text READ ON DEMAND with skill.read in one run: bodies and their files.
+  // SKILL-BUDGET-1 measured the largest first-party pack read in full, website,
+  // at 47,389 characters (body plus every text file within fragmentChars); this
+  // adds a 35% margin. It also fits invoices + spreadsheets read together, 46,018.
+  readChars: 64000,
+  /** The instruction fragment, and the largest single text file one skill.read returns. */
   fragmentChars: 14000,
 } as const;
 export const loadedSkillContextSchema = z

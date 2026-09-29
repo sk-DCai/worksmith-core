@@ -5,13 +5,15 @@ import { SKILL_READ_TOOL_NAME } from '../../tools/skills/permission-keys.js';
 import { buildSkillReadTools } from '../../tools/skills/skill-read-tools.js';
 import {
   releaseSkillRunBudget,
+  reserveSkillReadCharacters,
   reserveSkillRunCharacters,
 } from '../../tools/skills/skill-run-budget.js';
 import type { SkillContextProvider, SkillContextRequest } from '../skill-context-port.js';
 import { loadMentionedSkills } from '../skill-mentions.js';
 
 // L6-1's proof: an attached ~5.5k pack is eager-loaded in full, then the model
-// calls skill.read for it in the same turn (5,545 + 5,545 > the 11,000 budget).
+// calls skill.read for it in the same turn. Since SKILL-BUDGET-1 a placed body
+// charges the instructions lane and skill.read charges the on-demand lane.
 const runId = 'runtime-skill-already-loaded-test';
 const agentId = 'agent-1';
 const request: SkillContextRequest = { runId, agentId, conversationId: 'conversation-1' };
@@ -53,6 +55,7 @@ function skillRead(port: SkillCataloguePort) {
 }
 
 const loadedSoFar = () => reserveSkillRunCharacters(request, 0).loadedThisTurn;
+const readSoFar = () => reserveSkillReadCharacters(request, 0).loadedThisTurn;
 
 describe('skill.read of a skill already loaded in full this turn', () => {
   it('succeeds without resending the body or charging the budget again', async () => {
@@ -75,49 +78,53 @@ describe('skill.read of a skill already loaded in full this turn', () => {
     });
     expect(JSON.stringify(result)).not.toContain(spreadsheets.body);
     expect(loadedSoFar()).toBe(5_545);
+    expect(readSoFar()).toBe(0);
   });
 
-  it('still refuses a different skill whose body truly exceeds the budget, in the same words', async () => {
+  it('still refuses a different skill whose body truly exceeds the on-demand budget', async () => {
     const { port } = catalogue([spreadsheets, other]);
     await loadMentionedSkills(port, request, [spreadsheets.id]);
+    expect(reserveSkillReadCharacters(request, 60_000).ok).toBe(true);
 
     expect(await skillRead(port)({ name: other.id })).toEqual({
       ok: false,
       refused: 'over-budget',
       skill: other.id,
+      size: 5_500,
       reason: 'The skill body exceeds the remaining skill text budget for this run.',
-      budget: 11_000,
-      loadedThisTurn: 5_545,
+      budget: 64_000,
+      loadedThisTurn: 60_000,
+      message:
+        'This run has already read 60,000 of 64,000 characters of skill text. Use what is already loaded; do not retry this read in this run.',
     });
   });
 
-  it('charges a changed body of the same skill as a new read', async () => {
+  it('charges a changed body of the same skill as a new on-demand read', async () => {
     const { port, replace } = catalogue([spreadsheets]);
     await loadMentionedSkills(port, request, [spreadsheets.id]);
     replace([skill(spreadsheets.id, 't'.repeat(5_545), 'e')]);
 
     expect(await skillRead(port)({ name: spreadsheets.id })).toMatchObject({
-      ok: false,
-      refused: 'over-budget',
-      loadedThisTurn: 5_545,
+      ok: true,
+      skill: { contentHash: `sha256:${'e'.repeat(64)}` },
     });
+    expect(loadedSoFar()).toBe(5_545);
+    expect(readSoFar()).toBe(5_545);
   });
 
-  it('keeps today’s budget for a skill whose eager load was refused', async () => {
+  it('reads on demand a skill whose placement in instructions was refused', async () => {
     const small = skill('worksmith:planning', 'p'.repeat(400), 'd');
     const { port } = catalogue([small]);
     expect(reserveSkillRunCharacters(request, 10_800).ok).toBe(true);
     const eager = await loadMentionedSkills(port, request, [small.id]);
     expect(eager.refusals).toHaveLength(1);
 
-    expect(await skillRead(port)({ name: small.id })).toMatchObject({
-      ok: false,
-      refused: 'over-budget',
-      loadedThisTurn: 10_800,
-    });
+    expect(await skillRead(port)({ name: small.id })).toMatchObject({ ok: true, skill: small });
+    expect(loadedSoFar()).toBe(10_800);
+    expect(readSoFar()).toBe(400);
   });
 
-  it('charges a reference file of an already-loaded skill as before', async () => {
+  it('charges a reference file of an already-loaded skill to the on-demand lane', async () => {
     const { port } = catalogue([spreadsheets]);
     const bytes = new TextEncoder().encode('Check the header row first.');
     const readAttachedFile = async () => ({
@@ -141,6 +148,7 @@ describe('skill.read of a skill already loaded in full this turn', () => {
       ok: true,
       file: { kind: 'text', text: 'Check the header row first.' },
     });
-    expect(loadedSoFar()).toBe(5_545 + bytes.length);
+    expect(loadedSoFar()).toBe(5_545);
+    expect(readSoFar()).toBe(bytes.length);
   });
 });

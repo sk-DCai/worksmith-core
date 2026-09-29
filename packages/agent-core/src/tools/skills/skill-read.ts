@@ -8,7 +8,7 @@ import {
 import { z } from 'zod';
 import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import type { SkillCataloguePort, SkillCatalogueScope } from './catalogue-port.js';
-import { hasSkillBodyInFull, reserveSkillRunCharacters } from './skill-run-budget.js';
+import { hasSkillBodyInFull, reserveSkillReadCharacters } from './skill-run-budget.js';
 
 const manifestRelativePath = z
   .string()
@@ -63,9 +63,15 @@ export type SkillReadResult =
       readonly ok: false;
       readonly refused: 'over-budget';
       readonly skill: string;
+      /** The manifest file refused; absent for a body read. */
+      readonly path?: string;
+      /** Characters the refused text would have cost. */
+      readonly size: number;
       readonly reason: string;
       readonly budget: number;
       readonly loadedThisTurn: number;
+      /** The plain next step for the model. */
+      readonly message: string;
     };
 
 const unavailable = (): SkillReadResult => ({
@@ -75,18 +81,34 @@ const unavailable = (): SkillReadResult => ({
     'That skill is not available to this agent. Use an exact name from the attached skill index.',
 });
 
-const overBudget = (
-  skill: string,
-  budget: number,
-  loadedThisTurn: number,
-  reason: string
-): SkillReadResult => ({
+const characters = (count: number) => count.toLocaleString('en-GB');
+
+interface Refusal {
+  readonly skill: string;
+  readonly path?: string;
+  readonly size: number;
+  readonly budget: number;
+  readonly loadedThisTurn: number;
+  readonly reason: string;
+}
+
+/** One file or body larger than a single read may return; nothing is charged. */
+const tooLargeForOneRead = (refusal: Refusal): SkillReadResult => ({
   ok: false,
   refused: 'over-budget',
-  skill,
-  reason,
-  budget,
-  loadedThisTurn,
+  ...refusal,
+  message:
+    refusal.path === undefined
+      ? `The body of ${refusal.skill} is ${characters(refusal.size)} characters, over the ${characters(refusal.budget)}-character limit for one skill body. Carry on without it, using what you have already read.`
+      : `${refusal.path} is ${characters(refusal.size)} characters, over the ${characters(refusal.budget)}-character limit for one read. If it is a script, stage it with skill.stage and run it; otherwise carry on with what you have already read.`,
+});
+
+/** The run's on-demand skill text is spent; what it already read stays usable. */
+const overRunBudget = (refusal: Refusal): SkillReadResult => ({
+  ok: false,
+  refused: 'over-budget',
+  ...refusal,
+  message: `This run has already read ${characters(refusal.loadedThisTurn)} of ${characters(refusal.budget)} characters of skill text. Use what is already loaded; do not retry this read in this run.`,
 });
 
 /** A model names a manifest path; only the trusted catalogue selects and verifies its bytes. */
@@ -131,22 +153,34 @@ export async function readAttachedSkill(
           return code < 32 && code !== 9 && code !== 10 && code !== 13;
         });
         if (!hasBinaryControls) {
-          const budget = reserveSkillRunCharacters(scope, text.length);
+          const refusal = { skill: parsed.data.name, path: file.path, size: text.length };
+          if (text.length > SKILL_LOADING_LIMITS.fragmentChars) {
+            const observed = reserveSkillReadCharacters(scope, 0);
+            return observed.ok
+              ? tooLargeForOneRead({
+                  ...refusal,
+                  budget: SKILL_LOADING_LIMITS.fragmentChars,
+                  loadedThisTurn: observed.loadedThisTurn,
+                  reason: 'The verified file is larger than one skill read may return.',
+                })
+              : unavailable();
+          }
+          const budget = reserveSkillReadCharacters(scope, text.length);
           if (!budget.ok)
             return budget.reason === 'over-budget'
-              ? overBudget(
-                  parsed.data.name,
-                  budget.budget,
-                  budget.loadedThisTurn,
-                  'The verified file exceeds the remaining skill text budget for this run.'
-                )
+              ? overRunBudget({
+                  ...refusal,
+                  budget: budget.budget,
+                  loadedThisTurn: budget.loadedThisTurn,
+                  reason: 'The verified file exceeds the remaining skill text budget for this run.',
+                })
               : unavailable();
           return { ok: true, file: { ...metadata, kind: 'text', text } };
         }
       } catch {
         // Non-UTF-8 files are binary metadata, never decoded into model text.
       }
-      return reserveSkillRunCharacters(scope, 0).ok
+      return reserveSkillReadCharacters(scope, 0).ok
         ? { ok: true, file: { ...metadata, kind: 'binary' } }
         : unavailable();
     }
@@ -167,14 +201,15 @@ export async function readAttachedSkill(
     if (!context.success) return unavailable();
     if (context.data.skills[0]?.id !== parsed.data.name) return unavailable();
     if (bodyTooLong) {
-      const observed = reserveSkillRunCharacters(scope, 0);
+      const observed = reserveSkillReadCharacters(scope, 0);
       return observed.ok
-        ? overBudget(
-            parsed.data.name,
-            SKILL_LOADING_LIMITS.bodyChars,
-            observed.loadedThisTurn,
-            'The skill body exceeds the per-body instruction budget.'
-          )
+        ? tooLargeForOneRead({
+            skill: parsed.data.name,
+            size: result.skill.body.length,
+            budget: SKILL_LOADING_LIMITS.bodyChars,
+            loadedThisTurn: observed.loadedThisTurn,
+            reason: 'The skill body exceeds the per-body instruction budget.',
+          })
         : unavailable();
     }
     // A body this run already carries in full (a chosen or /mentioned skill) is not charged twice.
@@ -186,15 +221,16 @@ export async function readAttachedSkill(
         message: `Skill ${id} is already in your instructions for this turn, in full. Follow it from there; its body is not sent again.`,
       };
     }
-    const budget = reserveSkillRunCharacters(scope, result.skill.body.length);
+    const budget = reserveSkillReadCharacters(scope, result.skill.body.length);
     if (!budget.ok)
       return budget.reason === 'over-budget'
-        ? overBudget(
-            parsed.data.name,
-            budget.budget,
-            budget.loadedThisTurn,
-            'The skill body exceeds the remaining skill text budget for this run.'
-          )
+        ? overRunBudget({
+            skill: parsed.data.name,
+            size: result.skill.body.length,
+            budget: budget.budget,
+            loadedThisTurn: budget.loadedThisTurn,
+            reason: 'The skill body exceeds the remaining skill text budget for this run.',
+          })
         : unavailable();
     return { ok: true, skill: result.skill };
   } catch {
