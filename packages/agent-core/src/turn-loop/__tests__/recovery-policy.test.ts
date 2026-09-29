@@ -167,6 +167,33 @@ describe('the two retry gates', () => {
     expect(decision.action).toBe('abort-visible');
   });
 
+  it('never retries a credential lease the host refused outright (LONG-TOOL-1)', () => {
+    // The desktop's `CredentialUnavailableDispatchError`, matched by shape: a
+    // refused lease is not a network blip, and the same claim is refused again.
+    const refusal = Object.assign(new Error('The model credential is currently unavailable.'), {
+      name: 'CredentialUnavailableDispatchError',
+      reason: 'missing',
+      retryable: false,
+    });
+    const decision = decide({
+      cause: new ModelDispatchError('pre_acceptance', 'model resolution failed', refusal),
+    });
+    expect(decision.category).toBe('auth');
+    expect(decision.action).toBe('abort-visible');
+  });
+
+  it('still backs off a credential the host says is only briefly unavailable', () => {
+    const transient = Object.assign(new Error('The model credential is currently unavailable.'), {
+      name: 'CredentialUnavailableDispatchError',
+      reason: 'transient',
+      retryable: true,
+    });
+    const decision = decide({
+      cause: new ModelDispatchError('pre_acceptance', 'model resolution failed', transient),
+    });
+    expect(decision.action).toBe('backoff-with-jitter');
+  });
+
   it('classifies an oversized request as compress rather than retry', () => {
     // Deferred wiring (W1): retrying an oversized prompt unchanged just burns
     // another attempt, so today it is classified and surfaced, not repeated.

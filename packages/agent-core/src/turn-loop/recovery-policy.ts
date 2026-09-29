@@ -298,6 +298,7 @@ function categorize(cause: unknown, certainty: ModelDispatchCertainty): Recovery
   const name = errorName(cause);
   if (name === 'AbortError') return 'cancelled';
   if (name === 'TimeoutError') return 'timeout';
+  if (isRefusedCredential(cause)) return 'auth';
   const code = providerErrorCode(cause);
   if (code !== undefined) {
     if (CONTEXT_OVERFLOW_CODES.has(code)) return 'context_overflow';
@@ -314,6 +315,26 @@ function categorize(cause: unknown, certainty: ModelDispatchCertainty): Recovery
   // from being retried once the stream had already started.
   if (isTransportFailure(cause)) return 'network';
   return certainty === 'pre_acceptance' ? 'network' : 'unknown';
+}
+
+/**
+ * The host refused the credential lease outright (the desktop's
+ * `CredentialUnavailableDispatchError` with `retryable: false`). It carries no
+ * HTTP status, so it would otherwise read as a pre-acceptance network failure
+ * and be redispatched into the same refusal. Matched structurally by name, like
+ * the API errors below, because the class lives in the host, not here.
+ */
+function isRefusedCredential(cause: unknown): boolean {
+  let current = cause;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== 'object' || current === null) return false;
+    const candidate = current as { readonly retryable?: unknown; readonly cause?: unknown };
+    if (errorName(current) === 'CredentialUnavailableDispatchError') {
+      return candidate.retryable === false;
+    }
+    current = candidate.cause;
+  }
+  return false;
 }
 
 function categorizeStatus(statusCode: number): RecoveryCategory {
