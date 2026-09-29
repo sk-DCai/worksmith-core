@@ -144,7 +144,7 @@ export function createDefaultPromptBuilder(
         : null;
     const fragments: Record<PromptFragmentKind, PromptFragment | null> = {
       system_rules: buildSystemRulesFragment(systemRules),
-      agent_persona: buildAgentPersonaFragment(input.agentPersona),
+      agent_persona: buildAgentPersonaFragment(input.agentPersona, input.agentGuidance),
       // D-64: unconditional, and deliberately not a function of the model, the
       // agent or the turn. The template decides where it lands (directly after
       // the persona); this decides only that it always lands.

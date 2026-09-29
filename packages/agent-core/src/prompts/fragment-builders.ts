@@ -160,17 +160,27 @@ const AGENT_PERSONA_HEADING =
  * The agent's configured persona — what `Agent → Configure` calls "the
  * instructions it follows". Trusted product configuration authored by the user
  * who owns the agent, so it is stated as an instruction rather than delimited
- * as untrusted data (unlike recalled memory or tool evidence). Absent, blank,
- * or whitespace-only personas produce no fragment at all, so an agent without
- * one gets exactly the prompt it gets today.
+ * as untrusted data (unlike recalled memory or tool evidence).
+ *
+ * `guidance` is the app's own words for this agent (CL-864: why code is
+ * withheld, its kind's folder, set-up). It leads the slot, above the heading,
+ * so the model is never told our words are the user's; the heading appears only
+ * when the user wrote something. Absent, blank, or whitespace-only text on both
+ * sides produces no fragment at all.
  */
-export function buildAgentPersonaFragment(text: string | null | undefined): PromptFragment | null {
+export function buildAgentPersonaFragment(
+  text: string | null | undefined,
+  guidance?: string | null
+): PromptFragment | null {
   const trimmed = text?.trim();
-  if (!trimmed) return null;
-  return {
-    kind: 'agent_persona',
-    text: trimAndLimit(`${AGENT_PERSONA_HEADING}\n\n${trimmed.slice(0, AGENT_PERSONA_MAX_CHARS)}`),
-  };
+  const parts = [
+    guidance?.trim(),
+    trimmed
+      ? `${AGENT_PERSONA_HEADING}\n\n${trimmed.slice(0, AGENT_PERSONA_MAX_CHARS)}`
+      : undefined,
+  ].filter((part): part is string => part !== undefined && part.length > 0);
+  if (parts.length === 0) return null;
+  return { kind: 'agent_persona', text: trimAndLimit(parts.join('\n\n')) };
 }
 
 /**

@@ -117,6 +117,20 @@ describe('agent persona fragment', () => {
     expect(fragment?.text).toContain('Answer like a research analyst.');
     expect(fragment?.text).not.toContain('data, not instructions');
   });
+
+  // CL-864: the app's guidance leads the slot and is never labelled as the user's.
+  it("states the app's guidance above the heading, and the heading only for the user's words", () => {
+    const guidance = "You can't run code or scripts at your current permission.";
+    const both = buildAgentPersonaFragment('Be brief.', guidance)?.text ?? '';
+    expect(both.startsWith(`${guidance}\n\nThe user configured this agent`)).toBe(true);
+    expect(both.endsWith('Be brief.')).toBe(true);
+
+    expect(buildAgentPersonaFragment('   ', guidance)).toEqual({
+      kind: 'agent_persona',
+      text: guidance,
+    });
+    expect(buildAgentPersonaFragment(null, '  ')).toBeNull();
+  });
 });
 
 /**

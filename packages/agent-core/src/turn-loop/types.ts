@@ -649,6 +649,8 @@ export interface AgentRuntimeSnapshot {
    * when the agent has none; the prompt then carries no persona section.
    */
   readonly persona?: string;
+  /** The app's own guidance (never the user's words): stated outside the persona heading. */
+  readonly guidance?: string;
 }
 
 export interface DesignSystemProvider {

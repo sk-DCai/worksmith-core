@@ -36,6 +36,8 @@ export interface PromptBuilderInput {
   readonly turnContextNotes?: readonly string[];
   /** The running agent's configured instructions, or null when it has none. */
   readonly agentPersona: string | null;
+  /** The app's guidance for this agent (CL-864), stated above the persona, never under its heading. */
+  readonly agentGuidance?: string | null;
   /**
    * The host clock at the moment this turn was prepared, and the IANA zone to
    * state it in. Both are resolved once by `turn-preparation.ts` and passed in

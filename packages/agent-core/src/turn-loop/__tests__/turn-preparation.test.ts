@@ -10,6 +10,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildCurrentTimeFragment } from '../../prompts/fragment-builders.js';
+import type { CodeToolPort } from '../../tools/code/code-port.js';
+import { buildCodeTools } from '../../tools/code/code-tools.js';
 import {
   releaseSkillRunBudget,
   reserveSkillRunCharacters,
@@ -394,6 +396,63 @@ describe('the capability epoch does not move with the clock', () => {
     expect((await epochOf(base.capabilitySurface)).epoch).not.toBe(
       (await epochOf(rewritten.value.capabilitySurface)).epoch
     );
+  });
+});
+
+// CL-864: the app's guidance for an agent follows its posture. It is stated in
+// the stable prompt, never under the user's heading and never in the persona
+// surface; the posture still moves the epoch, through the tools it offers.
+describe("a posture change and the app's guidance", () => {
+  const WITHHELD = "You can't run code or scripts at your current permission.";
+
+  async function prepareAtPosture(posture: string) {
+    const result = await prepareAgentTurn({
+      turn: turn(),
+      ports: ports({
+        agent: {
+          loadAgentRuntimeConfig: async () => ({
+            agentId: 'agent-1',
+            displayName: 'Atlas',
+            persona: 'Answer like an analyst.',
+            ...(posture === 'full-access' ? {} : { guidance: WITHHELD }),
+          }),
+        },
+        toolRegistry: {
+          buildTools: async () =>
+            buildCodeTools({
+              enabled: true,
+              // Never called: the test reads which tools are offered, not what they do.
+              port: { run: async () => ({}) } as unknown as CodeToolPort,
+              posture: () => posture,
+              maximumSeconds: 60,
+            }),
+        },
+      } as Partial<RunAgentTurnPorts>),
+      digestLimit: 5,
+      runId: 'run-1',
+      now: () => MONDAY_AFTERNOON,
+    });
+    if (!result.ok) throw new Error(`preparation failed: ${result.error.kind}`);
+    return result.value;
+  }
+
+  it('moves the prompt and the offered tools, and leaves the persona surface alone', async () => {
+    const below = await prepareAtPosture('ask-before-changes');
+    const full = await prepareAtPosture('full-access');
+
+    expect(below.instructions).toContain(`${WITHHELD}\n\nThe user configured this agent`);
+    expect(full.instructions).not.toContain(WITHHELD);
+    expect(Object.keys(below.tools)).not.toContain('code.run');
+    expect(Object.keys(full.tools)).toContain('code.run');
+
+    expect(below.capabilitySurface).toEqual(full.capabilitySurface);
+    const epoch = (prepared: typeof below) =>
+      computeCapabilityEpoch({
+        ...prepared.capabilitySurface,
+        toolRoster: Object.keys(prepared.tools),
+        toolDefinitionHash: 'sha256:tools',
+      });
+    expect((await epoch(below)).epoch).not.toBe((await epoch(full)).epoch);
   });
 });
 

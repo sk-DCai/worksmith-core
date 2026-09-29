@@ -179,6 +179,7 @@ export async function prepareAgentTurn(input: {
     skillIndex: promptContext.skillIndex,
     turnContextNotes: toolsResult.value.turnContextNotes,
     agentPersona: agentPersona(agentSnapshot),
+    agentGuidance: nonBlank(agentSnapshot?.guidance),
     // The clock the prompt states. Read from the loop's injected `now`, not from
     // `Date.now()`, so a test can prepare two turns an hour apart; and kept out
     // of `capabilitySurface` below, where a per-turn value would re-fingerprint
@@ -205,6 +206,8 @@ export async function prepareAgentTurn(input: {
         conversationId: input.turn.conversationId,
         taskId: input.turn.taskId ?? null,
       }),
+      // The app's guidance stays out: it follows the posture, the kind and set-up,
+      // and the posture already moves the epoch through the tools it offers.
       capabilitySurface: {
         persona: agentPersona(agentSnapshot),
         title: agentTitle(agentSnapshot),
@@ -303,8 +306,11 @@ function agentTitle(agent: AgentRuntimeSnapshot | null): string | null {
 
 /** The persona as the prompt builder wants it: real text, or nothing at all. */
 function agentPersona(agent: AgentRuntimeSnapshot | null): string | null {
-  const persona = agent?.persona;
-  return typeof persona === 'string' && persona.trim().length > 0 ? persona : null;
+  return nonBlank(agent?.persona);
+}
+
+function nonBlank(text: string | undefined): string | null {
+  return typeof text === 'string' && text.trim().length > 0 ? text : null;
 }
 
 async function loadAttachments(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
