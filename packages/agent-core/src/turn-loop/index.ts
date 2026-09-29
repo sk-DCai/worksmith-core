@@ -279,7 +279,6 @@ export {
   type TurnCompactionInput,
   type TurnCompactionOptions,
 } from './turn-compaction.js';
-export { withoutTurnContext } from './turn-context-carry.js';
 export { createTurnGuards, type TurnGuards, type TurnGuardTrip } from './turn-guards.js';
 export {
   resumeYieldsTurnToUser,

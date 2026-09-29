@@ -22,12 +22,21 @@
 // are evicted on the first request where it is not. Later steps never re-send
 // them; the model can call inspect_output again if it needs another look.
 //
+// THE THINKING GOES WITH THEM (HIST-1). The step that saw the pictures thought
+// under them, and Claude Opus 5.5 replays a signed thinking block only under
+// the exact history it was produced with. So on every request where an
+// `inspect_output` result is no longer last, the next assistant message after it
+// is sent without its reasoning. The rule reads only the messages, never the
+// store, so a retry, a restart or the next turn sends the same bytes; the
+// checkpoint keeps the model's message as it came back.
+//
 // The store is memory only and bounded. After a restart the pictures are gone;
 // the tool's text result says to look again, and an in-flight run simply sees
 // no picture, never a wrong one.
 
 import { inspectOutputProvenance } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
+import { withoutReasoning } from '../../shared/without-reasoning.js';
 import type { InspectImage } from './inspect-port.js';
 
 /** The tool id the model calls and every registration site keys on. */
@@ -84,6 +93,29 @@ function partsOf(message: ModelMessage): readonly ContentPart[] {
   return Array.isArray(message.content) ? (message.content as readonly ContentPart[]) : [];
 }
 
+/** The `inspect_output` calls a tool message answers. */
+function inspectCallsOf(message: ModelMessage): readonly string[] {
+  if (message.role !== 'tool') return [];
+  return partsOf(message).flatMap((part) =>
+    part.type === 'tool-result' &&
+    part.toolName === INSPECT_OUTPUT_TOOL_NAME &&
+    typeof part.toolCallId === 'string'
+      ? [part.toolCallId]
+      : []
+  );
+}
+
+/** Indexes of the assistant messages that follow an `inspect_output` result which is not last. */
+function thoughtUnderPictures(messages: readonly ModelMessage[]): ReadonlySet<number> {
+  const indexes = new Set<number>();
+  messages.forEach((message, index) => {
+    if (index === messages.length - 1 || inspectCallsOf(message).length === 0) return;
+    const next = messages.findIndex((later, at) => at > index && later.role === 'assistant');
+    if (next >= 0) indexes.add(next);
+  });
+  return indexes;
+}
+
 /** The app-authored message carrying one tool message's pictures. */
 function imageMessage(entries: readonly ToolOutputImages[]): ModelMessage {
   return {
@@ -106,7 +138,8 @@ function imageMessage(entries: readonly ToolOutputImages[]): ModelMessage {
  *
  * Only a tool message that is the request's LAST message gets its pictures (the
  * step right after the call). Pictures of any earlier tool message are evicted
- * instead: they were sent on the step after their call and are never re-sent.
+ * instead: they were sent on the step after their call and are never re-sent,
+ * and the assistant message that followed them loses its reasoning.
  *
  * One exception keeps approvals safe: the SDK reads approval answers from the
  * LAST message only, so pictures are never added after a final tool message
@@ -118,16 +151,12 @@ export function withToolOutputImages(
   store: Pick<ToolOutputImageStore, 'get' | 'delete'> | undefined
 ): ModelMessage[] {
   if (store === undefined) return [...messages];
+  const stripped = thoughtUnderPictures(messages);
   return messages.flatMap((message, index) => {
+    if (stripped.has(index)) return [...withoutReasoning([message])];
     if (message.role !== 'tool') return [message];
     const parts = partsOf(message);
-    const calls = parts.flatMap((part) =>
-      part.type === 'tool-result' &&
-      part.toolName === INSPECT_OUTPUT_TOOL_NAME &&
-      typeof part.toolCallId === 'string'
-        ? [part.toolCallId]
-        : []
-    );
+    const calls = inspectCallsOf(message);
     if (index < messages.length - 1) {
       for (const toolCallId of calls) store.delete(runId, toolCallId);
       return [message];

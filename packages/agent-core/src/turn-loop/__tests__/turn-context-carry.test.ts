@@ -38,7 +38,7 @@ describe('carryTurnContext (L2-3)', () => {
     expect(carryTurnContext([turn, reply], output)).toBe(output);
   });
 
-  it("on the next turn, keeps only the newest message's block and none on the framing", () => {
+  it('on the next turn, adds nothing when the newest message carries its block', () => {
     const next = withBlock('And the next file?', 'Memory: pnpm over npm. Clock: later.');
     const output = [framing(), reply, next];
     const carried = carryTurnContext(output, output);
@@ -67,7 +67,7 @@ describe('carryTurnContext (L2-3)', () => {
     expect(carryTurnContext(own, own)).toBe(own);
   });
 
-  it('keeps only the newest block when an old framing still carries one', () => {
+  it('keeps every earlier turn’s block where it was sent (HIST-1)', () => {
     const oldFraming: ModelMessage = {
       role: 'user',
       content: appendVolatileUserContext(
@@ -76,20 +76,30 @@ describe('carryTurnContext (L2-3)', () => {
       ) as string,
     };
     const next = withBlock('And the next file?', 'Memory: this turn.');
-    const carried = carryTurnContext([oldFraming, reply, next], [oldFraming, reply, next]);
-    expect(count(carried)).toBe(1);
-    expect(carried[0]?.content).toBe(framing().content);
-    expect(carried.at(-1)).toBe(next);
+    const surface = [oldFraming, reply, turn, reply, next];
+    // History is append-only: the surface is returned as it came, byte for byte.
+    expect(carryTurnContext(surface, surface)).toBe(surface);
+    expect(count(surface)).toBe(3);
   });
 
-  it('drops an old block that stood alone rather than leaving an empty message', () => {
+  it('keeps an old block that stood alone', () => {
     const alone: ModelMessage = {
       role: 'user',
       content: appendVolatileUserContext('', 'Memory: old turn.') as string,
     };
     const next = withBlock('And the next file?', 'Memory: this turn.');
-    const carried = carryTurnContext([alone, reply, next], [alone, reply, next]);
-    expect(carried).toEqual([reply, next]);
+    const surface = [alone, reply, next];
+    expect(carryTurnContext(surface, surface)).toBe(surface);
+  });
+
+  it('carries the current block when a compaction cut it but kept an older one', () => {
+    const current = withBlock('And the next file?', 'Memory: this turn.');
+    const carried = carryTurnContext([turn, reply, current, reply], [framing(), turn, reply]);
+    expect(count(carried)).toBe(2);
+    expect(carried[0]?.content).toBe(
+      `${framing().content as string}${(current.content as string).slice('And the next file?'.length)}`
+    );
+    expect(carried[1]).toBe(turn);
   });
 
   it('does nothing when the turn had no block', () => {

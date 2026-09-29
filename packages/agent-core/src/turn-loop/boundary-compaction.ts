@@ -22,12 +22,14 @@
 // untrusted data), plus the model's digest of the work being folded away. Kept
 // word for word: the person's current request, and the steps since the previous
 // boundary (at least the retained budget's worth). Everything else is replaced
-// by that one block.
+// by that one block. The kept steps lose their thinking (HIST-1): it was
+// produced under the history the block replaces (`assembleStepContext`).
 
 import type { ModelMessage } from 'ai';
 
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import { volatileSuffixOf } from '../prompts/volatile-context.js';
+import { withoutReasoning } from '../shared/without-reasoning.js';
 import { summaryCeilingTokens } from './compaction-bounds.js';
 import type { CompactionTrigger, TaskStateForCompaction } from './compaction-ports.js';
 import { extractCompactionResidue } from './compaction-survival.js';
@@ -249,11 +251,11 @@ async function compact(
   if (committed.offloadedMessageCount === 0) return null;
 
   const tokensBefore = estimateMessageTokens(messages);
-  const tokensAfter = estimateMessageTokens([
-    untrustedSummaryMessage(committed.summary),
-    ...retained,
-  ]);
-  context.state.lastBoundaryLength = retained.length + 1;
+  // The surface as `assembleStepContext` builds it: the retained tail without
+  // its reasoning, so a reasoning-only message is gone from the length too.
+  const surface = [untrustedSummaryMessage(committed.summary), ...withoutReasoning(retained)];
+  const tokensAfter = estimateMessageTokens(surface);
+  context.state.lastBoundaryLength = surface.length;
   // Logged by `recordCommitted` once this checkpoint has committed (R NIT 1).
   context.state.pendingRecord = {
     stepIndex: context.stepIndex,

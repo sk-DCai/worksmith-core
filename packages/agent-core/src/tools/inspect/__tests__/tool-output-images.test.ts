@@ -114,6 +114,82 @@ describe('withToolOutputImages', () => {
   });
 });
 
+describe('withToolOutputImages and replayed thinking (HIST-1)', () => {
+  // Step N called inspect_output; step N+1 saw the picture and thought under it.
+  const stepN: ModelMessage[] = [
+    { role: 'user', content: 'check the supplier invoice' },
+    assistantCall,
+    toolResult(),
+  ];
+  // What the model said and called, besides the thinking.
+  const spokenN1 = [
+    { type: 'text' as const, text: 'The invoice total is 412.50.' },
+    {
+      type: 'tool-call' as const,
+      toolCallId: 'call-2',
+      toolName: 'fs.write',
+      input: { path: '/w/total.md' },
+    },
+  ];
+  const answerN1: ModelMessage[] = [
+    {
+      role: 'assistant',
+      content: [
+        {
+          type: 'reasoning',
+          text: '',
+          providerOptions: { amazonBedrock: { signature: 'sig-n1' } },
+        },
+        ...spokenN1,
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-2',
+          toolName: 'fs.write',
+          output: { type: 'text', value: 'written' },
+        },
+      ],
+    },
+  ];
+
+  it('drops the picture and the thinking made under it, and keeps the words and the call', () => {
+    const store = stored();
+    const sentN1 = withToolOutputImages(stepN, 'run-1', store);
+    expect(sentN1).toHaveLength(stepN.length + 1);
+
+    const sentN2 = withToolOutputImages([...stepN, ...answerN1], 'run-1', store);
+
+    expect(JSON.stringify(sentN2)).not.toContain('"type":"file"');
+    expect(JSON.stringify(sentN2)).not.toContain('sig-n1');
+    expect(sentN2[3]).toEqual({
+      role: 'assistant',
+      content: spokenN1,
+    });
+    expect(sentN2[4]).toBe(answerN1[1]);
+  });
+
+  it('sends the same bytes after a restart, and only appends on the next step', () => {
+    const store = stored();
+    withToolOutputImages(stepN, 'run-1', store);
+    const sentN2 = withToolOutputImages([...stepN, ...answerN1], 'run-1', store);
+    // A restart: the pictures are gone from memory.
+    const restarted = withToolOutputImages(
+      [...stepN, ...answerN1],
+      'run-1',
+      createToolOutputImageStore()
+    );
+    expect(JSON.stringify(restarted)).toBe(JSON.stringify(sentN2));
+
+    const answerN2: ModelMessage = { role: 'assistant', content: 'Saved the total.' };
+    const sentN3 = withToolOutputImages([...stepN, ...answerN1, answerN2], 'run-1', store);
+    expect(JSON.stringify(sentN3)).toBe(JSON.stringify([...sentN2, answerN2]));
+  });
+});
+
 describe('the picture store', () => {
   it('keeps at most its capacity of pictures, dropping the oldest calls first', () => {
     const store = createToolOutputImageStore(3);

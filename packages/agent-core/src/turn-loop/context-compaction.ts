@@ -3,6 +3,7 @@ import type { ModelMessage } from 'ai';
 import type { AssembleContextHooks } from '../capability-boundary/context-hooks.js';
 import { VOLATILE_CONTEXT_TAG } from '../prompts/volatile-context.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
+import { withoutReasoning } from '../shared/without-reasoning.js';
 import { prepareStepMessages } from './prepare-task-step.js';
 import { estimateMessageTokens } from './token-estimate.js';
 import { DEFAULT_CONTEXT_LIMIT_TOKENS, DEFAULT_TRIGGER_RATIO } from './turn-compaction.js';
@@ -59,6 +60,12 @@ export function createDefaultCompactionHooks(
   };
 }
 
+/**
+ * The step's context after the hooks ran. When a hook offloaded history, the
+ * retained messages lose their reasoning (HIST-1): each signed thinking block
+ * was produced under the history now replaced, and may not be replayed under
+ * the new one. The compacted surface is append-only again from here.
+ */
 export async function assembleStepContext(input: {
   readonly hooks?: AssembleContextHooks;
   readonly messages: readonly ModelMessage[];
@@ -78,7 +85,7 @@ export async function assembleStepContext(input: {
     return {
       messages: [
         untrustedSummaryMessage(summary.summary),
-        ...toModelMessages(summary.retainedMessages),
+        ...withoutReasoning(toModelMessages(summary.retainedMessages)),
       ],
       droppedMessageCount: summary.offloadedMessageCount,
       droppedByteCount: summary.offloadedByteCount,
@@ -89,8 +96,9 @@ export async function assembleStepContext(input: {
   if (hooks?.offloadHistory) {
     const offload = await hooks.offloadHistory(messages);
     validateOffloadResult(messages, offload);
+    const retained = toModelMessages(offload.retainedMessages);
     return {
-      messages: toModelMessages(offload.retainedMessages),
+      messages: offload.offloadedMessageCount > 0 ? withoutReasoning(retained) : retained,
       droppedMessageCount: offload.offloadedMessageCount,
       droppedByteCount: offload.offloadedByteCount,
       historyOffloaded: offload.offloadedMessageCount > 0,
