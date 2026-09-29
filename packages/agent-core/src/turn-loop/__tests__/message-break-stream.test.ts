@@ -14,6 +14,19 @@ import { createMessageBreakChunkTransform } from '../message-break-stream.js';
  */
 
 const BREAK = MESSAGE_BREAK_TOKEN;
+/** The closing spelling models sometimes add after a piece; it is a break too. */
+const CLOSE = '</next-message>';
+/** con-t01 r2's shape: every piece closed with `</next-message>`, the next opened. */
+const R2_TEXT = [
+  'Café hours: 8 to 4 on weekdays.',
+  CLOSE,
+  BREAK,
+  'Reminder: the milk supplier comes Thursday.',
+  CLOSE,
+  BREAK,
+  'Rota: Sam covers Saturday.',
+  CLOSE,
+].join('\n');
 const BASE_ID = 'assistant-msg-0123456789abcdef0123456789abcdef';
 
 function runOf(text: string, chunkSize = Number.POSITIVE_INFINITY): readonly UIMessageChunk[] {
@@ -93,6 +106,31 @@ describe('createMessageBreakChunkTransform', () => {
     expect(messagesOf(emitAll(runOf(text, 2)))).toEqual([{ id: BASE_ID, text }]);
   });
 
+  it('flushes an ordinary tag or `<3` line, which can never become the break', () => {
+    const text = `hi\n</div>\n<3 thanks`;
+    expect(messagesOf(emitAll(runOf(text, 1)))).toEqual([{ id: BASE_ID, text }]);
+  });
+
+  it('never streams a partial closing token that later becomes a break', () => {
+    for (const chunkSize of [1, 2, 3, 5, 7, 1000]) {
+      const emitted = emitAll(runOf(R2_TEXT, chunkSize));
+      const deltas = emitted.flatMap((chunk) => (chunk.type === 'text-delta' ? [chunk.delta] : []));
+      expect(deltas.join('')).not.toContain('<');
+    }
+  });
+
+  it('splits the closing spelling into the same 3 messages the settle side makes', () => {
+    const emitted = emitAll(runOf(R2_TEXT, 3));
+    const streamed = messagesOf(emitted);
+    expect(streamed).toEqual([
+      { id: BASE_ID, text: 'Café hours: 8 to 4 on weekdays.' },
+      { id: `${BASE_ID}-m2`, text: 'Reminder: the milk supplier comes Thursday.' },
+      { id: `${BASE_ID}-m3`, text: 'Rota: Sam covers Saturday.' },
+    ]);
+    expect(streamed).toEqual(collectedMessages(R2_TEXT));
+    expect(() => uiMessageChunkSequenceSchema.parse(emitted)).not.toThrow();
+  });
+
   it('drops a trailing break without opening an empty message', () => {
     const emitted = emitAll(runOf(`All done.\n${BREAK}\n`));
     expect(messagesOf(emitted)).toEqual([{ id: BASE_ID, text: 'All done.' }]);
@@ -128,6 +166,9 @@ describe('createMessageBreakChunkTransform', () => {
       `A\n${BREAK}\n    \`\`\`\n${BREAK}\nX`, // indented non-fence after a seam
       `A\n${BREAK}\n\t${BREAK}\nB`, // tab-indented token stays text
       `see:\n\`\`\`\ncode\n\`\`\`\n${BREAK}\nafter`, // break directly after a fence close
+      R2_TEXT, // the closing spelling, doubled with the token
+      `one\n  ${CLOSE}  \r\ntwo\n    ${CLOSE}\nthree`, // indented four stays text
+      `see:\n\`\`\`\n${CLOSE}\n\`\`\`\nand \`${CLOSE}\` quoted\n</div>\n<3`,
     ];
     for (const text of corpus) {
       const expected = collectedMessages(text);

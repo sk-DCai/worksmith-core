@@ -42,12 +42,15 @@ export const MESSAGE_BREAK_MAX_MESSAGES = 8;
 /**
  * A break line: the token alone on its line. Up to three leading spaces (four
  * is an indented code block, whose content must never split), tolerant of a
- * self-closing spelling and trailing blanks, and nothing else — a line that
+ * self-closing spelling, the closing spelling `</next-message>` (models
+ * sometimes "close" each piece as well as opening the next; a doubled break
+ * sends nothing extra) and trailing blanks, and nothing else — a line that
  * QUOTES the token inside backticks or a sentence stays text.
  */
-const MESSAGE_BREAK_LINE = /^ {0,3}<next-message[ \t]*\/?>[ \t]*\r?$/;
+const MESSAGE_BREAK_LINE = /^ {0,3}<\/?next-message[ \t]*\/?>[ \t]*\r?$/;
 
-const BREAK_TOKEN_HEAD = '<next-message';
+/** How a break line's token starts, in the opening and the closing spelling. */
+const BREAK_TOKEN_HEADS = ['<next-message', '</next-message'] as const;
 
 /** Whether a complete line (no trailing `\n`) is a message break. */
 export function isMessageBreakLine(line: string): boolean {
@@ -63,9 +66,11 @@ export function isMessageBreakLinePrefix(line: string): boolean {
   let index = 0;
   while (index < line.length && index < 3 && line[index] === ' ') index += 1;
   const rest = line.slice(index);
-  if (rest.length <= BREAK_TOKEN_HEAD.length) return BREAK_TOKEN_HEAD.startsWith(rest);
-  if (!rest.startsWith(BREAK_TOKEN_HEAD)) return false;
-  return /^[ \t]*\/?(?:>[ \t]*\r?)?$/.test(rest.slice(BREAK_TOKEN_HEAD.length));
+  return BREAK_TOKEN_HEADS.some((head) => {
+    if (rest.length <= head.length) return head.startsWith(rest);
+    if (!rest.startsWith(head)) return false;
+    return /^[ \t]*\/?(?:>[ \t]*\r?)?$/.test(rest.slice(head.length));
+  });
 }
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
@@ -113,7 +118,7 @@ export function splitTextAtMessageBreaks(
   text: string,
   allowance: number = MESSAGE_BREAK_MAX_MESSAGES
 ): readonly string[] | null {
-  if (!text.includes(BREAK_TOKEN_HEAD)) return null;
+  if (!BREAK_TOKEN_HEADS.some((head) => text.includes(head))) return null;
   const lines = text.split('\n');
   let fence: string | null = null;
   const breakLines = new Set<number>();

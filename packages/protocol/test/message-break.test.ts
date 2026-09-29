@@ -11,6 +11,8 @@ import {
 } from '../src/runtime/message-break.js';
 
 const BREAK = MESSAGE_BREAK_TOKEN;
+/** The closing spelling models sometimes add after a piece; it is a break too. */
+const CLOSE = '</next-message>';
 
 describe('isMessageBreakLine', () => {
   it('accepts the token alone on its line, with tolerated dressing', () => {
@@ -20,6 +22,16 @@ describe('isMessageBreakLine', () => {
     expect(isMessageBreakLine('<next-message/>')).toBe(true);
     expect(isMessageBreakLine('<next-message>  ')).toBe(true);
     expect(isMessageBreakLine('<next-message>\r')).toBe(true);
+  });
+
+  it('accepts the closing spelling as the same break line', () => {
+    expect(isMessageBreakLine('</next-message>')).toBe(true);
+    expect(isMessageBreakLine('   </next-message>')).toBe(true);
+    expect(isMessageBreakLine('</next-message>  ')).toBe(true);
+    expect(isMessageBreakLine('</next-message>\r')).toBe(true);
+    expect(isMessageBreakLine('    </next-message>')).toBe(false);
+    expect(isMessageBreakLine('`</next-message>`')).toBe(false);
+    expect(isMessageBreakLine('end it with </next-message> here')).toBe(false);
   });
 
   it('rejects anything that is not the token alone', () => {
@@ -43,6 +55,17 @@ describe('isMessageBreakLinePrefix', () => {
     expect(isMessageBreakLinePrefix('    ')).toBe(false);
     expect(isMessageBreakLinePrefix('x')).toBe(false);
     expect(isMessageBreakLinePrefix('<next-message> x')).toBe(false);
+  });
+
+  it('tracks every prefix of the closing spelling, and lets other tags go', () => {
+    const line = '   </next-message>';
+    for (let end = 0; end <= line.length; end += 1) {
+      expect(isMessageBreakLinePrefix(line.slice(0, end))).toBe(true);
+    }
+    expect(isMessageBreakLinePrefix('</d')).toBe(false);
+    expect(isMessageBreakLinePrefix('</div>')).toBe(false);
+    expect(isMessageBreakLinePrefix('<3')).toBe(false);
+    expect(isMessageBreakLinePrefix('</next-message> x')).toBe(false);
   });
 });
 
@@ -75,6 +98,32 @@ describe('splitTextAtMessageBreaks', () => {
     ]);
     expect(splitTextAtMessageBreaks(`${BREAK}`)).toEqual([]);
     expect(splitTextAtMessageBreaks(`\n${BREAK}\n \n${BREAK}\n`)).toEqual([]);
+  });
+
+  it('splits at the closing spelling exactly as at the token (con-t01 r2)', () => {
+    // The model "closed" each piece as well as opening the next one.
+    const r2 = [
+      'Café hours: 8 to 4 on weekdays.',
+      CLOSE,
+      BREAK,
+      'Reminder: the milk supplier comes Thursday.',
+      CLOSE,
+      BREAK,
+      'Rota: Sam covers Saturday.',
+      CLOSE,
+    ].join('\n');
+    expect(splitTextAtMessageBreaks(r2)).toEqual([
+      'Café hours: 8 to 4 on weekdays.',
+      'Reminder: the milk supplier comes Thursday.',
+      'Rota: Sam covers Saturday.',
+    ]);
+    expect(splitTextAtMessageBreaks(`one\n${CLOSE}\ntwo`)).toEqual(['one', 'two']);
+    expect(splitTextAtMessageBreaks(`${CLOSE}`)).toEqual([]);
+  });
+
+  it('keeps a quoted or fenced closing spelling as text', () => {
+    expect(splitTextAtMessageBreaks('inline `</next-message>` mention')).toBeNull();
+    expect(splitTextAtMessageBreaks(`\`\`\`\n${CLOSE}\n\`\`\``)).toBeNull();
   });
 
   it('never splits inside a fenced code block', () => {
