@@ -33,7 +33,11 @@ export type RunAgentTurnErrorKind =
   // a run that ends with the generic stream failure tells the user none of them.
   | 'spend_ceiling_reached'
   | 'workspace_suspended'
-  | 'model_unpriced';
+  | 'model_unpriced'
+  // RESUME-TOOLS-1: a resumed step was still open when the app's tools changed
+  // (resume-tool-drift.ts), so replaying it could run a definition it was never
+  // checked with.
+  | 'tools_changed_mid_step';
 
 export interface RunAgentTurnError {
   readonly kind: RunAgentTurnErrorKind;

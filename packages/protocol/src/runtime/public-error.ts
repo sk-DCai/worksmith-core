@@ -18,6 +18,7 @@ export const publicErrorCodeSchema = z.enum([
   'model_unpriced',
   'progress_stalled',
   'step_limit_reached',
+  'tools_changed',
   'runtime_unavailable',
   'model_unreachable',
   'stream_gap',
@@ -171,6 +172,18 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    */
   step_limit_reached: {
     message: 'Stopped after 120 steps without finishing.',
+    retryable: false,
+  },
+  /**
+   * RESUME-TOOLS-1: Continue after a restart found a step still open (a call
+   * with no result, or an approved call waiting to run) and the app's tools had
+   * changed since it was written, so replaying it could run a definition it
+   * was never checked with. Not retryable: the same checkpoint meets the same
+   * tools again. Starting the task again is what works.
+   */
+  tools_changed: {
+    message:
+      "This task stopped because the agent's tools changed partway through a step. Start it again to carry on.",
     retryable: false,
   },
   runtime_unavailable: {

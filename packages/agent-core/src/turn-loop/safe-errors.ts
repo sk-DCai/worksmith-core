@@ -33,6 +33,8 @@ const TURN_ERROR_MESSAGES = {
     'Work is stopped for this workspace — this run stopped, and starts again when you resume it.',
   model_unpriced:
     'This model has no price set, so its spend cannot be counted — set a maximum per request for its source, or pick a priced model.',
+  tools_changed_mid_step:
+    "This task stopped because the agent's tools changed partway through a step. Start it again to carry on.",
 } as const satisfies Record<RunAgentTurnErrorKind, string>;
 
 /** Public and durable turn errors never reflect provider or adapter details. */
@@ -62,7 +64,6 @@ export type TurnValidationSite =
   | 'approval_response_invalid'
   | 'model_hint_missing'
   | 'model_capabilities_missing'
-  | 'tool_definitions_changed'
   | 'provider_descriptor_invalid';
 
 /** The `validation` refusal, logged with the site that raised it. */

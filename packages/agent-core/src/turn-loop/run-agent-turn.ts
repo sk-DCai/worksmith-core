@@ -29,6 +29,7 @@ import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import { classifyRecovery } from './recovery-policy.js';
 import { takeRelayedMessages } from './relayed-messages.js';
+import { adoptResumeTools } from './resume-tool-drift.js';
 import { resumedAssistantMessages } from './resumed-assistant-messages.js';
 import { routedDispatch, sealedMessages } from './routing-directive.js';
 import {
@@ -149,9 +150,10 @@ export async function runAgentTurn(
   const tools = prepared.value.tools;
   const availableToolNames = Object.keys(tools);
   const toolDefinitionHash = await fingerprintTools(tools);
-  if (checkpoint && checkpoint.toolDefinitionHash !== toolDefinitionHash) {
-    return err(invalidTurn(ports.logger, 'tool_definitions_changed'));
-  }
+  // RESUME-TOOLS-1: a changed tool set is adopted only when no step is open;
+  // from here on this process's fingerprint is the one every commit writes.
+  const drift = adoptResumeTools(checkpoint, toolDefinitionHash, availableToolNames, ports.logger);
+  if (!drift.ok) return drift;
 
   // THE CAPABILITY EPOCH (plan §3.2-5, RFC C-38), composed from the two
   // fingerprints that already exist: `fingerprintTools` above and the
@@ -360,7 +362,7 @@ export async function runAgentTurn(
             attemptId: attempt.attemptId,
             provider: dispatchProvider,
             instructions: currentCheckpoint.instructions,
-            toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
+            toolDefinitionHash,
             ...(ports.turnDurability.observeModelUsage
               ? {
                   observeUsage: ports.turnDurability.observeModelUsage.bind(
@@ -753,7 +755,7 @@ export async function runAgentTurn(
         ? { instructionFragments: currentCheckpoint.instructionFragments }
         : {}),
       runtimeContext: currentCheckpoint.runtimeContext,
-      toolDefinitionHash: currentCheckpoint.toolDefinitionHash,
+      toolDefinitionHash,
       maxOutputTokens: currentCheckpoint.maxOutputTokens,
       maxSteps: currentCheckpoint.maxSteps,
       messages,

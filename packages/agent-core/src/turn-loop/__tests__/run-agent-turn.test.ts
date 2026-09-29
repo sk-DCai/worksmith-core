@@ -855,23 +855,46 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(durability.checkpoints.at(-1)?.terminalFinishReason).toBe('stop');
   });
 
-  it('refuses resume when a tool definition changes behind the checkpoint fingerprint', async () => {
-    const durability = createInMemoryTurnDurability();
-    const originalTools = {
+  // RESUME-TOOLS-1: the fingerprint hashes execute source, so an app update
+  // moves it. A resume whose calls are all settled carries on with this
+  // process's tools; one that would replay an open call ends in plain words.
+  // The fingerprint hashes execute SOURCE, so each version is its own function.
+  const LOOKUP_V1 = async () => 'A';
+  const LOOKUP_V2 = async () => 'B';
+  function lookupTools(execute: () => Promise<string>, name = 'lookup') {
+    return {
       buildTools: async () => ({
-        lookup: tool({
-          description: 'lookup',
-          inputSchema: z.object({}),
-          execute: async () => 'A',
-        }),
+        [name]: tool({ description: 'lookup', inputSchema: z.object({}), execute }),
       }),
     };
+  }
+
+  /** One settled `lookup` step, then a stop before the next step is accepted. */
+  async function checkpointAfterSettledLookup() {
+    const durability = createInMemoryTurnDurability();
     const firstModel = runner((input) => {
       if (input.stepIndex === 0) {
         return stepResult({
           finishReason: 'tool-calls',
           toolCalls: [{ toolCallId: 'call-1', toolName: 'lookup' }],
           toolResults: [{ toolCallId: 'call-1', output: 'A' }],
+          responseMessages: [
+            {
+              role: 'assistant',
+              content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'lookup', input: {} }],
+            },
+            {
+              role: 'tool',
+              content: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'call-1',
+                  toolName: 'lookup',
+                  output: { type: 'text', value: 'A' },
+                },
+              ],
+            },
+          ] as ModelMessage[],
         });
       }
       throw new ModelDispatchError(
@@ -883,30 +906,111 @@ describe('runAgentTurn resumable coordinator', () => {
       baseInput(),
       basePorts({
         turnDurability: durability,
-        toolRegistry: originalTools,
+        toolRegistry: lookupTools(LOOKUP_V1),
         modelStepRunner: firstModel,
       })
     );
-    const resumedModel = runner(() => stepResult());
-    const changed = await runAgentTurn(
+    return durability;
+  }
+
+  function recordingLogger() {
+    const lines: { level: string; message: string; context?: unknown }[] = [];
+    const record = (level: string) => (message: string, context?: unknown) => {
+      lines.push({ level, message, context });
+    };
+    return {
+      lines,
+      logger: { info: record('info'), warn: record('warn'), error: record('error') },
+    };
+  }
+
+  it('continues a resume on the rebuilt tools when every call in the checkpoint is settled', async () => {
+    const durability = await checkpointAfterSettledLookup();
+    const writtenHash = durability.checkpoints.at(-1)?.toolDefinitionHash;
+    const { lines, logger } = recordingLogger();
+    const resumedModel = runner(() => stepResult({ text: 'finished' }));
+    const resumed = await runAgentTurn(
       baseInput(),
       basePorts({
         turnDurability: durability,
         modelStepRunner: resumedModel,
-        toolRegistry: {
-          buildTools: async () => ({
-            lookup: tool({
-              description: 'lookup',
-              inputSchema: z.object({}),
-              execute: async () => 'B',
-            }),
-          }),
-        },
+        toolRegistry: lookupTools(LOOKUP_V2),
+        logger,
       })
     );
-    expect(changed.ok).toBe(false);
-    if (!changed.ok) expect(changed.error.kind).toBe('validation');
+    expect(resumed.ok).toBe(true);
+    expect(resumedModel.calls).toHaveLength(1);
+    // The step ran on THIS process's definition, not the one the checkpoint named.
+    const offered = resumedModel.calls[0]?.tools ?? {};
+    expect(await executeTool(offered, 'lookup', {}, 'probe-call')).toBe('B');
+    const committed = durability.checkpoints.at(-1);
+    expect(committed?.terminalFinishReason).toBe('stop');
+    expect(committed?.toolDefinitionHash).not.toBe(writtenHash);
+    const adopted = lines.find((line) => line.message === 'resumed with rebuilt tools');
+    expect(adopted?.level).toBe('info');
+    expect(adopted?.context).toEqual({
+      runId: 'run-1',
+      fromHash: writtenHash?.replace('sha256:', '').slice(0, 8),
+      toHash: committed?.toolDefinitionHash.replace('sha256:', '').slice(0, 8),
+    });
+    expect(lines.some((line) => line.message === 'turn refused as invalid')).toBe(false);
+  });
+
+  it('ends a settled resume in plain words when a called tool is gone from the rebuilt set', async () => {
+    const durability = await checkpointAfterSettledLookup();
+    const resumedModel = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        turnDurability: durability,
+        modelStepRunner: resumedModel,
+        toolRegistry: lookupTools(LOOKUP_V1, 'search'),
+      })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('tools_changed_mid_step');
     expect(resumedModel.calls).toHaveLength(0);
+  });
+
+  it('resumes on unchanged tools exactly as before, without adopting anything', async () => {
+    const durability = await checkpointAfterSettledLookup();
+    const { lines, logger } = recordingLogger();
+    const resumedModel = runner(() => stepResult({ text: 'finished' }));
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        turnDurability: durability,
+        modelStepRunner: resumedModel,
+        toolRegistry: lookupTools(LOOKUP_V1),
+        logger,
+      })
+    );
+    expect(resumed.ok).toBe(true);
+    expect(resumedModel.calls).toHaveLength(1);
+    expect(lines.some((line) => line.message === 'resumed with rebuilt tools')).toBe(false);
+  });
+
+  it('still refuses a resume for a different input message, whatever the tools', async () => {
+    const durability = await checkpointAfterSettledLookup();
+    const { lines, logger } = recordingLogger();
+    const resumedModel = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput({ inputMessageId: 'input-2' }),
+      basePorts({
+        turnDurability: durability,
+        modelStepRunner: resumedModel,
+        toolRegistry: lookupTools(LOOKUP_V2),
+        logger,
+      })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('validation');
+    expect(resumedModel.calls).toHaveLength(0);
+    expect(lines).toContainEqual({
+      level: 'warn',
+      message: 'turn refused as invalid',
+      context: { site: 'input_message_mismatch' },
+    });
   });
 
   // The CHECKPOINT assertion is the load-bearing one. Returning an error was
@@ -1279,6 +1383,90 @@ describe('runAgentTurn resumable coordinator', () => {
         .at(-1)
         ?.messages.some((message) => JSON.stringify(message).includes(target))
     ).toBe(true);
+  });
+
+  it('ends an approved resume in plain words when the open call has a changed tool', async () => {
+    const executedWith: unknown[] = [];
+    const writeTools = (version: string) => ({
+      buildTools: async () => ({
+        'fs.write': tool({
+          description: 'write a file',
+          inputSchema: z.object({ path: z.string(), contents: z.string() }).strict(),
+          execute: async (received: unknown) => {
+            executedWith.push(received);
+            return { ok: true, version };
+          },
+        }),
+      }),
+    });
+    const originalInput = { path: '/Users/tester/leads.md', contents: 'hello' } as const;
+    const durability = createInMemoryTurnDurability();
+    const approvalResolution = createInMemoryApprovalResolution();
+    const suspendingModel = runner(() => ({
+      ...stepResult({
+        finishReason: 'tool-calls',
+        toolCalls: [{ toolCallId: 'approval-call', toolName: 'fs.write', input: originalInput }],
+        toolResults: [],
+        responseMessages: [
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool-call',
+                toolCallId: 'approval-call',
+                toolName: 'fs.write',
+                input: originalInput,
+              },
+            ],
+          },
+        ] as ModelMessage[],
+      }),
+      suspension: {
+        kind: 'approval' as const,
+        approvalId: APPROVAL_ID,
+        toolName: 'fs.write',
+        toolCallId: 'approval-call',
+      },
+    }));
+    await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: suspendingModel,
+        turnDurability: durability,
+        toolRegistry: writeTools('v1'),
+      })
+    );
+    approvalResolution.setResolution({
+      resolutionId: 'resolution-yes',
+      approvalId: APPROVAL_ID,
+      toolCallId: 'approval-call',
+      approved: true,
+    });
+    const resumedModel = runner(() => stepResult());
+    const resumed = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: resumedModel,
+        turnDurability: durability,
+        toolRegistry: {
+          buildTools: async () => ({
+            'fs.write': tool({
+              description: 'write a file',
+              inputSchema: z.object({ path: z.string(), contents: z.string() }).strict(),
+              execute: async (received: unknown) => {
+                executedWith.push({ changed: received });
+                return { ok: true };
+              },
+            }),
+          }),
+        },
+        approvalResolution,
+      })
+    );
+    expect(resumed.ok).toBe(false);
+    if (!resumed.ok) expect(resumed.error.kind).toBe('tools_changed_mid_step');
+    expect(resumedModel.calls).toHaveLength(0);
+    expect(executedWith).toEqual([]);
   });
 
   it('enforces the outer coordinator step limit after a resolved tool batch', async () => {
