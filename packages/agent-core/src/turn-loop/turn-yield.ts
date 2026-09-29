@@ -33,6 +33,7 @@
 
 import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
+import { isToolError } from './tool-step-outcome.js';
 import { hasErroredToolCalls, hasResolvedToolCalls } from './turn-checkpoint.js';
 import { stepToolNames } from './turn-helpers.js';
 import type { ModelStepResult } from './types.js';
@@ -151,6 +152,9 @@ const GENUINE_RESULT_OUTPUT_TYPES: ReadonlySet<unknown> = new Set(['text', 'json
 function settledWithGenuineOutput(result: HistoryPart): boolean {
   const output = result.output;
   if (output === null || typeof output !== 'object') return false;
+  // A `json` refusal (`ok: false` + a canonical error, e.g. the input seam's) is a failure too:
+  // the same definition the three-strikes accounting uses.
+  if (isToolError(result)) return false;
   if (result.toolName === REQUEST_FROM_AGENT_TOOL_NAME) return requestWaits(output);
   return GENUINE_RESULT_OUTPUT_TYPES.has((output as { readonly type?: unknown }).type);
 }

@@ -101,6 +101,7 @@ export function withToolInputProblems(
       ...message,
       content: message.content.map((part) => {
         const refusal = part.type === 'tool-result' ? refusals.get(part.toolCallId) : undefined;
+        // `json`, not `error-json`, on purpose: `problems` stays structured; isToolError still sees a failure.
         return refusal ? { ...part, output: { type: 'json' as const, value: refusal } } : part;
       }),
     } as ModelMessage;

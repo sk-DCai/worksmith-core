@@ -4,6 +4,7 @@
 // histories where a resume must NOT silence the model — which the real runner
 // cannot cheaply drive (a prior-turn card, an unanswered sibling card).
 
+import { createSafeToolError } from '@worksmith/protocol';
 import type { JSONValue, ModelMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 
@@ -72,6 +73,13 @@ function answered(id: string, approved: boolean): ModelMessage {
 
 const user = (text: string): ModelMessage => ({ role: 'user', content: text });
 
+// The input-seam refusal (tool-input-problems.ts): a `json` result that is a failure.
+const inputRefusal: JSONValue = {
+  ok: false,
+  error: { ...createSafeToolError('tool_input_invalid') },
+  problems: [{ field: 'question', rule: 'required', message: 'This field is required.' }],
+};
+
 describe('resumeYieldsTurnToUser', () => {
   it('yields when the approved call is itself the question', () => {
     expect(
@@ -127,6 +135,48 @@ describe('resumeYieldsTurnToUser', () => {
     expect(
       resumeYieldsTurnToUser([user('go'), step, errored('ask', ASK), answered('write', true)])
     ).toBe(false);
+  });
+
+  it('does not yield when a malformed question beside the approved call was refused at the input seam', () => {
+    const step = assistantStep([
+      { id: 'write', name: WRITE, gated: true },
+      { id: 'ask', name: ASK },
+    ]);
+    expect(
+      resumeYieldsTurnToUser([
+        user('go'),
+        step,
+        settled('ask', ASK, inputRefusal),
+        answered('write', true),
+      ])
+    ).toBe(false);
+    expect(
+      resumeYieldsTurnToUser([user('go'), step, settled('ask', ASK), answered('write', true)])
+    ).toBe(true);
+  });
+
+  it('does not yield when a malformed colleague request beside the approved call was refused', () => {
+    const REQUEST = 'request_from_agent';
+    const step = assistantStep([
+      { id: 'write', name: WRITE, gated: true },
+      { id: 'req', name: REQUEST },
+    ]);
+    expect(
+      resumeYieldsTurnToUser([
+        user('go'),
+        step,
+        settled('req', REQUEST, inputRefusal),
+        answered('write', true),
+      ])
+    ).toBe(false);
+    expect(
+      resumeYieldsTurnToUser([
+        user('go'),
+        step,
+        settled('req', REQUEST, { waiting: true }),
+        answered('write', true),
+      ])
+    ).toBe(true);
   });
 
   it('does not yield while a sibling card is still unanswered (F-62 re-suspends instead)', () => {
