@@ -7,7 +7,7 @@ import { canonicalHash } from './canonical-hash.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import { assembleStepContext } from './context-compaction.js';
 import { selectTaskActiveToolNames } from './prepare-task-step.js';
-import { safeLogContext, safeTurnError } from './safe-errors.js';
+import { invalidTurn, safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   opaqueToolSchemaInstanceIdentity,
   originalToolExecuteSource,
@@ -16,6 +16,7 @@ import {
 import { isToolError, toolStepOutcome } from './tool-step-outcome.js';
 import { carryTurnContext } from './turn-context-carry.js';
 import type {
+  Logger,
   ModelStepResult,
   ProviderDescriptor,
   RunAgentTurnError,
@@ -185,23 +186,23 @@ export async function describeProvider(
       await ports.providerDescriptor.describe({ agentId, modelId })
     );
     if (!descriptor.success || descriptor.data.modelId !== modelId) {
-      return err(safeTurnError('validation'));
+      return err(invalidTurn(ports.logger, 'provider_descriptor_invalid'));
     }
     return ok(descriptor.data);
   } catch {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'provider_descriptor_invalid'));
   }
 }
 
 export function positiveOption(
   value: number | undefined,
   fallback: number,
-  _name: string
+  logger: Pick<Logger, 'warn'>
 ): Result<number, RunAgentTurnError> {
   const selected = value ?? fallback;
   return Number.isSafeInteger(selected) && selected > 0
     ? ok(selected)
-    : err(safeTurnError('validation'));
+    : err(invalidTurn(logger, 'turn_option_invalid'));
 }
 
 /**

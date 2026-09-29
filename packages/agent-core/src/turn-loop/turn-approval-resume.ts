@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { err, ok, type Result } from '../shared/result.js';
 import { mergeTrailingToolMessages } from './approval-resume-chunks.js';
 import { sanitizeDurableModelValue } from './model-step-sanitizer.js';
-import { safeTurnError } from './safe-errors.js';
+import { invalidTurn, safeTurnError } from './safe-errors.js';
 import { advanceCheckpointForApproval } from './turn-checkpoint.js';
 import type { RunAgentTurnError, RunAgentTurnPorts, TurnCheckpoint } from './types.js';
 
@@ -97,7 +97,7 @@ export async function resumeApprovalIfResolved(
     resolution.data.approvalId !== suspension.approvalId ||
     resolution.data.toolCallId !== suspension.toolCallId
   ) {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'approval_resolution_mismatch'));
   }
   const responseChunk = uiMessageChunkSchema.safeParse({
     type: 'tool-approval-response',
@@ -105,12 +105,12 @@ export async function resumeApprovalIfResolved(
     approved: resolution.data.approved,
     ...(resolution.data.reason === undefined ? {} : { reason: resolution.data.reason }),
   });
-  if (!responseChunk.success) return err(safeTurnError('validation'));
+  if (!responseChunk.success) return err(invalidTurn(ports.logger, 'approval_response_invalid'));
   const safeResponseChunk = uiMessageChunkSchema.safeParse(
     sanitizeDurableModelValue(responseChunk.data)
   );
   if (!safeResponseChunk.success || safeResponseChunk.data.type !== 'tool-approval-response') {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'approval_response_invalid'));
   }
   const responseMessage: ModelMessage = {
     role: 'tool',

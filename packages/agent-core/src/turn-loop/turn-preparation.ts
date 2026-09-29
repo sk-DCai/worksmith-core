@@ -26,7 +26,7 @@ import { canonicalHash } from './canonical-hash.js';
 import { createDefaultPromptBuilder } from './default-prompt-builder.js';
 import { personAuthoredPrompt } from './person-authored-input.js';
 import { resolveTurnModelId } from './resolve-turn-model.js';
-import { safeLogContext, safeTurnError } from './safe-errors.js';
+import { invalidTurn, safeLogContext, safeTurnError } from './safe-errors.js';
 import type { SkillContextResult } from './skill-context-port.js';
 import { loadMentionedSkills, mentionedSkillNames } from './skill-mentions.js';
 import { refuseToolsWhileSuspended } from './suspension-refusal.js';
@@ -121,7 +121,7 @@ export async function prepareAgentTurn(input: {
   const agentSnapshot = await safeCall(input.ports.logger, 'agent.loadAgentRuntimeConfig', () =>
     input.ports.agent.loadAgentRuntimeConfig({ agentId: input.turn.agentId })
   );
-  const modelResult = resolveModelHint(input.turn, agentSnapshot);
+  const modelResult = resolveModelHint(input.turn, agentSnapshot, input.ports.logger);
   if (!modelResult.ok) return modelResult;
 
   const attachmentResult = await loadAttachments(input.turn, input.ports);
@@ -133,10 +133,7 @@ export async function prepareAgentTurn(input: {
   });
   const capabilities = input.ports.modelRouting.capabilitiesByModelId[modelId];
   if (!capabilities) {
-    return {
-      ok: false,
-      error: safeTurnError('validation'),
-    };
+    return { ok: false, error: invalidTurn(input.ports.logger, 'model_capabilities_missing') };
   }
   const userContent = await assembleUserContent({
     text: input.turn.prompt,
@@ -267,7 +264,11 @@ async function loadHistory(turn: RunAgentTurnInput, ports: RunAgentTurnPorts) {
   }
 }
 
-function resolveModelHint(turn: RunAgentTurnInput, agent: AgentRuntimeSnapshot | null) {
+function resolveModelHint(
+  turn: RunAgentTurnInput,
+  agent: AgentRuntimeSnapshot | null,
+  logger: Pick<Logger, 'warn'>
+) {
   if (turn.modelId) return { ok: true as const, value: turn.modelId };
   // This is only a model hint inside an already-selected provider runtime; it
   // never infers or changes providers. Production start paths always supply
@@ -275,10 +276,7 @@ function resolveModelHint(turn: RunAgentTurnInput, agent: AgentRuntimeSnapshot |
   if (agent?.defaultModelId) {
     return { ok: true as const, value: agent.defaultModelId };
   }
-  return {
-    ok: false as const,
-    error: safeTurnError('validation'),
-  };
+  return { ok: false as const, error: invalidTurn(logger, 'model_hint_missing') };
 }
 
 /**

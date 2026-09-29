@@ -1,6 +1,6 @@
 import { MODEL_USAGE_FRAGMENT_LIMIT, runtimeIdSchema } from '@worksmith/protocol';
 
-import type { RunAgentTurnError, RunAgentTurnErrorKind } from './types.js';
+import type { Logger, RunAgentTurnError, RunAgentTurnErrorKind } from './types.js';
 
 const TURN_ERROR_MESSAGES = {
   validation: 'The request was invalid.',
@@ -46,6 +46,32 @@ export function safeTurnError<K extends RunAgentTurnErrorKind>(
     message: TURN_ERROR_MESSAGES[kind],
     ...(safeCorrelationId ? { correlationId: safeCorrelationId } : {}),
   };
+}
+
+/**
+ * Every place a turn refuses as `validation`. The public error is the same one
+ * sentence for all of them, so the diagnostic log names WHICH check refused —
+ * a closed id and nothing else: no free text, no ids, no payload.
+ */
+export type TurnValidationSite =
+  | 'turn_input_invalid'
+  | 'turn_option_invalid'
+  | 'run_id_mismatch'
+  | 'input_message_mismatch'
+  | 'approval_resolution_mismatch'
+  | 'approval_response_invalid'
+  | 'model_hint_missing'
+  | 'model_capabilities_missing'
+  | 'tool_definitions_changed'
+  | 'provider_descriptor_invalid';
+
+/** The `validation` refusal, logged with the site that raised it. */
+export function invalidTurn(
+  logger: Pick<Logger, 'warn'>,
+  site: TurnValidationSite
+): RunAgentTurnError & { readonly kind: 'validation' } {
+  logger.warn('turn refused as invalid', { site });
+  return safeTurnError('validation');
 }
 
 /** Logger context uses a fixed code instead of an exception message or cause. */

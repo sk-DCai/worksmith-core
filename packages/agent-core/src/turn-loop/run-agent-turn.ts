@@ -38,7 +38,7 @@ import {
   DEFAULT_MAX_STEPS,
   type RunAgentTurnOptions,
 } from './run-agent-turn-options.js';
-import { safeLogContext, safeTurnError } from './safe-errors.js';
+import { invalidTurn, safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   appendDispatchRef,
   consultSourceFailover,
@@ -90,28 +90,28 @@ export async function runAgentTurn(
 ): Promise<Result<RunAgentTurnResult, RunAgentTurnError>> {
   const parsed = RunAgentTurnInputSchema.safeParse(rawInput);
   if (!parsed.success) {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'turn_input_invalid'));
   }
   const turn = parsed.data;
   const now = options.now ?? Date.now;
-  const maxSteps = positiveOption(options.maxSteps, DEFAULT_MAX_STEPS, 'maxSteps');
+  const maxSteps = positiveOption(options.maxSteps, DEFAULT_MAX_STEPS, ports.logger);
   if (!maxSteps.ok) return maxSteps;
   const maxAttempts = positiveOption(
     options.maxModelAttempts,
     DEFAULT_MAX_MODEL_ATTEMPTS,
-    'maxModelAttempts'
+    ports.logger
   );
   if (!maxAttempts.ok) return maxAttempts;
   const maxOverflowRetries = positiveOption(
     options.maxOverflowRetries,
     DEFAULT_MAX_OVERFLOW_RETRIES,
-    'maxOverflowRetries'
+    ports.logger
   );
   if (!maxOverflowRetries.ok) return maxOverflowRetries;
   const transportBudgetMs = options.transportRetryBudgetMs ?? ATTENDED_TRANSPORT_RETRY_BUDGET_MS;
   const runId = ports.runtimeMetadata.getRunId();
   if (turn.agentRunId !== runId) {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'run_id_mismatch'));
   }
 
   // Durable state is loaded and running attempts are recovered before any
@@ -119,7 +119,7 @@ export async function runAgentTurn(
   const resumed = await ports.turnDurability.resumeRun(runId);
   let checkpoint = resumed.checkpoint;
   if (checkpoint && checkpoint.inputMessageId !== turn.inputMessageId) {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'input_message_mismatch'));
   }
   if (resumed.outcomeUnknownAttemptIds.length > 0) {
     return err(safeTurnError('model_outcome_unknown'));
@@ -150,7 +150,7 @@ export async function runAgentTurn(
   const availableToolNames = Object.keys(tools);
   const toolDefinitionHash = await fingerprintTools(tools);
   if (checkpoint && checkpoint.toolDefinitionHash !== toolDefinitionHash) {
-    return err(safeTurnError('validation'));
+    return err(invalidTurn(ports.logger, 'tool_definitions_changed'));
   }
 
   // THE CAPABILITY EPOCH (plan §3.2-5, RFC C-38), composed from the two
