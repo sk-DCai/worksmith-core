@@ -51,7 +51,7 @@ const inspectInputSchema = z
   .strict();
 type InspectInput = z.infer<typeof inspectInputSchema>;
 
-const INSPECT_DESCRIPTION = `Look at a file you made, as pictures: a PDF's pages, an image file (for example a scanned invoice), a workbook's sheets as they show in the grid, or a website you built (by its artifactId and version) as screenshots. Give either a path inside your folders, or an artifactId and version. "pages" picks up to ${INSPECT_OUTPUT_LIMITS.maxImages} PDF pages or workbook sheets, numbered from 1 (the first ones by default). "widths" sets a website's screenshot widths in pixels (1440 and 390 by default). The pictures follow the result as an attachment from Worksmith, once; call again to look again. Use it to check a layout, read a scan, or confirm a fix.`;
+const INSPECT_DESCRIPTION = `Look at a file you made, as pictures: a PDF's pages, an image file (for example a scanned invoice), a workbook's sheets as they show in the grid, or a website you built (by its artifactId and version) as screenshots. Give either a path inside your folders, or an artifactId and version. "pages" picks up to ${INSPECT_OUTPUT_LIMITS.maxImages} PDF pages or workbook sheets, numbered from 1 (the first ones by default). "widths" sets a website's screenshot widths in pixels (1440 and 390 by default). The pictures follow the result as an attachment from Worksmith, once; call again to look again. A picture stays only for the next step, so write down anything you will need from it in your reply. Use it to check a layout, read a scan, or confirm a fix.`;
 
 /** The one target this input names, or null when it names none or both. */
 function targetOf(input: InspectInput): InspectTarget | null {

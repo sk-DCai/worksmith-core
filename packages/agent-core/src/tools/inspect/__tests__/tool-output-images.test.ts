@@ -31,17 +31,31 @@ const assistantCall: ModelMessage = {
   ],
 };
 
-const toolResult = (toolName = INSPECT_OUTPUT_TOOL_NAME): ModelMessage => ({
+const toolResult = (
+  toolName = INSPECT_OUTPUT_TOOL_NAME,
+  value: Record<string, unknown> = { ok: true, name: 'a.pdf' }
+): ModelMessage => ({
   role: 'tool',
   content: [
     {
       type: 'tool-result',
       toolCallId: 'call-1',
       toolName,
-      output: { type: 'json', value: { ok: true } },
+      output: { type: 'json', value: value as { ok: boolean } },
     },
   ],
 });
+
+/** What stands where a sent picture was, on every later request (HIST-1, CL-869). */
+const placeholder: ModelMessage = {
+  role: 'user',
+  content: [
+    {
+      type: 'text',
+      text: '[A picture of a.pdf was shown to you earlier and removed to save space. You did see it. Inspect it again if you need its details.]',
+    },
+  ],
+};
 
 function stored() {
   const store = createToolOutputImageStore();
@@ -109,7 +123,11 @@ describe('withToolOutputImages', () => {
       { role: 'assistant', content: 'ok' },
       { role: 'user', content: 'and now?' },
     ];
-    expect(withToolOutputImages(later, 'run-1', store)).toEqual(later);
+    expect(withToolOutputImages(later, 'run-1', store)).toEqual([
+      ...next,
+      placeholder,
+      ...later.slice(2),
+    ]);
     expect(store.get('run-1', 'call-1')).toBeUndefined();
   });
 });
@@ -156,7 +174,7 @@ describe('withToolOutputImages and replayed thinking (HIST-1)', () => {
     },
   ];
 
-  it('drops the picture and the thinking made under it, and keeps the words and the call', () => {
+  it('puts the placeholder where the picture was, drops the thinking, keeps the words and the call', () => {
     const store = stored();
     const sentN1 = withToolOutputImages(stepN, 'run-1', store);
     expect(sentN1).toHaveLength(stepN.length + 1);
@@ -165,11 +183,32 @@ describe('withToolOutputImages and replayed thinking (HIST-1)', () => {
 
     expect(JSON.stringify(sentN2)).not.toContain('"type":"file"');
     expect(JSON.stringify(sentN2)).not.toContain('sig-n1');
-    expect(sentN2[3]).toEqual({
+    expect(sentN2[3]).toEqual(placeholder);
+    expect(sentN2[4]).toEqual({
       role: 'assistant',
       content: spokenN1,
     });
-    expect(sentN2[4]).toBe(answerN1[1]);
+    expect(sentN2[5]).toBe(answerN1[1]);
+  });
+
+  it('writes the placeholder with the same bytes on every replay', () => {
+    const history = [...stepN, ...answerN1];
+    const first = withToolOutputImages(history, 'run-1', stored());
+    const second = withToolOutputImages(history, 'run-2', createToolOutputImageStore());
+    expect(JSON.stringify(second[3])).toBe(JSON.stringify(first[3]));
+    expect(JSON.stringify(first[3])).toBe(JSON.stringify(placeholder));
+  });
+
+  it('adds no placeholder after a call that made no picture', () => {
+    const refused = [
+      stepN[0],
+      assistantCall,
+      toolResult(INSPECT_OUTPUT_TOOL_NAME, { ok: false, reason: 'too_large' }),
+      ...answerN1,
+    ] as ModelMessage[];
+    const sent = withToolOutputImages(refused, 'run-1', stored());
+    expect(sent).toHaveLength(refused.length);
+    expect(JSON.stringify(sent)).not.toContain('A picture of');
   });
 
   it('sends the same bytes after a restart, and only appends on the next step', () => {

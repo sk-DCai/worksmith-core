@@ -20,7 +20,9 @@
 // right after their tool result — while that result is the request's last
 // message, so a retried dispatch of that same step still carries them — and
 // are evicted on the first request where it is not. Later steps never re-send
-// them; the model can call inspect_output again if it needs another look.
+// them; in their place stands one fixed line saying the model saw a picture of
+// that file and can look again (CL-869). The line is built from the tool result
+// alone, so every later request carries the same bytes.
 //
 // THE THINKING GOES WITH THEM (HIST-1). The step that saw the pictures thought
 // under them, and Claude Opus 5.5 replays a signed thinking block only under
@@ -93,6 +95,30 @@ function partsOf(message: ModelMessage): readonly ContentPart[] {
   return Array.isArray(message.content) ? (message.content as readonly ContentPart[]) : [];
 }
 
+/** The words that stand where a sent picture was, on every later request (CL-869). */
+export function inspectOutputPlaceholder(name: string): string {
+  return `[A picture of ${name} was shown to you earlier and removed to save space. You did see it. Inspect it again if you need its details.]`;
+}
+
+/** The file each successful `inspect_output` result in a tool message pictured. */
+function picturedNamesOf(message: ModelMessage): readonly string[] {
+  if (message.role !== 'tool') return [];
+  return partsOf(message).flatMap((part) => {
+    if (part.type !== 'tool-result' || part.toolName !== INSPECT_OUTPUT_TOOL_NAME) return [];
+    const output = part.output as { type?: unknown; value?: { ok?: unknown; name?: unknown } };
+    if (output?.type !== 'json' || output.value?.ok !== true) return [];
+    return [typeof output.value.name === 'string' ? output.value.name : 'the file'];
+  });
+}
+
+/** The app-authored message standing where one tool message's pictures were. */
+function placeholderMessage(names: readonly string[]): ModelMessage {
+  return {
+    role: 'user',
+    content: names.map((name) => ({ type: 'text' as const, text: inspectOutputPlaceholder(name) })),
+  };
+}
+
 /** The `inspect_output` calls a tool message answers. */
 function inspectCallsOf(message: ModelMessage): readonly string[] {
   if (message.role !== 'tool') return [];
@@ -138,8 +164,9 @@ function imageMessage(entries: readonly ToolOutputImages[]): ModelMessage {
  *
  * Only a tool message that is the request's LAST message gets its pictures (the
  * step right after the call). Pictures of any earlier tool message are evicted
- * instead: they were sent on the step after their call and are never re-sent,
- * and the assistant message that followed them loses its reasoning.
+ * instead: they were sent on the step after their call and are never re-sent.
+ * A fixed placeholder line stands where they were, and the assistant message
+ * that followed them loses its reasoning.
  *
  * One exception keeps approvals safe: the SDK reads approval answers from the
  * LAST message only, so pictures are never added after a final tool message
@@ -159,7 +186,8 @@ export function withToolOutputImages(
     const calls = inspectCallsOf(message);
     if (index < messages.length - 1) {
       for (const toolCallId of calls) store.delete(runId, toolCallId);
-      return [message];
+      const names = picturedNamesOf(message);
+      return names.length === 0 ? [message] : [message, placeholderMessage(names)];
     }
     const entries = calls.flatMap((toolCallId) => store.get(runId, toolCallId) ?? []);
     if (entries.length === 0) return [message];
