@@ -36,7 +36,9 @@ const MAX_COLUMN_WIDTH = 255;
  * (packages/documents/src/sheet/model.ts): `styles` is the sheet's own style
  * table of Excel number-format codes and bold; `cellStyles` is a grid of
  * indexes into it, the same shape as `rows`; widths are in character units.
- * Cross-field checks (an index or pane past the real cells) run in `execute`.
+ * A `null` style entry means "no style", exactly like a missing entry past a
+ * short row's end — the same way `null` is an empty cell in `rows` and an
+ * unset width in `columnWidths`. Cross-field checks (an index or pane past the real cells) run in `execute`.
  */
 const cellStyleSchema = z
   .object({
@@ -55,6 +57,7 @@ const presentationShape = {
             .int()
             .min(0)
             .max(MAX_SHEET_STYLES - 1)
+            .nullable()
         )
         .max(MAX_SHEET_COLUMNS)
     )
@@ -144,19 +147,25 @@ export function sheetWorkbook(input: WriteSheetInput): SpreadsheetWorkbook {
   };
 }
 
-/** Partial style grids are allowed; any supplied coordinate must name a real cell. */
+/**
+ * Partial style grids are allowed; any supplied style index must name a real
+ * cell and a real style. A `null` entry supplies nothing, so like a missing one
+ * it may sit past a short row's end.
+ */
 export function hasValidSheetLayout(sheet: SpreadsheetSheet): boolean {
   const width = sheet.rows.reduce((maximum, row) => Math.max(maximum, row.length), 0);
-  if ((sheet.cellStyles?.length ?? 0) > sheet.rows.length) return false;
   if ((sheet.columnWidths?.length ?? 0) > width) return false;
   if (sheet.frozen && (sheet.frozen.rows > sheet.rows.length || sheet.frozen.columns > width))
     return false;
-  return (sheet.cellStyles ?? []).every(
-    (row, rowIndex) =>
-      row.length <= (sheet.rows[rowIndex]?.length ?? 0) &&
-      row.every(
-        (index) => Number.isInteger(index) && index >= 0 && index < (sheet.styles?.length ?? 0)
-      )
+  return (sheet.cellStyles ?? []).every((row, rowIndex) =>
+    row.every(
+      (index, columnIndex) =>
+        index === null ||
+        (columnIndex < (sheet.rows[rowIndex]?.length ?? 0) &&
+          Number.isInteger(index) &&
+          index >= 0 &&
+          index < (sheet.styles?.length ?? 0))
+    )
   );
 }
 

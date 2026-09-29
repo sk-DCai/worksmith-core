@@ -394,9 +394,31 @@ describe('fs.write_sheet — presentation and calculation notice', () => {
     expect(sanitizeDurableModelValue(result)).toMatchObject({ notice });
   });
 
+  it('hands a style grid with null gaps to the author instead of refusing it', async () => {
+    const author = makeAuthor();
+    const presentation = {
+      styles: [{ bold: true }, { numberFormat: '£#,##0.00' }],
+      cellStyles: [
+        [0, 0],
+        [null, 1],
+      ],
+    };
+    const result = await sheetTool(author.port).tool?.execute({
+      path: '/Users/casey/Work/cafe-sales.xlsx',
+      rows: [
+        ['Day', 'Takings'],
+        ['Monday', 126.5],
+      ],
+      ...presentation,
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(author.calls[0]?.workbook.sheets[0]).toMatchObject(presentation);
+  });
+
   it.each([
     { rows: [[1]], cellStyles: [[0]] },
     { rows: [[1]], styles: [{}], cellStyles: [[1]] },
+    { rows: [[1, 2]], styles: [{}], cellStyles: [[null, 1]] },
     { rows: [[1]], frozen: { rows: 2, columns: 0 } },
     { sheets: [{ rows: [[1]] }], styles: [{}] },
   ])('returns the canonical refusal for an invalid layout before calling the author', async (layout) => {

@@ -54,6 +54,45 @@ describe('spreadsheet authoring schema', () => {
     ).toBe(true);
   });
 
+  it('accepts null in a style grid as "no style", the same as a missing entry', () => {
+    const input = {
+      path: '/work/cafe-sales.xlsx',
+      rows: [
+        ['Day', 'Coffees', 'Takings'],
+        ['Monday', 42, 126.5],
+        ['Total', { formula: 'SUM(B2:B2)' }],
+      ],
+      styles: [{ bold: true }, { numberFormat: '£#,##0.00' }],
+      cellStyles: [
+        [0, 0, 0],
+        [null, null, 1],
+        [0, null, null],
+      ],
+    };
+    const parsed = writeSheetInputSchema.safeParse(input);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    const [sheet] = sheetWorkbook(parsed.data).sheets;
+    expect(sheet && hasValidSheetLayout(sheet)).toBe(true);
+    // A null past a short row's end names no cell, so it is as harmless as a missing entry.
+    expect(hasValidSheetLayout({ rows: [[1]], cellStyles: [[null, null], [null]] })).toBe(true);
+  });
+
+  it('still refuses an out-of-range index beside nulls, and anything else that is not an index', () => {
+    expect(
+      hasValidSheetLayout({ rows: [[1, 2]], styles: [{}], cellStyles: [[null, 1]] })
+    ).toBe(false);
+    expect(hasValidSheetLayout({ rows: [[1]], styles: [{}], cellStyles: [[null, 0]] })).toBe(
+      false
+    );
+    const base = { path: '/work/a.xlsx', rows: [[1]], styles: [{}] };
+    for (const entry of ['0', -1, 0.5, false, {}]) {
+      expect(writeSheetInputSchema.safeParse({ ...base, cellStyles: [[entry]] }).success).toBe(
+        false
+      );
+    }
+  });
+
   it('detects top-level presentation that would otherwise disappear in multi-sheet form', () => {
     expect(
       hasMisplacedSheetLayout({ path: '/work/a.xlsx', sheets: [{ rows: [[1]] }], styles: [{}] })

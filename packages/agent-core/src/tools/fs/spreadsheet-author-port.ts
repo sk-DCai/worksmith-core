@@ -49,7 +49,8 @@ export interface SpreadsheetSheet {
   /** Row-major cells. A shorter row simply has fewer trailing cells. */
   readonly rows: readonly (readonly SpreadsheetCell[])[];
   readonly styles?: readonly SpreadsheetCellStyle[];
-  readonly cellStyles?: readonly (readonly number[])[];
+  /** Indexes into `styles`; `null` (or a missing entry) is the default style. */
+  readonly cellStyles?: readonly (readonly (number | null)[])[];
   readonly columnWidths?: readonly (number | null)[];
   readonly frozen?: { readonly rows: number; readonly columns: number };
 }
