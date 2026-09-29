@@ -193,6 +193,13 @@ export {
   sanitizePublicModelValue,
 } from './model-step-sanitizer.js';
 export { prepareStepMessages, selectTaskActiveToolNames } from './prepare-task-step.js';
+export type {
+  ProgressCall,
+  ProgressJudge,
+  ProgressSummary,
+  ProgressTrigger,
+  ProgressVerdict,
+} from './progress-judge.js';
 export { boundedPublicPayload } from './public-tool-input.js';
 export {
   createRateLimitObservationMiddleware,

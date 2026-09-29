@@ -10,6 +10,7 @@ import { ok } from '../../shared/result.js';
 import { SPILL_MAX_INLINE_BYTES, utf8ByteLength } from '../../spill/policy.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
+import type { ProgressJudge, ProgressSummary, ProgressVerdict } from '../progress-judge.js';
 import { runAgentTurn } from '../run-agent-turn.js';
 import type {
   ModelStepInput,
@@ -392,5 +393,123 @@ describe('W0b turn guards', () => {
 
     expect(result.ok).toBe(true);
     expect(result.ok && result.value.cancelled).toBe(false);
+  });
+});
+
+/** JEV-DECIDE-1: the loop with a stub judge in place of Jev. */
+describe('the progress judge in the turn loop', () => {
+  function stubJudge(
+    answer: (summary: ProgressSummary) => ProgressVerdict | Promise<ProgressVerdict>
+  ) {
+    const asked: string[] = [];
+    const judge: ProgressJudge = {
+      judge: async (summary) => {
+        asked.push(`${summary.trigger}@${String(summary.step)}`);
+        return answer(summary);
+      },
+    };
+    return { judge, asked };
+  }
+
+  /** The same call, the same answer, every step: the stuck shape. */
+  const stuckRunner = () => runner([toolStep('checking the file again')]);
+
+  it('ends a stuck run at the repeated call when the judge is confident', async () => {
+    const durability = createInMemoryTurnDurability();
+    const warnings = collectWarnings();
+    const { judge, asked } = stubJudge(() => 'stuck');
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        turnDurability: durability,
+        logger: warnings.logger,
+        modelStepRunner: stuckRunner(),
+      }),
+      { maxSteps: 6, progressJudge: judge }
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('no_progress_judged');
+      expect(result.error.message).toBe(
+        'The run stopped making progress and the turn was stopped.'
+      );
+    }
+    expect(asked).toEqual(['repeated_call@3']);
+    expect(durability.checkpoints.at(-1)?.terminalError?.kind).toBe('no_progress_judged');
+    expect(warnings.entries).toContainEqual({
+      message: 'turn guard tripped',
+      context: expect.objectContaining({ errorCode: 'judged_no_progress_at_repeated_call' }),
+    });
+  });
+
+  it.each<[string, ProgressJudge | undefined]>([
+    ['progressing', stubJudge(() => 'progressing').judge],
+    ['unsure', stubJudge(() => 'unsure').judge],
+    [
+      'a throw',
+      stubJudge(() => {
+        throw new Error('judge down');
+      }).judge,
+    ],
+    ['no judge', undefined],
+  ])('keeps today’s behaviour when the answer is %s', async (_label, progressJudge) => {
+    const durability = createInMemoryTurnDurability();
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ turnDurability: durability, modelStepRunner: stuckRunner() }),
+      { maxSteps: 6, ...(progressJudge ? { progressJudge } : {}) }
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('step_limit_exceeded');
+    // Every step is committed exactly as the model runner produced it.
+    expect(durability.checkpoints.at(-1)?.steps).toEqual(
+      Array.from({ length: 6 }, () => toolStep('checking the file again').step)
+    );
+  });
+
+  it('can end a run at the step limit, and only there, when the calls keep moving', async () => {
+    const warnings = collectWarnings();
+    const { judge, asked } = stubJudge((summary) =>
+      summary.trigger === 'step_limit' ? 'stuck' : 'progressing'
+    );
+    const moving = Array.from({ length: 6 }, (_, index) =>
+      toolStep(`reading part ${String(index)}`, { part: index })
+    );
+
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({ logger: warnings.logger, modelStepRunner: runner(moving) }),
+      { maxSteps: 4, progressJudge: judge }
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe('no_progress_judged');
+    expect(asked).toEqual(['step_limit@4']);
+    expect(warnings.entries).toContainEqual({
+      message: 'turn guard tripped',
+      context: expect.objectContaining({ errorCode: 'judged_no_progress_at_step_limit' }),
+    });
+  });
+
+  it('never asks during an ordinary turn', async () => {
+    const { judge, asked } = stubJudge(() => 'stuck');
+    const result = await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: runner([
+          toolStep('reading the first file', { file: 1 }),
+          toolStep('now the second file', { file: 2 }),
+          step({ text: 'here is what I found' }),
+        ]),
+      }),
+      { progressJudge: judge }
+    );
+
+    expect(result.ok).toBe(true);
+    expect(asked).toEqual([]);
   });
 });

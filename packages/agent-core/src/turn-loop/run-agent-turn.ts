@@ -277,8 +277,8 @@ export async function runAgentTurn(
     await ports.turnDurability.saveInitialCheckpoint(checkpoint);
   }
 
-  const turnGuards = createTurnGuards();
   const stepLimit = checkpoint.maxSteps * (1 + (options.stepAllowanceGrants ?? 0));
+  const turnGuards = createTurnGuards({ judge: options.progressJudge, stepLimit, now });
   let currentCheckpoint: TurnCheckpoint = checkpoint;
   let overflowRetries = 0;
   while (true) {
@@ -725,7 +725,7 @@ export async function runAgentTurn(
     // Re-read after replay: only a genuine question result yields. A settled
     // error instead returns to the model after the shared guard and commit.
     const resumeYieldSettled = resumeYieldArmed && resumeYieldsTurnToUser(messages);
-    const { yieldedToUser, guardTrip, durableStepError } = classifyCompletedStep({
+    const { yieldedToUser, guardTrip, durableStepError } = await classifyCompletedStep({
       stepResult,
       steps,
       pendingSuspension,

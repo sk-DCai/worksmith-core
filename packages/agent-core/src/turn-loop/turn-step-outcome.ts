@@ -5,7 +5,7 @@ import { liveStepYieldsTurnToUser } from './turn-yield.js';
 import type { ModelStepResult, RunAgentTurnError, StepSnapshot, SuspensionInfo } from './types.js';
 
 /** Classify a completed step before its outcome is committed. */
-export function classifyCompletedStep({
+export async function classifyCompletedStep({
   stepResult,
   steps,
   pendingSuspension,
@@ -47,10 +47,18 @@ export function classifyCompletedStep({
   // there is no continuation for the guards to protect — and a yielding
   // RESUME is empty BY DESIGN (the runner suppressed the generation), which
   // the empty-response guard must not misread as a stuck model.
+  const terminalAnyway = pendingSuspension || unresolvedToolFailure || yieldedToUser;
+  const observedTrip = terminalAnyway
+    ? null
+    : turnGuards.observe(stepResult, `${modelId}|${stepResult.finishReason}`, steps);
+  // JEV-DECIDE-1: only a step that would CONTINUE the turn is judged, and only
+  // when no guard already stopped it. The judge can end the turn; it can never
+  // keep a stopped one going.
   const guardTrip =
-    pendingSuspension || unresolvedToolFailure || yieldedToUser
-      ? null
-      : turnGuards.observe(stepResult, `${modelId}|${stepResult.finishReason}`, steps);
+    observedTrip ??
+    (!terminalAnyway && stepResult.finishReason === 'tool-calls'
+      ? ((await turnGuards.judgeProgress?.(stepResult, steps)) ?? null)
+      : null);
   // Every reason this step is terminal-and-bad, decided BEFORE the commit.
   // A suspension is not a failure, so it wins over the finish reason; the two
   // tool-calls shapes keep their more specific kinds. What must never happen

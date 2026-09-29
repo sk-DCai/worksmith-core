@@ -23,6 +23,9 @@ export type RunAgentTurnErrorKind =
   // guard stopped it rather than a generic stream failure.
   | 'empty_responses_exceeded'
   | 'repetition_detected'
+  // JEV-DECIDE-1: the host's progress judge was confident the run was going in
+  // circles at a decision point (a repeated identical call, or the step limit).
+  | 'no_progress_judged'
   // W0b checkpoint (b) (§7 item 6): the attempt-boundary ledger refused the
   // NEXT dispatch of a run that was already admitted. Three kinds rather than
   // one because the three refusals have three different remedies — wait for the

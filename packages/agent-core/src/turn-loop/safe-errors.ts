@@ -20,6 +20,7 @@ const TURN_ERROR_MESSAGES = {
   memory_failed: 'Memory could not be updated.',
   empty_responses_exceeded: 'The model returned empty replies and the turn was stopped.',
   repetition_detected: 'The model repeated itself and the turn was stopped.',
+  no_progress_judged: 'The run stopped making progress and the turn was stopped.',
   // W0b checkpoint (b). A refusal is a DECISION, not a fault, so each of these
   // says what stopped the run and what moves it — the same voice the admission
   // refusal already speaks on screen (`workspace-spend-copy.ts`), written here

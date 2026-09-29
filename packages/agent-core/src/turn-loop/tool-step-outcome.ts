@@ -43,6 +43,18 @@ export function isToolError(value: unknown): boolean {
 export function toolStepOutcome(step: StepSnapshot): 'none' | 'unresolved' | 'failed' | 'resolved' {
   const calls = step.toolCalls ?? [];
   if (calls.length === 0) return 'none';
+  const results = stepToolResults(step);
+  let failures = 0;
+  for (const call of calls) {
+    const id = part(call)?.toolCallId;
+    if (typeof id !== 'string' || !results.has(id)) return 'unresolved';
+    if (isToolError(results.get(id))) failures += 1;
+  }
+  return failures === calls.length ? 'failed' : 'resolved';
+}
+
+/** Each settled call's result or error in one step, by call id; an error wins over a result. */
+export function stepToolResults(step: StepSnapshot): ReadonlyMap<string, unknown> {
   const results = new Map<string, unknown>();
   for (const value of [
     ...(step.toolResults ?? []),
@@ -57,13 +69,7 @@ export function toolStepOutcome(step: StepSnapshot): 'none' | 'unresolved' | 'fa
       if (!isToolError(results.get(record.toolCallId))) results.set(record.toolCallId, record);
     }
   }
-  let failures = 0;
-  for (const call of calls) {
-    const id = part(call)?.toolCallId;
-    if (typeof id !== 'string' || !results.has(id)) return 'unresolved';
-    if (isToolError(results.get(id))) failures += 1;
-  }
-  return failures === calls.length ? 'failed' : 'resolved';
+  return results;
 }
 
 /** Suspended calls settle in SDK replay history, not in its new generation. */

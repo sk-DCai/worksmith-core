@@ -9,6 +9,7 @@
 
 import { EmptyResponseGuard } from '../guards/empty-response.js';
 import { RepetitionGuard } from '../guards/repetition.js';
+import { createProgressCheck, type ProgressJudge } from './progress-judge.js';
 import { toolFailureLimitReached } from './tool-step-outcome.js';
 import type { ModelStepResult, RunAgentTurnErrorKind, StepSnapshot } from './types.js';
 
@@ -83,16 +84,45 @@ export interface TurnGuards {
     signature: string,
     steps?: readonly StepSnapshot[]
   ): TurnGuardTrip | null;
+  /**
+   * JEV-DECIDE-1: the outside progress judgement, for a completed step that
+   * would continue the turn and tripped no guard. Absent without a judge.
+   */
+  judgeProgress?(
+    step: ModelStepResult,
+    steps: readonly StepSnapshot[]
+  ): Promise<TurnGuardTrip | null>;
+}
+
+/** What the progress judgement needs from the turn; no judge means none is made. */
+export interface TurnProgressOptions {
+  readonly judge?: ProgressJudge | undefined;
+  readonly stepLimit: number;
+  readonly now: () => number;
 }
 
 /**
  * Text/progress guards are per invocation. The tool-failure budget instead
  * reads durable step snapshots, so approval and process restarts preserve it.
  */
-export function createTurnGuards(): TurnGuards {
+export function createTurnGuards(progress?: TurnProgressOptions): TurnGuards {
   const emptyResponseGuard = new EmptyResponseGuard(STEP_EMPTY_RESPONSE_THRESHOLD);
   const repetitionGuard = new RepetitionGuard();
+  const progressCheck = progress ? createProgressCheck(progress) : undefined;
   return {
+    ...(progressCheck
+      ? {
+          async judgeProgress(step: ModelStepResult, steps: readonly StepSnapshot[]) {
+            const trigger = await progressCheck.check(step, steps);
+            return trigger === null
+              ? null
+              : {
+                  kind: 'no_progress_judged' as const,
+                  reasonCode: `judged_no_progress_at_${trigger}`,
+                };
+          },
+        }
+      : {}),
     /**
      * Reads the step snapshot rather than the response messages: `step.text` is
      * the model-visible answer, `step.toolCalls` is whether the step ACTED, and

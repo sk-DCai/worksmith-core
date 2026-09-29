@@ -1,5 +1,6 @@
 import type { CapabilityEpochTracker } from './capability-epoch.js';
 import type { CompactionTaskScheduler } from './compaction-task.js';
+import type { ProgressJudge } from './progress-judge.js';
 import type { TurnCompactionOptions } from './turn-compaction.js';
 
 // The options contract for `runAgentTurn` and the defaults each option falls
@@ -80,4 +81,10 @@ export interface RunAgentTurnOptions {
    * thread; a suite supplies its own so keys cannot leak between cases.
    */
   readonly compactionScheduler?: CompactionTaskScheduler;
+  /**
+   * JEV-DECIDE-1: asked "is this run still making progress?" at a repeated
+   * identical call and at the step limit. Only a confident `'stuck'` ends the
+   * turn (`no_progress_judged`); absent, unsure or failing, today's rules apply.
+   */
+  readonly progressJudge?: ProgressJudge;
 }
