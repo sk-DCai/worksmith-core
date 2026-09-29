@@ -25,6 +25,44 @@ export function isAlwaysExcludedFolderName(name: string): boolean {
   return FOLDER_ALWAYS_EXCLUDED.some((excluded) => excluded === name);
 }
 
+/**
+ * The file types a website the agent built is made of (SITE-1, CL-849). Only
+ * these are members of a site's Website card, its snapshot and its preview;
+ * any other file written in a site folder (a price list CSV, a PDF menu) is a
+ * deliverable of its own with its own card.
+ */
+export const SITE_WEB_ASSET_EXTENSIONS = [
+  'html',
+  'htm',
+  'css',
+  'js',
+  'mjs',
+  'json',
+  'map',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'avif',
+  'svg',
+  'ico',
+  'woff',
+  'woff2',
+  'ttf',
+  'otf',
+  'webmanifest',
+] as const;
+
+const siteWebAssetExtensions: ReadonlySet<string> = new Set(SITE_WEB_ASSET_EXTENSIONS);
+
+/** Whether a file (by its path or name) is a web asset, so part of a site rather than its own card. */
+export function isSiteWebAsset(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && siteWebAssetExtensions.has(name.slice(dot + 1).toLowerCase());
+}
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: The C4 path contract excludes C0/C1 controls.
 const forbiddenPathCharacter = /[\\\u0000-\u001f\u007f-\u009f]/u;
 const loneSurrogate = /[\uD800-\uDFFF]/u;
