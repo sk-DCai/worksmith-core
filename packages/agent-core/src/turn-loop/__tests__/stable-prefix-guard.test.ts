@@ -58,8 +58,11 @@ const BASE: Scenario = {
   skillBody: 'Chase the oldest invoice first.',
 };
 
-// Never executed: the guard reads definitions, not effects.
-const UNUSED_PORT = {} as FileWorkspacePort;
+// The guard reads definitions, not effects. The one call it makes is the folder
+// note's openability check (OUTPUTS-GRANT-1), answered here as "every granted
+// folder opens", so the note names each grant as a live filesystem would.
+const OPENS_EVERY_GRANT: Partial<FileWorkspacePort> = { resolveWithinGrant: async (path) => path };
+const UNUSED_PORT = OPENS_EVERY_GRANT as FileWorkspacePort;
 
 function turnFor(scenario: Scenario): RunAgentTurnInput {
   return {
