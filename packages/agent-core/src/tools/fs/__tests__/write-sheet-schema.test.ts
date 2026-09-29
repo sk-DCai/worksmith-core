@@ -79,12 +79,10 @@ describe('spreadsheet authoring schema', () => {
   });
 
   it('still refuses an out-of-range index beside nulls, and anything else that is not an index', () => {
-    expect(
-      hasValidSheetLayout({ rows: [[1, 2]], styles: [{}], cellStyles: [[null, 1]] })
-    ).toBe(false);
-    expect(hasValidSheetLayout({ rows: [[1]], styles: [{}], cellStyles: [[null, 0]] })).toBe(
+    expect(hasValidSheetLayout({ rows: [[1, 2]], styles: [{}], cellStyles: [[null, 1]] })).toBe(
       false
     );
+    expect(hasValidSheetLayout({ rows: [[1]], styles: [{}], cellStyles: [[null, 0]] })).toBe(false);
     const base = { path: '/work/a.xlsx', rows: [[1]], styles: [{}] };
     for (const entry of ['0', -1, 0.5, false, {}]) {
       expect(writeSheetInputSchema.safeParse({ ...base, cellStyles: [[entry]] }).success).toBe(
