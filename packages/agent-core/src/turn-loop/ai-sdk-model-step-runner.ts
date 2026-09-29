@@ -73,6 +73,7 @@ export type {
   ToolApprovalStatusValue,
 } from './tool-approval-option.js';
 
+import { withToolInputProblems } from './tool-input-problems.js';
 import {
   modelStepCount,
   settleReplayedToolSteps,
@@ -931,7 +932,7 @@ async function dispatchModelStep(
     ...(dispatchOptions.suppressGeneration ? { approvalReplay: true } : {}),
     uiMessages: responseMessage ? [responseMessage] : [],
     ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
-    responseMessages: responseMessages as ModelMessage[],
+    responseMessages: withToolInputProblems(responseMessages, sdkStep, input),
     step: {
       callId: step.callId,
       stepNumber: step.stepNumber,

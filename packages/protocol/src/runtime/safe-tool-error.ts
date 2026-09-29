@@ -344,6 +344,23 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     message:
       'Give either `rows` for a single sheet or `sheets` for several — not both, and not neither.',
   },
+  // TOOL-ERR-1: a call the SDK refused before any tool ran. The model gets one
+  // of these plus a `problems` list built from OUR schema (agent-core
+  // tool-input-problems.ts), never the SDK's text, which echoes the input.
+  tool_input_invalid: {
+    code: 'invalid_input',
+    message:
+      "These arguments don't match what this tool accepts. Fix each item in `problems` and call it again.",
+  },
+  tool_input_not_json: {
+    code: 'invalid_input',
+    message:
+      "The arguments were not valid JSON. Send one JSON object that matches the tool's input.",
+  },
+  tool_unknown: {
+    code: 'not_found',
+    message: 'No tool has that name. Call one of the tools in `availableTools`.',
+  },
   document_unreadable: {
     code: 'invalid_input',
     message:

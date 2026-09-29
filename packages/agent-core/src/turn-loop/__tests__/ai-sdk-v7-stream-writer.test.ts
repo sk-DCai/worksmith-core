@@ -1,4 +1,8 @@
-import { PUBLIC_ERROR_DEFINITIONS, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
+import {
+  createSafeToolError,
+  PUBLIC_ERROR_DEFINITIONS,
+  uiMessageChunkSequenceSchema,
+} from '@worksmith/protocol';
 import {
   type ModelMessage,
   simulateReadableStream,
@@ -12,6 +16,7 @@ import { z } from 'zod';
 
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
 import { ok } from '../../shared/result.js';
+import { codeRunInputSchema } from '../../tools/code/code-tools.js';
 import {
   createAiSdkModelStepRunner,
   SAFE_UI_CHUNK_ERROR_TEXT,
@@ -1088,6 +1093,128 @@ describe('a schema-invalid tool call', () => {
     expect(
       durability.chunks.filter((record) => record.chunk.type === 'tool-input-error')
     ).toHaveLength(3);
+  });
+
+  // TOOL-ERR-1: the model used to be told only "The model or tool operation did
+  // not complete." (the durable sanitizer's blank for the SDK's reflective
+  // text), so it could not tell what to fix. It now gets a refusal built from
+  // our schema, and the UI chunk keeps its own locked text.
+  function stepInputFor(tools: ToolSet, persistChunk: (chunk: UIMessageChunk) => Promise<void>) {
+    return baseStepInput({
+      tools,
+      activeTools: Object.keys(tools),
+      toolsContext: Object.fromEntries(
+        Object.keys(tools).map((name) => [name, baseStepInput().runtimeContext])
+      ),
+      persistChunk,
+    });
+  }
+
+  function refusedResult(messages: readonly ModelMessage[]) {
+    const toolMessage = messages.find((message) => message.role === 'tool');
+    if (toolMessage?.role !== 'tool') throw new Error('expected a tool message');
+    return toolMessage.content.find((part) => part.type === 'tool-result');
+  }
+
+  it('tells the model which field broke which rule', async () => {
+    const chunks: UIMessageChunk[] = [];
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () => new MockLanguageModelV4({ doStream: invalidToolCallStream() }),
+    });
+
+    const result = await runner.runModelStep(
+      stepInputFor(scheduleTools, async (chunk) => {
+        chunks.push(chunk);
+      })
+    );
+
+    expect(refusedResult(result.responseMessages)?.output).toEqual({
+      type: 'json',
+      value: {
+        ok: false,
+        error: createSafeToolError('tool_input_invalid'),
+        problems: [{ field: 'runAt', rule: 'bad_format', message: 'must be a valid datetime.' }],
+      },
+    });
+    expect(JSON.stringify(refusedResult(result.responseMessages))).not.toContain('tomorrow');
+    expect(chunks.find((chunk) => chunk.type === 'tool-input-error')).toMatchObject({
+      errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolInput,
+    });
+  });
+
+  it('names script and path when code.run gets both', async () => {
+    const codeTools = {
+      'code.run': tool({
+        description: 'Run code',
+        inputSchema: codeRunInputSchema(60),
+        execute: async () => ({ ok: true }),
+      }),
+    } satisfies ToolSet;
+    const input = JSON.stringify({ language: 'python', script: 'print(1)', path: 'leads.py' });
+    const runner = createAiSdkModelStepRunner({
+      resolveModel: () =>
+        new MockLanguageModelV4({
+          doStream: {
+            stream: simulateReadableStream({
+              chunks: [
+                { type: 'stream-start' as const, warnings: [] },
+                { type: 'tool-call' as const, toolCallId: 'call-1', toolName: 'code.run', input },
+                { type: 'finish' as const, finishReason: TOOL_REASON, usage: usage() },
+              ],
+            }),
+          },
+        }),
+    });
+
+    const result = await runner.runModelStep(stepInputFor(codeTools, async () => {}));
+
+    expect(refusedResult(result.responseMessages)?.output).toMatchObject({
+      type: 'json',
+      value: {
+        ok: false,
+        problems: [
+          {
+            rule: 'rule',
+            message:
+              'Give exactly one of `script` (inline code) or `path` (a scratch file), not both and not neither.',
+          },
+        ],
+      },
+    });
+  });
+
+  it('carries the refusal into the next step the model sees', async () => {
+    const prompts: unknown[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        prompts.push(options.prompt);
+        return prompts.length === 1
+          ? invalidToolCallStream()
+          : textStream('Booked for 09:00 tomorrow.', 'reply');
+      },
+    });
+
+    const result = await runAgentTurn(
+      {
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        inputMessageId: 'input-1',
+        prompt: 'Remind me tomorrow at 9am to call the client.',
+        hasAttachments: false,
+        modelId: MODEL_ID,
+        agentRunId: 'run-1',
+      },
+      turnPorts({
+        modelStepRunner: createAiSdkModelStepRunner({ resolveModel: () => model }),
+        toolRegistry: { buildTools: async () => scheduleTools },
+      })
+    );
+
+    expect(result.ok).toBe(true);
+    const secondPrompt = JSON.stringify(prompts[1]);
+    expect(secondPrompt).toContain('must be a valid datetime.');
+    expect(secondPrompt).toContain('"field":"runAt"');
+    expect(secondPrompt).not.toContain('The model or tool operation did not complete.');
   });
 
   // The seal is the one durable write left after the SDK stream closes. A

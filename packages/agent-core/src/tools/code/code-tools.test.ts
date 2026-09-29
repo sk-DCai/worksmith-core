@@ -1,6 +1,7 @@
 import type { ToolSet } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { sanitizeDurableModelValue } from '../../turn-loop/model-step-sanitizer.js';
+import { toolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import { fingerprintTools } from '../../turn-loop/turn-checkpoint.js';
 import { getGatedToolMetadata } from '../tool-metadata.js';
 import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
@@ -371,6 +372,17 @@ describe('code tool definitions across a rebuild', () => {
     const before = await fingerprintTools(buildCodeTools(context));
     const after = await fingerprintTools(buildCodeTools(context));
     expect(after).toBe(before);
+  });
+
+  // TOOL-ERR-1 reworded code.run's refine messages so a refused call names
+  // `script` and `path`. Messages are not part of the accepted input, so a job
+  // checkpointed before that change must still resume: both identities hold.
+  it('keep the fingerprint and identity from before the refine messages changed', async () => {
+    const context = { ...fixture(), enabled: true, toolchain: 'Python and Node.' };
+    expect(toolSchemaSemanticIdentity(codeRunInputSchema(600))).toBe('code.run.input@v1:max=600');
+    expect(await fingerprintTools(buildCodeTools(context))).toBe(
+      'sha256:b1a62b010a82629271be422d8419af803ece71da45a06cf6ff88e145fa56d6cc'
+    );
   });
 
   it('change fingerprint when the time limit changes', async () => {

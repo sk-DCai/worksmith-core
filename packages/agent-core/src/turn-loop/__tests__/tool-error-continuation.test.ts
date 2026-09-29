@@ -174,7 +174,8 @@ describe('settled tool errors through ai@7', () => {
     expect((await runAgentTurn(baseInput(), run.ports())).ok).toBe(true);
     expect(run.calls()).toBe(2);
     expect(run.effects()).toBe(0);
-    expect(JSON.stringify(run.seen[1])).toContain('error-text');
+    // The model is told which field broke which rule (TOOL-ERR-1).
+    expect(JSON.stringify(run.seen[1])).toContain('"field":"value","rule":"bad_format"');
     expect(run.durability.attempts.map((attempt) => attempt.status)).toEqual([
       'completed',
       'completed',

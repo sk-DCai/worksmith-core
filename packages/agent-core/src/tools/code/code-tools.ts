@@ -15,7 +15,11 @@ export const scratchRelativePathSchema = z
       !path.startsWith('/') &&
       !path.includes('\\') &&
       !/\p{Cc}/u.test(path) &&
-      path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+      path.split('/').every((part) => part !== '' && part !== '.' && part !== '..'),
+    {
+      message:
+        'Must be a path relative to the scratch folder: no leading `/`, no `\\`, no control characters and no empty, `.` or `..` parts.',
+    }
   );
 
 /**
@@ -43,7 +47,8 @@ export function codeRunInputSchema(maximumSeconds: number) {
     })
     .strict()
     .refine((value) => (value.script === undefined) !== (value.path === undefined), {
-      message: 'Provide one inline script or one scratch path.',
+      message:
+        'Give exactly one of `script` (inline code) or `path` (a scratch file), not both and not neither.',
     });
   return registerToolSchemaSemanticIdentity(schema, `code.run.input@v1:max=${maximumSeconds}`);
 }
