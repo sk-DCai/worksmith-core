@@ -20,6 +20,10 @@
  *    appearing. `CompletedWriteLoopTracker` (permissions/doom-loop.ts) is the same
  *    idea one layer down — it watches identical completed WRITES; this watches
  *    identical TEXT, and the two do not overlap.
+ * 3. ACROSS calls: the same tool call, with the same input, coming back with the
+ *    same result ({@link RepeatedCallTracker}, RG-1). It never stops the turn;
+ *    the step runner adds a short note to the model's copy of that result
+ *    (`turn-loop/repeated-call-notes.ts`).
  *
  * BOTH DETECTORS WERE MEASURING THE WRONG THING (W0b review, finding on
  * repetition false positives), and in the same direction — they counted
@@ -88,8 +92,8 @@ export const DEFAULT_REPETITION_THRESHOLD = 3;
  * needs 400 characters to see a pattern INSIDE one answer, while repeating a
  * whole answer verbatim across steps is a signal at a much smaller size. The
  * short-text case this leaves uncovered — the same brief line plus the same tool
- * call, over and over — is `CompletedWriteLoopTracker`'s when that call is a write
- * that keeps producing the same result.
+ * call, over and over — is {@link RepeatedCallTracker}'s (a note to the model)
+ * and, when that call is a write, `CompletedWriteLoopTracker`'s too.
  */
 export const REPETITION_MIN_STEP_TEXT_LENGTH = 120;
 
@@ -242,5 +246,47 @@ export class RepetitionGuard {
     this.previous = normalized;
     this.previousProgress = input.progress;
     return this.streak >= this.threshold ? REPEATED_RESPONSE_REASON : null;
+  }
+}
+
+/**
+ * The identical call that first carries {@link REPEATED_CALL_NOTE}: the 3rd.
+ * Two identical calls can be an honest re-check; a third that comes back the
+ * same is the inv-t02 shape (one inspect_output call made 58 times, RG-1).
+ */
+export const REPEATED_CALL_NOTE_FROM = 3;
+
+/** Added to the model's copy of an identical call's result. Plain words, for the model only. */
+export const REPEATED_CALL_NOTE =
+  'Note from Worksmith: you have already made this exact call with the same input and got the same result. Use the result you already have, or try something different.';
+
+/** One completed tool call, as {@link RepeatedCallTracker} reads it. */
+export interface RepeatedCallObservation {
+  readonly toolName: string;
+  /** The call's input, normalised so equal inputs compare equal (canonical JSON). */
+  readonly input: string;
+  /** The call's result, normalised the same way. */
+  readonly result: string;
+}
+
+/**
+ * Counts IDENTICAL calls: the same tool, the same input, and the same result as
+ * the last call with that tool and input. A changed result (a status check that
+ * moved on) restarts that call's count, so it is never "the same call again".
+ * Each tool and input is counted on its own, so two calls that alternate are
+ * both caught.
+ *
+ * It only reports; it never blocks or refuses a call. In-memory, per instance.
+ */
+export class RepeatedCallTracker {
+  private readonly last = new Map<string, { readonly result: string; readonly count: number }>();
+
+  /** Record one call in order; true when its result should carry the note. */
+  observe(call: RepeatedCallObservation): boolean {
+    const key = `${call.toolName}\n${call.input}`;
+    const previous = this.last.get(key);
+    const count = previous?.result === call.result ? previous.count + 1 : 1;
+    this.last.set(key, { result: call.result, count });
+    return count >= REPEATED_CALL_NOTE_FROM;
   }
 }

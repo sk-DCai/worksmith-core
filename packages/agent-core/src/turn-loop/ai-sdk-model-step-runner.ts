@@ -51,6 +51,7 @@ import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
 } from './rate-limit-observation.js';
+import { withRepeatedCallNotes } from './repeated-call-notes.js';
 import { forcedToolChoice } from './routing-directive.js';
 import {
   initialRunLifecycleState,
@@ -706,7 +707,7 @@ async function dispatchModelStep(
     // trailing tool messages is the same normalization the SDK itself
     // applies when it builds the provider prompt.
     messages: withToolOutputImages(
-      mergeTrailingToolMessages(input.messages) as ModelMessage[],
+      withRepeatedCallNotes(mergeTrailingToolMessages(input.messages) as ModelMessage[]),
       input.runId,
       options.toolOutputImages
     ),
