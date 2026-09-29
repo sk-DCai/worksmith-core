@@ -19,6 +19,10 @@ const KEY_WORDS = [
   'authorization',
 ].join('|');
 
+/** A label ending in a key word, then `=` or `:`: `password=`, `"api_key": `. */
+const LABEL = `(?:${KEY_WORDS})["']?\\s*[:=]\\s*`;
+const AUTHORIZATION = `authorization["']?\\s*[:=]\\s*["']?`;
+
 const SECRET_PATTERNS: readonly RegExp[] = [
   // PEM private keys. The capability path flattens newlines to spaces first,
   // and a truncated result may have lost its END line.
@@ -35,10 +39,25 @@ const SECRET_PATTERNS: readonly RegExp[] = [
       '|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]+)',
     'gu'
   ),
+  // `Authorization: Basic <credential>` (or Digest, Token): the scheme word is
+  // under 8 chars, so the label rule below would stop at it. Keep the word and
+  // mask the credential, or every `name="value"` pair of a Digest header.
+  new RegExp(
+    `(?<=${AUTHORIZATION}(?:Basic|Token)\\s+)[A-Za-z0-9._~+/-]+=*` +
+      `|(?<=${AUTHORIZATION}Digest\\s+)(?:[A-Za-z-]+=(?:"[^"]*"|[^\\s,;"]+)(?:\\s*,\\s*)?)+`,
+    'giu'
+  ),
   // `password: "..."`, `api_key=...`, `"accessToken": "..."`: a label ending
   // in a key word, then `=` or `:`, then a value of 8+ chars (so `tokens: 1200`
-  // and other short values survive). Only the value is masked.
-  new RegExp(`(?<=(?:${KEY_WORDS})["']?\\s*[:=]\\s*["']?)[^\\s"',;}]{8,}`, 'giu'),
+  // and other short values survive). Only the value is masked. A quoted value
+  // runs to its closing quote (or the end of a cut-off text), spaces and
+  // escaped quotes included, and the 8-char floor counts all of it.
+  new RegExp(
+    `(?<=${LABEL}")(?:[^"\\\\]|\\\\.){8,}(?="|$)` +
+      `|(?<=${LABEL}')(?:[^'\\\\]|\\\\.){8,}(?='|$)` +
+      `|(?<=${LABEL})[^\\s"',;}]{8,}`,
+    'giu'
+  ),
 ];
 
 export function redactSecrets(value: string): string {

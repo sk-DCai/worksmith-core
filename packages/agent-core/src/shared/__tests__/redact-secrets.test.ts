@@ -132,6 +132,43 @@ describe.each(passes)('secrets are still masked by %s', (_name, redact) => {
 
   it('leaves a short value after a key word alone', () => {
     expect(redact('token: abc123')).toBe('token: abc123');
+    expect(redact('tokens: 1200')).toBe('tokens: 1200');
+    expect(redact('"password": "short"')).toBe('"password": "short"');
     expect(redact('secretary: Josephine Bloggs')).toBe('secretary: Josephine Bloggs');
+  });
+
+  // CL-941 F2: a quoted value is masked to its closing quote, whatever its words.
+  it.each([
+    ['"password": "correct horse battery staple"', 'correct horse battery staple'],
+    ["password='two words here'", 'two words here'],
+    ['{"client_secret": "a b \\" c d e f"}', 'a b \\" c d e f'],
+    ['"api_key": "cut off before its quote', 'cut off before its quote'],
+  ])('masks the whole quoted value in %s', (text, value) => {
+    const masked = redact(text);
+    for (const word of value.split(' ')) expect(masked).not.toContain(`${word} `);
+    expect(masked).not.toContain(value);
+    expect(masked).toContain(MASK);
+  });
+
+  // CL-941 F1: an authorization label's scheme word is kept, its credential masked.
+  it.each([
+    ['Basic', fake('dXNlcjpw', 'YXNzd29yZA==')],
+    ['Token', fill('FakeScheme0', 30)],
+    ['Digest', 'username="jo", realm="bookings", nonce="fakenonce1", response="fakeresponse2"'],
+  ])('masks the credential after "Authorization: %s"', (scheme, credential) => {
+    for (const text of [
+      `Authorization: ${scheme} ${credential}`,
+      `authorization=${scheme} ${credential}; next`,
+    ]) {
+      const masked = redact(text);
+      expect(masked).toContain(`${scheme} ${MASK}`);
+      expect(masked).not.toContain(credential);
+      for (const part of ['jo"', 'fakenonce1', 'fakeresponse2']) expect(masked).not.toContain(part);
+    }
+  });
+
+  it('leaves a scheme word in prose alone', () => {
+    const prose = 'Basic understanding of spreadsheets; Digest of the week; Token ring';
+    expect(redact(prose)).toBe(prose);
   });
 });
