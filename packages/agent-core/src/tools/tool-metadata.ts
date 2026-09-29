@@ -141,9 +141,10 @@ export interface GatedToolMetadata {
    * Live, model-facing context this tool contributes to a turn (L2-3), such as
    * the granted-folder list. Read once when the turn is prepared and placed in
    * the volatile block, never in the description: live data in a description
-   * moves the cached prompt prefix on every change.
+   * moves the cached prompt prefix on every change. May be async, so a note can
+   * be checked against the same live boundary the tool enforces.
    */
-  readonly turnContext?: () => string | null;
+  readonly turnContext?: () => string | null | Promise<string | null>;
 }
 
 const TOOL_METADATA_PROPERTY = Symbol.for('worksmith.tool.fs-metadata');

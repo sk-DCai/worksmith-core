@@ -26,6 +26,11 @@
 // now reaches the model through `fs.write`'s gate metadata (`turnContext`), read
 // once per turn into the context appended to the newest user message; the
 // description itself is a constant that says where to look.
+//
+// OFFERED MEANS OPENABLE (OUTPUTS-GRANT-1). The caller passes only the grants
+// the file tools' own `resolveWithinGrant` accepts at that moment
+// (`fs-tools.ts`), so no folder is named here that `fs.list` would then refuse
+// as `out_of_grant`: a missing, moved or not-yet-made folder is left out.
 
 import type { FolderGrant } from '@worksmith/protocol';
 import { friendlyPath } from './summaries.js';

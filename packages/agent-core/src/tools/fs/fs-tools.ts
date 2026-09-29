@@ -258,6 +258,19 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   // run-shaped, which is weaker — see `FsToolContext.readReceipts`.
   const receipts = ctx.readReceipts ?? createInMemoryFileReadReceipts();
 
+  // The folders the turn context may name: exactly those a file tool would open
+  // right now, judged by the same `resolveWithinGrant` call `fs.list` makes on
+  // that path (OUTPUTS-GRANT-1). A grant whose folder is missing, moved or
+  // reached through a link resolves to nothing, so it is not offered either;
+  // the run's own outputs folder appears once the spill store has made it.
+  const offeredGrants = async (): Promise<readonly FolderGrant[]> => {
+    const grants = grantsNow();
+    const usable = await Promise.all(
+      grants.map(async (grant) => (await ctx.port.resolveWithinGrant(grant.path, grants)) !== null)
+    );
+    return grants.filter((_, index) => usable[index]);
+  };
+
   /**
    * The precondition to attach to a write, built from what THIS run last saw.
    *
@@ -598,7 +611,7 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       permissionKey: 'fs.write',
       riskProfile: 'medium',
       summarize: (input, facts) => summarizeWrite(coercePath(input), ctx, facts),
-      turnContext: () => grantedFoldersNote(grantsNow(), ctx.homeDir),
+      turnContext: async () => grantedFoldersNote(await offeredGrants(), ctx.homeDir),
     }),
     'fs.edit': attachGatedToolMetadata(editTool, {
       permissionKey: 'fs.edit',

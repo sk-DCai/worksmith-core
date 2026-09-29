@@ -533,7 +533,7 @@ async function buildTools(input: {
     return {
       ok: true,
       value: {
-        turnContextNotes: turnContextNotes(tools, input.ports.logger),
+        turnContextNotes: await turnContextNotes(tools, input.ports.logger),
         inventory: {
           tools: Object.keys(tools),
           capabilities: [
@@ -594,18 +594,24 @@ function spillTarget(input: {
  * gate metadata before the lifecycle wrap, which does not carry it. A note that
  * fails to read is left out; the tool itself still enforces live grants.
  */
-function turnContextNotes(tools: ToolSet, logger: RunAgentTurnPorts['logger']): string[] {
-  return Object.values(tools).flatMap((definition) => {
-    const read = getGatedToolMetadata(definition)?.turnContext;
-    if (read === undefined) return [];
-    try {
-      const note = read();
-      return note ? [note] : [];
-    } catch {
-      logger.warn('tool turn context failed', safeLogContext('tool_turn_context_failed'));
-      return [];
-    }
-  });
+async function turnContextNotes(
+  tools: ToolSet,
+  logger: RunAgentTurnPorts['logger']
+): Promise<string[]> {
+  const notes = await Promise.all(
+    Object.values(tools).map(async (definition) => {
+      const read = getGatedToolMetadata(definition)?.turnContext;
+      if (read === undefined) return [];
+      try {
+        const note = await read();
+        return note ? [note] : [];
+      } catch {
+        logger.warn('tool turn context failed', safeLogContext('tool_turn_context_failed'));
+        return [];
+      }
+    })
+  );
+  return notes.flat();
 }
 
 function createToolFinishCallback(input: {

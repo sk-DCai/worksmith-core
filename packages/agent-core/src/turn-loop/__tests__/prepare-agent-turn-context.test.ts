@@ -518,6 +518,30 @@ describe('verified first-party instruction context', () => {
     if (result.ok) expect(Object.keys(result.value.tools)).toEqual(['sheet.read']);
   });
 
+  // OUTPUTS-GRANT-1: the folder note is checked against the live grant boundary,
+  // which is async, so the turn must await it rather than carry a Promise.
+  it('awaits an async tool turn-context note into the turn context', async () => {
+    const { attachGatedToolMetadata } = await import('../../tools/tool-metadata.js');
+    const { tool } = await import('ai');
+    const { z } = await import('zod');
+    const definition = attachGatedToolMetadata(
+      tool({ inputSchema: z.object({}), execute: async () => 'done' }),
+      {
+        permissionKey: 'fs.write',
+        riskProfile: 'medium',
+        summarize: () => ({ question: 'Write?', redactedArgs: {}, riskProfile: 'medium' }),
+        turnContext: async () => 'Folders this agent may use: ~/Bakery (read and write).',
+      }
+    );
+    const result = await prepare({
+      ports: ports({ toolRegistry: { buildTools: async () => ({ 'fs.write': definition }) } }),
+    });
+    if (!result.ok) throw new Error('preparation failed');
+    expect(JSON.stringify(result.value.userContent)).toContain(
+      'Folders this agent may use: ~/Bakery (read and write).'
+    );
+  });
+
   it('does not read instruction context when tool initialization fails', async () => {
     const loadAvailableSkillsContext = vi.fn(async () => context);
     const result = await prepare({
