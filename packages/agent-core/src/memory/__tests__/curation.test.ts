@@ -61,6 +61,18 @@ describe('curateEvidence', () => {
     expect(firstPromotion(result).draft.content).toBe('our test fiscal year ends in March');
   });
 
+  it('curates the fact a "Remember that." points back to, never the word "that"', () => {
+    const result = curateEvidence([
+      userMessage({
+        text: 'User said: We sell about 40 flat whites on Mondays. Remember that.',
+      }),
+      userMessage({ id: 'ev-bare', text: 'User said: Remember that.' }),
+    ]);
+
+    expect(firstPromotion(result).draft.content).toBe('We sell about 40 flat whites on Mondays');
+    expect(result.ignoredEvidenceIds).toEqual(['ev-bare']);
+  });
+
   it('flags correction signals so the write authority can supersede', () => {
     const result = curateEvidence([
       userMessage({

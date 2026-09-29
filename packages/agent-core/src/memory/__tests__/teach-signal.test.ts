@@ -86,6 +86,69 @@ describe('extractTeachCandidates', () => {
     });
   });
 
+  // CL-842: people teach by saying the fact, then "Remember that." Every agent
+  // stored the word "that" (twice: inline and curation). A marker whose object
+  // only points back resolves to the sentence it points at, in the same message.
+  describe('pointer-back teaches ("…Remember that.")', () => {
+    const contents = (prompt: string): readonly string[] =>
+      extractTeachCandidates(prompt).map((candidate) => candidate.content);
+
+    it.each([
+      [
+        'We sell about 40 flat whites on Mondays. Remember that.',
+        'We sell about 40 flat whites on Mondays',
+      ],
+      [
+        'We sell about 40 flat whites on Mondays.\nRemember that.',
+        'We sell about 40 flat whites on Mondays',
+      ],
+      [
+        'We sell about 40 flat whites on Mondays.\n\nRemember that',
+        'We sell about 40 flat whites on Mondays',
+      ],
+      [
+        'Our fiscal year ends in March. Remember that. Reply briefly.',
+        'Our fiscal year ends in March',
+      ],
+      ['Hi there. The shop opens at 7am! Please remember this.', 'The shop opens at 7am'],
+      ['Deliveries come on Tuesdays. Remember all that.', 'Deliveries come on Tuesdays'],
+      ['Deliveries come on Tuesdays. Remember it for later.', 'Deliveries come on Tuesdays'],
+      ['Deliveries come on Tuesdays. Remember this for me, please.', 'Deliveries come on Tuesdays'],
+      ["Deliveries come on Tuesdays. Don't forget that!", 'Deliveries come on Tuesdays'],
+    ])('resolves %j to %j', (prompt, expected) => {
+      expect(extractTeachCandidates(prompt)).toEqual([{ content: expected, correction: false }]);
+    });
+
+    it.each([
+      'Remember that.',
+      'remember this',
+      'Remember: that.',
+      'Hi, remember that.',
+      'Is the shop open on Sundays? Remember that.',
+      'Is the shop open on Sundays?\nRemember that.',
+      'Actually, remember that.',
+    ])('stores nothing for %j (no fact to point back to)', (prompt) => {
+      expect(contents(prompt)).toEqual([]);
+    });
+
+    it('keeps the colon form, which points forward to the fact', () => {
+      expect(contents('Please remember this for me: invoices are due on the 5th.')).toEqual([
+        'invoices are due on the 5th',
+      ]);
+    });
+
+    it('keeps "remember that <fact>" and task reminders unchanged', () => {
+      expect(contents('remember that the office is in Leeds')).toEqual(['the office is in Leeds']);
+      expect(contents('Stock is low. Remember to order milk.')).toEqual([]);
+    });
+
+    it('persists the resolved fact through the inline write predicate', () => {
+      expect(
+        extractPersistableTeachCandidates('We sell about 40 flat whites on Mondays. Remember that.')
+      ).toEqual([{ content: 'We sell about 40 flat whites on Mondays', correction: false }]);
+    });
+  });
+
   describe('response-directive bounding', () => {
     // QA 2026-08-04: `remember that our test fiscal year ends in March. Reply
     // briefly.` persisted the response instruction inside the durable memory row

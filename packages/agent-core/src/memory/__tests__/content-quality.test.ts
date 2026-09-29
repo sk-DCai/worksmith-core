@@ -34,4 +34,24 @@ describe('memory content quality boundaries', () => {
     expect(hasHighNgramRepetition('x'.repeat(100))).toBe(true);
     expect(isMemoryContentEligible('2FA')).toBe(true);
   });
+
+  // CL-842: a bare pointer word is never a durable statement, whichever writer
+  // produced it.
+  it.each([
+    'that',
+    'That.',
+    'this',
+    'it',
+    'all that',
+    'those!',
+    ' These ',
+    'the',
+  ])('rejects pronoun- or determiner-only content %j', (content) => {
+    expect(isMemoryContentEligible(content)).toBe(false);
+  });
+
+  it('keeps short facts that merely contain a pronoun', () => {
+    expect(isMemoryContentEligible('it opens at 7am')).toBe(true);
+    expect(isMemoryContentEligible('That shop closes early')).toBe(true);
+  });
 });

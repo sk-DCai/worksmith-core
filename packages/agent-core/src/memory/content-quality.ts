@@ -61,6 +61,44 @@ export function hasHighNgramRepetition(content: string): boolean {
   );
 }
 
+// Pronouns and determiners that point at something else. Content made ONLY of
+// these ("that", "all that", "this one") says nothing on its own: it is what a
+// teach like "Remember that." leaves behind when its pointer is not resolved.
+const POINTER_WORDS: ReadonlySet<string> = new Set([
+  'a',
+  'all',
+  'an',
+  'any',
+  'he',
+  'her',
+  'him',
+  'i',
+  'it',
+  'me',
+  'one',
+  'she',
+  'some',
+  'that',
+  'the',
+  'them',
+  'these',
+  'they',
+  'this',
+  'those',
+  'us',
+  'we',
+  'you',
+]);
+
+/** True when every word in the content is a pronoun or determiner. */
+function isPointerWordsOnly(content: string): boolean {
+  const words = content
+    .normalize('NFKC')
+    .toLocaleLowerCase('en-US')
+    .match(/[\p{L}\p{N}]+/gu);
+  return words !== null && words.every((word) => POINTER_WORDS.has(word));
+}
+
 /** Conservative, deterministic predicate shared by curation and recall. */
 export function isMemoryContentEligible(content: string): boolean {
   const normalized = content.normalize('NFKC').trim();
@@ -68,6 +106,7 @@ export function isMemoryContentEligible(content: string): boolean {
   return (
     length >= MEMORY_CONTENT_MIN_CHARS &&
     length <= MEMORY_CONTENT_MAX_CHARS &&
-    !hasHighNgramRepetition(normalized)
+    !hasHighNgramRepetition(normalized) &&
+    !isPointerWordsOnly(normalized)
   );
 }

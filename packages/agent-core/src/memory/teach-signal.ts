@@ -65,6 +65,30 @@ const TRAILING_RESPONSE_DIRECTIVE_RE = new RegExp(
   'iu'
 );
 
+// A teach marker whose object only POINTS at something already said: "Remember
+// that.", "please remember this for me", "don't forget all that!". Storing the
+// object would store the word "that" (CL-842), so the pointer is resolved to
+// the sentence it points back to in the same message, or nothing is stored.
+const POINTER_OBJECT_SOURCE = String.raw`(?:all\s+)?(?:that|this|it|these|those)`;
+const POINTER_TAIL_SOURCE = String.raw`(?:\s*,?\s*(?:for\s+(?:me|us|later|next\s+time|the\s+future)|too|as\s+well|please))*`;
+const POINTER_ONLY_RE = new RegExp(
+  String.raw`^${POINTER_OBJECT_SOURCE}${POINTER_TAIL_SOURCE}\s*[.!]*$`,
+  'iu'
+);
+// "Please remember this for me: invoices are due on the 5th." points FORWARD:
+// the fact follows the colon on the same line.
+const POINTER_FORWARD_RE = new RegExp(
+  String.raw`^${POINTER_OBJECT_SOURCE}${POINTER_TAIL_SOURCE}\s*:\s*(.+)$`,
+  'iu'
+);
+// The sentence a same-line pointer refers to must END in `.` or `!` right
+// before the marker. A comma or colon in front ("Hi, remember that.",
+// "Note: remember this") marks a greeting or a label, not a fact.
+const POINTED_SENTENCE_END_RE = /^[.!]/u;
+// Sentence boundaries inside the text before the marker; the last sentence is
+// the one "that" points to.
+const SENTENCE_BREAK_RE = /(?<=[.!?])\s+/u;
+
 /** One turn attempts at most this many deterministic explicit-teach writes. */
 export const EXPLICIT_TEACH_PERSISTENCE_LIMIT = 3;
 
@@ -115,23 +139,55 @@ function withoutResponseDirective(content: string): string {
   return fact.length === 0 ? content : fact;
 }
 
+/** Clean a natural-grammar fact: no response directive, no closing punctuation. */
+function naturalFact(text: string): string {
+  return withoutResponseDirective(text).replace(TRAILING_SENTENCE_PUNCTUATION_RE, '').trim();
+}
+
+/**
+ * The fact a pointer-only teach refers to, from the SAME message only: the
+ * sentence just before the marker on its line, else (when the marker opens its
+ * line) the previous non-empty line. A question is never the fact. Returns an
+ * empty string when nothing earlier can be the fact.
+ */
+function pointedBackFact(lines: readonly string[], lineIndex: number, markerIndex: number): string {
+  const line = lines[lineIndex] ?? '';
+  const before = line.slice(0, markerIndex).trim();
+  if (before.length > 0) {
+    if (!POINTED_SENTENCE_END_RE.test(line.slice(markerIndex))) return '';
+    return naturalFact(before.split(SENTENCE_BREAK_RE).at(-1) ?? '');
+  }
+  const previous = lines
+    .slice(0, lineIndex)
+    .map((candidate) => candidate.trim())
+    .findLast((candidate) => candidate.length > 0);
+  if (!previous || QUESTION_LINE_RE.test(previous)) return '';
+  return naturalFact(withoutTeachMarker(previous));
+}
+
 /**
  * Natural imperative teaches, scanned one line at a time. Returns at most one
  * candidate per line (the grammar captures to end-of-line), skipping questions
- * and task reminders.
+ * and task reminders. A pointer-only object ("Remember that.") resolves to the
+ * fact it points at, forward past a colon or back to the previous sentence.
  */
 function collectNatural(text: string): TeachCandidate[] {
   const out: TeachCandidate[] = [];
-  for (const line of text.split(/\r?\n/u)) {
-    if (QUESTION_LINE_RE.test(line)) continue;
-    const captured = NATURAL_TEACH_RE.exec(line)?.[1]?.trim();
-    const content =
-      captured &&
-      withoutResponseDirective(captured).replace(TRAILING_SENTENCE_PUNCTUATION_RE, '').trim();
+  const lines = text.split(/\r?\n/u);
+  lines.forEach((line, lineIndex) => {
+    if (QUESTION_LINE_RE.test(line)) return;
+    const match = NATURAL_TEACH_RE.exec(line);
+    const captured = match?.[1]?.trim();
+    if (!match || !captured) return;
+    const object = withoutResponseDirective(captured);
+    const forward = POINTER_FORWARD_RE.exec(object)?.[1];
+    const content = POINTER_ONLY_RE.test(object)
+      ? pointedBackFact(lines, lineIndex, match.index)
+      : naturalFact(forward ?? object);
     if (content && !TASK_REMINDER_RE.test(content)) {
       out.push({ content, correction: false });
     }
-  }
+  });
   return out;
 }
 
@@ -153,6 +209,9 @@ export function extractTeachCandidates(prompt: string): readonly TeachCandidate[
   // Berlin"). The FIRST-seen spelling is kept, so canonical output is unchanged.
   const byContent = new Map<string, TeachCandidate>();
   for (const candidate of [...remembers, ...natural, ...corrections]) {
+    // A bare pointer ("Remember: that.", "Actually, remember that.") is never a
+    // fact; the natural grammar above already resolved any it could.
+    if (POINTER_ONLY_RE.test(candidate.content)) continue;
     const key = candidate.content.replace(TRAILING_SENTENCE_PUNCTUATION_RE, '').trim();
     const existing = byContent.get(key);
     if (!existing) {
