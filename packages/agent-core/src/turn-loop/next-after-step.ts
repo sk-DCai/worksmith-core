@@ -64,9 +64,10 @@ export interface LiveStepState extends CompletedStepFacts {
   readonly callsYieldingTool: boolean;
   readonly contentGuard: ContentGuardTrip | null;
   /**
-   * The loop's armed-and-settled resume-yield reading. Only the loop's `stop`
-   * branch reads it for a live step; the production runner never returns a
-   * live step on an approval resume, so it is false there.
+   * The loop's post-replay resume-yield reading: `resumeYieldsTurnToUser` over
+   * the sealed messages on an approval resume, false otherwise. Only the loop's
+   * `stop` branch reads it for a live step; the production runner never returns
+   * a live step on an approval resume, so it is false there.
    */
   readonly resumeYieldSettled: boolean;
 }
