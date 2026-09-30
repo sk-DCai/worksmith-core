@@ -1469,6 +1469,194 @@ describe('runAgentTurn resumable coordinator', () => {
     expect(executedWith).toEqual([]);
   });
 
+  // RESUME-TOOLS-1 v1.1 (CL-989 F1): a later invocation that reuses a call id
+  // reopens it, so a result from before the reuse cannot settle the new one.
+  describe('a changed tool set and a reused call id', () => {
+    const OLD_APPROVAL_ID = 'B'.repeat(40);
+    const bookingInput = { path: '/Users/tester/bookings.md', contents: 'Tuesday 10am' } as const;
+    function writeRequest(approvalId: string, isAutomatic = false): ModelMessage {
+      return {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'call-1', toolName: 'fs.write', input: bookingInput },
+          { type: 'tool-approval-request', approvalId, toolCallId: 'call-1', isAutomatic },
+        ],
+      };
+    }
+    /** `call-1` is automatically denied (it has a result), then a later request reuses `call-1`. */
+    const settledThenReused: ModelMessage[] = [
+      writeRequest(OLD_APPROVAL_ID, true),
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-approval-response', approvalId: OLD_APPROVAL_ID, approved: false },
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'fs.write',
+            output: { type: 'execution-denied' },
+          },
+        ],
+      },
+      writeRequest(APPROVAL_ID),
+    ];
+    // The fingerprint hashes execute SOURCE, so the rebuilt set needs its own body.
+    function writeTools(executedWith: unknown[], rebuilt: boolean) {
+      const execute = rebuilt
+        ? async (received: unknown) => {
+            executedWith.push({ rebuilt: received });
+            return { ok: true };
+          }
+        : async (received: unknown) => {
+            executedWith.push(received);
+            return { ok: true };
+          };
+      const inputSchema = z.object({ path: z.string(), contents: z.string() }).strict();
+      return {
+        buildTools: async () => ({
+          'fs.write': tool({ description: 'write a file', inputSchema, execute }),
+        }),
+      };
+    }
+    /**
+     * One resolved `call-1` step that commits `responseMessages`, then a stop
+     * before the next step is accepted. The drift check reads the durable
+     * messages, since they are what a resume replays from.
+     */
+    async function checkpointAfter(responseMessages: ModelMessage[], executedWith: unknown[]) {
+      const durability = createInMemoryTurnDurability();
+      const firstModel = runner((input) => {
+        if (input.stepIndex === 0) {
+          return stepResult({
+            finishReason: 'tool-calls',
+            toolCalls: [{ toolCallId: 'call-1', toolName: 'fs.write' }],
+            toolResults: [{ toolCallId: 'call-1', output: { ok: true } }],
+            responseMessages,
+          });
+        }
+        throw new ModelDispatchError('pre_acceptance', 'stop before the next step is accepted');
+      });
+      await runAgentTurn(
+        baseInput(),
+        basePorts({
+          turnDurability: durability,
+          toolRegistry: writeTools(executedWith, false),
+          modelStepRunner: firstModel,
+        })
+      );
+      return durability;
+    }
+
+    it('ends an approved resume in plain words when the request reused a settled call id', async () => {
+      const executedWith: unknown[] = [];
+      const durability = createInMemoryTurnDurability();
+      const approvalResolution = createInMemoryApprovalResolution();
+      const suspendingModel = runner(() => ({
+        ...stepResult({ finishReason: 'tool-calls', responseMessages: settledThenReused }),
+        suspension: {
+          kind: 'approval' as const,
+          approvalId: APPROVAL_ID,
+          toolName: 'fs.write',
+          toolCallId: 'call-1',
+        },
+      }));
+      await runAgentTurn(
+        baseInput(),
+        basePorts({
+          modelStepRunner: suspendingModel,
+          turnDurability: durability,
+          toolRegistry: writeTools(executedWith, false),
+        })
+      );
+      const suspended = durability.checkpoints.at(-1);
+      expect(suspended?.terminalSuspension?.toolCallId).toBe('call-1');
+      expect(JSON.stringify(suspended?.messages)).toContain('execution-denied');
+      approvalResolution.setResolution({
+        resolutionId: 'resolution-yes',
+        approvalId: APPROVAL_ID,
+        toolCallId: 'call-1',
+        approved: true,
+      });
+      const resumedModel = runner(() => stepResult());
+      const resumed = await runAgentTurn(
+        baseInput(),
+        basePorts({
+          modelStepRunner: resumedModel,
+          turnDurability: durability,
+          toolRegistry: writeTools(executedWith, true),
+          approvalResolution,
+        })
+      );
+      expect(resumed.ok).toBe(false);
+      if (!resumed.ok) expect(resumed.error.kind).toBe('tools_changed_mid_step');
+      expect(resumedModel.calls).toHaveLength(0);
+      expect(executedWith).toEqual([]);
+    });
+
+    it('ends a resume in plain words when a later call reused a settled call id', async () => {
+      const executedWith: unknown[] = [];
+      const [firstRequest, denial] = settledThenReused;
+      const reusedCall: ModelMessage = {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'call-1', toolName: 'fs.write', input: bookingInput },
+        ],
+      };
+      const durability = await checkpointAfter(
+        [firstRequest, denial, reusedCall] as ModelMessage[],
+        executedWith
+      );
+      const resumedModel = runner(() => stepResult());
+      const resumed = await runAgentTurn(
+        baseInput(),
+        basePorts({
+          modelStepRunner: resumedModel,
+          turnDurability: durability,
+          toolRegistry: writeTools(executedWith, true),
+        })
+      );
+      expect(resumed.ok).toBe(false);
+      if (!resumed.ok) expect(resumed.error.kind).toBe('tools_changed_mid_step');
+      expect(resumedModel.calls).toHaveLength(0);
+      expect(executedWith).toEqual([]);
+    });
+
+    it('continues on the rebuilt tools once the reused call id has its own result', async () => {
+      const executedWith: unknown[] = [];
+      const durability = await checkpointAfter(
+        [
+          ...settledThenReused,
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-approval-response', approvalId: APPROVAL_ID, approved: true },
+              {
+                type: 'tool-result',
+                toolCallId: 'call-1',
+                toolName: 'fs.write',
+                output: { type: 'json', value: { ok: true } },
+              },
+            ],
+          },
+        ],
+        executedWith
+      );
+      const resumedModel = runner(() => stepResult({ text: 'finished' }));
+      const resumed = await runAgentTurn(
+        baseInput(),
+        basePorts({
+          modelStepRunner: resumedModel,
+          turnDurability: durability,
+          toolRegistry: writeTools(executedWith, true),
+        })
+      );
+      expect(resumed.ok).toBe(true);
+      expect(resumedModel.calls).toHaveLength(1);
+      expect(durability.checkpoints.at(-1)?.terminalFinishReason).toBe('stop');
+      expect(executedWith).toEqual([]);
+    });
+  });
+
   it('enforces the outer coordinator step limit after a resolved tool batch', async () => {
     const durability = createInMemoryTurnDurability();
     const model = runner(() =>

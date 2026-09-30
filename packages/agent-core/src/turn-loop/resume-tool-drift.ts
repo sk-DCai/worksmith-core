@@ -54,22 +54,32 @@ export function adoptResumeTools(
   return ok(undefined);
 }
 
+/**
+ * Settlement is read in message order, per invocation: a call id may be reused
+ * (turn-approval-resume.ts), so each `tool-call` or `tool-approval-request`
+ * reopens its id and only a later `tool-result` closes it again. A result from
+ * before the reuse never settles the new invocation.
+ */
 function driftRefusal(
   checkpoint: Pick<TurnCheckpoint, 'messages' | 'terminalSuspension'>,
   offered: ReadonlySet<string>
 ): ToolDriftRefusal | null {
   if (checkpoint.terminalSuspension) return 'approval_pending';
-  const called = new Map<string, string>();
-  const settled = new Set<string>();
+  const calledNames = new Set<string>();
+  const open = new Set<string>();
   for (const message of checkpoint.messages) {
     if (!Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (part.type === 'tool-call') called.set(part.toolCallId, part.toolName);
-      if (part.type === 'tool-result') settled.add(part.toolCallId);
+      if (part.type === 'tool-call') {
+        calledNames.add(part.toolName);
+        open.add(part.toolCallId);
+      }
+      if (part.type === 'tool-approval-request') open.add(part.toolCallId);
+      if (part.type === 'tool-result') open.delete(part.toolCallId);
     }
   }
-  for (const [toolCallId, toolName] of called) {
-    if (!settled.has(toolCallId)) return 'call_unsettled';
+  if (open.size > 0) return 'call_unsettled';
+  for (const toolName of calledNames) {
     if (!offered.has(toolName)) return 'tool_removed';
   }
   return null;
