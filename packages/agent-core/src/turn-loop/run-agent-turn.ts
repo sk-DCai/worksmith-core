@@ -26,6 +26,7 @@ import { reportModelInterruption, reportProviderStreamFailure } from './model-fa
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
+import { createOpenMessageSeal } from './open-message-seal.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import { selectTaskActiveToolNames } from './prepare-task-step.js';
 import { classifyRecovery } from './recovery-policy.js';
@@ -282,6 +283,7 @@ export async function runAgentTurn(
 
   const stepLimit = checkpoint.maxSteps * (1 + (options.stepAllowanceGrants ?? 0));
   const turnGuards = createTurnGuards({ judge: options.progressJudge, stepLimit, now });
+  const messageSeal = createOpenMessageSeal(ports.turnDurability);
   let currentCheckpoint: TurnCheckpoint = checkpoint;
   let overflowRetries = 0;
   while (true) {
@@ -303,15 +305,6 @@ export async function runAgentTurn(
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
     // L1-7d: the stream generation already showing this step's settled prefix.
     const streamGeneration = currentCheckpoint.generation;
-    // Whether THIS dispatch is the resume EXPECTED to end the turn on a
-    // yielding tool (turn-yield.ts): the approved call settles during the SDK's
-    // resume replay, attributed to the suspended step in history, so the
-    // resumed step's own toolCalls stay empty and the live yield predicate
-    // below can never see it. Decided pre-dispatch from the same messages the
-    // runner reads to ARM its generation suppression, so the two seams agree;
-    // whether the card then actually settled is re-read post-step, below.
-    const resumeYieldArmed =
-      resumeUiMessage !== undefined && resumeYieldsTurnToUser(currentCheckpoint.messages);
     // W4 §3.2-4: the rung this step is dispatching on. It is the checkpoint's
     // own provider — the pinned source — until a source fallback moves it, and
     // it is a STEP-LOCAL variable rather than a checkpoint edit because the
@@ -406,14 +399,12 @@ export async function runAgentTurn(
               ? {
                   persistChunk: (chunk, written) => {
                     if (!written && isModelContentChunk(chunk)) modelContentStreamed = true;
-                    return (
-                      ports.turnDurability.writeChunk?.({
-                        runId,
-                        generation: currentCheckpoint.generation,
-                        attemptId: attempt.attemptId,
-                        chunk,
-                      }) ?? Promise.resolve()
-                    );
+                    return messageSeal.write({
+                      runId,
+                      generation: currentCheckpoint.generation,
+                      attemptId: attempt.attemptId,
+                      chunk,
+                    });
                   },
                 }
               : {}),
@@ -725,9 +716,12 @@ export async function runAgentTurn(
     };
     const pendingSuspension =
       (await ports.suspension?.getSuspension()) ?? stepResult.suspension ?? null;
-    // Re-read after replay: only a genuine question result yields. A settled
-    // error instead returns to the model after the shared guard and commit.
-    const resumeYieldSettled = resumeYieldArmed && resumeYieldsTurnToUser(messages);
+    // An approval resume yields on the POST-replay reading alone, the one the
+    // runner seals from (RUN-END-1, D2): the approved call settles during the
+    // SDK's replay, so the resumed step's own toolCalls stay empty and the live
+    // predicate cannot see it. Only a genuine result yields (a question shown,
+    // an ask that now waits); a settled error returns to the model.
+    const resumeYieldSettled = resumeUiMessage !== undefined && resumeYieldsTurnToUser(messages);
     const { yieldedToUser, guardTrip, durableStepError } = await classifyCompletedStep({
       stepResult,
       steps,
@@ -799,6 +793,7 @@ export async function runAgentTurn(
       usage: stepResult.usage ?? {},
     };
     try {
+      await messageSeal.closeOnTerminalError(completedAttempt, nextCheckpoint);
       await ports.turnDurability.commitModelAttempt({
         attemptId: completedAttempt.attemptId,
         result: stepResult,

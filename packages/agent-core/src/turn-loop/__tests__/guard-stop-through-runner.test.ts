@@ -6,11 +6,11 @@
 // (`in-memory-turn-durability.ts` assertTerminalCheckpointSealsStream, the
 // mirror of `run-stream-state.ts`).
 //
-// Each row pins TODAY's ending, whatever it is, with a comment saying whether
-// it is the ending the stop intends. Rows tagged `(D1: today's outcome, see
-// RD-D1-PROBE)` pin a wrong ending on purpose, so the fix flips them. Row e is
-// D2, tagged the same way: a gated `request_from_agent` that is approved,
-// replayed, and now waits.
+// RD-D1-PROBE pinned each ending as it was; RUN-END-1 (CL-1132) flipped rows
+// a, b and e to the intended endings. Before it, a guard or judge stop left the
+// message open and ended `model_outcome_unknown`, and row e dispatched again into
+// a closed message. Rows c and d are the controls, unchanged. Row e is D2: a
+// gated `request_from_agent` that is approved, replayed, and now waits.
 // Content is everyday business content: a cleaning firm's bookings.
 
 import { REQUEST_FROM_AGENT_TOOL_NAME, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
@@ -51,6 +51,8 @@ const usage = {
 interface ScriptedStep {
   readonly text?: string;
   readonly calls?: readonly { readonly toolName: string; readonly input: unknown }[];
+  /** The provider's output-token meter; defaults to {@link usage}'s. */
+  readonly outputTokens?: number;
 }
 
 function streamFor(step: ScriptedStep, generation: number) {
@@ -78,7 +80,17 @@ function streamFor(step: ScriptedStep, generation: number) {
             unified: calls.length > 0 ? ('tool-calls' as const) : ('stop' as const),
             raw: undefined,
           },
-          usage,
+          usage:
+            step.outputTokens === undefined
+              ? usage
+              : {
+                  ...usage,
+                  outputTokens: {
+                    total: step.outputTokens,
+                    text: step.outputTokens,
+                    reasoning: undefined,
+                  },
+                },
         },
       ],
     }),
@@ -266,8 +278,8 @@ const datedLookup = (generation: number) => ({
   ],
 });
 
-// What the store refuses and the loop then reports (run-agent-turn.ts, the
-// commit's catch): the tripped step never commits, and the run ends uncertain.
+// What the store refused and the loop then reported before RUN-END-1 (the
+// commit's catch in run-agent-turn.ts): no row may log it now.
 const COMMIT_REFUSED = { level: 'error', message: 'model attempt commit was refused' } as const;
 const GUARD_TRIPPED = { level: 'warn', message: 'turn guard tripped' } as const;
 
@@ -356,57 +368,54 @@ async function approvedColleagueAsk() {
 }
 
 describe('RD-D1-PROBE: a guard or judge stop, through the real runner and commit', () => {
-  it("a. the repetition guard trips on a tool step (D1: today's outcome, see RD-D1-PROBE)", async () => {
+  it('a. the repetition guard trips on a tool step', async () => {
     const run = await runScripted({
       script: () => ({ text: SAME_PREAMBLE, calls: [SAME_LOOKUP] }),
       tools: bookingTools(),
     });
-    // WRONG ENDING. Intended: fail `repetition_detected`, message sealed
-    // `finish(error)`. Today the runner cannot see the guard and leaves the
-    // message open, so the store refuses the terminal and the run ends uncertain.
+    // RIGHT ENDING (RUN-END-1, D1). The runner cannot see the guard and leaves
+    // the message open; the loop seals it `finish(error)` before the commit.
     expect(run.generations()).toBe(3);
     expect(outcomeOf(run.result, run.durability)).toEqual({
-      turn: 'failed:model_outcome_unknown',
-      visibleText: 'The model result could not be confirmed.',
-      seal: 'open (last chunk finish-step)',
-      // The last durable checkpoint is step 2's: the tripping step 3 never committed.
+      turn: 'failed:repetition_detected',
+      visibleText: 'The model repeated itself and the turn was stopped.',
+      seal: 'finish(error)',
       checkpoint: {
-        stepIndex: 2,
-        terminalError: null,
+        stepIndex: 3,
+        terminalError: 'repetition_detected',
         terminalFinishReason: null,
         terminalSuspension: null,
       },
-      lastAttempt: 'running',
+      lastAttempt: 'completed',
     });
     expect(run.logged).toContainEqual(GUARD_TRIPPED);
-    expect(run.logged).toContainEqual(COMMIT_REFUSED);
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
   });
 
-  it("b. the judge answers stuck at its repeated-call trigger (D1: today's outcome, see RD-D1-PROBE)", async () => {
+  it('b. the judge answers stuck at its repeated-call trigger', async () => {
     const { judge, asked } = stubJudge('stuck');
     const run = await runScripted({
       script: () => ({ calls: [SAME_LOOKUP] }),
       tools: bookingTools(),
       progressJudge: judge,
     });
-    // WRONG ENDING. Intended: fail `no_progress_judged`, sealed `finish(error)`.
-    // Same shape as row a: the judge's verdict never reaches the seal.
+    // RIGHT ENDING (RUN-END-1, D1): as row a, for the judge's verdict.
     expect(asked).toEqual(['repeated_call']);
     expect(run.generations()).toBe(3);
     expect(outcomeOf(run.result, run.durability)).toEqual({
-      turn: 'failed:model_outcome_unknown',
-      visibleText: 'The model result could not be confirmed.',
-      seal: 'open (last chunk finish-step)',
+      turn: 'failed:no_progress_judged',
+      visibleText: 'The run stopped making progress and the turn was stopped.',
+      seal: 'finish(error)',
       checkpoint: {
-        stepIndex: 2,
-        terminalError: null,
+        stepIndex: 3,
+        terminalError: 'no_progress_judged',
         terminalFinishReason: null,
         terminalSuspension: null,
       },
-      lastAttempt: 'running',
+      lastAttempt: 'completed',
     });
     expect(run.logged).toContainEqual(GUARD_TRIPPED);
-    expect(run.logged).toContainEqual(COMMIT_REFUSED);
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
   });
 
   it('c. control: the judge answers stuck at its step-limit trigger', async () => {
@@ -455,37 +464,55 @@ describe('RD-D1-PROBE: a guard or judge stop, through the real runner and commit
     expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
   });
 
-  it("e. D2: an approved, gated request_from_agent whose replayed ask now waits (D2: today's outcome, see RD-D1-PROBE)", async () => {
+  it('e. D2: an approved, gated request_from_agent whose replayed ask now waits', async () => {
     const run = await approvedColleagueAsk();
     const resumed = await runAgentTurn(baseInput(), run.ports());
-    // WRONG ENDING. Intended (RD-1's proposal): the ask waits, so the turn
-    // yields and completes `finish(stop)`. Today the runner yields and seals
-    // `finish(stop)` on the post-replay reading, but the loop's pre-dispatch arm
-    // does not fire for this tool (turn-yield.ts), so it commits the replay as a
-    // continuing step and dispatches again into the closed message. The store
-    // refuses that chunk and the run ends uncertain, after the ask was delivered.
+    // RIGHT ENDING (RUN-END-1, D2). The loop yields on the post-replay reading,
+    // as the runner does: the turn completes on the waiting ask, sealed
+    // `finish(stop)`, and nothing is dispatched after it.
     expect(run.delivered).toHaveLength(1);
     expect(run.generations()).toBe(1);
     expect(outcomeOf(resumed, run.durability)).toEqual({
-      turn: 'failed:model_outcome_unknown',
-      visibleText: 'The model result could not be confirmed.',
+      turn: 'completed',
+      visibleText: null,
       seal: 'finish(stop)',
       checkpoint: {
         stepIndex: 2,
         terminalError: null,
-        terminalFinishReason: null,
+        terminalFinishReason: 'stop',
         terminalSuspension: null,
       },
-      lastAttempt: 'interrupted',
+      lastAttempt: 'completed',
     });
-    expect(run.durability.attempts.at(-1)).toMatchObject({
-      stepIndex: 2,
-      certainty: 'partial',
-      reason: expect.stringContaining('after terminal chunk'),
-    });
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
     expect(
       uiMessageChunkSequenceSchema.safeParse(run.durability.chunks.map(({ chunk }) => chunk))
         .success
     ).toBe(true);
+  });
+
+  it('f. the empty-response guard stops a blank reply', async () => {
+    const run = await runScripted({
+      script: () => ({ outputTokens: 0 }),
+      tools: bookingTools(),
+    });
+    // RIGHT ENDING. A step that called a tool is never empty, so this guard only
+    // stops a plain reply. The provider's own `finish` already closed the
+    // message, so the loop has nothing to seal, and the guard's kind commits.
+    expect(run.generations()).toBe(1);
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:empty_responses_exceeded',
+      visibleText: 'The model returned empty replies and the turn was stopped.',
+      seal: 'finish(stop)',
+      checkpoint: {
+        stepIndex: 1,
+        terminalError: 'empty_responses_exceeded',
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'completed',
+    });
+    expect(run.logged).toContainEqual(GUARD_TRIPPED);
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
   });
 });
