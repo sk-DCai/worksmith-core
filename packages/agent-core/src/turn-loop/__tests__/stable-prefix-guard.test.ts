@@ -58,10 +58,14 @@ const BASE: Scenario = {
   skillBody: 'Chase the oldest invoice first.',
 };
 
-// The guard reads definitions, not effects. The one call it makes is the folder
-// note's openability check (OUTPUTS-GRANT-1), answered here as "every granted
-// folder opens", so the note names each grant as a live filesystem would.
-const OPENS_EVERY_GRANT: Partial<FileWorkspacePort> = { resolveWithinGrant: async (path) => path };
+// The guard reads definitions, not effects. The only calls it makes are the
+// folder note's openability check (OUTPUTS-GRANT-1: resolve, then open), answered
+// here as "every granted folder opens", so the note names each grant as a live
+// filesystem would.
+const OPENS_EVERY_GRANT: Partial<FileWorkspacePort> = {
+  resolveWithinGrant: async (path) => path,
+  listDirectory: async () => ({ ok: true, value: { entries: [], totalEntries: 0 } }),
+};
 const UNUSED_PORT = OPENS_EVERY_GRANT as FileWorkspacePort;
 
 function turnFor(scenario: Scenario): RunAgentTurnInput {

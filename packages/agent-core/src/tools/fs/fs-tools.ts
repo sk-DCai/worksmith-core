@@ -258,16 +258,21 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   // run-shaped, which is weaker — see `FsToolContext.readReceipts`.
   const receipts = ctx.readReceipts ?? createInMemoryFileReadReceipts();
 
-  // The folders the turn context may name: exactly those a file tool would open
-  // right now, judged by the same `resolveWithinGrant` call `fs.list` makes on
-  // that path (OUTPUTS-GRANT-1). A grant whose folder is missing, moved or
-  // reached through a link resolves to nothing, so it is not offered either;
-  // the run's own outputs folder appears once the spill store has made it.
+  // The folders the turn context may name: exactly those `fs.list` would open
+  // right now, asked the way it asks (OUTPUTS-GRANT-1). The shared
+  // `resolveWithinGrant` is the authority: a grant that is moved or reached
+  // through a link resolves to nothing. Authority is not existence, though:
+  // the resolver also accepts a folder not made yet under a parent grant, as
+  // the run's outputs folder is under the workspace root before its first
+  // spill, so the port's own `listDirectory` must open it too (CL-989 F2). A
+  // limit of 0 reads no entries.
   const offeredGrants = async (): Promise<readonly FolderGrant[]> => {
     const grants = grantsNow();
-    const usable = await Promise.all(
-      grants.map(async (grant) => (await ctx.port.resolveWithinGrant(grant.path, grants)) !== null)
-    );
+    const opens = async (grant: FolderGrant): Promise<boolean> => {
+      const resolved = await ctx.port.resolveWithinGrant(grant.path, grants);
+      return resolved !== null && (await ctx.port.listDirectory(resolved, 0)).ok;
+    };
+    const usable = await Promise.all(grants.map(opens));
     return grants.filter((_, index) => usable[index]);
   };
 

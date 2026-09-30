@@ -28,9 +28,10 @@
 // description itself is a constant that says where to look.
 //
 // OFFERED MEANS OPENABLE (OUTPUTS-GRANT-1). The caller passes only the grants
-// the file tools' own `resolveWithinGrant` accepts at that moment
-// (`fs-tools.ts`), so no folder is named here that `fs.list` would then refuse
-// as `out_of_grant`: a missing, moved or not-yet-made folder is left out.
+// the file tools' own `resolveWithinGrant` accepts at that moment AND whose
+// folder the port's `listDirectory` opens (`fs-tools.ts`), so no folder is
+// named here that `fs.list` would then refuse: a missing, moved or
+// not-yet-made folder is left out.
 
 import type { FolderGrant } from '@worksmith/protocol';
 import { friendlyPath } from './summaries.js';
