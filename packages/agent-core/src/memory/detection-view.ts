@@ -29,7 +29,16 @@
 // BOUNDARY_MARKER, and the view's patterns are derived copies that let the
 // marker sit after any atom (`markerTolerant`): the character classes join
 // across it, as they must for a split key, while `\b` still sees a break there.
-// A boundary counts if either the view or the original has one.
+// A boundary counts if either the view or the original has one. A word
+// character here is what `\b` takes for one under the patterns' own `iu`
+// flags, which includes the two letters that fold into ASCII (U+017F long s,
+// U+212A Kelvin sign), so `Ref\u017F\u200BBearer …` keeps its break too.
+//
+// Only that marker-star ever consumes a marker. Every derived atom that could
+// otherwise match one (a negated class, `.`, `\S`, `\W`, `\D`) is rewritten to
+// exclude it, so each marker can be taken in exactly one way. When a class
+// could take it too, an unclosed `"a<marker>a<marker>…` had 2^markers ways to
+// fail, and 40 markers backtracked for about a day (Sol F1, SECRET-MASK-3 v1.1).
 //
 // Most text contains none of these characters, so `needsDetectionView` is one
 // linear scan and the view is built only when it would drop something.
@@ -41,8 +50,10 @@
  */
 export const BOUNDARY_MARKER = '\uFDD0';
 
+/** The marker as regex source. */
+const MARKER_SOURCE = '\\uFDD0';
 /** Regex source for any number of markers, as `markerTolerant` puts after each atom. */
-const MARKER_RUN = '\\uFDD0*';
+const MARKER_RUN = `${MARKER_SOURCE}*`;
 
 /** Always invisible: format characters, the default-ignorable code points, the marker. */
 const ALWAYS_HIDDEN = /^[\p{Cf}\p{DI}\uFDD0]$/u;
@@ -64,14 +75,15 @@ function isPrintableAscii(code: number): boolean {
   return code >= 0x21 && code <= 0x7e;
 }
 
-/** A word character to `\b`: `[A-Za-z0-9_]`. */
+/** `\w` under the patterns' `iu` flags, which is what their `\b` tests. */
+const WORD_CHARACTER = /^\w$/iu;
+
+/**
+ * A word character to `\b`, as the engine itself answers it under `iu`:
+ * `[A-Za-z0-9_]`, plus U+017F and U+212A, which fold into it (Sol F2).
+ */
 function isWordCharacter(code: number): boolean {
-  return (
-    (code >= 0x30 && code <= 0x39) ||
-    (code >= 0x41 && code <= 0x5a) ||
-    (code >= 0x61 && code <= 0x7a) ||
-    code === 0x5f
-  );
+  return code >= 0 && WORD_CHARACTER.test(String.fromCodePoint(code));
 }
 
 /** False for the overwhelmingly common text that contains nothing the view would drop. */
@@ -196,11 +208,13 @@ export function withoutMarkers(text: string): string {
  * followed by any number of markers, so a class or a literal joins across one
  * exactly as it would across nothing, while `\b` still sees the marker as a
  * break. Text with no marker in it matches exactly as the original pattern
- * does. Only the constructs the pattern set uses are accepted, and anything
- * else throws when the module loads, not when a user types.
+ * does. Only that marker-star may consume a marker: each atom is first made to
+ * exclude it (`excludingMarker`), and one that still matches it throws. Only
+ * the constructs the pattern set uses are accepted, and anything else throws
+ * when the module loads, not when a user types.
  */
 export function markerTolerant(pattern: RegExp): RegExp {
-  const { source } = pattern;
+  const { source, flags } = pattern;
   let out = '';
   for (let index = 0; index < source.length; ) {
     const character = source.charAt(index);
@@ -226,6 +240,9 @@ export function markerTolerant(pattern: RegExp): RegExp {
       if (close >= source.length) throw new Error(`markerTolerant: unclosed class in /${source}/`);
       atom = source.slice(index, close + 1);
       index = close + 1;
+    } else if (character === '.') {
+      atom = character;
+      index += 1;
     } else if (character === '(') {
       if (source.startsWith('(?:', index)) {
         out += '(?:';
@@ -247,23 +264,53 @@ export function markerTolerant(pattern: RegExp): RegExp {
       out += character;
       index += 1;
       continue;
-    } else if ('^$.'.includes(character)) {
+    } else if ('^$'.includes(character)) {
       throw new Error(`markerTolerant: unsupported token in /${source}/`);
     } else {
       atom = String.fromCodePoint(source.codePointAt(index) ?? 0);
       index += atom.length;
     }
+    const derived = excludingMarker(atom, flags);
+    // The module-load assertion: a derived atom that can match the marker
+    // could take it from the marker-star, and one marker taken two ways is
+    // what made an unclosed quote backtrack exponentially (Sol F1).
+    if (asSingle(derived, flags).test(BOUNDARY_MARKER)) {
+      throw new Error(`markerTolerant: an atom in /${source}/ can match the boundary marker`);
+    }
     // A marker only ever sits between two word characters, so an atom that
     // cannot match one never has a marker after it.
-    out += canMatchWordCharacter(atom, pattern.flags) ? `(?:${atom}${MARKER_RUN})` : atom;
+    out += canMatchWordCharacter(derived, flags) ? `(?:${derived}${MARKER_RUN})` : derived;
   }
-  return new RegExp(out, pattern.flags);
+  return new RegExp(out, flags);
 }
 
-const WORD_CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_';
+/**
+ * The atom, made unable to match the marker: a negated class gains it, and `.`,
+ * `\S`, `\W` and `\D` become the negated classes they stand for, plus it. Any
+ * other atom is returned as it is, for the assertion in `markerTolerant`.
+ */
+function excludingMarker(atom: string, flags: string): string {
+  if (atom.startsWith('[^')) return `${atom.slice(0, -1)}${MARKER_SOURCE}]`;
+  if (atom === '.') {
+    return flags.includes('s') ? `[^${MARKER_SOURCE}]` : `[^\\n\\r\\u2028\\u2029${MARKER_SOURCE}]`;
+  }
+  if (atom === '\\S' || atom === '\\W' || atom === '\\D') {
+    return `[^\\${atom.charAt(1).toLowerCase()}${MARKER_SOURCE}]`;
+  }
+  return atom;
+}
+
+/** One atom as a whole-string pattern under the same flags, for testing single characters. */
+function asSingle(atom: string, flags: string): RegExp {
+  return new RegExp(`^(?:${atom})$`, flags.replace('g', ''));
+}
+
+/** Every character `\w` accepts under `iu`: ASCII word characters, long s and the Kelvin sign. */
+const WORD_CHARACTERS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_\u017F\u212A';
 
 function canMatchWordCharacter(atom: string, flags: string): boolean {
-  const single = new RegExp(`^(?:${atom})$`, flags.replace('g', ''));
+  const single = asSingle(atom, flags);
   for (const character of WORD_CHARACTERS) if (single.test(character)) return true;
   return false;
 }

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { BOUNDARY_MARKER, markerTolerant, needsDetectionView } from '../detection-view.js';
+import {
+  BOUNDARY_MARKER,
+  buildDetectionView,
+  markerTolerant,
+  needsDetectionView,
+} from '../detection-view.js';
 import {
   containsSensitiveData,
   redactSensitive,
@@ -275,5 +280,152 @@ describe('the marker-tolerant view stays linear (SECRET-MASK-3)', () => {
     const largeMs = bestCostMs(() => redactSensitive(large));
     // Linear measures about 4x; a rescan per marker would measure 16x.
     expect(largeMs).toBeLessThan(Math.max(smallMs, 0.05) * 8);
+  });
+});
+
+/*
+ * SECRET-MASK-3 v1.1, from Sol's review of 6a00b663 (CL-1206 F1). The derived
+ * copy of `"[^"]+"` was `"(?:[^"]\uFDD0*)+"`: the negated class also matched
+ * the marker, so each marker could be taken either by the star or by the next
+ * repetition, and a quoted value with no closing quote backtracked through
+ * 2^gaps ways of splitting it before failing. At 20 gaps that measured about
+ * 85 ms a call; at 40 it would run for about a day. So the costs are taken
+ * smallest first, and a size that already costs more than STOP_MS is not
+ * followed by a larger one: it counts as unbounded, and the test fails
+ * without hanging.
+ */
+describe('a quoted value with no closing quote stays linear in its hidden gaps (SECRET-MASK-3 v1.1)', () => {
+  const GAPS = [20, 40, 80] as const;
+  /** Calls per timed sample, so one sample is long enough to time. */
+  const BATCH = 25;
+  /** A linear scan of a few hundred characters takes microseconds, far below this. */
+  const STOP_MS = 5;
+  const unterminated = (quote: string, gaps: number): string =>
+    `password=${quote}${'a\u200B'.repeat(gaps)}a`;
+  const fastestMs = (work: () => void, samples: number): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < samples; index += 1) {
+      const started = performance.now();
+      work();
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  /** Per-call cost at each gap count, smallest first; unbounded once one is too slow to go on. */
+  const costsByGaps = (work: (gaps: number) => void): number[] => {
+    const costs: number[] = [];
+    for (const gaps of GAPS) {
+      if (fastestMs(() => work(gaps), 3) > STOP_MS) return [...costs, Number.POSITIVE_INFINITY];
+      const batch = (): void => {
+        for (let index = 0; index < BATCH; index += 1) work(gaps);
+      };
+      costs.push(fastestMs(batch, 9) / BATCH);
+    }
+    return costs;
+  };
+
+  const detect = (text: string): void => void containsSensitiveData(text);
+  const mask = (text: string): void => void redactSensitiveDetailed(text);
+
+  it.each([
+    ['double', 'containsSensitiveData', '"', detect],
+    ['double', 'redactSensitiveDetailed', '"', mask],
+    ['single', 'containsSensitiveData', "'", detect],
+    ['single', 'redactSensitiveDetailed', "'", mask],
+  ] as const)('a %s-quoted value through %s', (_kind, _api, quote, call) => {
+    const costs = costsByGaps((gaps) => call(unterminated(quote, gaps)));
+
+    expect(costs.every(Number.isFinite)).toBe(true);
+    // 20 to 80 gaps is four times the text: linear measures about 4x, and
+    // anything worse than quadratic far more than 8x.
+    expect(costs[2]).toBeLessThan(Math.max(costs[0] ?? 0, 0.005) * 8);
+    // No closing quote, so the pair never matches. Otherwise the text reads as
+    // the same letters typed without the gaps do: 41 or more in a row are a
+    // blob either way.
+    for (const gaps of GAPS) {
+      const text = unterminated(quote, gaps);
+      const joined = text.replaceAll('\u200B', '');
+      const outcome = redactSensitiveDetailed(text);
+      const reference = redactSensitiveDetailed(joined);
+
+      expect(containsSensitiveData(text).matched).toEqual(containsSensitiveData(joined).matched);
+      expect(outcome.patterns).toEqual(reference.patterns);
+      expect(outcome.patterns).not.toContain('credential_pair');
+      expect(outcome.value).toBe(reference.redacted ? reference.value : text);
+    }
+  });
+});
+
+describe('only the marker-star takes a marker (SECRET-MASK-3 v1.1)', () => {
+  it('keeps the marker out of every derived negated class', () => {
+    const tolerant = markerTolerant(/"[^"]+"|'[^']+'|[^\s"',]+/gu);
+
+    expect(tolerant.source).toContain('[^"\\uFDD0]');
+    expect(tolerant.source).toContain("[^'\\uFDD0]");
+    expect(tolerant.source).toContain('[^\\s"\',\\uFDD0]');
+  });
+
+  it.each([
+    ['.', /a.c/u],
+    ['\\S', /a\Sc/u],
+    ['\\W', /a\Wc/u],
+    ['\\D', /a\Dc/u],
+  ])('rewrites %s so it can no longer match a marker', (_atom, pattern) => {
+    const tolerant = markerTolerant(pattern);
+
+    expect(tolerant.test('a-c')).toBe(true);
+    expect(tolerant.test(`a${BOUNDARY_MARKER}c`)).toBe(false);
+  });
+
+  it('refuses, when the module loads, an atom it cannot keep the marker out of', () => {
+    expect(() => markerTolerant(/[\s\S]+/u)).toThrow(/can match the boundary marker/u);
+    expect(() => markerTolerant(/[^a]b/u)).not.toThrow();
+  });
+});
+
+/*
+ * SECRET-MASK-3 v1.1, from Sol's review of 6a00b663 (CL-1206 F2). Under the
+ * patterns' own `iu` flags, `\b` counts U+017F (long s) and U+212A (Kelvin
+ * sign) as word characters, because they fold to `s` and `k`. The view counted
+ * only ASCII, so a hidden gap after one got no marker, and the label that
+ * followed lost its leading boundary.
+ */
+describe('a Unicode-folded letter before a hidden gap is a word character (SECRET-MASK-3 v1.1)', () => {
+  const cases = [
+    ['bearer', 'bearer', 'Bear\u200Ber abc.def.ghi', ''],
+    ['credential pair', 'credential_pair', 'pass\u200Bword=abc.def.ghi', 'pass\u200Bword='],
+    ['credential prose', 'credential_prose', 'pass\u200Bword is abc.def.ghi', 'pass\u200Bword is '],
+  ] as const;
+  const letters = [
+    ['long s', '\u017F'],
+    ['Kelvin sign', '\u212A'],
+  ] as const;
+
+  it.each(
+    cases.flatMap(([name, pattern, body, kept]) =>
+      letters.map(([letter, character]) => ({ name, pattern, body, kept, letter, character }))
+    )
+  )('masks the $name after Ref + $letter + a hidden gap', ({ pattern, body, kept, character }) => {
+    const text = `Ref${character}\u200B${body}`;
+
+    expect(containsSensitiveData(text).matched).toContain(pattern);
+    const outcome = redactSensitiveDetailed(text);
+    expect(outcome.patterns).toContain(pattern);
+    // The whole 11-character value sits inside the mask; the word before it
+    // and the hidden gap are the original's own bytes.
+    expect(outcome.value).toBe(`Ref${character}\u200B${kept}${SENTINEL}`);
+  });
+
+  it('counts exactly the characters `\\w` accepts under `iu` as word characters', () => {
+    const engine: string[] = [];
+    for (let code = 0; code <= 0xffff; code += 1) {
+      const character = String.fromCharCode(code);
+      if (/^\w$/iu.test(character)) engine.push(character);
+    }
+    const marked = engine.filter(
+      (character) => buildDetectionView(`${character}\u200B${character}`).text.length === 3
+    );
+
+    expect(marked).toEqual(engine);
   });
 });
