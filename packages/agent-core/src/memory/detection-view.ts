@@ -22,26 +22,59 @@
 //     `Jose\u0301 ` keeps it); the output text is never changed by this;
 //   - the no-break spaces, which become a plain space.
 //
-// Most text contains none of these, so `needsDetectionView` is one linear scan
-// and the view is built only when it would differ from the text.
+// What it keeps: a WORD BOUNDARY. A hidden character between two word
+// characters is a break to `\b` in the text as typed, and the view must not
+// take that away, or `Ref\u200Bsk-…` would read as one word and the key's leading
+// `\b` would fail (PC7, SECRET-MASK-3). So each such gap holds one
+// BOUNDARY_MARKER, and the view's patterns are derived copies that let the
+// marker sit after any atom (`markerTolerant`): the character classes join
+// across it, as they must for a split key, while `\b` still sees a break there.
+// A boundary counts if either the view or the original has one.
+//
+// Most text contains none of these characters, so `needsDetectionView` is one
+// linear scan and the view is built only when it would drop something.
 
-/** Always invisible: format characters and the default-ignorable code points. */
-const ALWAYS_HIDDEN = /^[\p{Cf}\p{DI}]$/u;
+/**
+ * Stands in the view for a hidden gap between two word characters. A Unicode
+ * noncharacter, so it never occurs in text people exchange; one that does is
+ * treated as hidden, so every marker in the view is one the view put there.
+ */
+export const BOUNDARY_MARKER = '\uFDD0';
+
+/** Regex source for any number of markers, as `markerTolerant` puts after each atom. */
+const MARKER_RUN = '\\uFDD0*';
+
+/** Always invisible: format characters, the default-ignorable code points, the marker. */
+const ALWAYS_HIDDEN = /^[\p{Cf}\p{DI}\uFDD0]$/u;
 /** One maximal run of characters the view may remove or rewrite. */
-const HIDDEN_RUN = /[\p{Cf}\p{DI}\p{M}\u00A0\u2007\u202F]+/gu;
-/** Could the view differ from the text at all? A mark only matters after ASCII. */
-const NEEDS_VIEW = /[\p{Cf}\p{DI}\u00A0\u2007\u202F]|[!-~]\p{M}/u;
+const HIDDEN_RUN = /[\p{Cf}\p{DI}\p{M}\uFDD0\u00A0\u2007\u202F]+/gu;
+/**
+ * Would the view drop anything? No-break spaces alone do not count: `\s`
+ * already matches them, so a view built only to make them plain would change
+ * nothing a pattern sees (SECRET-MASK-3).
+ */
+const NEEDS_VIEW = /[\p{Cf}\p{DI}\uFDD0]|[!-~]\p{M}+[!-~]/u;
 
 const NO_BREAK_SPACES: ReadonlySet<string> = new Set(['\u00A0', '\u2007', '\u202F']);
 /** A run with no mark and no no-break space in it: the view drops all of it. */
-const ONLY_HIDDEN = /^[\p{Cf}\p{DI}]+$/u;
+const ONLY_HIDDEN = /^[\p{Cf}\p{DI}\uFDD0]+$/u;
 
 /** Printable, non-space ASCII: `!` (0x21) to `~` (0x7E). */
 function isPrintableAscii(code: number): boolean {
   return code >= 0x21 && code <= 0x7e;
 }
 
-/** False for the overwhelmingly common text that contains nothing the view would change. */
+/** A word character to `\b`: `[A-Za-z0-9_]`. */
+function isWordCharacter(code: number): boolean {
+  return (
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    code === 0x5f
+  );
+}
+
+/** False for the overwhelmingly common text that contains nothing the view would drop. */
 export function needsDetectionView(value: string): boolean {
   return NEEDS_VIEW.test(value);
 }
@@ -49,8 +82,10 @@ export function needsDetectionView(value: string): boolean {
 export interface DetectionView {
   /** The text with hidden characters removed and no-break spaces made plain. */
   readonly text: string;
-  /** For each code unit of `text`, the index of the code unit of the original it came from. */
+  /** For each code unit of `text`, where in the original the code units it stands for start. */
   readonly origin: Int32Array;
+  /** ...and where they end: one past `origin`, or past a whole hidden gap for a marker. */
+  readonly end: Int32Array;
 }
 
 /**
@@ -60,24 +95,49 @@ export interface DetectionView {
 export function buildDetectionView(value: string): DetectionView {
   const pieces: string[] = [];
   const origin = new Int32Array(value.length);
+  const end = new Int32Array(value.length);
   let length = 0;
-  // The last character the view emitted, for the combining-mark rule.
+  // The last character the view emitted, for the combining-mark rule and the
+  // boundary marker.
   let previous = -1;
+  // Where the characters dropped since that emission start, or -1.
+  let gapStart = -1;
 
+  const unit = (from: number, to: number): void => {
+    origin[length] = from;
+    end[length] = to;
+    length += 1;
+  };
+  // The view emits `code` next: if hidden characters it dropped sat between
+  // two word characters, they were a word break, and the marker keeps one.
+  const closeGap = (at: number, code: number): void => {
+    if (gapStart >= 0 && isWordCharacter(previous) && isWordCharacter(code)) {
+      pieces.push(BOUNDARY_MARKER);
+      unit(gapStart, at);
+    }
+    gapStart = -1;
+  };
   const copy = (from: number, to: number): void => {
     if (to <= from) return;
+    closeGap(from, value.charCodeAt(from));
     pieces.push(value.slice(from, to));
-    for (let index = from; index < to; index += 1) origin[length++] = index;
+    for (let index = from; index < to; index += 1) unit(index, index + 1);
     previous = value.charCodeAt(to - 1);
+  };
+  const drop = (from: number): void => {
+    if (gapStart < 0) gapStart = from;
   };
 
   let cursor = 0;
   HIDDEN_RUN.lastIndex = 0;
   for (let run = HIDDEN_RUN.exec(value); run !== null; run = HIDDEN_RUN.exec(value)) {
     copy(cursor, run.index);
-    const end = run.index + run[0].length;
-    cursor = end;
-    if (ONLY_HIDDEN.test(run[0])) continue;
+    const runEnd = run.index + run[0].length;
+    cursor = runEnd;
+    if (ONLY_HIDDEN.test(run[0])) {
+      drop(run.index);
+      continue;
+    }
     // A no-break space inside the run becomes a visible space, so a mark before
     // it is not between two printable characters.
     let lastSpaceInRun = -1;
@@ -85,17 +145,19 @@ export function buildDetectionView(value: string): DetectionView {
       const at = run[0].lastIndexOf(space);
       if (at >= 0) lastSpaceInRun = Math.max(lastSpaceInRun, run.index + at);
     }
-    const nextAfterRun = end < value.length ? value.charCodeAt(end) : -1;
+    const nextAfterRun = runEnd < value.length ? value.charCodeAt(runEnd) : -1;
     // Marks between two printable characters and nothing visible among them:
     // the whole run goes, with no need to look at it character by character.
     if (lastSpaceInRun < 0 && isPrintableAscii(previous) && isPrintableAscii(nextAfterRun)) {
+      drop(run.index);
       continue;
     }
-    for (let index = run.index; index < end; ) {
+    for (let index = run.index; index < runEnd; ) {
       const character = String.fromCodePoint(value.codePointAt(index) ?? 0);
       if (NO_BREAK_SPACES.has(character)) {
+        closeGap(index, 0x20);
         pieces.push(' ');
-        origin[length++] = index;
+        unit(index, index + 1);
         previous = 0x20;
       } else if (
         // Anything else in a run is a combining mark, hidden only between two
@@ -104,15 +166,106 @@ export function buildDetectionView(value: string): DetectionView {
         !(isPrintableAscii(previous) && index > lastSpaceInRun && isPrintableAscii(nextAfterRun))
       ) {
         // A mark the view keeps, such as the accent on a word it belongs to.
+        closeGap(index, character.codePointAt(0) ?? -1);
         pieces.push(character);
-        for (let unit = 0; unit < character.length; unit += 1) origin[length++] = index + unit;
+        for (let offset = 0; offset < character.length; offset += 1) {
+          unit(index + offset, index + offset + 1);
+        }
         previous = character.codePointAt(0) ?? -1;
+      } else {
+        drop(index);
       }
       index += character.length;
     }
   }
   copy(cursor, value.length);
-  return { text: pieces.join(''), origin: origin.subarray(0, length) };
+  return {
+    text: pieces.join(''),
+    origin: origin.subarray(0, length),
+    end: end.subarray(0, length),
+  };
+}
+
+/** The view text as a reader reads it, for a shape test that counts characters. */
+export function withoutMarkers(text: string): string {
+  return text.replaceAll(BOUNDARY_MARKER, '');
+}
+
+/**
+ * The same pattern, over a view that holds boundary markers: every atom may be
+ * followed by any number of markers, so a class or a literal joins across one
+ * exactly as it would across nothing, while `\b` still sees the marker as a
+ * break. Text with no marker in it matches exactly as the original pattern
+ * does. Only the constructs the pattern set uses are accepted, and anything
+ * else throws when the module loads, not when a user types.
+ */
+export function markerTolerant(pattern: RegExp): RegExp {
+  const { source } = pattern;
+  let out = '';
+  for (let index = 0; index < source.length; ) {
+    const character = source.charAt(index);
+    let atom: string;
+    if (character === '\\') {
+      const escaped = source.slice(index, index + 2);
+      index += 2;
+      // `\b` is an assertion, not an atom: it is what the marker is for.
+      if (escaped === '\\b') {
+        out += escaped;
+        continue;
+      }
+      if (escaped === '\\u' || escaped === '\\p' || escaped === '\\x' || escaped === '\\c') {
+        throw new Error(`markerTolerant: unsupported escape in /${source}/`);
+      }
+      atom = escaped;
+    } else if (character === '[') {
+      let close = index + 1;
+      if (source.charAt(close) === '^') close += 1;
+      while (close < source.length && source.charAt(close) !== ']') {
+        close += source.charAt(close) === '\\' ? 2 : 1;
+      }
+      if (close >= source.length) throw new Error(`markerTolerant: unclosed class in /${source}/`);
+      atom = source.slice(index, close + 1);
+      index = close + 1;
+    } else if (character === '(') {
+      if (source.startsWith('(?:', index)) {
+        out += '(?:';
+        index += 3;
+      } else if (source.charAt(index + 1) === '?') {
+        throw new Error(`markerTolerant: unsupported group in /${source}/`);
+      } else {
+        out += '(';
+        index += 1;
+      }
+      continue;
+    } else if (character === '{') {
+      const close = source.indexOf('}', index);
+      if (close < 0) throw new Error(`markerTolerant: unclosed quantifier in /${source}/`);
+      out += source.slice(index, close + 1);
+      index = close + 1;
+      continue;
+    } else if (')|?*+'.includes(character)) {
+      out += character;
+      index += 1;
+      continue;
+    } else if ('^$.'.includes(character)) {
+      throw new Error(`markerTolerant: unsupported token in /${source}/`);
+    } else {
+      atom = String.fromCodePoint(source.codePointAt(index) ?? 0);
+      index += atom.length;
+    }
+    // A marker only ever sits between two word characters, so an atom that
+    // cannot match one never has a marker after it.
+    out += canMatchWordCharacter(atom, pattern.flags) ? `(?:${atom}${MARKER_RUN})` : atom;
+  }
+  return new RegExp(out, pattern.flags);
+}
+
+const WORD_CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_';
+
+function canMatchWordCharacter(atom: string, flags: string): boolean {
+  const single = new RegExp(`^(?:${atom})$`, flags.replace('g', ''));
+  for (const character of WORD_CHARACTERS) if (single.test(character)) return true;
+  return false;
 }
 
 // ── Masking through the view ────────────────────────────────────────────────
@@ -144,12 +297,10 @@ export interface MaskableView {
 }
 
 export function maskableView(view: DetectionView): MaskableView {
-  const to = new Int32Array(view.origin.length);
-  for (let index = 0; index < to.length; index += 1) to[index] = (view.origin[index] ?? 0) + 1;
   return {
     text: view.text,
     from: view.origin,
-    to,
+    to: view.end,
     kind: new Uint8Array(view.origin.length),
   };
 }

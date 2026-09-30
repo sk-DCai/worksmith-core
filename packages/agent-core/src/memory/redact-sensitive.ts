@@ -11,12 +11,15 @@
 // never echoed back into logs, error envelopes, or the returned string.
 
 import {
+  BOUNDARY_MARKER,
   buildDetectionView,
+  markerTolerant,
   maskableView,
   maskView,
   needsDetectionView,
   renderMasked,
   type Span,
+  withoutMarkers,
 } from './detection-view.js';
 
 export const REDACTION_SENTINEL = '[redacted]';
@@ -24,29 +27,24 @@ export const REDACTION_SENTINEL = '[redacted]';
 /** The part of one match to mask, as offsets into the match: `[start, end)`. */
 type MaskRange = readonly [start: number, end: number];
 
+/** Reads a matched string as the reader sees it: the view's markers taken out. */
+type Visible = (text: string) => string;
+
 interface SensitivePattern {
   readonly name: string;
   readonly pattern: RegExp;
   /**
+   * A BLOCK pattern: a match is `pattern` (the opener) through the first
+   * `closer` after it, found by `findBlocks` in one linear pass.
+   */
+  readonly closer?: RegExp;
+  /**
    * Which part of a match is the secret, or `null` when the match is not one
    * after all (a prose continuation, a filesystem path). Absent: all of it.
    * `credential_pair` and the prose form keep their label, so only the value
-   * is masked.
+   * is masked. A shape test reads the match through `visible`.
    */
-  readonly maskOf?: (match: RegExpExecArray) => MaskRange | null;
-  /**
-   * A cheap, semantics-preserving necessary condition for the pattern to match
-   * at all. When present and false, the pattern is skipped — it could not have
-   * matched, so the result is identical and only the cost changes.
-   *
-   * This exists because M13b put the pattern set on the RUN ADMISSION hot path
-   * (every prompt is swept before any durable row is written). At the 64 KiB
-   * ceiling every pattern is linear and sub-3 ms except `pem_private_key`,
-   * whose lazy body rescans to end-of-input once per unterminated `-----BEGIN`.
-   * An input saturated with BEGIN headers and no END measured 55 ms; with the
-   * guard, 0.06 ms.
-   */
-  readonly requires?: (value: string) => boolean;
+  readonly maskOf?: (match: RegExpExecArray, visible: Visible) => MaskRange | null;
 }
 
 // ── The prose credential form ────────────────────────────────────────────────
@@ -304,8 +302,8 @@ function isHighEntropyBlob(candidate: string): boolean {
  * the masker would not is how the composer ends up refusing a message that
  * redaction would have let through untouched.
  */
-function highEntropyBlobMask(match: RegExpExecArray): MaskRange | null {
-  return isHighEntropyBlob(match[0]) ? [0, match[0].length] : null;
+function highEntropyBlobMask(match: RegExpExecArray, visible: Visible): MaskRange | null {
+  return isHighEntropyBlob(visible(match[0])) ? [0, match[0].length] : null;
 }
 
 /** Does this captured value look like a credential rather than ordinary prose? */
@@ -322,11 +320,11 @@ function isCredentialShapedValue(label: string, value: string): boolean {
  * what counts as a credential — a detector that fired on "the password is
  * wrong" would make a reject-style caller unusable.
  */
-function proseCredentialMask(match: RegExpExecArray): MaskRange | null {
+function proseCredentialMask(match: RegExpExecArray, visible: Visible): MaskRange | null {
   const [whole, label = '', connector = '', captured = ''] = match;
   const punctuation = PROSE_TRAILING_PUNCTUATION_RE.exec(captured)?.[0] ?? '';
   const core = punctuation.length === 0 ? captured : captured.slice(0, -punctuation.length);
-  if (!isCredentialShapedValue(label, core)) return null;
+  if (!isCredentialShapedValue(visible(label), visible(core))) return null;
   return [label.length + connector.length, whole.length];
 }
 
@@ -334,13 +332,17 @@ function proseCredentialMask(match: RegExpExecArray): MaskRange | null {
 // every occurrence is masked, not just the first.
 const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
   // PEM private-key blocks (RSA, EC, generic). Mask the whole block, not just
-  // the header, so the key body never survives.
+  // the header, so the key body never survives. A block pattern: the header,
+  // then the first footer after it (see `findBlocks`), which is exactly what
+  // the lazy `-----BEGIN …-----[\s\S]*?-----END …-----` matched, without the
+  // lazy body's rescan to the end of the text for every header with no footer
+  // after it. That rescan measured 55 ms at the 64 KiB ceiling on M13b's
+  // BEGIN-saturated input, and about 390 ms once the text held a footer the
+  // plain text could not see, or any character outside Latin-1 (PC7).
   {
     name: 'pem_private_key',
-    pattern:
-      /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z]+ )?PRIVATE KEY-----/gu,
-    // The pattern cannot match without its closing marker; see `requires`.
-    requires: (value) => value.includes('-----END'),
+    pattern: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/gu,
+    closer: /-----END (?:[A-Z]+ )?PRIVATE KEY-----/gu,
   },
   // JWT: three base64url segments; head starts with `eyJ`.
   {
@@ -386,14 +388,67 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
 
 const PATTERN_NAMES: readonly string[] = SENSITIVE_PATTERNS.map(({ name }) => name);
 
+/** One way of reading a text: which copies of the patterns, and how a shape test sees a match. */
+interface Reading {
+  readonly patterns: readonly SensitivePattern[];
+  readonly visible: Visible;
+}
+
+/** The text as it stands. */
+const AS_TYPED: Reading = { patterns: SENSITIVE_PATTERNS, visible: (text) => text };
+
+/**
+ * The detection view with boundary markers in it, which every pattern must let
+ * through. A view without one reads exactly as typed text does, so it takes
+ * `AS_TYPED`'s patterns, which cost less (`readingFor`).
+ */
+const AS_SEEN: Reading = {
+  patterns: SENSITIVE_PATTERNS.map((entry) => ({
+    ...entry,
+    pattern: markerTolerant(entry.pattern),
+    ...(entry.closer === undefined ? {} : { closer: markerTolerant(entry.closer) }),
+  })),
+  visible: withoutMarkers,
+};
+
+function readingFor(viewText: string): Reading {
+  return viewText.includes(BOUNDARY_MARKER) ? AS_SEEN : AS_TYPED;
+}
+
+/**
+ * Each opener through the first closer after it, in one pass: the closer is
+ * searched for once per block, from where its opener ends, and when no closer
+ * is left the scan stops, because no later opener could have one either.
+ */
+function findBlocks(opener: RegExp, closer: RegExp, text: string, firstOnly: boolean): Span[] {
+  const spans: Span[] = [];
+  opener.lastIndex = 0;
+  for (let open = opener.exec(text); open !== null; open = opener.exec(text)) {
+    closer.lastIndex = open.index + open[0].length;
+    const close = closer.exec(text);
+    if (close === null) break;
+    const end = close.index + close[0].length;
+    spans.push({ start: open.index, end });
+    if (firstOnly) break;
+    opener.lastIndex = end;
+  }
+  return spans;
+}
+
 /** Where the qualifying matches of one pattern fall in `text`, in order. */
-function findMasks(entry: SensitivePattern, text: string, firstOnly: boolean): Span[] {
-  const { pattern, maskOf } = entry;
+function findMasks(
+  entry: SensitivePattern,
+  text: string,
+  firstOnly: boolean,
+  visible: Visible
+): Span[] {
+  const { pattern, closer, maskOf } = entry;
+  if (closer !== undefined) return findBlocks(pattern, closer, text, firstOnly);
   const spans: Span[] = [];
   // Fresh lastIndex each scan; patterns are module-level and reused.
   pattern.lastIndex = 0;
   for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
-    const range = maskOf === undefined ? ([0, match[0].length] as const) : maskOf(match);
+    const range = maskOf === undefined ? ([0, match[0].length] as const) : maskOf(match, visible);
     if (range === null) continue;
     spans.push({ start: match.index + range[0], end: match.index + range[1] });
     // A pattern without the global flag would match the same place forever.
@@ -430,9 +485,8 @@ interface MaskPass {
 function maskPlain(value: string): MaskPass {
   let out = value;
   const patterns: string[] = [];
-  for (const entry of SENSITIVE_PATTERNS) {
-    if (entry.requires !== undefined && !entry.requires(out)) continue;
-    const spans = unmasked(out, findMasks(entry, out, false));
+  for (const entry of AS_TYPED.patterns) {
+    const spans = unmasked(out, findMasks(entry, out, false, AS_TYPED.visible));
     if (spans.length === 0) continue;
     out = replaceSpans(out, spans);
     patterns.push(entry.name);
@@ -449,16 +503,30 @@ function maskThroughView(value: string): MaskPass | null {
   const view = buildDetectionView(value);
   if (view.text === value) return null;
   let state = maskableView(view);
+  const reading = readingFor(view.text);
   const patterns: string[] = [];
-  for (const entry of SENSITIVE_PATTERNS) {
-    if (entry.requires !== undefined && !entry.requires(state.text)) continue;
-    const spans = unmasked(state.text, findMasks(entry, state.text, false));
+  for (const entry of reading.patterns) {
+    const found = findMasks(entry, state.text, false, reading.visible);
+    const spans = unmasked(
+      state.text,
+      found.map((span) => withoutTrailingMarkers(state.text, span))
+    );
     if (spans.length === 0) continue;
     state = maskView(state, spans, REDACTION_SENTINEL);
     patterns.push(entry.name);
   }
   if (patterns.length === 0) return null;
   return { value: renderMasked(value, state, REDACTION_SENTINEL), patterns };
+}
+
+/**
+ * A match may end on a marker, since every atom lets markers follow it. The
+ * hidden gap it stands for lies outside the secret, so it stays in the text.
+ */
+function withoutTrailingMarkers(text: string, span: Span): Span {
+  let { end } = span;
+  while (end > span.start && text.charAt(end - 1) === BOUNDARY_MARKER) end -= 1;
+  return end === span.end ? span : { start: span.start, end };
 }
 
 /** Pattern names from either pass, in pattern order and without repeats. */
@@ -526,12 +594,10 @@ export interface SensitiveDetectionResult {
  * agree: a detector that fired on "the password is wrong", or on a path, would
  * refuse at admission a prompt the masker would have left whole.
  */
-function detectedNames(text: string): string[] {
-  return SENSITIVE_PATTERNS.filter(
-    (entry) =>
-      (entry.requires === undefined || entry.requires(text)) &&
-      findMasks(entry, text, true).length > 0
-  ).map(({ name }) => name);
+function detectedNames(text: string, reading: Reading): string[] {
+  return reading.patterns
+    .filter((entry) => findMasks(entry, text, true, reading.visible).length > 0)
+    .map(({ name }) => name);
 }
 
 /**
@@ -542,8 +608,9 @@ function detectedNames(text: string): string[] {
  * the same detection view the mask does, so the gate sees what the mask sees.
  */
 export function containsSensitiveData(value: string): SensitiveDetectionResult {
-  const plain = detectedNames(value);
+  const plain = detectedNames(value, AS_TYPED);
   const view = needsDetectionView(value) ? buildDetectionView(value).text : value;
-  const matched = view === value ? plain : inPatternOrder(plain, detectedNames(view));
+  const matched =
+    view === value ? plain : inPatternOrder(plain, detectedNames(view, readingFor(view)));
   return { hit: matched.length > 0, matched: Object.freeze([...matched]) };
 }
