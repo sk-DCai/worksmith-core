@@ -14,8 +14,6 @@ import {
   BOUNDARY_MARKER,
   buildDetectionView,
   markerTolerant,
-  maskableView,
-  maskView,
   needsDetectionView,
   renderMasked,
   type Span,
@@ -465,6 +463,25 @@ function unmasked(text: string, spans: readonly Span[]): Span[] {
   return spans.filter((span) => text.slice(span.start, span.end) !== REDACTION_SENTINEL);
 }
 
+/**
+ * The spans in text order, with every overlapping or touching pair merged, so
+ * each stretch of secret is replaced by exactly one sentinel.
+ */
+function unionOf(spans: readonly Span[]): Span[] {
+  const sorted = [...spans].sort((left, right) => left.start - right.start);
+  const merged: Span[] = [];
+  for (const span of sorted) {
+    if (span.end <= span.start) continue;
+    const last = merged.at(-1);
+    if (last !== undefined && span.start <= last.end) {
+      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, span.end) };
+    } else {
+      merged.push(span);
+    }
+  }
+  return merged;
+}
+
 function replaceSpans(text: string, spans: readonly Span[]): string {
   let out = '';
   let cursor = 0;
@@ -479,44 +496,67 @@ interface MaskPass {
   readonly value: string;
   /** Names of the patterns that changed the text, in pattern order. */
   readonly patterns: readonly string[];
+  /** Whether two spans met and were masked as one (see `MAX_ROUNDS`). */
+  readonly merged: boolean;
 }
 
-/** The patterns in order over the text as it is, each over what the last one left. */
-function maskPlain(value: string): MaskPass {
-  let out = value;
+// ── Every pattern reads the same text ───────────────────────────────────────
+//
+// The patterns used to run in order, each over what the last one left. So one
+// secret's mask could hide the LABEL of the next: the bearer alphabet takes
+// `cafe.orders.Q7mZ4kWp9.password=`, `=` padding included, and the credential
+// pair then found no `password=` in front of `Winter-bookings-2026`, which
+// survived (PC10, SECRET-MASK-4). Detection never had the problem: it asks
+// each pattern about the unmasked text.
+//
+// So the mask asks the same question. Every pattern searches the same unmasked
+// reading, the spans they find are merged where they overlap or touch, and the
+// text is replaced once. No pattern's mask can hide another pattern's label,
+// whichever order they are listed in. Where no two matches meet, the result is
+// byte for byte what the patterns in order produced.
+
+/**
+ * Where every pattern would mask `text`, read the way `reading` reads it, and
+ * the names of the patterns that found something, in pattern order. A span
+ * that is already the sentinel is not counted (see `unmasked`).
+ */
+function spansOf(
+  text: string,
+  reading: Reading,
+  trim: (span: Span) => Span = (span) => span
+): { readonly spans: Span[]; readonly patterns: string[]; readonly merged: boolean } {
+  const found: Span[] = [];
   const patterns: string[] = [];
-  for (const entry of AS_TYPED.patterns) {
-    const spans = unmasked(out, findMasks(entry, out, false, AS_TYPED.visible));
+  for (const entry of reading.patterns) {
+    const spans = unmasked(text, findMasks(entry, text, false, reading.visible).map(trim));
     if (spans.length === 0) continue;
-    out = replaceSpans(out, spans);
+    found.push(...spans);
     patterns.push(entry.name);
   }
-  return { value: out, patterns };
+  const spans = unionOf(found);
+  return { spans, patterns, merged: spans.length < found.length };
+}
+
+/** Every pattern over the text as it is, masked once with the union of their spans. */
+function maskPlain(value: string): MaskPass {
+  const { spans, patterns, merged } = spansOf(value, AS_TYPED);
+  return { value: spans.length === 0 ? value : replaceSpans(value, spans), patterns, merged };
 }
 
 /**
  * The same patterns over the text as a reader sees it (see `detection-view.ts`),
- * with each match masked over the ORIGINAL span it came from, hidden characters
- * inside it included. `null` when the view finds nothing to mask.
+ * with the union of their matches masked over the ORIGINAL span it came from,
+ * hidden characters inside it included. `null` when the view finds nothing to
+ * mask.
  */
 function maskThroughView(value: string): MaskPass | null {
   const view = buildDetectionView(value);
   if (view.text === value) return null;
-  let state = maskableView(view);
-  const reading = readingFor(view.text);
-  const patterns: string[] = [];
-  for (const entry of reading.patterns) {
-    const found = findMasks(entry, state.text, false, reading.visible);
-    const spans = unmasked(
-      state.text,
-      found.map((span) => withoutTrailingMarkers(state.text, span))
-    );
-    if (spans.length === 0) continue;
-    state = maskView(state, spans, REDACTION_SENTINEL);
-    patterns.push(entry.name);
-  }
+  const { spans, patterns, merged } = spansOf(view.text, readingFor(view.text), (span) =>
+    withoutTrailingMarkers(view.text, span)
+  );
   if (patterns.length === 0) return null;
-  return { value: renderMasked(value, state, REDACTION_SENTINEL), patterns };
+  return { value: renderMasked(value, view, spans, REDACTION_SENTINEL), patterns, merged };
 }
 
 /**
@@ -534,6 +574,31 @@ function inPatternOrder(...passes: readonly (readonly string[])[]): string[] {
   const fired = new Set(passes.flat());
   return PATTERN_NAMES.filter((name) => fired.has(name));
 }
+
+/** One round: through the view when the text needs it, then as it stands. */
+function maskRound(value: string): MaskPass {
+  const seen = needsDetectionView(value) ? maskThroughView(value) : null;
+  const plain = maskPlain(seen?.value ?? value);
+  if (seen === null) return plain;
+  return {
+    value: plain.value,
+    patterns: inPatternOrder(seen.patterns, plain.patterns),
+    merged: seen.merged || plain.merged,
+  };
+}
+
+// A merged mask can end where a value pattern, reading the masked text, would
+// run on and take the sentinel as part of a value:
+// `password=Fjord-Quill-4417.-----BEGIN PRIVATE KEY-----…` ends the pair's
+// value at the header's space and the block's mask at its footer, so one round
+// leaves `password=[redacted]. Leads`, and masking that again would take
+// `[redacted].` as a new value. So a round that merged spans is read again,
+// until one merges nothing. A round that merged nothing is final, as a pass
+// always was, so text whose matches never meet takes one round as before. A
+// round that finds anything leaves the text shorter or with less of it
+// unmasked, so the rounds end; no known text needs a third, and the bound
+// keeps a crafted one linear.
+const MAX_ROUNDS = 4;
 
 export interface RedactionOutcome {
   /** The masked text. Identical to the input when nothing matched. */
@@ -564,13 +629,19 @@ export interface RedactionOutcome {
  * split, then as it stands, which keeps every match the plain text makes on
  * its own — a zero-width space is also a word break, and the view drops the
  * boundary it made. Text without one takes only the second pass, unchanged.
+ * A round that merged two masks is read once more (see `MAX_ROUNDS`).
  */
 export function redactSensitiveDetailed(value: string): RedactionOutcome {
-  const seen = needsDetectionView(value) ? maskThroughView(value) : null;
-  const plain = maskPlain(seen?.value ?? value);
-  const patterns =
-    seen === null ? [...plain.patterns] : inPatternOrder(seen.patterns, plain.patterns);
-  return { value: plain.value, redacted: patterns.length > 0, patterns: Object.freeze(patterns) };
+  let round = maskRound(value);
+  const fired = [round.patterns];
+  for (let count = 1; count < MAX_ROUNDS && round.merged; count += 1) {
+    const again = maskRound(round.value);
+    if (again.patterns.length === 0) break;
+    round = again;
+    fired.push(again.patterns);
+  }
+  const patterns = inPatternOrder(...fired);
+  return { value: round.value, redacted: patterns.length > 0, patterns: Object.freeze(patterns) };
 }
 
 /**

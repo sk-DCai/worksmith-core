@@ -317,15 +317,12 @@ function canMatchWordCharacter(atom: string, flags: string): boolean {
 
 // ── Masking through the view ────────────────────────────────────────────────
 //
-// The patterns run in order, each over the text the previous one left, exactly
-// as they do on plain text. Each view code unit therefore carries the ORIGINAL
-// span it stands for: a plain character stands for itself (plus nothing), and
-// every unit of a sentinel stands for the whole original span it replaced, so a
-// later pattern that swallows an earlier sentinel swallows its span too.
-
-// A unit's kind: 0 for a plain character, or which part of a sentinel it is.
-const SENTINEL_START = 1;
-const SENTINEL_REST = 2;
+// Every pattern reads the same view, and the union of what they find is masked
+// once (SECRET-MASK-4), so no pattern reads another pattern's mask. Each view
+// code unit carries the ORIGINAL span it stands for: a plain character stands
+// for itself, and a marker for the whole hidden gap it replaced. A masked span
+// of the view therefore maps to one original span, hidden characters inside it
+// included.
 
 /** A half-open range of code units, `[start, end)`. */
 export interface Span {
@@ -333,103 +330,23 @@ export interface Span {
   readonly end: number;
 }
 
-export interface MaskableView {
-  readonly text: string;
-  /** Original start of each view code unit. */
-  readonly from: Int32Array;
-  /** Original end of each view code unit. */
-  readonly to: Int32Array;
-  /** 0 for a plain character, or which part of a sentinel this unit is. */
-  readonly kind: Uint8Array;
-}
-
-export function maskableView(view: DetectionView): MaskableView {
-  return {
-    text: view.text,
-    from: view.origin,
-    to: view.end,
-    kind: new Uint8Array(view.origin.length),
-  };
-}
-
-/** Widen spans that cut into a sentinel to cover all of it, and merge any that then touch. */
-function wholeSentinelSpans(view: MaskableView, spans: readonly Span[]): Span[] {
-  const merged: Span[] = [];
-  for (const span of spans) {
-    let { start, end } = span;
-    while (start > 0 && view.kind[start] === SENTINEL_REST) start -= 1;
-    while (end < view.kind.length && view.kind[end] === SENTINEL_REST) end += 1;
-    const last = merged.at(-1);
-    if (last !== undefined && start < last.end) {
-      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, end) };
-    } else {
-      merged.push({ start, end });
-    }
-  }
-  return merged;
-}
-
 /**
- * Replace each span of the view with `sentinel`. `spans` are ordered and do not
- * overlap, as one global regex pass produces them.
+ * The original text with each span of the view replaced by `sentinel`. `spans`
+ * are in order, non-empty and do not overlap. Everything outside a mask,
+ * hidden characters and no-break spaces included, comes from the original as
+ * it was.
  */
-export function maskView(
-  view: MaskableView,
+export function renderMasked(
+  original: string,
+  view: DetectionView,
   spans: readonly Span[],
   sentinel: string
-): MaskableView {
-  const whole = wholeSentinelSpans(view, spans);
-  const capacity = view.text.length + whole.length * sentinel.length;
-  const from = new Int32Array(capacity);
-  const to = new Int32Array(capacity);
-  const kind = new Uint8Array(capacity);
-  const pieces: string[] = [];
-  let length = 0;
-  let cursor = 0;
-
-  const copy = (start: number, end: number): void => {
-    if (end <= start) return;
-    pieces.push(view.text.slice(start, end));
-    from.set(view.from.subarray(start, end), length);
-    to.set(view.to.subarray(start, end), length);
-    kind.set(view.kind.subarray(start, end), length);
-    length += end - start;
-  };
-
-  for (const span of whole) {
-    copy(cursor, span.start);
-    const spanFrom = view.from[span.start] ?? 0;
-    const spanTo = view.to[span.end - 1] ?? spanFrom;
-    pieces.push(sentinel);
-    for (let unit = 0; unit < sentinel.length; unit += 1) {
-      from[length] = spanFrom;
-      to[length] = spanTo;
-      kind[length] = unit === 0 ? SENTINEL_START : SENTINEL_REST;
-      length += 1;
-    }
-    cursor = span.end;
-  }
-  copy(cursor, view.text.length);
-  return {
-    text: pieces.join(''),
-    from: from.subarray(0, length),
-    to: to.subarray(0, length),
-    kind: kind.subarray(0, length),
-  };
-}
-
-/**
- * The original text with every masked span replaced by `sentinel`. Everything
- * outside a mask, hidden characters and no-break spaces included, comes from
- * the original as it was.
- */
-export function renderMasked(original: string, view: MaskableView, sentinel: string): string {
+): string {
   let out = '';
   let cursor = 0;
-  for (let index = 0; index < view.kind.length; index += 1) {
-    if (view.kind[index] !== SENTINEL_START) continue;
-    out += original.slice(cursor, view.from[index]) + sentinel;
-    cursor = view.to[index] ?? cursor;
+  for (const span of spans) {
+    out += original.slice(cursor, view.origin[span.start] ?? cursor) + sentinel;
+    cursor = view.end[span.end - 1] ?? cursor;
   }
   return out + original.slice(cursor);
 }
