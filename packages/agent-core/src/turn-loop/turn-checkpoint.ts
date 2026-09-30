@@ -112,7 +112,8 @@ export async function buildCheckpoint(input: {
       inputHash: await checkpointInputHash({ ...input, messages, activeTools }),
     });
   } catch {
-    input.ports.logger.error('context assembly failed; failing turn', {
+    // The caller says what the turn does next (RUN-END-2: a step may pause).
+    input.ports.logger.error('context assembly failed', {
       runId: input.runId,
       stepNumber: input.stepIndex,
       ...safeLogContext('context_assembly_failed'),

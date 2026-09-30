@@ -10,20 +10,18 @@
 // and keeping them beside the dispatch loop made the file long enough to hide
 // exactly that distinction.
 
-import type { ModelMessage } from 'ai';
-
 import { err, type Result } from '../shared/result.js';
 import {
   ATTEMPT_SPEND_REFUSAL_REASON,
   type AttemptSpendRefusal,
 } from './attempt-spend-checkpoint.js';
-import type { CapabilityEpoch } from './capability-epoch.js';
 import { MODEL_INTERRUPTION_REASON, type ModelInterruptionCause } from './model-dispatch-error.js';
 import {
   PRE_ACCEPTANCE_REJECTION_REASON,
   type PreAcceptanceRejection,
 } from './pre-acceptance-rejection.js';
-import { safeTurnError } from './safe-errors.js';
+import { safeLogContext, safeTurnError } from './safe-errors.js';
+import { modelStepCount } from './tool-step-outcome.js';
 import { buildCheckpoint, terminalError } from './turn-checkpoint.js';
 import { finalizeAgentTurn } from './turn-finalization.js';
 import type {
@@ -151,63 +149,47 @@ export function stepEnding(input: {
   };
 }
 
+/** Everything `buildCheckpoint` takes: the loop builds one and hands it to both. */
+export type CheckpointInput = Parameters<typeof buildCheckpoint>[0];
+
 /**
- * RUN-END-2 (CL-1155): what a step whose NEXT checkpoint could not be built
- * (its context assembly threw) commits, and the error the turn then ends with.
- * The fallback skips assembly, so it records the step as it ran.
- *  - A pending approval keeps its suspension and ends nothing else: the card
- *    still waits, and the loop suspends as it would have.
- *  - A step the loop was already ending (an error, a yield, an answer) ends
- *    as before, terminal with the build's own error.
- *  - A step that would have CONTINUED commits with no terminal, as the step
- *    limit's does, and the turn ends `step_preparation_failed`: the runtime
- *    parks a job with Continue, which resumes from this checkpoint.
+ * RUN-END-2 (CL-1155, v1.1 CL-1211): what a step commits when the checkpoint
+ * for the NEXT step could not be built (its context assembly threw), and the
+ * error the turn then ends with. It commits the same checkpoint without
+ * assembling the context, so the step is recorded as it ran, with its own
+ * ending, its private message, its instruction fragments and the provider it
+ * ran on. An ending step never needed the next step prepared:
+ *  - a pending approval keeps its suspension, and the loop suspends as before;
+ *  - an answer, a yield, a guard or judge stop and an output-limit stop commit
+ *    their own ending, and the loop ends the turn with it;
+ *  - a step that would have CONTINUED commits with no terminal, as the step
+ *    limit's does, and the turn pauses: `step_limit_exceeded` if that step
+ *    used the allowance (so one Continue, which grants another, is enough),
+ *    else `step_preparation_failed`. The runtime parks a job with Continue.
  */
-export async function failedStepPreparation(input: {
-  readonly checkpoint: TurnCheckpoint;
-  readonly turn: RunAgentTurnInput;
-  readonly ports: RunAgentTurnPorts;
-  readonly messages: readonly ModelMessage[];
-  readonly steps: TurnCheckpoint['steps'];
-  readonly uiMessages: TurnCheckpoint['uiMessages'];
-  readonly availableToolNames: readonly string[];
-  readonly capabilityEpoch: CapabilityEpoch;
-  readonly error: RunAgentTurnError;
-  readonly ending: StepEnding;
-}): Promise<{ readonly checkpoint: TurnCheckpoint; readonly error?: RunAgentTurnError }> {
-  const { terminalSuspension, terminalError, terminalFinishReason } = input.ending;
-  const continuing = !terminalSuspension && !terminalError && !terminalFinishReason;
-  const fallback = await buildCheckpoint({
-    ports: input.ports,
-    runId: input.checkpoint.runId,
-    inputMessageId: input.turn.inputMessageId,
-    revision: input.checkpoint.revision + 1,
-    generation: input.checkpoint.generation,
-    stepIndex: input.checkpoint.stepIndex + 1,
-    provider: input.checkpoint.provider,
-    instructions: input.checkpoint.instructions,
-    runtimeContext: input.checkpoint.runtimeContext,
-    toolDefinitionHash: input.checkpoint.toolDefinitionHash,
-    maxOutputTokens: input.checkpoint.maxOutputTokens,
-    maxSteps: input.checkpoint.maxSteps,
-    messages: input.messages,
-    steps: input.steps,
-    uiMessages: input.uiMessages,
-    availableToolNames: input.availableToolNames,
-    capabilityEpoch: input.capabilityEpoch,
-    ...(terminalSuspension
-      ? { terminalSuspension }
-      : continuing
-        ? {}
-        : { terminalError: input.error }),
-    skipAssembly: true,
-  });
+export async function failedStepPreparation(
+  input: CheckpointInput,
+  stepLimit: number
+): Promise<{ readonly checkpoint: TurnCheckpoint; readonly error?: RunAgentTurnError }> {
+  const fallback = await buildCheckpoint({ ...input, skipAssembly: true });
   if (!fallback.ok) throw fallback.error;
-  if (terminalSuspension) return { checkpoint: fallback.value };
-  return {
-    checkpoint: fallback.value,
-    error: continuing ? safeTurnError('step_preparation_failed') : input.error,
-  };
+  const ends = input.terminalSuspension || input.terminalError || input.terminalFinishReason;
+  const error = ends
+    ? undefined
+    : safeTurnError(
+        modelStepCount(input.steps) >= stepLimit ? 'step_limit_exceeded' : 'step_preparation_failed'
+      );
+  input.ports.logger.warn(
+    error
+      ? 'next step could not be prepared; pausing'
+      : 'next step could not be prepared; the step keeps its own ending',
+    {
+      runId: input.runId,
+      stepIndex: input.stepIndex,
+      ...safeLogContext(error?.kind ?? 'step_committed_unassembled'),
+    }
+  );
+  return error ? { checkpoint: fallback.value, error } : { checkpoint: fallback.value };
 }
 
 export function finalizeSuspension(input: {

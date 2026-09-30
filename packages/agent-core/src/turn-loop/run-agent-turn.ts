@@ -744,7 +744,7 @@ export async function runAgentTurn(
       yieldedToUser,
       finishReason: stepResult.finishReason,
     });
-    const next = await buildCheckpoint({
+    const nextInput = {
       ports,
       runId,
       inputMessageId: turn.inputMessageId,
@@ -772,21 +772,11 @@ export async function runAgentTurn(
       hooks: compaction.atStep(stepResult, currentCheckpoint.stepIndex),
       capabilityEpoch,
       ...ending,
-    });
+    };
+    const next = await buildCheckpoint(nextInput);
     const prepared = next.ok
       ? { checkpoint: next.value, error: undefined }
-      : await failedStepPreparation({
-          checkpoint: currentCheckpoint,
-          turn,
-          ports,
-          messages,
-          steps,
-          uiMessages,
-          availableToolNames,
-          capabilityEpoch,
-          error: next.error,
-          ending,
-        });
+      : await failedStepPreparation(nextInput, stepLimit);
     const nextCheckpoint = prepared.checkpoint;
     const billing: ModelAttemptBilling = {
       status: 'reported',

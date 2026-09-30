@@ -11,7 +11,8 @@
 // message open and ended `model_outcome_unknown`, and row e dispatched again into
 // a closed message. Rows c and d are the controls, unchanged. Row e is D2: a
 // gated `request_from_agent` that is approved, replayed, and now waits.
-// RUN-END-2 (CL-1155) adds rows g to i: the next step cannot be prepared.
+// RUN-END-2 (CL-1155) adds rows g to i: the next step cannot be prepared;
+// v1.1 (CL-1211) adds rows j to n: an ending step keeps its own ending then.
 // Content is everyday business content: a cleaning firm's bookings.
 
 import { REQUEST_FROM_AGENT_TOOL_NAME, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
@@ -24,6 +25,7 @@ import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
 import { ok } from '../../shared/result.js';
 import type { AgentMessengerPort } from '../../tools/a2a/messenger-port.js';
 import { buildRequestTools } from '../../tools/a2a/request-tools.js';
+import { buildAskUserTools } from '../../tools/ask-user/ask-user-tools.js';
 import {
   createAiSdkModelStepRunner,
   type ToolApprovalQuery,
@@ -54,6 +56,8 @@ interface ScriptedStep {
   readonly calls?: readonly { readonly toolName: string; readonly input: unknown }[];
   /** The provider's output-token meter; defaults to {@link usage}'s. */
   readonly outputTokens?: number;
+  /** A finish other than the one the calls imply (an output-limit stop). */
+  readonly finish?: 'length';
 }
 
 function streamFor(step: ScriptedStep, generation: number) {
@@ -78,7 +82,8 @@ function streamFor(step: ScriptedStep, generation: number) {
         {
           type: 'finish' as const,
           finishReason: {
-            unified: calls.length > 0 ? ('tool-calls' as const) : ('stop' as const),
+            unified:
+              step.finish ?? (calls.length > 0 ? ('tool-calls' as const) : ('stop' as const)),
             raw: undefined,
           },
           usage:
@@ -297,12 +302,17 @@ const SEAL_REFUSED = { level: 'error', message: 'message seal was refused' } as 
  * build of the checkpoint after step 1 (the first call builds the initial one).
  */
 function summaryFailsAfterFirstStep(): Partial<RunAgentTurnPorts> {
+  return summaryFailsOnBuild(2);
+}
+
+/** The same, failing on build `failing` (1 is the initial build, n + 1 follows step n). */
+function summaryFailsOnBuild(failing: number): Partial<RunAgentTurnPorts> {
   let calls = 0;
   return {
     assembleContextHooks: {
       summarizeHistory: async (messages) => {
         calls += 1;
-        if (calls === 2) throw new Error('summary store unavailable');
+        if (calls === failing) throw new Error('summary store unavailable');
         return {
           summary: '',
           retainedMessages: messages,
@@ -572,6 +582,11 @@ describe('RUN-END-2: the next step cannot be prepared', () => {
       lastAttempt: 'completed',
     });
     expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+    // v1.1: it is a resume point, so it keeps what the full build would have
+    // (the private message) and names the provider the step ran on.
+    const saved = run.durability.checkpoints.at(-1);
+    expect(saved?.privateUiMessage).toBeDefined();
+    expect(saved?.provider.modelId).toBe(MODEL_ID);
   });
 
   it('h. a failed build on an approval suspension keeps the suspension, with no seal', async () => {
@@ -615,5 +630,104 @@ describe('RUN-END-2: the next step cannot be prepared', () => {
     expect(run.result).toMatchObject({ ok: false, error: { kind: 'model_outcome_unknown' } });
     expect(run.logged).toContainEqual(SEAL_REFUSED);
     expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+});
+
+describe('RUN-END-2 v1.1: an ending step never needs the next step prepared', () => {
+  const ending = (
+    terminalError: string | null,
+    terminalFinishReason: string | null,
+    stepIndex: number
+  ) => ({
+    stepIndex,
+    terminalError,
+    terminalFinishReason,
+    terminalSuspension: null,
+  });
+
+  it('j. the repetition guard keeps its own kind when the build after its step fails (C1)', async () => {
+    const run = await runScripted({
+      script: () => ({ text: SAME_PREAMBLE, calls: [SAME_LOOKUP] }),
+      tools: bookingTools(),
+      ports: summaryFailsOnBuild(4),
+    });
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:repetition_detected',
+      visibleText: 'The model repeated itself and the turn was stopped.',
+      seal: 'finish(error)',
+      checkpoint: ending('repetition_detected', null, 3),
+      lastAttempt: 'completed',
+    });
+  });
+
+  it('k. the judge keeps its own kind when the build after its step fails (C2)', async () => {
+    const run = await runScripted({
+      script: () => ({ calls: [SAME_LOOKUP] }),
+      tools: bookingTools(),
+      progressJudge: stubJudge('stuck').judge,
+      ports: summaryFailsOnBuild(4),
+    });
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:no_progress_judged',
+      visibleText: 'The run stopped making progress and the turn was stopped.',
+      seal: 'finish(error)',
+      checkpoint: ending('no_progress_judged', null, 3),
+      lastAttempt: 'completed',
+    });
+  });
+
+  it('l. a plain answer completes when the build after it fails (C5)', async () => {
+    const run = await runScripted({
+      script: () => ({ text: 'The Harbour Cafe is booked for 09:00 on Tuesday.' }),
+      tools: bookingTools(),
+      ports: summaryFailsOnBuild(2),
+    });
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'completed',
+      visibleText: null,
+      seal: 'finish(stop)',
+      checkpoint: ending(null, 'stop', 1),
+      lastAttempt: 'completed',
+    });
+  });
+
+  it('m. an ask_user question yields when the build after it fails (C5)', async () => {
+    const run = await runScripted({
+      script: () => ({
+        calls: [
+          {
+            toolName: 'ask_user',
+            input: {
+              prompt: 'Morning or afternoon for the Harbour Cafe clean?',
+              options: [{ label: 'Morning' }, { label: 'Afternoon' }],
+            },
+          },
+        ],
+      }),
+      tools: buildAskUserTools(),
+      ports: summaryFailsOnBuild(2),
+    });
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'completed',
+      visibleText: null,
+      seal: 'finish(stop)',
+      checkpoint: ending(null, 'stop', 1),
+      lastAttempt: 'completed',
+    });
+  });
+
+  it('n. an output-limit stop keeps its own kind when the build after it fails (R7)', async () => {
+    const run = await runScripted({
+      script: () => ({ text: 'Bookings for Monday: the Hendersons at 9', finish: 'length' }),
+      tools: bookingTools(),
+      ports: summaryFailsOnBuild(2),
+    });
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:output_limit_exceeded',
+      visibleText: 'The model output limit was reached.',
+      seal: 'finish(length)',
+      checkpoint: ending('output_limit_exceeded', null, 1),
+      lastAttempt: 'completed',
+    });
   });
 });
