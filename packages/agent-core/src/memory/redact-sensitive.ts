@@ -10,11 +10,30 @@
 // A masked substring is replaced by a fixed sentinel; the original secret is
 // never echoed back into logs, error envelopes, or the returned string.
 
+import {
+  buildDetectionView,
+  maskableView,
+  maskView,
+  needsDetectionView,
+  renderMasked,
+  type Span,
+} from './detection-view.js';
+
 export const REDACTION_SENTINEL = '[redacted]';
+
+/** The part of one match to mask, as offsets into the match: `[start, end)`. */
+type MaskRange = readonly [start: number, end: number];
 
 interface SensitivePattern {
   readonly name: string;
   readonly pattern: RegExp;
+  /**
+   * Which part of a match is the secret, or `null` when the match is not one
+   * after all (a prose continuation, a filesystem path). Absent: all of it.
+   * `credential_pair` and the prose form keep their label, so only the value
+   * is masked.
+   */
+  readonly maskOf?: (match: RegExpExecArray) => MaskRange | null;
   /**
    * A cheap, semantics-preserving necessary condition for the pattern to match
    * at all. When present and false, the pattern is skipped — it could not have
@@ -279,23 +298,14 @@ function isHighEntropyBlob(candidate: string): boolean {
 }
 
 /**
- * Mask high-entropy blobs, reporting whether anything matched. Shared by the
- * masker and the detector for the same reason {@link maskProseCredentials} is:
- * a detector that fired where the masker would not is how the composer ends up
- * refusing a message that redaction would have let through untouched.
+ * The blob's mask: the whole candidate, but only once the shape test says a
+ * path is not what produced it (F-66). Shared by the masker and the detector for
+ * the same reason {@link proseCredentialMask} is: a detector that fired where
+ * the masker would not is how the composer ends up refusing a message that
+ * redaction would have let through untouched.
  */
-function maskHighEntropyBlobs(
-  value: string,
-  pattern: RegExp
-): { readonly out: string; readonly hit: boolean } {
-  let hit = false;
-  pattern.lastIndex = 0;
-  const out = value.replace(pattern, (match: string) => {
-    if (!isHighEntropyBlob(match)) return match;
-    hit = true;
-    return REDACTION_SENTINEL;
-  });
-  return { out, hit };
+function highEntropyBlobMask(match: RegExpExecArray): MaskRange | null {
+  return isHighEntropyBlob(match[0]) ? [0, match[0].length] : null;
 }
 
 /** Does this captured value look like a credential rather than ordinary prose? */
@@ -306,29 +316,22 @@ function isCredentialShapedValue(label: string, value: string): boolean {
 }
 
 /**
- * Mask prose-form credential values, reporting whether anything matched. Shared
- * by the masker and the detector so the two can never disagree about what counts
- * as a credential — a detector that fired on "the password is wrong" would make
- * a reject-style caller unusable.
+ * The prose form's mask: the value (with any trailing punctuation, see
+ * `PROSE_TRAILING_PUNCTUATION_RE`), and only when it looks like a credential.
+ * Shared by the masker and the detector so the two can never disagree about
+ * what counts as a credential — a detector that fired on "the password is
+ * wrong" would make a reject-style caller unusable.
  */
-function maskProseCredentials(value: string): { readonly out: string; readonly hit: boolean } {
-  let hit = false;
-  PROSE_CREDENTIAL_RE.lastIndex = 0;
-  const out = value.replace(
-    PROSE_CREDENTIAL_RE,
-    (match: string, label: string, connector: string, captured: string) => {
-      const punctuation = PROSE_TRAILING_PUNCTUATION_RE.exec(captured)?.[0] ?? '';
-      const core = punctuation.length === 0 ? captured : captured.slice(0, -punctuation.length);
-      if (!isCredentialShapedValue(label, core)) return match;
-      hit = true;
-      return `${label}${connector}${REDACTION_SENTINEL}`;
-    }
-  );
-  return { out, hit };
+function proseCredentialMask(match: RegExpExecArray): MaskRange | null {
+  const [whole, label = '', connector = '', captured = ''] = match;
+  const punctuation = PROSE_TRAILING_PUNCTUATION_RE.exec(captured)?.[0] ?? '';
+  const core = punctuation.length === 0 ? captured : captured.slice(0, -punctuation.length);
+  if (!isCredentialShapedValue(label, core)) return null;
+  return [label.length + connector.length, whole.length];
 }
 
 // Ordered most-specific → most-general. Every pattern carries the global flag so
-// `String.replace` masks every occurrence, not just the first.
+// every occurrence is masked, not just the first.
 const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
   // PEM private-key blocks (RSA, EC, generic). Mask the whole block, not just
   // the header, so the key body never survives.
@@ -364,17 +367,105 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
     name: 'credential_pair',
     pattern:
       /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth)\b(\s*[=:]\s*)("[^"]+"|'[^']+'|[^\s"',]+)/giu,
+    maskOf: (match) => [(match[1] ?? '').length + (match[2] ?? '').length, match[0].length],
   },
   // The same labels in PROSE: `my password is hunter2-wf31`. Gated on the value
   // looking credential-shaped so ordinary sentences survive intact — see the
   // block comment above `PROSE_CREDENTIAL_LABEL`.
-  { name: 'credential_prose', pattern: PROSE_CREDENTIAL_RE },
+  { name: 'credential_prose', pattern: PROSE_CREDENTIAL_RE, maskOf: proseCredentialMask },
   // Long high-entropy base64-ish blobs (32+ chars) — the catch-all for opaque
   // credentials that dodge the shaped patterns above. The candidate run is
   // gated on `isHighEntropyBlob`, because `/` belongs to both this alphabet and
   // every POSIX path; see the block comment above that function (F-66).
-  { name: 'high_entropy_blob', pattern: /\b[A-Za-z0-9+/]{32,}={0,2}\b/gu },
+  {
+    name: 'high_entropy_blob',
+    pattern: /\b[A-Za-z0-9+/]{32,}={0,2}\b/gu,
+    maskOf: highEntropyBlobMask,
+  },
 ];
+
+const PATTERN_NAMES: readonly string[] = SENSITIVE_PATTERNS.map(({ name }) => name);
+
+/** Where the qualifying matches of one pattern fall in `text`, in order. */
+function findMasks(entry: SensitivePattern, text: string, firstOnly: boolean): Span[] {
+  const { pattern, maskOf } = entry;
+  const spans: Span[] = [];
+  // Fresh lastIndex each scan; patterns are module-level and reused.
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+    const range = maskOf === undefined ? ([0, match[0].length] as const) : maskOf(match);
+    if (range === null) continue;
+    spans.push({ start: match.index + range[0], end: match.index + range[1] });
+    // A pattern without the global flag would match the same place forever.
+    if (firstOnly || !pattern.global) break;
+  }
+  return spans;
+}
+
+/**
+ * Spans that are not already the sentinel. Re-masking `[redacted]` would change
+ * nothing, and skipping it is what keeps a second pass a clean no-op.
+ */
+function unmasked(text: string, spans: readonly Span[]): Span[] {
+  return spans.filter((span) => text.slice(span.start, span.end) !== REDACTION_SENTINEL);
+}
+
+function replaceSpans(text: string, spans: readonly Span[]): string {
+  let out = '';
+  let cursor = 0;
+  for (const span of spans) {
+    out += text.slice(cursor, span.start) + REDACTION_SENTINEL;
+    cursor = span.end;
+  }
+  return out + text.slice(cursor);
+}
+
+interface MaskPass {
+  readonly value: string;
+  /** Names of the patterns that changed the text, in pattern order. */
+  readonly patterns: readonly string[];
+}
+
+/** The patterns in order over the text as it is, each over what the last one left. */
+function maskPlain(value: string): MaskPass {
+  let out = value;
+  const patterns: string[] = [];
+  for (const entry of SENSITIVE_PATTERNS) {
+    if (entry.requires !== undefined && !entry.requires(out)) continue;
+    const spans = unmasked(out, findMasks(entry, out, false));
+    if (spans.length === 0) continue;
+    out = replaceSpans(out, spans);
+    patterns.push(entry.name);
+  }
+  return { value: out, patterns };
+}
+
+/**
+ * The same patterns over the text as a reader sees it (see `detection-view.ts`),
+ * with each match masked over the ORIGINAL span it came from, hidden characters
+ * inside it included. `null` when the view finds nothing to mask.
+ */
+function maskThroughView(value: string): MaskPass | null {
+  const view = buildDetectionView(value);
+  if (view.text === value) return null;
+  let state = maskableView(view);
+  const patterns: string[] = [];
+  for (const entry of SENSITIVE_PATTERNS) {
+    if (entry.requires !== undefined && !entry.requires(state.text)) continue;
+    const spans = unmasked(state.text, findMasks(entry, state.text, false));
+    if (spans.length === 0) continue;
+    state = maskView(state, spans, REDACTION_SENTINEL);
+    patterns.push(entry.name);
+  }
+  if (patterns.length === 0) return null;
+  return { value: renderMasked(value, state, REDACTION_SENTINEL), patterns };
+}
+
+/** Pattern names from either pass, in pattern order and without repeats. */
+function inPatternOrder(...passes: readonly (readonly string[])[]): string[] {
+  const fired = new Set(passes.flat());
+  return PATTERN_NAMES.filter((name) => fired.has(name));
+}
 
 export interface RedactionOutcome {
   /** The masked text. Identical to the input when nothing matched. */
@@ -399,30 +490,19 @@ export interface RedactionOutcome {
  * A pattern is reported only when this call changed something, so a second pass
  * over already-masked text reports a clean `redacted: false` rather than
  * re-announcing a mask applied upstream.
+ *
+ * Text with a hidden character in it (SECRET-MASK-2) is masked twice over:
+ * first through the detection view, which joins a key the hidden character
+ * split, then as it stands, which keeps every match the plain text makes on
+ * its own — a zero-width space is also a word break, and the view drops the
+ * boundary it made. Text without one takes only the second pass, unchanged.
  */
 export function redactSensitiveDetailed(value: string): RedactionOutcome {
-  let out = value;
-  const patterns: string[] = [];
-  for (const { name, pattern, requires } of SENSITIVE_PATTERNS) {
-    if (requires !== undefined && !requires(out)) continue;
-    const before = out;
-    // Fresh lastIndex each pass; patterns are module-level and reused.
-    pattern.lastIndex = 0;
-    if (name === 'credential_pair') {
-      out = out.replace(
-        pattern,
-        (_match, key: string, sep: string) => `${key}${sep}${REDACTION_SENTINEL}`
-      );
-    } else if (name === 'credential_prose') {
-      out = maskProseCredentials(out).out;
-    } else if (name === 'high_entropy_blob') {
-      out = maskHighEntropyBlobs(out, pattern).out;
-    } else {
-      out = out.replace(pattern, REDACTION_SENTINEL);
-    }
-    if (out !== before) patterns.push(name);
-  }
-  return { value: out, redacted: patterns.length > 0, patterns: Object.freeze(patterns) };
+  const seen = needsDetectionView(value) ? maskThroughView(value) : null;
+  const plain = maskPlain(seen?.value ?? value);
+  const patterns =
+    seen === null ? [...plain.patterns] : inPatternOrder(seen.patterns, plain.patterns);
+  return { value: plain.value, redacted: patterns.length > 0, patterns: Object.freeze(patterns) };
 }
 
 /**
@@ -441,31 +521,29 @@ export interface SensitiveDetectionResult {
 }
 
 /**
+ * Names of the patterns with at least one qualifying match. The prose form and
+ * the blob ask their shape gate rather than a bare `test`, so detect and mask
+ * agree: a detector that fired on "the password is wrong", or on a path, would
+ * refuse at admission a prompt the masker would have left whole.
+ */
+function detectedNames(text: string): string[] {
+  return SENSITIVE_PATTERNS.filter(
+    (entry) =>
+      (entry.requires === undefined || entry.requires(text)) &&
+      findMasks(entry, text, true).length > 0
+  ).map(({ name }) => name);
+}
+
+/**
  * Detect (do not mask) secret-like shapes. Returns the NAMES of patterns that
  * fired; the matched substring itself is never returned. Callers that must
- * reject rather than redact (e.g. a page-edit gate) use this; the capture path
- * uses {@link redactSensitive}.
+ * reject rather than redact (e.g. a page-edit gate, the credential gate at run
+ * admission) use this; the capture path uses {@link redactSensitive}. It reads
+ * the same detection view the mask does, so the gate sees what the mask sees.
  */
 export function containsSensitiveData(value: string): SensitiveDetectionResult {
-  const matched: string[] = [];
-  for (const { name, pattern, requires } of SENSITIVE_PATTERNS) {
-    if (requires !== undefined && !requires(value)) continue;
-    pattern.lastIndex = 0;
-    // The prose form is grammar PLUS a value-shape gate; a bare `test` would
-    // report a hit on "the password is wrong" and make a reject-style caller
-    // unusable. Ask the shared matcher instead, so detect and mask agree.
-    if (name === 'credential_prose') {
-      if (maskProseCredentials(value).hit) matched.push(name);
-      continue;
-    }
-    // Same reason, one pattern over: the blob candidate is only a blob once the
-    // shape test says a path is not what produced it (F-66). A bare `test` here
-    // would refuse a prompt at admission that the masker would have left whole.
-    if (name === 'high_entropy_blob') {
-      if (maskHighEntropyBlobs(value, pattern).hit) matched.push(name);
-      continue;
-    }
-    if (pattern.test(value)) matched.push(name);
-  }
+  const plain = detectedNames(value);
+  const view = needsDetectionView(value) ? buildDetectionView(value).text : value;
+  const matched = view === value ? plain : inPatternOrder(plain, detectedNames(view));
   return { hit: matched.length > 0, matched: Object.freeze([...matched]) };
 }
