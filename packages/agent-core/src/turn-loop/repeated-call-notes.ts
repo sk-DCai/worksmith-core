@@ -7,10 +7,20 @@
  * step, so the notes are too: the same calls get the same notes every time (a
  * stable prompt prefix, and the same answer after a restart), and nothing is ever
  * written back to a checkpoint, a message or the transcript.
+ *
+ * A repeated `inspect_output` gets its own note ({@link REPEATED_LOOK_NOTE});
+ * every other tool keeps {@link REPEATED_CALL_NOTE}. A JSON object result stays
+ * JSON, with the note as one more field, so what reads the result's fields
+ * (the picture placeholder reads `ok` and `name`) still finds them (INSPECT-IMG-1).
  */
 
 import type { ModelMessage, ToolResultPart } from 'ai';
-import { REPEATED_CALL_NOTE, RepeatedCallTracker } from '../guards/repetition.js';
+import {
+  REPEATED_CALL_NOTE,
+  REPEATED_LOOK_NOTE,
+  RepeatedCallTracker,
+} from '../guards/repetition.js';
+import { INSPECT_OUTPUT_TOOL_NAME } from '../tools/inspect/tool-output-images.js';
 import { canonicalStringify } from './canonical-hash.js';
 
 type ToolResultOutput = ToolResultPart['output'];
@@ -24,26 +34,42 @@ function normalised(value: unknown): string | null {
   }
 }
 
-/** The result with the note after it, in a shape every provider accepts. */
-function withNote(output: ToolResultOutput): ToolResultOutput {
-  const note = `\n\n${REPEATED_CALL_NOTE}`;
+/** The note for a repeat of this tool: a look, or any other call. */
+const noteFor = (toolName: string) =>
+  toolName === INSPECT_OUTPUT_TOOL_NAME ? REPEATED_LOOK_NOTE : REPEATED_CALL_NOTE;
+
+type JsonObject = { readonly [key: string]: unknown };
+const isJsonObject = (value: unknown): value is JsonObject =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The result with the note after it, in a shape every provider accepts. A JSON
+ * object keeps its type and fields and gains `repeatedCallNote`; any other JSON
+ * value becomes text with the note after it.
+ */
+function withNote(output: ToolResultOutput, note: string): ToolResultOutput {
+  const after = `\n\n${note}`;
   switch (output.type) {
     case 'text':
     case 'error-text':
-      return { ...output, value: `${output.value}${note}` };
+      return { ...output, value: `${output.value}${after}` };
     case 'json':
-      return { type: 'text', value: `${JSON.stringify(output.value)}${note}` };
+      return isJsonObject(output.value)
+        ? { ...output, value: { ...output.value, repeatedCallNote: note } }
+        : { type: 'text', value: `${JSON.stringify(output.value)}${after}` };
     case 'error-json':
-      return { type: 'error-text', value: `${JSON.stringify(output.value)}${note}` };
+      return isJsonObject(output.value)
+        ? { ...output, value: { ...output.value, repeatedCallNote: note } }
+        : { type: 'error-text', value: `${JSON.stringify(output.value)}${after}` };
     case 'content':
-      return { ...output, value: [...output.value, { type: 'text', text: REPEATED_CALL_NOTE }] };
+      return { ...output, value: [...output.value, { type: 'text', text: note }] };
     default:
       return output;
   }
 }
 
 /**
- * The request's messages with {@link REPEATED_CALL_NOTE} on every result that
+ * The request's messages with a repeat note on every result that
  * repeats an identical earlier call ({@link RepeatedCallTracker}). The input is
  * not changed; a request with no such call comes back equal to it.
  */
@@ -69,7 +95,7 @@ export function withRepeatedCallNotes(messages: readonly ModelMessage[]): ModelM
       if (input === undefined || result === null) return part;
       if (!tracker.observe({ toolName: part.toolName, input, result })) return part;
       noted = true;
-      return { ...part, output: withNote(part.output) };
+      return { ...part, output: withNote(part.output, noteFor(part.toolName)) };
     });
     return noted ? { ...message, content } : message;
   });

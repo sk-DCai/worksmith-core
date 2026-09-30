@@ -98,6 +98,7 @@ async function runTurn(
         inspect: async () => ({
           kind: 'images',
           name: TEACHING_NAME,
+          fileKind: 'image',
           images: [
             { mediaType: 'image/png', data: PNG, width: 900, height: 1200, caption: 'the image' },
           ],

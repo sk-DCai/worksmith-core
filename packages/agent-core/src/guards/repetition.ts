@@ -260,6 +260,15 @@ export const REPEATED_CALL_NOTE_FROM = 3;
 export const REPEATED_CALL_NOTE =
   'Note from Worksmith: you have already made this exact call with the same input and got the same result. Use the result you already have, or try something different.';
 
+/**
+ * The note for a repeated LOOK (`inspect_output`, INSPECT-IMG-1). "Try something
+ * different" is wrong advice there: in inv-t02 r1 the model read it as "look
+ * again with other options", and a look shows the same picture however it is
+ * asked for. So this one says the picture is unchanged and to use what was seen.
+ */
+export const REPEATED_LOOK_NOTE =
+  'Note from Worksmith: you have already made this exact call with the same input and got the same result. Looking again shows the same picture, so it will not tell you anything new. Use what you already saw and wrote down, and carry on with the job.';
+
 /** One completed tool call, as {@link RepeatedCallTracker} reads it. */
 export interface RepeatedCallObservation {
   readonly toolName: string;

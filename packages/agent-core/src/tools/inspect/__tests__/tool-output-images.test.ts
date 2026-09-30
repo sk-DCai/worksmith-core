@@ -4,6 +4,7 @@
 import { inspectOutputProvenance } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
+import { withRepeatedCallNotes } from '../../../turn-loop/repeated-call-notes.js';
 import type { InspectImage } from '../inspect-port.js';
 import {
   createToolOutputImageStore,
@@ -226,6 +227,62 @@ describe('withToolOutputImages and replayed thinking (HIST-1)', () => {
     const answerN2: ModelMessage = { role: 'assistant', content: 'Saved the total.' };
     const sentN3 = withToolOutputImages([...stepN, ...answerN1, answerN2], 'run-1', store);
     expect(JSON.stringify(sentN3)).toBe(JSON.stringify([...sentN2, answerN2]));
+  });
+});
+
+// INSPECT-IMG-1: RG-1's note used to turn the 3rd identical look's JSON result
+// into text, so that look lost its placeholder and the model was never told it
+// had seen the photo (inv-t02 r1).
+describe("a repeated look that carries RG-1's note", () => {
+  const look = (n: number): ModelMessage[] => [
+    {
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: `look-${String(n)}`,
+          toolName: INSPECT_OUTPUT_TOOL_NAME,
+          input: { path: '/w/invoices/IMG_4121.jpg' },
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: `look-${String(n)}`,
+          toolName: INSPECT_OUTPUT_TOOL_NAME,
+          output: {
+            type: 'json',
+            value: {
+              ok: true,
+              name: 'IMG_4121.jpg',
+              pictures: [{ shows: 'the image', width: 831, height: 1167 }],
+            },
+          },
+        },
+      ],
+    },
+  ];
+  const history: ModelMessage[] = [
+    { role: 'user', content: 'Enter the salon invoices in the ledger.' },
+    ...look(1),
+    ...look(2),
+    ...look(3),
+    { role: 'assistant', content: 'Checking the photo once more.' },
+  ];
+
+  it('still stands a placeholder after it: "You did see it"', () => {
+    const noted = withRepeatedCallNotes(history);
+    expect(JSON.stringify(noted[6])).toMatch(/already made this exact call/u);
+    const sent = withToolOutputImages(noted, 'run-1', createToolOutputImageStore());
+    const placeholders = sent.filter((message) =>
+      JSON.stringify(message).includes('A picture of IMG_4121.jpg was shown to you earlier')
+    );
+    expect(placeholders).toHaveLength(3);
+    // The noted look is the one that used to lose it: its placeholder follows it.
+    expect(sent[sent.indexOf(noted[6] as ModelMessage) + 1]).toEqual(placeholders[2]);
   });
 });
 

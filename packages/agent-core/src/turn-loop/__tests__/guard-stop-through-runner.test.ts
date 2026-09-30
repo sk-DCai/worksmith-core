@@ -13,8 +13,10 @@
 // gated `request_from_agent` that is approved, replayed, and now waits.
 // RUN-END-2 (CL-1155) adds rows g to i: the next step cannot be prepared;
 // v1.1 (CL-1211) adds rows j to n: an ending step keeps its own ending then.
-// Content is everyday business content: a cleaning firm's bookings.
+// Row o is INSPECT-IMG-1: inv-t02 r1's flip-flop between two invoice photos.
+// Content is everyday business content: a cleaning firm's bookings, a salon's invoices.
 
+import type { LanguageModelV4Prompt } from '@ai-sdk/provider';
 import { REQUEST_FROM_AGENT_TOOL_NAME, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
 import { simulateReadableStream, type ToolSet, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -22,10 +24,17 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
+import { REPEATED_CALL_NOTE_FROM } from '../../guards/repetition.js';
 import { ok } from '../../shared/result.js';
 import type { AgentMessengerPort } from '../../tools/a2a/messenger-port.js';
 import { buildRequestTools } from '../../tools/a2a/request-tools.js';
 import { buildAskUserTools } from '../../tools/ask-user/ask-user-tools.js';
+import { buildInspectTools } from '../../tools/inspect/inspect-tools.js';
+import {
+  createToolOutputImageStore,
+  INSPECT_OUTPUT_TOOL_NAME,
+  type ToolOutputImageStore,
+} from '../../tools/inspect/tool-output-images.js';
 import {
   createAiSdkModelStepRunner,
   type ToolApprovalQuery,
@@ -234,21 +243,23 @@ function outcomeOf(result: TurnOutcome, durability: InMemoryTurnDurability) {
 
 /** Drive one turn of the scripted model through the real runner and loop. */
 async function runScripted(options: {
-  readonly script: (generation: number) => ScriptedStep;
+  /** The next generation; `prompt` is what the model was sent, for a script that reacts. */
+  readonly script: (generation: number, prompt: LanguageModelV4Prompt) => ScriptedStep;
   readonly tools: ToolSet;
   readonly maxSteps?: number;
   readonly progressJudge?: ProgressJudge;
   /** RUN-END-2: extra ports (a failing context hook, a refusing durability). */
   readonly ports?: Partial<RunAgentTurnPorts>;
   readonly toolApproval?: (query: ToolApprovalQuery) => Promise<ToolApprovalStatusValue>;
+  readonly toolOutputImages?: ToolOutputImageStore;
 }) {
   const durability = createInMemoryTurnDurability();
   const logged: LoggedLine[] = [];
   let generations = 0;
   const model = new MockLanguageModelV4({
-    doStream: async () => {
+    doStream: async (call) => {
       generations += 1;
-      return streamFor(options.script(generations), generations);
+      return streamFor(options.script(generations, call.prompt), generations);
     },
   });
   const result = await runAgentTurn(
@@ -258,6 +269,9 @@ async function runScripted(options: {
         modelStepRunner: createAiSdkModelStepRunner({
           resolveModel: () => model,
           ...(options.toolApproval === undefined ? {} : { toolApproval: options.toolApproval }),
+          ...(options.toolOutputImages === undefined
+            ? {}
+            : { toolOutputImages: options.toolOutputImages }),
         }),
         turnDurability: durability,
         toolRegistry: { buildTools: async () => options.tools },
@@ -556,6 +570,72 @@ describe('RD-D1-PROBE: a guard or judge stop, through the real runner and commit
     });
     expect(run.logged).toContainEqual(GUARD_TRIPPED);
     expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+
+  it('o. a flip-flop between two invoice photos is seen as a repeat and stopped early', async () => {
+    // inv-t02 r1: two photos looked at in turn, then the same looks with
+    // `widths` that do nothing for an image, so no look was ever the same call
+    // twice and only the 120-step limit ended the run. This model behaves the
+    // same way, and drops an option only when told it does not apply.
+    const photos = ['IMG_4121.jpg', 'IMG_4128.jpg'] as const;
+    const images = createToolOutputImageStore();
+    const tools = buildInspectTools({
+      port: {
+        inspect: async (request) => ({
+          kind: 'images',
+          name: request.target.kind === 'path' ? (request.target.path.split('/').at(-1) ?? '') : '',
+          fileKind: 'image',
+          images: [
+            {
+              mediaType: 'image/jpeg',
+              data: new Uint8Array([0xff, 0xd8, 0xff]),
+              width: 831,
+              height: 1167,
+              caption: 'the image',
+            },
+          ],
+        }),
+      },
+      runId: 'run-1',
+      imageInput: true,
+      images,
+      grants: [],
+    });
+    let refusedPhoto: string | undefined;
+    const script = (generation: number, prompt: LanguageModelV4Prompt): ScriptedStep => {
+      const lastTool = prompt.findLast((message) => message.role === 'tool');
+      const refused = refusedPhoto !== undefined && JSON.stringify(lastTool).includes('"ok":false');
+      const photo = refused ? refusedPhoto : photos[(generation - 1) % 2];
+      const path = `/Users/sam/Salon/invoices/${String(photo)}`;
+      // The first round of looks is plain; after that each look "zooms".
+      const input = refused || generation <= 4 ? { path } : { path, widths: [900 - generation] };
+      refusedPhoto = 'widths' in input ? photo : undefined;
+      return { calls: [{ toolName: INSPECT_OUTPUT_TOOL_NAME, input }] };
+    };
+    const asked: ProgressTrigger[] = [];
+    // A judge that answers from the facts it is shown, as the real one is asked to.
+    const judge: ProgressJudge = {
+      judge: async (summary) => {
+        asked.push(summary.trigger);
+        return summary.longestIdenticalRun >= REPEATED_CALL_NOTE_FROM ? 'stuck' : 'unsure';
+      },
+    };
+    const run = await runScripted({
+      script,
+      tools,
+      maxSteps: 120,
+      progressJudge: judge,
+      toolOutputImages: images,
+    });
+    // Look 5 (a "zoom") is refused, look 6 is the same plain look a third time:
+    // RG-1's repeat, and the judge is asked at it rather than at step 120.
+    expect(asked).toEqual(['repeated_call']);
+    expect(run.generations()).toBe(6);
+    expect(outcomeOf(run.result, run.durability)).toMatchObject({
+      turn: 'failed:no_progress_judged',
+      seal: 'finish(error)',
+      checkpoint: { stepIndex: 6, terminalError: 'no_progress_judged' },
+    });
   });
 });
 

@@ -4,7 +4,7 @@
 // input and the same result until the step limit ended the run.
 
 import type { LanguageModelV4Prompt, LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { simulateReadableStream } from 'ai';
+import { type ModelMessage, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
@@ -17,6 +17,7 @@ import {
 import { createAiSdkModelStepRunner } from '../ai-sdk-model-step-runner.js';
 import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
 import { createInMemoryTurnDurability } from '../in-memory-turn-durability.js';
+import { withRepeatedCallNotes } from '../repeated-call-notes.js';
 import { runAgentTurn } from '../run-agent-turn.js';
 import type { RunAgentTurnPorts } from '../types.js';
 
@@ -87,6 +88,7 @@ async function runLoopingTurn(script: Script) {
         return {
           kind: 'images',
           name: 'invoice.pdf',
+          fileKind: 'pdf',
           pageCount: script.pagesFor(inspected),
           images: [
             { mediaType: 'image/png', data: PNG, width: 900, height: 1200, caption: 'page 1' },
@@ -217,5 +219,50 @@ describe('a repeated identical tool call', () => {
     });
     expect(prompts).toHaveLength(CALLS + 1);
     expect(notedCalls(prompts)).toEqual([]);
+  });
+});
+
+// INSPECT-IMG-1: "or try something different" was read as "look again with
+// other options" (inv-t02 r1). A repeated look says to use what was seen.
+describe('the note on a repeated look', () => {
+  it('says the picture is unchanged and to use what was already seen', async () => {
+    const { prompts } = await runLoopingTurn({
+      pathFor: () => '/w/invoice.pdf',
+      pagesFor: () => 2,
+    });
+    const last = JSON.stringify(prompts.at(-1));
+    expect(last).toContain('Looking again shows the same picture');
+    expect(last).toContain('Use what you already saw and wrote down');
+    expect(last).not.toContain('try something different');
+  });
+
+  it('keeps the general note for every other tool', () => {
+    const call = (n: number): ModelMessage[] => [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: `c-${String(n)}`,
+            toolName: 'check_booking',
+            input: { customer: 'Harbour Cafe', date: '2026-10-06' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: `c-${String(n)}`,
+            toolName: 'check_booking',
+            output: { type: 'text', value: 'free at 09:00 and 14:00' },
+          },
+        ],
+      },
+    ];
+    const noted = JSON.stringify(withRepeatedCallNotes([...call(1), ...call(2), ...call(3)]));
+    expect(noted).toContain('Use the result you already have, or try something different.');
+    expect(noted).not.toContain('Looking again');
   });
 });

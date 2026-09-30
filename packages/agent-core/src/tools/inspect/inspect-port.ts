@@ -48,11 +48,19 @@ export type InspectRefusal =
   | 'no_pages'
   | 'render_failed';
 
+/**
+ * What kind of file was pictured. It decides which options apply: `pages` to a
+ * PDF or a workbook, `widths` to a site, and neither to a single image
+ * (INSPECT-IMG-1).
+ */
+export type InspectFileKind = 'image' | 'pdf' | 'workbook' | 'site';
+
 export type InspectResult =
   | {
       readonly kind: 'images';
       /** The file's name, for the result text; never a full path. */
       readonly name: string;
+      readonly fileKind: InspectFileKind;
       readonly images: readonly InspectImage[];
       /** Pages in a PDF, so the model can ask for the rest. */
       readonly pageCount?: number;
