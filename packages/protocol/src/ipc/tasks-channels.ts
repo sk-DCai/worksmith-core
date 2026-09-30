@@ -33,7 +33,12 @@ const tasksChannelDefinitions = {
   }),
   list: defineChannel({
     request: requestCap(
-      z.object({ projectId: runtimeIdSchema.nullable() }).strict(),
+      z
+        .object({
+          projectId: runtimeIdSchema.nullable(),
+          taskIds: z.array(runtimeIdSchema).min(1).max(50).optional(),
+        })
+        .strict(),
       'Task-list request'
     ),
     response: publicResponseSchema(z.object({ tasks: z.array(taskSchema).max(1_000) }).strict()),
