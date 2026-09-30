@@ -299,6 +299,32 @@ describe('fs tool metadata', () => {
     expect(summary?.question).toBe('Search the files in Design for “launch date”?');
     expect(summary?.riskProfile).toBe('low');
   });
+
+  // OUTPUTS-GRANT-1 v1.1 (CL-989 F2): the resolver accepts any path under a
+  // grant, made or not, so a workspace root grant alone would let the run's
+  // not-yet-made outputs folder be named. Offered means `fs.list` would open it.
+  it('names a granted folder only once it exists as a folder', async () => {
+    const root: FolderGrant = { ...grant, id: 'workspace', path: '/Users/casey/Wren' };
+    const outputs: FolderGrant = {
+      ...grant,
+      id: 'outputs',
+      path: '/Users/casey/Wren/work/.worksmith/outputs/task-1',
+      write: false,
+    };
+    const note = (port: FileWorkspacePort) =>
+      getGatedToolMetadata(
+        buildFsTools({ port, grants: [root, outputs], homeDir: HOME })['fs.write']
+      )?.turnContext?.();
+    const named = '~/Wren/work/.worksmith/outputs/task-1 (read only)';
+
+    const absent = await note(makeFakePort({}, [root.path]));
+    expect(absent).toContain('~/Wren (read and write)');
+    expect(absent).not.toContain(named);
+    expect(await note(makeFakePort({ [outputs.path]: 'price list' }, [root.path]))).not.toContain(
+      named
+    );
+    expect(await note(makeFakePort({}, [root.path, outputs.path]))).toContain(named);
+  });
 });
 
 describe('fs.list', () => {
