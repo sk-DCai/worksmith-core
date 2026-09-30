@@ -42,12 +42,14 @@ export interface OpenMessageSeal {
    */
   closeOnTerminalError(
     attempt: Pick<ModelAttempt, 'attemptId'>,
-    checkpoint: TurnCheckpoint
+    checkpoint: Pick<TurnCheckpoint, 'terminalError'>
   ): Promise<void>;
 }
 
 /** One per turn: only the latest write matters, and it names its own attempt. */
-export function createOpenMessageSeal(durability: TurnDurabilityPort): OpenMessageSeal {
+export function createOpenMessageSeal(
+  durability: Pick<TurnDurabilityPort, 'writeChunk'>
+): OpenMessageSeal {
   let last: ChunkWrite | undefined;
   const write = async (chunk: ChunkWrite): Promise<void> => {
     last = chunk;
