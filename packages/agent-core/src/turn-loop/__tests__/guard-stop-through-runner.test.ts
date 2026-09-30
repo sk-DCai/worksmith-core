@@ -1,0 +1,491 @@
+// RD-D1-PROBE: how a run ENDS today when the repetition guard or the progress
+// judge stops a tool step, driven through the REAL turn loop (`runAgentTurn`),
+// the REAL step runner (`createAiSdkModelStepRunner` + `streamText`) and the
+// in-memory durability, which enforces the store's seal invariant: a durable
+// terminal is refused while the run's message is still open
+// (`in-memory-turn-durability.ts` assertTerminalCheckpointSealsStream, the
+// mirror of `run-stream-state.ts`).
+//
+// Each row pins TODAY's ending, whatever it is, with a comment saying whether
+// it is the ending the stop intends. Rows tagged `(D1: today's outcome, see
+// RD-D1-PROBE)` pin a wrong ending on purpose, so the fix flips them. Row e is
+// D2, tagged the same way: a gated `request_from_agent` that is approved,
+// replayed, and now waits.
+// Content is everyday business content: a cleaning firm's bookings.
+
+import { REQUEST_FROM_AGENT_TOOL_NAME, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
+import { simulateReadableStream, type ToolSet, tool } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { createInMemoryCostMeter } from '../../cost/cost-meter.js';
+import { ok } from '../../shared/result.js';
+import type { AgentMessengerPort } from '../../tools/a2a/messenger-port.js';
+import { buildRequestTools } from '../../tools/a2a/request-tools.js';
+import {
+  createAiSdkModelStepRunner,
+  type ToolApprovalQuery,
+  type ToolApprovalStatusValue,
+} from '../ai-sdk-model-step-runner.js';
+import { createInMemoryApprovalResolution } from '../in-memory-approval-resolution.js';
+import { createInMemoryToolLifecycle } from '../in-memory-tool-lifecycle.js';
+import {
+  createInMemoryTurnDurability,
+  type InMemoryTurnDurability,
+} from '../in-memory-turn-durability.js';
+import type { ProgressJudge, ProgressTrigger, ProgressVerdict } from '../progress-judge.js';
+import { runAgentTurn } from '../run-agent-turn.js';
+import type { RunAgentTurnInput, RunAgentTurnPorts } from '../types.js';
+
+/** What `runAgentTurn` resolves to: the turn's result, or its classified error. */
+type TurnOutcome = Awaited<ReturnType<typeof runAgentTurn>>;
+
+const MODEL_ID = 'test/model';
+const usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 4, text: 4, reasoning: undefined },
+};
+
+/** One scripted provider generation: optional text, then tool calls or a plain answer. */
+interface ScriptedStep {
+  readonly text?: string;
+  readonly calls?: readonly { readonly toolName: string; readonly input: unknown }[];
+}
+
+function streamFor(step: ScriptedStep, generation: number) {
+  const calls = step.calls ?? [];
+  return {
+    stream: simulateReadableStream({
+      chunks: [
+        { type: 'stream-start' as const, warnings: [] },
+        ...(step.text === undefined
+          ? []
+          : [
+              { type: 'text-start' as const, id: `text-${String(generation)}` },
+              { type: 'text-delta' as const, id: `text-${String(generation)}`, delta: step.text },
+              { type: 'text-end' as const, id: `text-${String(generation)}` },
+            ]),
+        ...calls.map((call, index) => ({
+          type: 'tool-call' as const,
+          toolCallId: `call-${String(generation)}-${String(index)}`,
+          toolName: call.toolName,
+          input: JSON.stringify(call.input),
+        })),
+        {
+          type: 'finish' as const,
+          finishReason: {
+            unified: calls.length > 0 ? ('tool-calls' as const) : ('stop' as const),
+            raw: undefined,
+          },
+          usage,
+        },
+      ],
+    }),
+  };
+}
+
+/** A booking look-up that always gives the same answer: the model's loop, not the tool's. */
+function bookingTools(options: { readonly fails?: boolean } = {}): ToolSet {
+  return {
+    check_booking: tool({
+      description: 'Look up free cleaning slots for a customer on a date.',
+      inputSchema: z.object({ customer: z.string(), date: z.string() }).strict(),
+      execute: async () => {
+        if (options.fails) throw new Error('booking calendar unavailable');
+        return { ok: true as const, freeSlots: ['09:00', '14:00'] };
+      },
+    }),
+  };
+}
+
+function baseInput(): RunAgentTurnInput {
+  return {
+    agentId: 'agent-1',
+    conversationId: 'conv-1',
+    inputMessageId: 'input-1',
+    prompt: 'Book the Harbour Cafe for a deep clean next Tuesday.',
+    hasAttachments: false,
+    modelId: MODEL_ID,
+    agentRunId: 'run-1',
+  };
+}
+
+interface LoggedLine {
+  readonly level: 'warn' | 'error';
+  readonly message: string;
+}
+
+function basePorts(
+  overrides: Partial<RunAgentTurnPorts>,
+  logged: LoggedLine[] = []
+): RunAgentTurnPorts {
+  return {
+    history: { loadHistory: async () => [], loadInboundAttachments: async () => [] },
+    toolRegistry: { buildTools: async () => ({}) },
+    timelineProjection: { writeMessageTimeline: async () => ok(undefined) },
+    modelStepRunner: { runModelStep: async () => Promise.reject(new Error('unused')) },
+    providerDescriptor: {
+      describe: async ({ modelId }) => ({
+        providerId: 'openai',
+        modelId,
+        keyReference: 'keychain:provider:test',
+        options: {},
+      }),
+    },
+    turnDurability: createInMemoryTurnDurability(),
+    toolLifecycle: createInMemoryToolLifecycle(),
+    runtimeMetadata: { getRunId: () => 'run-1' },
+    modelRouting: {
+      defaultModelByTask: {
+        chat: MODEL_ID,
+        plan: MODEL_ID,
+        summary: MODEL_ID,
+        tool_assist: MODEL_ID,
+      },
+      candidateModelIds: [MODEL_ID],
+      capabilitiesByModelId: { [MODEL_ID]: { image: true, file: true, audio: false } },
+    },
+    cancellation: {
+      abortSignal: new AbortController().signal,
+      isCancelled: async () => false,
+      getReason: async () => null,
+    },
+    memoryRead: { recallDigest: async () => [], search: async () => [] },
+    memoryWrite: { upsert: async () => ok({ redaction: { applied: false, patterns: [] } }) },
+    skillContext: { loadAvailableSkillsContext: async () => null },
+    agent: { loadAgentRuntimeConfig: async () => ({ agentId: 'agent-1' }) },
+    designSystem: { loadDesignSystem: async () => null },
+    costMeter: createInMemoryCostMeter(),
+    artifactPromotion: {
+      policy: { evaluate: () => ({ kind: 'skip', reason: 'test' }) },
+      promote: async () => ok(undefined),
+      promoteRunOutputs: async () => ok({ promoted: 0, unchanged: 0, skipped: 0 }),
+    },
+    logger: {
+      info: () => {},
+      warn: (message) => logged.push({ level: 'warn', message }),
+      error: (message) => logged.push({ level: 'error', message }),
+    },
+    ...overrides,
+  };
+}
+
+/** A judge stub that answers `verdict` and records which trigger it was asked at. */
+function stubJudge(verdict: ProgressVerdict) {
+  const asked: ProgressTrigger[] = [];
+  const judge: ProgressJudge = {
+    judge: async (summary) => {
+      asked.push(summary.trigger);
+      return verdict;
+    },
+  };
+  return { judge, asked };
+}
+
+/** How the run's durable message stream stands: sealed with a terminal chunk, or left open. */
+function sealOf(durability: InMemoryTurnDurability): string {
+  const last = durability.chunks.at(-1)?.chunk;
+  if (last?.type === 'finish') return `finish(${String(last.finishReason)})`;
+  if (last?.type === 'error' || last?.type === 'abort') return last.type;
+  return `open (last chunk ${String(last?.type)})`;
+}
+
+/** The four facts each row records. */
+function outcomeOf(result: TurnOutcome, durability: InMemoryTurnDurability) {
+  const checkpoint = durability.checkpoints.at(-1);
+  return {
+    turn: result.ok
+      ? result.value.cancelled
+        ? 'cancelled'
+        : result.value.suspended
+          ? 'suspended'
+          : 'completed'
+      : `failed:${result.error.kind}`,
+    visibleText: result.ok ? null : result.error.message,
+    seal: sealOf(durability),
+    checkpoint: {
+      stepIndex: checkpoint?.stepIndex,
+      terminalError: checkpoint?.terminalError?.kind ?? null,
+      terminalFinishReason: checkpoint?.terminalFinishReason ?? null,
+      terminalSuspension: checkpoint?.terminalSuspension?.kind ?? null,
+    },
+    lastAttempt: durability.attempts.at(-1)?.status,
+  };
+}
+
+/** Drive one turn of the scripted model through the real runner and loop. */
+async function runScripted(options: {
+  readonly script: (generation: number) => ScriptedStep;
+  readonly tools: ToolSet;
+  readonly maxSteps?: number;
+  readonly progressJudge?: ProgressJudge;
+}) {
+  const durability = createInMemoryTurnDurability();
+  const logged: LoggedLine[] = [];
+  let generations = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      generations += 1;
+      return streamFor(options.script(generations), generations);
+    },
+  });
+  const result = await runAgentTurn(
+    baseInput(),
+    basePorts(
+      {
+        modelStepRunner: createAiSdkModelStepRunner({ resolveModel: () => model }),
+        turnDurability: durability,
+        toolRegistry: { buildTools: async () => options.tools },
+      },
+      logged
+    ),
+    {
+      ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
+      ...(options.progressJudge === undefined ? {} : { progressJudge: options.progressJudge }),
+    }
+  );
+  return { result, durability, logged, generations: () => generations };
+}
+
+const SAME_LOOKUP = {
+  toolName: 'check_booking',
+  input: { customer: 'Harbour Cafe', date: '2026-10-06' },
+} as const;
+// Long enough (at least 120 characters) for the cross-step repetition detector.
+const SAME_PREAMBLE =
+  'Checking the booking calendar for the Harbour Cafe deep clean on Tuesday 6 October, so I can offer the customer a morning or an afternoon slot.';
+
+/** Each dated look-up is new work, so neither the guard nor the judge's repeat trigger sees a loop. */
+const datedLookup = (generation: number) => ({
+  calls: [
+    {
+      toolName: 'check_booking',
+      input: { customer: 'Harbour Cafe', date: `2026-10-0${String(generation)}` },
+    },
+  ],
+});
+
+// What the store refuses and the loop then reports (run-agent-turn.ts, the
+// commit's catch): the tripped step never commits, and the run ends uncertain.
+const COMMIT_REFUSED = { level: 'error', message: 'model attempt commit was refused' } as const;
+const GUARD_TRIPPED = { level: 'warn', message: 'turn guard tripped' } as const;
+
+/**
+ * Row e's setup: the model asks a colleague (`request_from_agent`), the gate
+ * asks the person, the run suspends, and the person approves. The gate stub is
+ * the shape RunGateRuntime hands the runner when its doom-loop breaker forces
+ * an `ask` on this call (see the report); `approved` once the person said yes.
+ */
+async function approvedColleagueAsk() {
+  const durability = createInMemoryTurnDurability();
+  const approvalResolution = createInMemoryApprovalResolution();
+  const logged: LoggedLine[] = [];
+  const delivered: string[] = [];
+  const messenger: AgentMessengerPort = {
+    deliver: async (request) => {
+      delivered.push(request.body);
+      return {
+        delivered: true,
+        threadId: 'thread-ops',
+        recipientName: 'Ops',
+        replyExpected: true,
+        deliveryId: 'delivery-ops-1',
+      };
+    },
+  };
+  const tools = buildRequestTools({
+    messenger,
+    sender: { agentId: 'agent-1', deliveryScope: () => 'runtime-run-1' },
+  });
+  const approved = new Set<string>();
+  const toolApproval = async (query: ToolApprovalQuery): Promise<ToolApprovalStatusValue> =>
+    approved.has(query.toolCallId)
+      ? 'approved'
+      : query.toolName === REQUEST_FROM_AGENT_TOOL_NAME
+        ? 'user-approval'
+        : 'not-applicable';
+  let generations = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      generations += 1;
+      return streamFor(
+        generations === 1
+          ? {
+              calls: [
+                {
+                  toolName: REQUEST_FROM_AGENT_TOOL_NAME,
+                  input: {
+                    toAgent: 'Ops',
+                    message: 'Can the Tuesday crew take the Harbour Cafe deep clean at 09:00?',
+                  },
+                },
+              ],
+            }
+          : { text: 'I have asked Ops and will wait for their answer.' },
+        generations
+      );
+    },
+  });
+  const ports = () =>
+    basePorts(
+      {
+        modelStepRunner: createAiSdkModelStepRunner({ resolveModel: () => model, toolApproval }),
+        turnDurability: durability,
+        toolRegistry: { buildTools: async () => tools },
+        approvalResolution,
+      },
+      logged
+    );
+
+  const suspended = await runAgentTurn(baseInput(), ports());
+  expect(suspended).toMatchObject({ ok: true, value: { suspended: true } });
+  const suspension = durability.checkpoints.at(-1)?.terminalSuspension;
+  if (suspension?.kind !== 'approval' || !suspension.approvalId) {
+    throw new Error('expected a durable approval suspension');
+  }
+  expect(delivered).toHaveLength(0);
+  approvalResolution.setResolution({
+    resolutionId: 'resolution-ops-ask',
+    approvalId: suspension.approvalId,
+    toolCallId: suspension.toolCallId,
+    approved: true,
+  });
+  approved.add(suspension.toolCallId);
+  return { durability, logged, delivered, ports, generations: () => generations };
+}
+
+describe('RD-D1-PROBE: a guard or judge stop, through the real runner and commit', () => {
+  it("a. the repetition guard trips on a tool step (D1: today's outcome, see RD-D1-PROBE)", async () => {
+    const run = await runScripted({
+      script: () => ({ text: SAME_PREAMBLE, calls: [SAME_LOOKUP] }),
+      tools: bookingTools(),
+    });
+    // WRONG ENDING. Intended: fail `repetition_detected`, message sealed
+    // `finish(error)`. Today the runner cannot see the guard and leaves the
+    // message open, so the store refuses the terminal and the run ends uncertain.
+    expect(run.generations()).toBe(3);
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:model_outcome_unknown',
+      visibleText: 'The model result could not be confirmed.',
+      seal: 'open (last chunk finish-step)',
+      // The last durable checkpoint is step 2's: the tripping step 3 never committed.
+      checkpoint: {
+        stepIndex: 2,
+        terminalError: null,
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'running',
+    });
+    expect(run.logged).toContainEqual(GUARD_TRIPPED);
+    expect(run.logged).toContainEqual(COMMIT_REFUSED);
+  });
+
+  it("b. the judge answers stuck at its repeated-call trigger (D1: today's outcome, see RD-D1-PROBE)", async () => {
+    const { judge, asked } = stubJudge('stuck');
+    const run = await runScripted({
+      script: () => ({ calls: [SAME_LOOKUP] }),
+      tools: bookingTools(),
+      progressJudge: judge,
+    });
+    // WRONG ENDING. Intended: fail `no_progress_judged`, sealed `finish(error)`.
+    // Same shape as row a: the judge's verdict never reaches the seal.
+    expect(asked).toEqual(['repeated_call']);
+    expect(run.generations()).toBe(3);
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:model_outcome_unknown',
+      visibleText: 'The model result could not be confirmed.',
+      seal: 'open (last chunk finish-step)',
+      checkpoint: {
+        stepIndex: 2,
+        terminalError: null,
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'running',
+    });
+    expect(run.logged).toContainEqual(GUARD_TRIPPED);
+    expect(run.logged).toContainEqual(COMMIT_REFUSED);
+  });
+
+  it('c. control: the judge answers stuck at its step-limit trigger', async () => {
+    const { judge, asked } = stubJudge('stuck');
+    const run = await runScripted({
+      script: datedLookup,
+      tools: bookingTools(),
+      maxSteps: 3,
+      progressJudge: judge,
+    });
+    // RIGHT ENDING. The runner seals the limit step `finish(error)` for its own
+    // reason (the step limit), so the judge's terminal commits.
+    expect(asked).toEqual(['step_limit']);
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:no_progress_judged',
+      visibleText: 'The run stopped making progress and the turn was stopped.',
+      seal: 'finish(error)',
+      checkpoint: {
+        stepIndex: 3,
+        terminalError: 'no_progress_judged',
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'completed',
+    });
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+
+  it('d. control: three failed tool steps end the turn', async () => {
+    const run = await runScripted({ script: datedLookup, tools: bookingTools({ fails: true }) });
+    // RIGHT ENDING: what a correct stop looks like. The runner sees the failure
+    // budget itself, seals `finish(error)`, and the loop's terminal commits.
+    expect(run.generations()).toBe(3);
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:tool_failures_exceeded',
+      visibleText: 'Tools failed three consecutive steps and the turn was stopped.',
+      seal: 'finish(error)',
+      checkpoint: {
+        stepIndex: 3,
+        terminalError: 'tool_failures_exceeded',
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'completed',
+    });
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+
+  it("e. D2: an approved, gated request_from_agent whose replayed ask now waits (D2: today's outcome, see RD-D1-PROBE)", async () => {
+    const run = await approvedColleagueAsk();
+    const resumed = await runAgentTurn(baseInput(), run.ports());
+    // WRONG ENDING. Intended (RD-1's proposal): the ask waits, so the turn
+    // yields and completes `finish(stop)`. Today the runner yields and seals
+    // `finish(stop)` on the post-replay reading, but the loop's pre-dispatch arm
+    // does not fire for this tool (turn-yield.ts), so it commits the replay as a
+    // continuing step and dispatches again into the closed message. The store
+    // refuses that chunk and the run ends uncertain, after the ask was delivered.
+    expect(run.delivered).toHaveLength(1);
+    expect(run.generations()).toBe(1);
+    expect(outcomeOf(resumed, run.durability)).toEqual({
+      turn: 'failed:model_outcome_unknown',
+      visibleText: 'The model result could not be confirmed.',
+      seal: 'finish(stop)',
+      checkpoint: {
+        stepIndex: 2,
+        terminalError: null,
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'interrupted',
+    });
+    expect(run.durability.attempts.at(-1)).toMatchObject({
+      stepIndex: 2,
+      certainty: 'partial',
+      reason: expect.stringContaining('after terminal chunk'),
+    });
+    expect(
+      uiMessageChunkSequenceSchema.safeParse(run.durability.chunks.map(({ chunk }) => chunk))
+        .success
+    ).toBe(true);
+  });
+});
