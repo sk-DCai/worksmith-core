@@ -61,9 +61,10 @@ import { createTurnGuards } from './turn-guards.js';
 import { checkCancellation, stepToolNames, waitForBackoff } from './turn-helpers.js';
 import {
   checkpointResult,
-  fallbackCompletedCheckpoint,
+  failedStepPreparation,
   finalizeSuspension,
   interruptionReason,
+  stepEnding,
 } from './turn-outcomes.js';
 import { compactForOverflow } from './turn-overflow-recovery.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
@@ -283,7 +284,7 @@ export async function runAgentTurn(
 
   const stepLimit = checkpoint.maxSteps * (1 + (options.stepAllowanceGrants ?? 0));
   const turnGuards = createTurnGuards({ judge: options.progressJudge, stepLimit, now });
-  const messageSeal = createOpenMessageSeal(ports.turnDurability);
+  const messageSeal = createOpenMessageSeal(ports.turnDurability, ports.logger);
   let currentCheckpoint: TurnCheckpoint = checkpoint;
   let overflowRetries = 0;
   while (true) {
@@ -737,6 +738,12 @@ export async function runAgentTurn(
         ...safeLogContext(guardTrip.reasonCode),
       });
     }
+    const ending = stepEnding({
+      durableStepError,
+      pendingSuspension,
+      yieldedToUser,
+      finishReason: stepResult.finishReason,
+    });
     const next = await buildCheckpoint({
       ports,
       runId,
@@ -764,20 +771,11 @@ export async function runAgentTurn(
       availableToolNames,
       hooks: compaction.atStep(stepResult, currentCheckpoint.stepIndex),
       capabilityEpoch,
-      ...(durableStepError ? { terminalError: durableStepError } : {}),
-      ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
-      // A yielded turn is durably terminal as `stop` — the honest description
-      // (complete, nothing failed), and the one a repaired checkpoint settles
-      // as completed rather than as the step-limit shape `tool-calls` maps to.
-      ...(!durableStepError &&
-      !pendingSuspension &&
-      (stepResult.finishReason !== 'tool-calls' || yieldedToUser)
-        ? { terminalFinishReason: yieldedToUser ? 'stop' : stepResult.finishReason }
-        : {}),
+      ...ending,
     });
-    const nextCheckpoint = next.ok
-      ? next.value
-      : await fallbackCompletedCheckpoint({
+    const prepared = next.ok
+      ? { checkpoint: next.value, error: undefined }
+      : await failedStepPreparation({
           checkpoint: currentCheckpoint,
           turn,
           ports,
@@ -787,13 +785,19 @@ export async function runAgentTurn(
           availableToolNames,
           capabilityEpoch,
           error: next.error,
+          ending,
         });
+    const nextCheckpoint = prepared.checkpoint;
     const billing: ModelAttemptBilling = {
       status: 'reported',
       usage: stepResult.usage ?? {},
     };
+    const sealed = await messageSeal.closeOnError(
+      completedAttempt,
+      nextCheckpoint.terminalError ?? prepared.error
+    );
+    if (!sealed.ok) return sealed;
     try {
-      await messageSeal.closeOnTerminalError(completedAttempt, nextCheckpoint);
       await ports.turnDurability.commitModelAttempt({
         attemptId: completedAttempt.attemptId,
         result: stepResult,
@@ -823,7 +827,7 @@ export async function runAgentTurn(
       attemptNumber: completedAttempt.attemptNumber,
       billing,
     });
-    if (!next.ok) return next;
+    if (prepared.error) return err(prepared.error);
 
     const names = stepToolNames(stepResult.step);
     if (names.length > 0) await options.onToolStepFinish?.(names);

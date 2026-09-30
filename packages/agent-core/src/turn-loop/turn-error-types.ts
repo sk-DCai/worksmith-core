@@ -37,7 +37,11 @@ export type RunAgentTurnErrorKind =
   // RESUME-TOOLS-1: a resumed step was still open when the app's tools changed
   // (resume-tool-drift.ts), so replaying it could run a definition it was never
   // checked with.
-  | 'tools_changed_mid_step';
+  | 'tools_changed_mid_step'
+  // RUN-END-2: a tool step committed, but the checkpoint or context for the
+  // NEXT step could not be built. No model call was made for it, so nothing is
+  // in doubt; a job pauses with Continue (like the step limit) instead of failing.
+  | 'step_preparation_failed';
 
 export interface RunAgentTurnError {
   readonly kind: RunAgentTurnErrorKind;

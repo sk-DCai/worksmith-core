@@ -3,8 +3,9 @@
 // Split out of the loop because these are a different kind of code from the
 // loop itself. The loop decides what to do NEXT; everything here decides what a
 // turn that is already over becomes: the durable interruption reason, the result
-// a resumed terminal checkpoint replays, the checkpoint written when context
-// assembly itself failed, and the suspension envelope. They share one property
+// a resumed terminal checkpoint replays, a step's terminal fields and what it
+// commits when the next step's context could not be assembled, and the
+// suspension envelope. They share one property
 // the loop does not — none of them can change the outcome, only describe it —
 // and keeping them beside the dispatch loop made the file long enough to hide
 // exactly that distinction.
@@ -120,7 +121,49 @@ export function checkpointResult(
   });
 }
 
-export async function fallbackCompletedCheckpoint(input: {
+/** The terminal fields a step's checkpoint carries when the step ends the turn. */
+export type StepEnding = Pick<
+  TurnCheckpoint,
+  'terminalError' | 'terminalSuspension' | 'terminalFinishReason'
+>;
+
+/**
+ * How a completed step ends the turn, if it does: every reason it is
+ * terminal-and-bad (`durableStepError`), a pending suspension, or a finished
+ * step. A `tool-calls` step that did not yield continues, and carries nothing.
+ */
+export function stepEnding(input: {
+  readonly durableStepError: RunAgentTurnError | undefined;
+  readonly pendingSuspension: SuspensionInfo | null;
+  readonly yieldedToUser: boolean;
+  readonly finishReason: TurnExecutionResult['finishReason'];
+}): StepEnding {
+  const { durableStepError, pendingSuspension, yieldedToUser, finishReason } = input;
+  return {
+    ...(durableStepError ? { terminalError: durableStepError } : {}),
+    ...(pendingSuspension ? { terminalSuspension: pendingSuspension } : {}),
+    // A yielded turn is durably terminal as `stop` — the honest description
+    // (complete, nothing failed), and the one a repaired checkpoint settles
+    // as completed rather than as the step-limit shape `tool-calls` maps to.
+    ...(!durableStepError && !pendingSuspension && (finishReason !== 'tool-calls' || yieldedToUser)
+      ? { terminalFinishReason: yieldedToUser ? 'stop' : finishReason }
+      : {}),
+  };
+}
+
+/**
+ * RUN-END-2 (CL-1155): what a step whose NEXT checkpoint could not be built
+ * (its context assembly threw) commits, and the error the turn then ends with.
+ * The fallback skips assembly, so it records the step as it ran.
+ *  - A pending approval keeps its suspension and ends nothing else: the card
+ *    still waits, and the loop suspends as it would have.
+ *  - A step the loop was already ending (an error, a yield, an answer) ends
+ *    as before, terminal with the build's own error.
+ *  - A step that would have CONTINUED commits with no terminal, as the step
+ *    limit's does, and the turn ends `step_preparation_failed`: the runtime
+ *    parks a job with Continue, which resumes from this checkpoint.
+ */
+export async function failedStepPreparation(input: {
   readonly checkpoint: TurnCheckpoint;
   readonly turn: RunAgentTurnInput;
   readonly ports: RunAgentTurnPorts;
@@ -130,7 +173,10 @@ export async function fallbackCompletedCheckpoint(input: {
   readonly availableToolNames: readonly string[];
   readonly capabilityEpoch: CapabilityEpoch;
   readonly error: RunAgentTurnError;
-}): Promise<TurnCheckpoint> {
+  readonly ending: StepEnding;
+}): Promise<{ readonly checkpoint: TurnCheckpoint; readonly error?: RunAgentTurnError }> {
+  const { terminalSuspension, terminalError, terminalFinishReason } = input.ending;
+  const continuing = !terminalSuspension && !terminalError && !terminalFinishReason;
   const fallback = await buildCheckpoint({
     ports: input.ports,
     runId: input.checkpoint.runId,
@@ -149,11 +195,19 @@ export async function fallbackCompletedCheckpoint(input: {
     uiMessages: input.uiMessages,
     availableToolNames: input.availableToolNames,
     capabilityEpoch: input.capabilityEpoch,
-    terminalError: input.error,
+    ...(terminalSuspension
+      ? { terminalSuspension }
+      : continuing
+        ? {}
+        : { terminalError: input.error }),
     skipAssembly: true,
   });
   if (!fallback.ok) throw fallback.error;
-  return fallback.value;
+  if (terminalSuspension) return { checkpoint: fallback.value };
+  return {
+    checkpoint: fallback.value,
+    error: continuing ? safeTurnError('step_preparation_failed') : input.error,
+  };
 }
 
 export function finalizeSuspension(input: {

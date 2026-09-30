@@ -128,9 +128,15 @@ export function taskOriginForHowStarted(howStarted: HowStarted): TaskOrigin {
  * L1-8b: why a task's run is interrupted. `recovery-limit`: it was resumed
  * three times without getting further. `uncertain-effect`: it can't tell
  * whether one of its actions happened. `step-limit` (RT-3): it used its step
- * allowance without finishing; Continue grants another.
+ * allowance without finishing; Continue grants another. `step-preparation`
+ * (RUN-END-2): its last step committed but the next could not be prepared.
  */
-export const taskInterruptionSchema = z.enum(['recovery-limit', 'uncertain-effect', 'step-limit']);
+export const taskInterruptionSchema = z.enum([
+  'recovery-limit',
+  'uncertain-effect',
+  'step-limit',
+  'step-preparation',
+]);
 export type TaskInterruption = z.infer<typeof taskInterruptionSchema>;
 
 /**

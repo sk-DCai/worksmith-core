@@ -35,6 +35,7 @@ const TURN_ERROR_MESSAGES = {
     'This model has no price set, so its spend cannot be counted — set a maximum per request for its source, or pick a priced model.',
   tools_changed_mid_step:
     "This task stopped because the agent's tools changed partway through a step. Start it again to carry on.",
+  step_preparation_failed: "Worksmith couldn't prepare the next step. You can continue the task.",
 } as const satisfies Record<RunAgentTurnErrorKind, string>;
 
 /** Public and durable turn errors never reflect provider or adapter details. */

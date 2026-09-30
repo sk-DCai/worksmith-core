@@ -11,6 +11,7 @@
 // message open and ended `model_outcome_unknown`, and row e dispatched again into
 // a closed message. Rows c and d are the controls, unchanged. Row e is D2: a
 // gated `request_from_agent` that is approved, replayed, and now waits.
+// RUN-END-2 (CL-1155) adds rows g to i: the next step cannot be prepared.
 // Content is everyday business content: a cleaning firm's bookings.
 
 import { REQUEST_FROM_AGENT_TOOL_NAME, uiMessageChunkSequenceSchema } from '@worksmith/protocol';
@@ -232,6 +233,9 @@ async function runScripted(options: {
   readonly tools: ToolSet;
   readonly maxSteps?: number;
   readonly progressJudge?: ProgressJudge;
+  /** RUN-END-2: extra ports (a failing context hook, a refusing durability). */
+  readonly ports?: Partial<RunAgentTurnPorts>;
+  readonly toolApproval?: (query: ToolApprovalQuery) => Promise<ToolApprovalStatusValue>;
 }) {
   const durability = createInMemoryTurnDurability();
   const logged: LoggedLine[] = [];
@@ -246,9 +250,13 @@ async function runScripted(options: {
     baseInput(),
     basePorts(
       {
-        modelStepRunner: createAiSdkModelStepRunner({ resolveModel: () => model }),
+        modelStepRunner: createAiSdkModelStepRunner({
+          resolveModel: () => model,
+          ...(options.toolApproval === undefined ? {} : { toolApproval: options.toolApproval }),
+        }),
         turnDurability: durability,
         toolRegistry: { buildTools: async () => options.tools },
+        ...options.ports,
       },
       logged
     ),
@@ -282,6 +290,30 @@ const datedLookup = (generation: number) => ({
 // commit's catch in run-agent-turn.ts): no row may log it now.
 const COMMIT_REFUSED = { level: 'error', message: 'model attempt commit was refused' } as const;
 const GUARD_TRIPPED = { level: 'warn', message: 'turn guard tripped' } as const;
+const SEAL_REFUSED = { level: 'error', message: 'message seal was refused' } as const;
+
+/**
+ * RUN-END-2: context hooks whose history summary fails on its second call, the
+ * build of the checkpoint after step 1 (the first call builds the initial one).
+ */
+function summaryFailsAfterFirstStep(): Partial<RunAgentTurnPorts> {
+  let calls = 0;
+  return {
+    assembleContextHooks: {
+      summarizeHistory: async (messages) => {
+        calls += 1;
+        if (calls === 2) throw new Error('summary store unavailable');
+        return {
+          summary: '',
+          retainedMessages: messages,
+          offloadedPath: '',
+          offloadedMessageCount: 0,
+          offloadedByteCount: 0,
+        };
+      },
+    },
+  };
+}
 
 /**
  * Row e's setup: the model asks a colleague (`request_from_agent`), the gate
@@ -513,6 +545,75 @@ describe('RD-D1-PROBE: a guard or judge stop, through the real runner and commit
       lastAttempt: 'completed',
     });
     expect(run.logged).toContainEqual(GUARD_TRIPPED);
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+});
+
+describe('RUN-END-2: the next step cannot be prepared', () => {
+  it('g. a continuing tool step whose next checkpoint fails to build pauses, sealed', async () => {
+    const run = await runScripted({
+      script: datedLookup,
+      tools: bookingTools(),
+      ports: summaryFailsAfterFirstStep(),
+    });
+    // The step committed without a terminal, like the step limit's, so the
+    // runtime parks it and Continue resumes from it at a new generation.
+    expect(run.generations()).toBe(1);
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'failed:step_preparation_failed',
+      visibleText: "Worksmith couldn't prepare the next step. You can continue the task.",
+      seal: 'finish(error)',
+      checkpoint: {
+        stepIndex: 1,
+        terminalError: null,
+        terminalFinishReason: null,
+        terminalSuspension: null,
+      },
+      lastAttempt: 'completed',
+    });
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+
+  it('h. a failed build on an approval suspension keeps the suspension, with no seal', async () => {
+    const run = await runScripted({
+      script: datedLookup,
+      tools: bookingTools(),
+      ports: summaryFailsAfterFirstStep(),
+      toolApproval: async () => 'user-approval',
+    });
+    expect(outcomeOf(run.result, run.durability)).toEqual({
+      turn: 'suspended',
+      visibleText: null,
+      seal: 'open (last chunk tool-approval-request)',
+      checkpoint: {
+        stepIndex: 1,
+        terminalError: null,
+        terminalFinishReason: null,
+        terminalSuspension: 'approval',
+      },
+      lastAttempt: 'completed',
+    });
+    expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
+  });
+
+  it('i. a refused seal is logged as the seal, not the commit', async () => {
+    const inner = createInMemoryTurnDurability();
+    const refusing = {
+      ...inner,
+      writeChunk: async (write: Parameters<NonNullable<typeof inner.writeChunk>>[0]) => {
+        if (write.chunk.type === 'finish' && write.chunk.finishReason === 'error') {
+          throw new Error('durable stream refused the chunk');
+        }
+        await inner.writeChunk?.(write);
+      },
+    };
+    const run = await runScripted({
+      script: () => ({ text: SAME_PREAMBLE, calls: [SAME_LOOKUP] }),
+      tools: bookingTools(),
+      ports: { turnDurability: refusing },
+    });
+    expect(run.result).toMatchObject({ ok: false, error: { kind: 'model_outcome_unknown' } });
+    expect(run.logged).toContainEqual(SEAL_REFUSED);
     expect(run.logged).not.toContainEqual(COMMIT_REFUSED);
   });
 });
