@@ -9,7 +9,7 @@ import {
  * Retention bounds for a long single-generation run.
  *
  * These pin the reconciliation between the turn-loop's output ceiling
- * (`maxOutputTokens` is 64,000 for Bedrock Opus 5, across up to 120 steps) and
+ * (`maxOutputTokens` is 64,000 for Bedrock Opus 5, across up to 150 steps) and
  * the projector's retained-chunk budget. A live Bedrock run measured ~10
  * characters per text-delta, so the delta below is representative rather than
  * arbitrary.

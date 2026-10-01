@@ -70,8 +70,8 @@ export const RunAgentTurnInputSchema = z
     triggerType: z.string().min(1).optional(),
     triggerMetadata: z.unknown().optional(),
     agentRunId: z.string().min(1),
-    /** Trusted runtime ceiling; public start input cannot set this. */
-    maxSteps: z.number().int().min(1).max(120).optional(),
+    /** Trusted ceiling, at most RUN_STEP_LIMIT (a test pins it); public input cannot set it. */
+    maxSteps: z.number().int().min(1).max(150).optional(),
     ...routingDirectiveInputShape,
   })
   .strict();

@@ -1,3 +1,4 @@
+import { RUN_STEP_LIMIT } from '@worksmith/protocol';
 import type { CapabilityEpochTracker } from './capability-epoch.js';
 import type { CompactionTaskScheduler } from './compaction-task.js';
 import type { ProgressJudge } from './progress-judge.js';
@@ -18,9 +19,9 @@ import type { TurnCompactionOptions } from './turn-compaction.js';
  * controls that fire long before this one — per-step `maxOutputTokens`, the
  * inactivity watchdog, and user cancellation — and typical turns settle in well
  * under twenty steps, so raising the ceiling changes worst-case spend only for
- * runs that are already pathological.
+ * runs that are already pathological. 150 since STEP-CAP-1 (Saad, CL-1460).
  */
-export const DEFAULT_MAX_STEPS = 120;
+export const DEFAULT_MAX_STEPS = RUN_STEP_LIMIT;
 /**
  * Dispatch attempts per step. One retry only, and only for failures classified
  * safe to retry (`isSafeToRetry`): a retry replays the ENTIRE step against the

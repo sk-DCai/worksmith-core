@@ -233,7 +233,7 @@ describe('runAgentTurn resumable coordinator', () => {
       // 'test/model' is not in the curated catalog, so the conservative
       // unknown-model fallback applies rather than a frontier ceiling.
       maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-      maxSteps: 120,
+      maxSteps: 150,
     });
     expect(durability.checkpoints[0]?.inputHash).toMatch(/^sha256:[a-f0-9]{64}$/u);
     expect(Object.isFrozen(durability.checkpoints[0]?.messages)).toBe(true);

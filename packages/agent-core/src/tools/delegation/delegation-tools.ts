@@ -34,7 +34,7 @@ const noteForRefusal = {
 export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): ToolSet {
   const definition = tool({
     description:
-      'Start one task agent for substantial independent work while you keep answering this chat. It uses this same agent, with its own context and up to 120 steps. The child runs asynchronously through normal task, approval, transcript, evidence, and artifact handling. This returns only a queued task handle; it never waits for or returns the child result. A run may create at most one child, and a child cannot create another child.',
+      'Start one task agent for substantial independent work while you keep answering this chat. It uses this same agent, with its own context and up to 150 steps. The child runs asynchronously through normal task, approval, transcript, evidence, and artifact handling. This returns only a queued task handle; it never waits for or returns the child result. A run may create at most one child, and a child cannot create another child.',
     inputSchema: delegationInputSchema,
     async execute(input, execution) {
       const parent = ctx.parent();

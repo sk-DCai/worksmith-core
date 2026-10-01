@@ -347,7 +347,7 @@ export type RunStreamEnvelopeBatch = z.infer<typeof runStreamEnvelopeBatchSchema
  * agentic run, because the count accumulates over the WHOLE generation rather
  * than per message. That was unreachable while a step could only emit 2,048
  * output tokens, but the catalog now allows up to 64,000 per step and up to
- * 120 steps, which puts it well inside normal use.
+ * 150 steps, which puts it well inside normal use.
  *
  * Breaching is not a soft failure: `RunStreamEnvelopeLifecycleValidator` returns
  * a failed transition, and the renderer turns that into `session.markError` plus
