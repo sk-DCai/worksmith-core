@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BEDROCK_ANTHROPIC_REASONING_EFFORTS,
   BEDROCK_SOL_REASONING_EFFORTS,
+  type EffortId,
 } from './effort-capability.js';
 import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
 
@@ -138,6 +139,39 @@ export function withRouteDefaultEffort(
   if (effort === undefined || ('reasoningEffort' in options && options.reasoningEffort))
     return options;
   return { ...options, reasoningEffort: effort };
+}
+
+/**
+ * The effort the product runs an agent at (Saad: low or medium, never high). An
+ * agent stored above medium, which only legacy rows can be, runs at medium; the
+ * row itself is left as it is. Both Bedrock effort routes accept both values.
+ */
+export function productReasoningEffort(agentEffort: EffortId): 'low' | 'medium' {
+  return agentEffort === 'light' ? 'low' : 'medium';
+}
+
+/**
+ * The options a run's descriptor records (EFFORT-HONOUR-1). Options that name an
+ * effort come back as given: the composer, first use and automations already
+ * chose one. Otherwise, on a route with its own default effort, the run takes
+ * its AGENT's effort, clamped by {@link productReasoningEffort}, so a start with
+ * empty options (the eval runner, the own-key unattended start) never runs at
+ * the route's default when the agent asked for less. With no agent effort known
+ * this is {@link withRouteDefaultEffort}.
+ */
+export function withRunEffort(
+  providerId: string,
+  modelId: string,
+  options: ProviderOptions,
+  agentEffort: EffortId | undefined
+): ProviderOptions {
+  if (agentEffort === undefined) return withRouteDefaultEffort(providerId, modelId, options);
+  if (
+    defaultEffortFor(providerId, modelId) === undefined ||
+    ('reasoningEffort' in options && options.reasoningEffort)
+  )
+    return options;
+  return { ...options, reasoningEffort: productReasoningEffort(agentEffort) };
 }
 
 /** Only the GPT-6 Sol Bedrock route accepts this model-specific option. */

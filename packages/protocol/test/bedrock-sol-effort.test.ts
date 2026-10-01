@@ -4,9 +4,11 @@ import {
   defaultEffortFor,
   EFFORT_IDS,
   mapEffortToProviderOption,
+  productReasoningEffort,
   providerDescriptorSchema,
   providerSelectionSchema,
   withRouteDefaultEffort,
+  withRunEffort,
 } from '../src/index.js';
 
 describe('Bedrock Sol model-specific effort boundary', () => {
@@ -103,5 +105,36 @@ describe('withRouteDefaultEffort', () => {
   ] as const)('leaves %s %s, which has no route default, as given', (providerId, modelId) => {
     const options = {};
     expect(withRouteDefaultEffort(providerId, modelId, options)).toBe(options);
+  });
+});
+
+// EFFORT-HONOUR-1: a run that names no effort takes its agent's, low or medium.
+describe('withRunEffort', () => {
+  it.each([
+    ['light', 'low'],
+    ['medium', 'medium'],
+    ['high', 'medium'],
+    ['extra-high', 'medium'],
+    ['ultra', 'medium'],
+  ] as const)('runs an agent stored at %s at %s', (agentEffort, effort) => {
+    expect(productReasoningEffort(agentEffort)).toBe(effort);
+    for (const modelId of ['global.anthropic.claude-opus-5-5', 'us.openai.gpt-6-sol']) {
+      expect(withRunEffort('bedrock', modelId, {}, agentEffort)).toEqual({
+        reasoningEffort: effort,
+      });
+    }
+  });
+  it('keeps an effort the selection already names', () => {
+    const options = { reasoningEffort: 'medium' as const };
+    expect(withRunEffort('bedrock', 'us.openai.gpt-6-sol', options, 'light')).toBe(options);
+  });
+  it('leaves a route with no effort default as given', () => {
+    const options = { maxOutputTokens: 1024 };
+    expect(withRunEffort('anthropic', 'claude-opus-4-1', options, 'light')).toBe(options);
+  });
+  it('takes the route default when no agent effort is known', () => {
+    expect(withRunEffort('bedrock', 'us.openai.gpt-6-sol', {}, undefined)).toEqual({
+      reasoningEffort: 'high',
+    });
   });
 });
