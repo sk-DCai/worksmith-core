@@ -14,3 +14,4 @@ export * from './ipc/index.js';
 export * from './jobs/effect-key-encoding.js';
 export * from './providers/index.js';
 export * from './runtime/index.js';
+export { cutToWholeCharacters } from './text-cut.js';
