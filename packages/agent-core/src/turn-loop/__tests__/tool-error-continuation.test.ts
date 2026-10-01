@@ -115,7 +115,12 @@ function stream(index: number, value: string | null) {
   });
   return { stream: simulateReadableStream({ chunks }) };
 }
-function harness(values: readonly (string | null)[], gated = false, safeFailure = false) {
+function harness(
+  values: readonly (string | null)[],
+  gated = false,
+  safeFailure = false,
+  throwPlain = false
+) {
   let calls = 0;
   let effects = 0;
   const seen: unknown[] = [];
@@ -129,6 +134,7 @@ function harness(values: readonly (string | null)[], gated = false, safeFailure 
       execute: async () => {
         effects += 1;
         if (safeFailure) return { ok: false, error: createSafeToolError('not_found') };
+        if (throwPlain) throw new Error('EIO: i/o error, open /Users/someone/Bookings/march.csv');
         if (gated) throw new Error('recoverable check error');
         return { ok: true };
       },
@@ -180,6 +186,27 @@ describe('settled tool errors through ai@7', () => {
       'completed',
       'completed',
     ]);
+  });
+
+  // TOOL-ERRORS-1: a tool that threw used to reach the next generation as the
+  // sanitizer's "The model or tool operation did not complete." — no cause, no
+  // next move. The raw text (a host path here) must still never reach it.
+  it('tells the next generation a tool broke unexpectedly, and to try once more', async () => {
+    const run = harness(['2026-09-15T00:00:00Z', null], false, false, true);
+    expect((await runAgentTurn(baseInput(), run.ports())).ok).toBe(true);
+    const seen = JSON.stringify(run.seen[1]);
+    expect(seen).toContain('The tool stopped on an unexpected error and gave no reason.');
+    expect(seen).toContain('"nextStep":"Nothing shows the call itself was wrong. Try it once more');
+    expect(seen).not.toContain('did not complete');
+    expect(seen).not.toContain('/Users/someone');
+  });
+
+  it('tells the next generation whether a canonical failure is worth retrying', async () => {
+    const run = harness(['2026-09-15T00:00:00Z', null], false, true);
+    expect((await runAgentTurn(baseInput(), run.ports())).ok).toBe(true);
+    const seen = JSON.stringify(run.seen[1]);
+    expect(seen).toContain('No such file.');
+    expect(seen).toContain('"nextStep":"Check the path: list the folder');
   });
 
   it('stops and durably records exactly three consecutive failures', async () => {

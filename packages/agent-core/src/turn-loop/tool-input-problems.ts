@@ -2,6 +2,7 @@ import { JSONParseError } from '@ai-sdk/provider';
 import { createSafeToolError, type SafeToolErrorReason } from '@worksmith/protocol';
 import { InvalidToolInputError, type ModelMessage, NoSuchToolError, type ToolSet } from 'ai';
 import type { ZodIssue } from 'zod';
+import { nextStepForToolFailure } from './tool-failure-next-steps.js';
 
 /**
  * TOOL-ERR-1: what the model is told about a tool call the SDK refused before
@@ -15,6 +16,12 @@ import type { ZodIssue } from 'zod';
  * error: <canonical SafeToolError>, problems }` — where every string comes
  * from OUR schema or our catalog, never from the model's input or the SDK.
  * The UI chunk (`tool-input-error` and its locked text) is not touched.
+ *
+ * TOOL-ERRORS-1 widens the same seam to every failure the model reads:
+ * - a tool that THREW gets the `tool_failed` refusal instead of the sanitizer's
+ *   generic line, which named no cause and gave no next move;
+ * - every canonical failure gains `nextStep`, saying whether to retry, change
+ *   the call or stop and tell the person (`tool-failure-next-steps.ts`).
  */
 export interface ToolInputProblem {
   /** Path inside the input; omitted for a problem with the whole call. */
@@ -89,23 +96,53 @@ export function withToolInputProblems(
 ): ModelMessage[] {
   const refusals = new Map<string, Refusal>();
   for (const part of step.content ?? []) {
-    const refused = refusedCall(part);
+    const refused = refusedCall(part) ?? thrownCall(part);
     if (refused && !refusals.has(refused.toolCallId)) {
-      refusals.set(refused.toolCallId, describeRefusal(refused.toolName, refused.error, input));
+      refusals.set(
+        refused.toolCallId,
+        refused.error === THROWN
+          ? refusal('tool_failed')
+          : describeRefusal(refused.toolName, refused.error, input)
+      );
     }
   }
-  if (refusals.size === 0) return [...responseMessages];
   return responseMessages.map((message) => {
     if (message.role !== 'tool') return message;
     return {
       ...message,
       content: message.content.map((part) => {
-        const refusal = part.type === 'tool-result' ? refusals.get(part.toolCallId) : undefined;
+        if (part.type !== 'tool-result') return part;
+        const refused = refusals.get(part.toolCallId);
         // `json`, not `error-json`, on purpose: `problems` stays structured; isToolError still sees a failure.
-        return refusal ? { ...part, output: { type: 'json' as const, value: refusal } } : part;
+        const output = refused ? { type: 'json' as const, value: refused } : part.output;
+        const guided = output.type === 'json' ? withNextStep(output.value) : null;
+        if (guided) return { ...part, output: { type: 'json' as const, value: guided } };
+        return refused ? { ...part, output } : part;
       }),
     } as ModelMessage;
   });
+}
+
+/** The failure with its `nextStep` added, or null when it needs none. */
+function withNextStep(value: unknown): Refusal | null {
+  const nextStep = nextStepForToolFailure(value);
+  return nextStep === null ? null : { ...(value as Refusal), nextStep };
+}
+
+/** Marks a call whose tool threw: its own error text never reaches the model. */
+const THROWN = Symbol('thrown');
+
+/**
+ * A `tool-error` the tool itself raised. An abort is left alone: the run is
+ * stopping, and "try once more" would be wrong advice for a person's Stop.
+ */
+function thrownCall(part: unknown): RefusedCall | null {
+  if (part === null || typeof part !== 'object') return null;
+  const record = part as Record<string, unknown>;
+  if (record.type !== 'tool-error') return null;
+  if (typeof record.toolCallId !== 'string' || typeof record.toolName !== 'string') return null;
+  if (record.error instanceof Error && record.error.name === 'AbortError') return null;
+  return { toolCallId: record.toolCallId, toolName: record.toolName, error: THROWN };
 }
 
 interface RefusedCall {

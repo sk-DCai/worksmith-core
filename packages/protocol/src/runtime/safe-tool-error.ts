@@ -366,6 +366,13 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     message:
       'That file could not be read as the document its name claims. It may be password-protected, incomplete, or in a form this reader does not handle.',
   },
+  // TOOL-ERRORS-1: a tool that THREW instead of answering. Its own text is raw
+  // and never reaches the model; this sentence stands in for it, so the model
+  // learns the call broke rather than reading a generic line about "the model".
+  tool_failed: {
+    code: 'io_error',
+    message: 'The tool stopped on an unexpected error and gave no reason.',
+  },
 } as const satisfies Record<string, SafeToolErrorDefinition>;
 
 /** Catalog key naming one authored refusal. */

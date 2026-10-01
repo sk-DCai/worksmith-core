@@ -1,5 +1,5 @@
 import { JSONParseError, TypeValidationError } from '@ai-sdk/provider';
-import { readSafeToolError } from '@worksmith/protocol';
+import { createSafeToolError, readSafeToolError } from '@worksmith/protocol';
 import { InvalidToolInputError, type ModelMessage, NoSuchToolError, type ToolSet, tool } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { type ZodType, z } from 'zod';
@@ -283,12 +283,47 @@ describe('withToolInputProblems', () => {
             type: 'tool-error',
             toolCallId: 'call-1',
             toolName: 'write_sheet',
-            error: new Error('boom'),
+            // TOOL-ERRORS-1: an abort, because a plain thrown error is now replaced (below).
+            error: Object.assign(new Error('boom'), { name: 'AbortError' }),
           },
         ],
       },
       tools
     );
     expect(result).toEqual(responseMessages);
+  });
+
+  it('turns a tool that threw into the tool_failed refusal, never its own text', () => {
+    const [, toolMessage] = withToolInputProblems(
+      responseMessages,
+      {
+        content: [
+          {
+            type: 'tool-error',
+            toolCallId: 'call-1',
+            toolName: 'write_sheet',
+            error: new Error(`boom ${SECRET}`),
+          },
+        ],
+      },
+      tools
+    );
+    expect(toolMessage).toMatchObject({
+      content: [
+        {
+          toolCallId: 'call-1',
+          output: {
+            type: 'json',
+            value: {
+              ok: false,
+              error: { ...createSafeToolError('tool_failed') },
+              nextStep: expect.stringContaining('Try it once more'),
+            },
+          },
+        },
+        { toolCallId: 'call-2', output: { type: 'json', value: { ok: true } } },
+      ],
+    });
+    expect(JSON.stringify(toolMessage)).not.toContain(SECRET);
   });
 });
