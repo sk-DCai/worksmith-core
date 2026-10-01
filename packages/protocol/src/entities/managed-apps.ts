@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { APP_LIMITS } from './apps.js';
+import { isoTimestampSchema } from './common.js';
 import { sessionRefusalDetailSchema } from './private-test-account.js';
 
 /**
@@ -15,6 +16,14 @@ import { sessionRefusalDetailSchema } from './private-test-account.js';
 
 export const MANAGED_APPS_EXECUTE_MAX_BYTES = 256 * 1_024;
 export const MANAGED_APPS_RESULT_MAX_BYTES = 512 * 1_024;
+
+export const MANAGED_APPS_CONNECT_CALLBACK_URL = 'worksmith://composio-callback'; // = desktop COMPOSIO_CALLBACK_URL
+export const MANAGED_APPS_FILE_MAX_BYTES = 20 * 1_024 * 1_024;
+export const MANAGED_APPS_CONNECTIONS_MAX = 12;
+export const MANAGED_APPS_TRIGGERS_MAX = 50;
+export const MANAGED_APPS_EVENTS_LEASE_MAX = 25;
+const serverId = (prefix: 'mac' | 'maa' | 'mai' | 'mat' | 'maf' | 'mad' | 'mae') =>
+  z.string().regex(new RegExp(`^${prefix}_[0-9a-f]{32}$`, 'u'));
 
 /** The apps.ts slug rules (that schema is module-private there). */
 const slug = z
@@ -86,12 +95,222 @@ export const managedAppsExecuteRequestSchema = z
   .strict();
 export type ManagedAppsExecuteRequest = z.infer<typeof managedAppsExecuteRequestSchema>;
 
+// connections
+export const managedAppConnectionSchema = z
+  .object({
+    connectionId: serverId('mac'),
+    toolkit: slug,
+    createdAt: isoTimestampSchema,
+  })
+  .strict();
+export const managedAppsConnectionsResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    connectable: z.array(slug).max(APP_LIMITS.toolkits), // starter toolkits with a verified approved config
+    connections: z.array(managedAppConnectionSchema).max(MANAGED_APPS_CONNECTIONS_MAX), // active bindings only
+  })
+  .strict();
+export const managedAppsConnectStartRequestSchema = z.object({ toolkit: slug }).strict();
+export const managedAppsConnectStartResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    attemptId: serverId('maa'),
+    authorizationUrl: z.string().url().max(2_048),
+    expiresAt: isoTimestampSchema,
+  })
+  .strict();
+export const managedAppsConnectCompleteRequestSchema = z
+  .object({ attemptId: serverId('maa') })
+  .strict();
+export const managedAppsConnectCompleteResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    connection: managedAppConnectionSchema,
+  })
+  .strict();
+export const managedAppsConnectionRequestSchema = z
+  .object({ connectionId: serverId('mac') })
+  .strict(); // status, disconnect
+export const managedAppsConnectionStatusResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    connectionId: serverId('mac'),
+    status: z.enum(['active', 'pending', 'needs_reconnect', 'disabled']),
+  })
+  .strict();
+export const managedAppsDisconnectResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    remoteDeleted: z.boolean(),
+  })
+  .strict();
+
+// installations and triggers
+export const managedAppsInstallationRequestSchema = z.object({}).strict();
+export const managedAppsInstallationResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    installationId: serverId('mai'),
+  })
+  .strict();
+export const managedAppTriggerTypeSchema = z
+  .object({
+    toolkit: slug,
+    slug,
+    version: z.string().regex(/^\d{8}_\d{2}$/u),
+    name: z.string().max(200),
+    description: z.string().max(1_000),
+    configSchema: z.record(z.unknown()), // FORMAT v2 projection of the config schema
+  })
+  .strict();
+export const managedAppsTriggerTypesResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    registry: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+    triggerTypes: z.array(managedAppTriggerTypeSchema).max(200),
+  })
+  .strict();
+export const managedAppTriggerSchema = z
+  .object({
+    triggerId: serverId('mat'),
+    installationId: serverId('mai'),
+    connectionId: serverId('mac'),
+    slug,
+    state: z.enum(['enabled', 'disabled', 'unknown']),
+    createdAt: isoTimestampSchema,
+  })
+  .strict();
+export const managedAppsTriggerCreateRequestSchema = z
+  .object({
+    callId: z.string().uuid(),
+    installationId: serverId('mai'),
+    connectionId: serverId('mac'),
+    slug,
+    config: z.record(z.unknown()),
+  })
+  .strict();
+export const managedAppsTriggerResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    trigger: managedAppTriggerSchema,
+  })
+  .strict();
+export const managedAppsTriggerSetEnabledRequestSchema = z
+  .object({
+    triggerId: serverId('mat'),
+    enabled: z.boolean(),
+  })
+  .strict();
+export const managedAppsTriggerSetEnabledResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    trigger: managedAppTriggerSchema,
+    remoteApplied: z.boolean(),
+  })
+  .strict();
+export const managedAppsTriggerDeleteRequestSchema = z
+  .object({ triggerId: serverId('mat') })
+  .strict();
+export const managedAppsTriggerDeleteResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    remoteDeleted: z.boolean(),
+  })
+  .strict();
+export const managedAppsTriggersResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    triggers: z.array(managedAppTriggerSchema).max(MANAGED_APPS_TRIGGERS_MAX),
+  })
+  .strict();
+
+// events
+export const managedAppsEventsLeaseRequestSchema = z
+  .object({
+    installationId: serverId('mai'),
+    max: z.number().int().min(1).max(MANAGED_APPS_EVENTS_LEASE_MAX),
+  })
+  .strict();
+export const managedAppEventSchema = z
+  .object({
+    sequence: z.number().int().min(1), // per (tester, installation); no cross-tester gaps
+    eventId: serverId('mae'),
+    triggerId: serverId('mat'),
+    slug,
+    occurredAt: isoTimestampSchema,
+    payload: z.record(z.unknown()),
+    withheldFiles: z.number().int().min(0).max(5),
+  })
+  .strict();
+export const managedAppsEventsLeaseResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    events: z.array(managedAppEventSchema).max(MANAGED_APPS_EVENTS_LEASE_MAX),
+    leaseMs: z.number().int().min(1),
+  })
+  .strict();
+export const managedAppsEventsAckRequestSchema = z
+  .object({
+    installationId: serverId('mai'),
+    through: z.number().int().min(1),
+  })
+  .strict();
+export const managedAppsEventsAckResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    ackedThrough: z.number().int().min(0),
+  })
+  .strict();
+
+// files
+export const managedAppsFileStageRequestSchema = z
+  .object({
+    slug,
+    name: z
+      .string()
+      .min(1)
+      .max(255)
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing them is the purpose.
+      .regex(/^[^/\\\u0000-\u001f\u007f]+$/u),
+    mimetype: z
+      .string()
+      .max(255)
+      .regex(/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u),
+    size: z.number().int().min(1).max(MANAGED_APPS_FILE_MAX_BYTES),
+  })
+  .strict();
+export const managedAppsFileStageResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    receipt: serverId('maf'),
+    expiresAt: isoTimestampSchema,
+  })
+  .strict();
+export const managedAppsFileBytesResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    receipt: serverId('maf'),
+    staged: z.literal(true),
+  })
+  .strict();
+export const managedAppReturnedFileSchema = z
+  .object({
+    receipt: serverId('mad'),
+    path: z.string().max(512), // FORMAT instance path of the output
+    name: z.string().max(255),
+    mimetype: z.string().max(255),
+    expiresAt: isoTimestampSchema,
+  })
+  .strict();
+export const managedAppsFileDownloadRequestSchema = z.object({ receipt: serverId('mad') }).strict();
+
 export const managedAppsExecuteResponseSchema = z
   .object({
     ok: z.literal(true),
     /** The vendor's `data`, sanitised; never the vendor envelope. */
     result: z.unknown(),
     withheldFiles: z.number().int().min(0).max(5),
+    files: z.array(managedAppReturnedFileSchema).max(5).optional(),
   })
   .strict();
 export type ManagedAppsExecuteResponse = z.infer<typeof managedAppsExecuteResponseSchema>;
@@ -119,6 +338,14 @@ export const managedAppsErrorSchema = z
       'app_refused',
       'result_too_large',
       'test_limit_exceeded',
+      'connect_unavailable',
+      'connect_pending',
+      'connect_failed',
+      'installation_unavailable',
+      'trigger_unavailable',
+      'trigger_exists',
+      'receipt_unavailable',
+      'file_too_large',
     ]),
     dispatch: z.enum(['not_dispatched', 'failed', 'unknown', 'completed']),
     /** A classification path (format §4) for an argument refusal; never a value. */
