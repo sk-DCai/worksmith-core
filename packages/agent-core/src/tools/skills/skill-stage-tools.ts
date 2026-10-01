@@ -40,10 +40,21 @@ export interface SkillStageToolContext {
   }) => Promise<{ readonly scratchPath: string }>;
 }
 
+/** The name or path is not an attached, manifest-listed script. */
 const unavailable = () => ({
   ok: false as const,
   reason: 'unavailable' as const,
-  note: 'That attached script could not be staged into this job’s private workspace.',
+  note: 'That script is not attached to this agent, or its skill’s manifest does not list it, so nothing was staged. Use a name from the attached skill index and a script path from that skill’s manifest.',
+});
+
+/**
+ * The script is listed and staging it failed. TOOL-ERRORS-1: this shared the
+ * sentence above, which named no cause and said nothing about trying again.
+ */
+const notStaged = () => ({
+  ok: false as const,
+  reason: 'stage_failed' as const,
+  note: 'That script could not be staged just now, so nothing was copied. Try once more; if it fails again, carry on without it.',
 });
 
 /** The catalogue selects bytes; the runner alone can create the scratch file. */
@@ -64,6 +75,7 @@ export function buildSkillStageTools(context: SkillStageToolContext): ToolSet {
               name,
               path,
             });
+            if (read.status === 'unreadable') return notStaged();
             if (read.status !== 'available') return unavailable();
             const { file } = read;
             if (
@@ -75,7 +87,7 @@ export function buildSkillStageTools(context: SkillStageToolContext): ToolSet {
               !/^sha256:[a-f0-9]{64}$/u.test(file.folderHash) ||
               `sha256:${createHash('sha256').update(file.bytes).digest('hex')}` !== file.sha256
             )
-              return unavailable();
+              return notStaged();
             const staged = await context.stage({
               name,
               path,
@@ -83,7 +95,7 @@ export function buildSkillStageTools(context: SkillStageToolContext): ToolSet {
               sha256: file.sha256,
             });
             const folder = name.slice(name.indexOf(':') + 1);
-            if (staged.scratchPath !== `skills/${folder}/${path}`) return unavailable();
+            if (staged.scratchPath !== `skills/${folder}/${path}`) return notStaged();
             return {
               ok: true as const,
               scratchPath: staged.scratchPath,
@@ -91,7 +103,7 @@ export function buildSkillStageTools(context: SkillStageToolContext): ToolSet {
               folderHash: file.folderHash,
             };
           } catch {
-            return unavailable();
+            return notStaged();
           }
         },
       }),

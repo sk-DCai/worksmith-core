@@ -43,7 +43,10 @@ export interface SkillCatalogueFile {
 
 export type SkillCatalogueFileRead =
   | { readonly status: 'available'; readonly file: SkillCatalogueFile }
-  | { readonly status: 'unavailable' };
+  /** Not attached, or the manifest lists no such file. */
+  | { readonly status: 'unavailable' }
+  /** Listed, and its bytes could not be read or no longer match their hash. */
+  | { readonly status: 'unreadable' };
 
 /** Recheck attachment, enablement, requirements and verified content on every read. */
 export interface SkillCataloguePort {

@@ -58,7 +58,7 @@ export type SkillReadResult =
       };
       readonly message: string;
     }
-  | { readonly ok: false; readonly reason: 'unavailable'; readonly message: string }
+  | { readonly ok: false; readonly reason: 'unavailable' | 'read_failed'; readonly message: string }
   | {
       readonly ok: false;
       readonly refused: 'over-budget';
@@ -74,11 +74,26 @@ export type SkillReadResult =
       readonly message: string;
     };
 
-const unavailable = (): SkillReadResult => ({
+/** The name, or the file under it, is not one this agent may read. */
+const unavailable = (path?: string): SkillReadResult => ({
   ok: false,
   reason: 'unavailable',
   message:
-    'That skill is not available to this agent. Use an exact name from the attached skill index.',
+    path === undefined
+      ? 'That skill is not available to this agent. Use an exact name from the attached skill index.'
+      : "That skill is not attached to this agent, or its manifest lists no such file. Use a name from the attached skill index and a path from that skill's manifest.",
+});
+
+/**
+ * The name and path were fine and the read itself failed (a catalogue error,
+ * bytes that no longer match their hash). TOOL-ERRORS-1: this used to say the
+ * skill was not available, so the model hunted for another name.
+ */
+const notRead = (): SkillReadResult => ({
+  ok: false,
+  reason: 'read_failed',
+  message:
+    'That skill could not be read just now, so nothing was loaded. Try once more; if it fails again, carry on without it.',
 });
 
 const characters = (count: number) => count.toLocaleString('en-GB');
@@ -121,13 +136,14 @@ export async function readAttachedSkill(
   if (!parsed.success) return unavailable();
   try {
     if (parsed.data.path !== undefined) {
-      if (!catalogue.readAttachedFile) return unavailable();
+      if (!catalogue.readAttachedFile) return unavailable(parsed.data.path);
       const result = await catalogue.readAttachedFile({
         ...scope,
         name: parsed.data.name,
         path: parsed.data.path,
       });
-      if (result.status !== 'available') return unavailable();
+      if (result.status === 'unreadable') return notRead();
+      if (result.status !== 'available') return unavailable(parsed.data.path);
       const { file } = result;
       if (
         file.path !== parsed.data.path ||
@@ -138,7 +154,7 @@ export async function readAttachedSkill(
         !/^sha256:[a-f0-9]{64}$/u.test(file.folderHash) ||
         `sha256:${createHash('sha256').update(file.bytes).digest('hex')}` !== file.sha256
       )
-        return unavailable();
+        return notRead();
       const metadata = {
         skill: parsed.data.name,
         path: file.path,
@@ -163,7 +179,7 @@ export async function readAttachedSkill(
                   loadedThisTurn: observed.loadedThisTurn,
                   reason: 'The verified file is larger than one skill read may return.',
                 })
-              : unavailable();
+              : notRead();
           }
           const budget = reserveSkillReadCharacters(scope, text.length);
           if (!budget.ok)
@@ -174,7 +190,7 @@ export async function readAttachedSkill(
                   loadedThisTurn: budget.loadedThisTurn,
                   reason: 'The verified file exceeds the remaining skill text budget for this run.',
                 })
-              : unavailable();
+              : notRead();
           return { ok: true, file: { ...metadata, kind: 'text', text } };
         }
       } catch {
@@ -182,7 +198,7 @@ export async function readAttachedSkill(
       }
       return reserveSkillReadCharacters(scope, 0).ok
         ? { ok: true, file: { ...metadata, kind: 'binary' } }
-        : unavailable();
+        : notRead();
     }
     // No body cache: detach, disable and verification changes take effect on the next read.
     const result = await catalogue.readAttached({ ...scope, name: parsed.data.name });
@@ -198,8 +214,8 @@ export async function readAttachedSkill(
           : result.skill,
       ],
     });
-    if (!context.success) return unavailable();
-    if (context.data.skills[0]?.id !== parsed.data.name) return unavailable();
+    if (!context.success) return notRead();
+    if (context.data.skills[0]?.id !== parsed.data.name) return notRead();
     if (bodyTooLong) {
       const observed = reserveSkillReadCharacters(scope, 0);
       return observed.ok
@@ -210,7 +226,7 @@ export async function readAttachedSkill(
             loadedThisTurn: observed.loadedThisTurn,
             reason: 'The skill body exceeds the per-body instruction budget.',
           })
-        : unavailable();
+        : notRead();
     }
     // A body this run already carries in full (a chosen or /mentioned skill) is not charged twice.
     if (hasSkillBodyInFull(scope, result.skill)) {
@@ -231,10 +247,10 @@ export async function readAttachedSkill(
             loadedThisTurn: budget.loadedThisTurn,
             reason: 'The skill body exceeds the remaining skill text budget for this run.',
           })
-        : unavailable();
+        : notRead();
     return { ok: true, skill: result.skill };
   } catch {
     // Filesystem details and catalogue internals are not model-facing failure text.
-    return unavailable();
+    return notRead();
   }
 }

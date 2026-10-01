@@ -25,10 +25,15 @@ const NEXT_STEPS = {
   already_exists: 'Choose a new file name, or read the existing file and change it instead.',
   read_failed:
     'Nothing shows the call was wrong. Try once more; if it fails again, tell the person the file could not be read.',
+  read_denied:
+    'Retrying will not help. Tell the person macOS blocked access to it, or use a copy in another granted folder.',
   command_cancelled: 'It was stopped on purpose. Do not run it again unless the person asks.',
   write_cancelled: 'It was stopped on purpose. Do not save again unless the person asks.',
   write_failed:
     'Nothing shows the call was wrong. Try once more; if it fails again, save to a different folder or tell the person.',
+  write_denied:
+    'Retrying will not help. Save it in another granted folder, or tell the person macOS blocked the save.',
+  write_no_space: 'Retrying will not help until space is freed. Tell the person the disk is full.',
   stat_failed: 'Try once more; if it fails again, tell the person the file could not be checked.',
   link_not_readable:
     'Links are not followed. Read the file the link points to by its own path, if it is in a granted folder.',
@@ -100,6 +105,8 @@ const NEXT_STEPS = {
   tool_unknown: null,
   document_unreadable:
     'Retrying will not help. Tell the person, and ask for a copy that opens without a password.',
+  document_too_large_to_read:
+    'Retrying will not help. Ask the person for a smaller copy, or tell them it is too large.',
   tool_failed:
     'Nothing shows the call itself was wrong. Try it once more; if it fails again, take a different route or tell the person what did not work.',
 } as const satisfies Record<SafeToolErrorReason, string | null>;

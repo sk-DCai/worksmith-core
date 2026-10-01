@@ -221,7 +221,32 @@ describe('attached skill read boundary', () => {
     const { catalogue, readAttached } = fixture();
     readAttached.mockRejectedValue(new Error('read failed at /private/catalogue/secret'));
     const result = await readAttachedSkill(catalogue, scope, { name: skill.id });
-    expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
+    // TOOL-ERRORS-1: a failed read is `read_failed`; the name was right.
+    expect(result).toMatchObject({ ok: false, reason: 'read_failed' });
     expect(JSON.stringify(result)).not.toContain('/private');
+  });
+
+  // TOOL-ERRORS-1: both used to say "Use an exact name from the attached skill
+  // index", which sent the model after a name that was already right.
+  it('says a listed file that would not read is worth one more try, not a wrong name', async () => {
+    const { catalogue } = fixture();
+    const readAttachedFile = vi.fn().mockResolvedValue({ status: 'unreadable' });
+    const result = await readAttachedSkill(Object.assign(catalogue, { readAttachedFile }), scope, {
+      name: skill.id,
+      path: 'references/checklist.md',
+    });
+    expect(result).toMatchObject({ ok: false, reason: 'read_failed' });
+    expect(JSON.stringify(result)).toContain('Try once more');
+  });
+
+  it('says an unlisted path is checked against the manifest', async () => {
+    const { catalogue } = fixture();
+    const readAttachedFile = vi.fn().mockResolvedValue({ status: 'unavailable' });
+    const result = await readAttachedSkill(Object.assign(catalogue, { readAttachedFile }), scope, {
+      name: skill.id,
+      path: 'references/missing.md',
+    });
+    expect(result).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(JSON.stringify(result)).toContain("a path from that skill's manifest");
   });
 });

@@ -366,6 +366,20 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
     message:
       'That file could not be read as the document its name claims. It may be password-protected, incomplete, or in a form this reader does not handle.',
   },
+  // TOOL-ERRORS-1: the document readers used to answer `document_unreadable`
+  // for a file that was simply too big, which sent the model hunting for a
+  // password. Size is the file's own fact, not a parser ceiling, so it is no
+  // oracle for how the parsers are bounded.
+  document_too_large_to_read: {
+    code: 'too_large',
+    message: 'That file is larger than this tool will open.',
+  },
+  // TOOL-ERRORS-1: the host's own refusals, apart from `read_failed` and
+  // `write_failed` because they imply the opposite next move — retrying cannot
+  // help, and the person is the one who can.
+  read_denied: { code: 'io_error', message: 'This Mac refused access to that file.' },
+  write_denied: { code: 'io_error', message: 'This Mac refused to let the file be saved there.' },
+  write_no_space: { code: 'io_error', message: 'The disk is full, so the file was not saved.' },
   // TOOL-ERRORS-1: a tool that THREW instead of answering. Its own text is raw
   // and never reaches the model; this sentence stands in for it, so the model
   // learns the call broke rather than reading a generic line about "the model".

@@ -40,7 +40,12 @@ export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): 
       const parent = ctx.parent();
       const scope = ctx.deliveryScope();
       if (parent === null || scope === null) {
-        return { ok: false as const, queued: false as const, refusal: 'unavailable' as const };
+        return {
+          ok: false as const,
+          queued: false as const,
+          refusal: 'unavailable' as const,
+          note: noteForRefusal.unavailable,
+        };
       }
       const outcome = await ctx.port.enqueue({
         delegationKey: `${scope}\0${execution.toolCallId}`,

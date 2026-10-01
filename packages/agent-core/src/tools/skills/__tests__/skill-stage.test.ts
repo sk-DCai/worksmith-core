@@ -73,7 +73,17 @@ describe('skill.stage tool', () => {
       },
     });
     stage.mockClear();
-    expect(await execute({ name, path })).toMatchObject({ ok: false, reason: 'unavailable' });
+    // TOOL-ERRORS-1: a listed script that fails its check is `stage_failed`, not unlisted.
+    expect(await execute({ name, path })).toMatchObject({ ok: false, reason: 'stage_failed' });
     expect(stage).not.toHaveBeenCalled();
+  });
+
+  // TOOL-ERRORS-1: a listed script that would not read used to share the
+  // causeless "could not be staged" with an unlisted one.
+  it('says a listed script that would not read is worth one more try', async () => {
+    readAttachedFile.mockResolvedValueOnce({ status: 'unreadable' } as never);
+    const result = await execute({ name, path });
+    expect(result).toMatchObject({ ok: false, reason: 'stage_failed' });
+    expect(JSON.stringify(result)).toContain('Try once more');
   });
 });

@@ -150,4 +150,16 @@ describe('durable delegation tool', () => {
     await expect(call(tools)).resolves.toMatchObject({ queued: false, refusal: 'unavailable' });
     expect(called).toBe(false);
   });
+
+  // TOOL-ERRORS-1: this refusal carried no note, so the model had no next move.
+  it('tells the model to carry on without a child when it cannot start one', async () => {
+    const tools = buildDurableDelegationTools({
+      port: { enqueue: async () => ({ queued: true, taskId: 'task-child', runId: 'run-child' }) },
+      parent: () => null,
+      deliveryScope: () => null,
+    });
+    await expect(call(tools)).resolves.toMatchObject({
+      note: expect.stringContaining('continue this task without waiting'),
+    });
+  });
 });
