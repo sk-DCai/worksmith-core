@@ -9,6 +9,13 @@ export class CodeOutcomeUnknownError extends Error {
   }
 }
 
+/**
+ * Why a first-use install failed, when the installer's bounded signals say
+ * (TOOL-ERRORS-2): a download that kept failing, a full disk, or a folder it
+ * could not write. It decides what the model is told to try next.
+ */
+export type ToolchainInstallFailure = 'network' | 'no_space' | 'file';
+
 /** Fixed trusted refusal codes; never carry arbitrary adapter exception text. */
 export class CodeRunRefusedError extends Error {
   constructor(
@@ -40,7 +47,9 @@ export class CodeRunRefusedError extends Error {
       // it; the check runs before any write, so nothing was published (CL-470).
       | 'target_conflict'
       /** The run has no C1 episode: another job in the task is live (CL-291). */
-      | 'publication_waits_for_job'
+      | 'publication_waits_for_job',
+    /** Only with `toolchain_unavailable`, and only when the kind is known. */
+    readonly installFailure?: ToolchainInstallFailure
   ) {
     super(`Code operation refused: ${reason}`);
     this.name = 'CodeRunRefusedError';

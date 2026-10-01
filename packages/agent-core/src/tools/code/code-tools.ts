@@ -3,8 +3,18 @@ import { z } from 'zod';
 import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
-import { CodeOutcomeUnknownError, CodeRunRefusedError, type CodeToolPort } from './code-port.js';
+import {
+  CodeOutcomeUnknownError,
+  CodeRunRefusedError,
+  type CodeToolPort,
+  type ToolchainInstallFailure,
+} from './code-port.js';
 import { CODE_PUBLISH_PERMISSION_KEY, CODE_RUN_PERMISSION_KEY } from './permission-keys.js';
+
+const SCRATCH_RELATIVE_RULE =
+  'Must be a path relative to the scratch folder: no leading `/`, no `\\`, no control characters and no empty, `.` or `..` parts.';
+const ONE_SCRIPT_SOURCE_RULE =
+  'Give exactly one of `script` (inline code) or `path` (a scratch file), not both and not neither.';
 
 export const scratchRelativePathSchema = z
   .string()
@@ -16,10 +26,7 @@ export const scratchRelativePathSchema = z
       !path.includes('\\') &&
       !/\p{Cc}/u.test(path) &&
       path.split('/').every((part) => part !== '' && part !== '.' && part !== '..'),
-    {
-      message:
-        'Must be a path relative to the scratch folder: no leading `/`, no `\\`, no control characters and no empty, `.` or `..` parts.',
-    }
+    { message: SCRATCH_RELATIVE_RULE }
   );
 
 /**
@@ -47,8 +54,7 @@ export function codeRunInputSchema(maximumSeconds: number) {
     })
     .strict()
     .refine((value) => (value.script === undefined) !== (value.path === undefined), {
-      message:
-        'Give exactly one of `script` (inline code) or `path` (a scratch file), not both and not neither.',
+      message: ONE_SCRIPT_SOURCE_RULE,
     });
   return registerToolSchemaSemanticIdentity(schema, `code.run.input@v1:max=${maximumSeconds}`);
 }
@@ -88,30 +94,135 @@ const unavailable = () => ({
   reason: 'unavailable' as const,
   note: 'Code execution is not available for this job.',
 });
-/** What the model is told for a named refusal; any other refusal gets the generic line. */
-const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
-  publication_not_applied: 'Publication was not applied. A new admitted attempt may retry.',
+
+interface RefusalAdvice {
+  /** What happened, then what to try next. */
+  readonly note: string;
+  /** True only when the same call, unchanged, may succeed (after a wait the note names). */
+  readonly retryAllowed: boolean;
+}
+
+/**
+ * What the model is told for each refusal (TOOL-ERRORS-2). Total over every
+ * reason, so a new one does not compile until someone decides its advice.
+ */
+const REFUSALS: Readonly<Record<CodeRunRefusedError['reason'], RefusalAdvice>> = {
+  // The switch is off, the reaper is missing, or the run left Full access: all
+  // stay so for this job, whatever the model does.
+  runner_unavailable: {
+    note: "Code can't run in this job: the code runner is switched off or not working on this Mac, or this agent no longer has Full access. Nothing ran, and trying again won't help. Carry on without running code if you can; otherwise tell the person.",
+    retryAllowed: false,
+  },
+  // Every call asks the reaper again (#417), so a later call can pass.
+  tree_unconfirmed: {
+    note: "Worksmith couldn't confirm that this job's earlier or current code has fully stopped, so no result is reported. Wait a moment, then run it once more; if this happens again, tell the person.",
+    retryAllowed: true,
+  },
+  inputs_revoked: {
+    note: 'Access to a folder this job uses was turned off, so it did not go ahead. Ask the person before trying again; do not work around it.',
+    retryAllowed: false,
+  },
+  not_a_scratch_file: {
+    note: "Nothing ran: `path` must name a file that already exists in this job's scratch folder, relative to it (as filesChanged lists it), and not a link. Write the script under the scratch folder and run it from there, or pass the code inline as `script`.",
+    retryAllowed: false,
+  },
+  too_many_files: {
+    note: 'The script ran but changed more than 1,024 files in scratch, so its result is not reported and none of its files can be published. Change it to write fewer files per run (combine them, or split the work over several runs), then run it again.',
+    retryAllowed: false,
+  },
+  publication_not_applied: {
+    note: 'Publication was not applied. A new admitted attempt may retry.',
+    retryAllowed: true,
+  },
   // Both bounds count the granted folders AND the protected set, which can be
   // the bigger side (a large browser profile), so a narrower folder may not help.
-  protected_input:
-    'Code cannot run with these folders, so nothing ran: one holds another name for a protected file, or these folders and the protected places on this Mac (app data, browser profiles) hold too many files to check. If these folders are large, ask the person for a narrower one; otherwise tell the person.',
-  protected_check_timed_out:
-    'The safety check on these folders and the protected places on this Mac took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, tell the person, and ask for a narrower folder if these folders are large.',
+  protected_input: {
+    note: 'Code cannot run with these folders, so nothing ran: one holds another name for a protected file, or these folders and the protected places on this Mac (app data, browser profiles) hold too many files to check. If these folders are large, ask the person for a narrower one; otherwise tell the person.',
+    retryAllowed: false,
+  },
+  protected_check_timed_out: {
+    note: 'The safety check on these folders and the protected places on this Mac took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, tell the person, and ask for a narrower folder if these folders are large.',
+    retryAllowed: true,
+  },
   // TOOLCHAIN-RETRY-1: each download was already retried; a later code.run starts
   // the install again from the archives that verified, so a retry is honest.
-  toolchain_unavailable:
-    "Python and Node couldn't finish installing on this Mac, so nothing ran. Tell the person; running code again in a minute tries the installation again.",
-  grant_too_broad:
-    'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.',
-  not_from_finished_run:
-    "This file isn't from a finished code run in this job, or it changed since. Nothing was published; run the script again, then publish.",
-  target_unavailable:
-    "Nothing was published: the target isn't a file in a folder this agent can edit, or it's inside a Worksmith folder. Publish to a path in a Read and edit folder.",
-  target_conflict:
-    "Nothing was published: a file is already at the target that code.publish didn't put there (written with fs.write, say), or it changed during the publish. If that file already holds what you want, you're done; otherwise publish to a new file name.",
-  publication_waits_for_job:
-    'Another job in this task is still running. Publishing waits until it finishes.',
+  // A known kind of failure gets its own advice (INSTALL_FAILURES).
+  toolchain_unavailable: {
+    note: "Python and Node couldn't finish installing on this Mac, so nothing ran. Tell the person; running code again in a minute tries the installation again.",
+    retryAllowed: true,
+  },
+  grant_too_broad: {
+    note: 'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.',
+    retryAllowed: false,
+  },
+  not_from_finished_run: {
+    note: "This file isn't from a finished code run in this job, or it changed since. Nothing was published; run the script again, then publish.",
+    retryAllowed: false,
+  },
+  target_unavailable: {
+    note: "Nothing was published: the target isn't a file in a folder this agent can edit, or it's inside a Worksmith folder. Publish to a path in a Read and edit folder.",
+    retryAllowed: false,
+  },
+  target_conflict: {
+    note: "Nothing was published: a file is already at the target that code.publish didn't put there (written with fs.write, say), or it changed during the publish. If that file already holds what you want, you're done; otherwise publish to a new file name.",
+    retryAllowed: false,
+  },
+  publication_waits_for_job: {
+    note: 'Another job in this task is still running. Publishing waits until it finishes.',
+    retryAllowed: false,
+  },
 };
+
+/** A failed install whose kind is known: only a download that kept failing is worth retrying. */
+const INSTALL_FAILURES: Readonly<Record<ToolchainInstallFailure, RefusalAdvice>> = {
+  network: {
+    note: "Python and Node couldn't finish installing because the download kept failing, so nothing ran. Run code again in a minute: the installation picks up from what already downloaded. If it fails again, tell the person their internet connection may be down.",
+    retryAllowed: true,
+  },
+  no_space: {
+    note: "Python and Node couldn't be installed because this Mac's disk is full, so nothing ran. Trying again won't help until space is freed: tell the person to free some disk space, then run code again.",
+    retryAllowed: false,
+  },
+  file: {
+    note: "Python and Node couldn't be installed because Worksmith couldn't write to its tools folder on this Mac, so nothing ran. Trying again won't help: tell the person.",
+    retryAllowed: false,
+  },
+};
+
+/** Our own refine sentences: fixed text, so repeating one never echoes the model's input. */
+const OWN_RULES: ReadonlySet<string> = new Set([SCRATCH_RELATIVE_RULE, ONE_SCRIPT_SOURCE_RULE]);
+const MAX_NAMED_ARGUMENTS = 8;
+
+/**
+ * Names the arguments that failed (`path`, `args.1`), never their values: a
+ * path holds only our schema's keys and array positions. Unknown keys the
+ * model invented are not echoed (their issue's path is the whole call).
+ */
+function invalidArguments(error: z.ZodError, operation: 'run' | 'publish') {
+  const named = [...new Set(error.issues.map((issue) => issue.path.join('.')))]
+    .filter((path) => path !== '')
+    .slice(0, MAX_NAMED_ARGUMENTS);
+  const rules = [
+    ...new Set(
+      error.issues.flatMap((issue) =>
+        issue.code === 'custom' && OWN_RULES.has(issue.message) ? [issue.message] : []
+      )
+    ),
+  ];
+  return {
+    ok: false as const,
+    reason: 'invalid_arguments' as const,
+    ...(named.length > 0 ? { invalidArguments: named } : {}),
+    note: [
+      operation === 'run' ? 'Nothing ran:' : 'Nothing was published:',
+      named.length > 0
+        ? `these arguments are invalid: ${named.map((path) => `\`${path}\``).join(', ')}.`
+        : 'the arguments are invalid.',
+      ...rules,
+      'Fix them and call again.',
+    ].join(' '),
+  };
+}
 
 function failure(error: unknown, operation: 'run' | 'publish') {
   if (error instanceof CodeOutcomeUnknownError)
@@ -120,27 +231,19 @@ function failure(error: unknown, operation: 'run' | 'publish') {
       reason: 'outcome_unknown' as const,
       note: 'The publication outcome is uncertain. Resolve it before publishing again.',
     };
-  if (error instanceof CodeRunRefusedError)
+  if (error instanceof CodeRunRefusedError) {
+    const kind = error.reason === 'toolchain_unavailable' ? error.installFailure : undefined;
+    const advice = kind === undefined ? REFUSALS[error.reason] : INSTALL_FAILURES[kind];
     return {
       ok: false as const,
       reason: 'refused' as const,
       refusal: error.reason,
-      retryAllowed:
-        error.reason === 'publication_not_applied' ||
-        error.reason === 'protected_check_timed_out' ||
-        error.reason === 'toolchain_unavailable',
-      note:
-        REFUSAL_NOTES[error.reason] ??
-        (operation === 'run'
-          ? 'Code execution was refused. No successful execution is claimed.'
-          : 'Publication was refused. No publication success is claimed.'),
+      ...(kind === undefined ? {} : { installFailure: kind }),
+      retryAllowed: advice.retryAllowed,
+      note: advice.note,
     };
-  if (error instanceof z.ZodError)
-    return {
-      ok: false as const,
-      reason: 'invalid_arguments' as const,
-      note: 'The code tool arguments are invalid.',
-    };
+  }
+  if (error instanceof z.ZodError) return invalidArguments(error, operation);
   // Let the existing turn-loop boundary log and sanitize unexpected failures.
   throw error;
 }
