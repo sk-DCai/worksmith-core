@@ -114,6 +114,13 @@ export const agentActivityEntrySchema = z
      * raw path (FOOTPRINT-HOVER-1).
      */
     targetDisplay: z.string().min(1).max(AGENT_ACTIVITY_LIMITS.targetCharacters).optional(),
+    /**
+     * A footprint's LABEL, when it has a `targetDisplay`: the last segment of the
+     * real path, or `~` exactly when the target IS a home folder, decided by the
+     * read model on the real path. The Log, the drill-in and the chat print it;
+     * the renderer never guesses it from the display form (FOOTPRINT-HOVER-2 v1.2).
+     */
+    labelDisplay: z.string().min(1).max(AGENT_ACTIVITY_LIMITS.targetCharacters).optional(),
     detail: z.string().max(AGENT_ACTIVITY_LIMITS.detailCharacters).nullable(),
     status: agentActivityStatusSchema.nullable(),
     /**

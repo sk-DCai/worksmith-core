@@ -48,3 +48,12 @@ describe('an activity entry’s target display form', () => {
     ).toBe(false);
   });
 });
+
+/** FOOTPRINT-HOVER-2 v1.2: the read model's label for a footprint rides beside its display form. */
+describe('an activity entry’s label', () => {
+  it('carries through the schema, and is never empty', () => {
+    const entry = { ...footprint, targetDisplay: '~', labelDisplay: '~', target: '/Users/priya' };
+    expect(agentActivityEntrySchema.parse(entry).labelDisplay).toBe('~');
+    expect(agentActivityEntrySchema.safeParse({ ...entry, labelDisplay: '' }).success).toBe(false);
+  });
+});
