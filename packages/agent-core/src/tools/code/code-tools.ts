@@ -97,8 +97,10 @@ const REFUSAL_NOTES: Partial<Record<CodeRunRefusedError['reason'], string>> = {
     'Code cannot run with these folders, so nothing ran: one holds another name for a protected file, or these folders and the protected places on this Mac (app data, browser profiles) hold too many files to check. If these folders are large, ask the person for a narrower one; otherwise tell the person.',
   protected_check_timed_out:
     'The safety check on these folders and the protected places on this Mac took too long, so nothing ran. This Mac may be busy: try once more in a little while, not straight away. If it happens again, tell the person, and ask for a narrower folder if these folders are large.',
+  // TOOLCHAIN-RETRY-1: each download was already retried; a later code.run starts
+  // the install again from the archives that verified, so a retry is honest.
   toolchain_unavailable:
-    'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
+    "Python and Node couldn't finish installing on this Mac, so nothing ran. Tell the person; running code again in a minute tries the installation again.",
   grant_too_broad:
     'Code cannot run while this agent can use a folder that holds protected files, such as the whole home folder. Ask the person for a narrower folder.',
   not_from_finished_run:
@@ -124,7 +126,9 @@ function failure(error: unknown, operation: 'run' | 'publish') {
       reason: 'refused' as const,
       refusal: error.reason,
       retryAllowed:
-        error.reason === 'publication_not_applied' || error.reason === 'protected_check_timed_out',
+        error.reason === 'publication_not_applied' ||
+        error.reason === 'protected_check_timed_out' ||
+        error.reason === 'toolchain_unavailable',
       note:
         REFUSAL_NOTES[error.reason] ??
         (operation === 'run'

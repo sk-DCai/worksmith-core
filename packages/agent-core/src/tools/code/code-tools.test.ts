@@ -315,7 +315,10 @@ describe('code tools stay off until explicitly enabled', () => {
     ).resolves.toMatchObject({
       ok: false,
       refusal: 'toolchain_unavailable',
-      note: 'Python and Node could not be installed on this Mac, so nothing ran. Tell the person; running code again later retries the installation.',
+      // TOOLCHAIN-RETRY-1: the installer already retried each download; a later
+      // run really does start the install again, so the model may say so and try.
+      retryAllowed: true,
+      note: "Python and Node couldn't finish installing on this Mac, so nothing ran. Tell the person; running code again in a minute tries the installation again.",
     });
   });
   it('passes the first-use setup note through to the model', async () => {
