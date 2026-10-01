@@ -107,3 +107,16 @@ describe('the managed apps wire contract', () => {
     ).toBe(false);
   });
 });
+
+describe('MA-2a v1.1 (PC13): arguments keep every own key', () => {
+  it('refuses a top-level "__proto__" argument instead of silently dropping it', () => {
+    const body = JSON.parse(
+      '{"callId":"1b4e28ba-2fa1-4d2b-883f-0016d3cca427","slug":"GMAIL_SEND_EMAIL","connectionId":"mac_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","arguments":{"subject":"March invoice","__proto__":{"user_id":"ws:account-b"}}}'
+    );
+    expect(managedAppsExecuteRequestSchema.safeParse(body).success).toBe(false);
+    const clean = { ...body, arguments: { subject: 'March invoice' } };
+    expect(managedAppsExecuteRequestSchema.parse(clean).arguments).toEqual({
+      subject: 'March invoice',
+    });
+  });
+});

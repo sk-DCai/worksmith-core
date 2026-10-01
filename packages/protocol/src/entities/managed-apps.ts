@@ -60,6 +60,20 @@ export const managedAppsListResponseSchema = z
   .strict();
 export type ManagedAppsListResponse = z.infer<typeof managedAppsListResponseSchema>;
 
+/**
+ * The tool arguments, as sent. Not `z.record`, which silently drops an own
+ * `__proto__` key: a top-level `__proto__` is refused here, like any key the
+ * tool's schema doesn't declare (PC13, CL-1381).
+ */
+const toolArgumentsSchema = z.custom<Record<string, unknown>>(
+  (value) =>
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !Object.hasOwn(value, '__proto__'),
+  { message: 'Arguments are a plain object with no "__proto__" key' }
+);
+
 export const managedAppsExecuteRequestSchema = z
   .object({
     /** Idempotency key, scoped to the signed-in tester. */
@@ -67,7 +81,7 @@ export const managedAppsExecuteRequestSchema = z
     slug,
     /** A binding id the server issued (`mac_` + 32 hex), never a vendor `ca_` id. */
     connectionId: z.string().regex(/^mac_[0-9a-f]{32}$/u),
-    arguments: z.record(z.unknown()),
+    arguments: toolArgumentsSchema,
   })
   .strict();
 export type ManagedAppsExecuteRequest = z.infer<typeof managedAppsExecuteRequestSchema>;
