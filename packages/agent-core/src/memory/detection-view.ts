@@ -20,7 +20,13 @@
 //     where an accent splits a key. An accented word only loses its accent in
 //     the view, and only in that position (`Rene\u0301e` reads `Renee`, while
 //     `Jose\u0301 ` keeps it); the output text is never changed by this;
-//   - the no-break spaces, which become a plain space.
+//   - the no-break spaces, which become a plain space;
+//   - a control character a reader does not see: every Cc but a whitespace one
+//     (BELL, NUL, ESC, DEL, the C1 controls), the set the Log's cleanup drops.
+//     A BELL between `password` and its `=` hid the pair from the gate while
+//     the Log, cleaning it out, showed it whole (SECRET-MASK-5). TAB, LF, CR and
+//     the other whitespace controls stay: the patterns already read them as
+//     the spaces they are.
 //
 // What it keeps: a WORD BOUNDARY. A hidden character between two word
 // characters is a break to `\b` in the text as typed, and the view must not
@@ -55,20 +61,33 @@ const MARKER_SOURCE = '\\uFDD0';
 /** Regex source for any number of markers, as `markerTolerant` puts after each atom. */
 const MARKER_RUN = `${MARKER_SOURCE}*`;
 
-/** Always invisible: format characters, the default-ignorable code points, the marker. */
-const ALWAYS_HIDDEN = /^[\p{Cf}\p{DI}\uFDD0]$/u;
+/**
+ * A control character a reader does not see: Cc, but not a whitespace one.
+ * Regex source. No other class below holds a Cc character, so a character
+ * matches at most one branch wherever this is an alternative, and runs of
+ * them stay linear.
+ */
+const HIDDEN_CONTROL = String.raw`(?!\s)\p{Cc}`;
+/** Always invisible: format characters, the default-ignorable code points, the marker, controls. */
+const ALWAYS_HIDDEN = new RegExp(String.raw`^(?:[\p{Cf}\p{DI}\uFDD0]|${HIDDEN_CONTROL})$`, 'u');
 /** One maximal run of characters the view may remove or rewrite. */
-const HIDDEN_RUN = /[\p{Cf}\p{DI}\p{M}\uFDD0\u00A0\u2007\u202F]+/gu;
+const HIDDEN_RUN = new RegExp(
+  String.raw`(?:[\p{Cf}\p{DI}\p{M}\uFDD0\u00A0\u2007\u202F]|${HIDDEN_CONTROL})+`,
+  'gu'
+);
 /**
  * Would the view drop anything? No-break spaces alone do not count: `\s`
  * already matches them, so a view built only to make them plain would change
  * nothing a pattern sees (SECRET-MASK-3).
  */
-const NEEDS_VIEW = /[\p{Cf}\p{DI}\uFDD0]|[!-~]\p{M}+[!-~]/u;
+const NEEDS_VIEW = new RegExp(
+  String.raw`[\p{Cf}\p{DI}\uFDD0]|${HIDDEN_CONTROL}|[!-~]\p{M}+[!-~]`,
+  'u'
+);
 
 const NO_BREAK_SPACES: ReadonlySet<string> = new Set(['\u00A0', '\u2007', '\u202F']);
 /** A run with no mark and no no-break space in it: the view drops all of it. */
-const ONLY_HIDDEN = /^[\p{Cf}\p{DI}\uFDD0]+$/u;
+const ONLY_HIDDEN = new RegExp(String.raw`^(?:[\p{Cf}\p{DI}\uFDD0]|${HIDDEN_CONTROL})+$`, 'u');
 
 /** Printable, non-space ASCII: `!` (0x21) to `~` (0x7E). */
 function isPrintableAscii(code: number): boolean {
