@@ -41,7 +41,20 @@ const tasksChannelDefinitions = {
         .strict(),
       'Task-list request'
     ),
-    response: publicResponseSchema(z.object({ tasks: z.array(taskSchema).max(1_000) }).strict()),
+    response: publicResponseSchema(
+      z
+        .object({
+          tasks: z.array(taskSchema).max(1_000),
+          /**
+           * True when the reply left tasks out: the newest window stops at
+           * 1,000 tasks or before the reply would pass the response cap,
+           * whichever comes first (TASKS-CAP-1). Absent when nothing was left
+           * out. Older tasks stay readable by id.
+           */
+          hasOlder: z.boolean().optional(),
+        })
+        .strict()
+    ),
   }),
   listTurns: defineChannel({
     request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Task-turn-list request'),
