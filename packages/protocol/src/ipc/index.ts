@@ -1,4 +1,5 @@
 export * from './agent-lifecycle-channels.js';
+export { AGENTS_CHANGED_EVENT_CHANNEL, agentsChangedEventSchema } from './agents-events.js';
 export * from './artifact-content.js';
 export * from './artifact-document.js';
 export * from './automation-channels.js';
