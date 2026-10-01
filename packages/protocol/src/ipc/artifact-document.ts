@@ -489,6 +489,18 @@ export const artifactLedgerEntrySchema = z
     name: z.string().max(512),
     mimeType: z.string().max(255).nullable(),
     path: z.string().min(1).max(4_096),
+    /**
+     * `path` as a person may see it, when that differs: a home folder's path
+     * from the home folder down (`~/Documents/leads.csv`). Absent when `path`
+     * names no one's home. The Files card and the Artifacts page paint this;
+     * `path` stays for reading and revealing the file (FOOTPRINT-HOVER-3).
+     */
+    pathDisplay: z.string().min(1).max(4_096).optional(),
+    /**
+     * The row's NAME beside `pathDisplay`: the last segment of the real path,
+     * or `~` exactly when it IS a home folder (FOOTPRINT-HOVER-2 v1.2).
+     */
+    labelDisplay: z.string().min(1).max(4_096).optional(),
     sizeBytes: nonnegativeSafeIntegerSchema,
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
     version: nonnegativeSafeIntegerSchema,

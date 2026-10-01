@@ -35,6 +35,21 @@ const footprintFields = {
   runId: idSchema,
   agentId: idSchema,
   target: z.string().min(1),
+  /**
+   * The whole of a FILE footprint's `target` as a person may see it, when that
+   * differs: a home folder's path from the home folder down
+   * (`~/Documents/leads.csv`, never `/Users/priya/…`). Absent when `target`
+   * already names no one's home. The run summary sets it; the outputs card
+   * paints it, never the raw path (FOOTPRINT-HOVER-3).
+   */
+  targetDisplay: z.string().min(1).optional(),
+  /**
+   * The footprint's NAME beside `targetDisplay`: the last segment of the real
+   * path, or `~` exactly when the target IS a home folder, decided on the real
+   * path (FOOTPRINT-HOVER-2 v1.2). Where the display form is only `~`, this says
+   * whether that is a home folder or a file inside a folder called `home`.
+   */
+  labelDisplay: z.string().min(1).optional(),
   approvalsAsked: nonnegativeSafeIntegerSchema.default(0),
   approvalsGranted: nonnegativeSafeIntegerSchema.default(0),
   createdAt: isoTimestampSchema,
