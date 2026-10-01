@@ -42,6 +42,8 @@ const NEXT_STEPS = {
   directory_not_found:
     'Check the path: list the parent folder to see what is there, then call again.',
   not_a_directory: 'Give the path of a folder, or read the file directly.',
+  not_a_folder:
+    'Part of this path is a file, not a folder: `fileInTheWay` names it, inside the granted folder. Choose another path, or rename that file, then try again. Access is not the problem.',
   list_denied:
     'Retrying will not help. Tell the person macOS blocked access to that folder, or use another granted folder.',
   list_failed: 'Try once more; if it fails again, list a different folder or tell the person.',

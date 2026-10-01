@@ -105,6 +105,11 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   // reproduce F-03 — "No such file." is simply untrue of a missing folder.
   directory_not_found: { code: 'not_found', message: 'No such folder.' },
   not_a_directory: { code: 'not_a_directory', message: 'That path is not a folder.' },
+  // TOOL-ERRORS-3: a FILE stands where the path needs a folder, inside a
+  // granted folder. It used to read as `out_of_grant`, which sent the agent to
+  // ask the person for Access it already had. Only ever returned for a place
+  // inside a grant, so it reveals nothing a listing of that grant would not.
+  not_a_folder: { code: 'not_a_directory', message: 'Part of that path is a file, not a folder.' },
   list_denied: { code: 'io_error', message: 'Access to that folder was refused.' },
   list_failed: { code: 'io_error', message: 'That folder could not be listed.' },
   // A search names WHERE to look and WHAT to look for, and the second half is

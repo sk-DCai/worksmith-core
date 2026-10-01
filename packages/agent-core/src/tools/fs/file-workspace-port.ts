@@ -18,6 +18,13 @@ export type FileWorkspaceErrorCode = SafeToolErrorCode;
  */
 export type FileWorkspaceError = SafeToolError;
 
+/** Why a path inside a grant could not be resolved: a file stands where a folder is needed. */
+export interface InGrantRefusal {
+  readonly reason: 'not_a_folder';
+  /** That file, relative to its grant root: never an absolute path. */
+  readonly fileInTheWay: string;
+}
+
 /** Metadata for a resolved file. */
 export interface FileStat {
   readonly exists: boolean;
@@ -156,6 +163,13 @@ export interface FileWorkspacePort {
    * validation — performs no writes.
    */
   resolveWithinGrant(path: string, grants: readonly FolderGrant[]): Promise<string | null>;
+  /**
+   * After `resolveWithinGrant` refused `path`: the reason, when it is about a
+   * place INSIDE a grant (a file where the path needs a folder), else null.
+   * Never widens what resolves. A port without it reports every refusal as
+   * `out_of_grant`, which was the only answer before (TOOL-ERRORS-3).
+   */
+  explainRefusal?(path: string, grants: readonly FolderGrant[]): Promise<InGrantRefusal | null>;
   /**
    * Read a file's UTF-8 contents.
    *

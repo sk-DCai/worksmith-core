@@ -16,6 +16,7 @@ import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type {
   FileWorkspacePort,
   FolderGrantsSource,
+  InGrantRefusal,
   WriteFileOptions,
 } from './file-workspace-port.js';
 import { FS_WRITE_DESCRIPTION, grantedFoldersNote } from './granted-folders.js';
@@ -171,6 +172,13 @@ const OUT_OF_GRANT = {
   error: createSafeToolError('out_of_grant'),
 };
 
+/** TOOL-ERRORS-3: inside a grant, a file stands where the path needs a folder. */
+const notAFolder = (refusal: InGrantRefusal) => ({
+  ok: false as const,
+  error: createSafeToolError('not_a_folder'),
+  fileInTheWay: refusal.fileInTheWay,
+});
+
 /** Line-based diffstat via an LCS: how many lines were added vs removed. */
 export function computeLineDiffstat(
   before: string,
@@ -258,6 +266,17 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
   // run-shaped, which is weaker — see `FsToolContext.readReceipts`.
   const receipts = ctx.readReceipts ?? createInMemoryFileReadReceipts();
 
+  // The canonical target, or the refusal the model gets. One read of the live
+  // grants serves both, so a refusal is explained against the grants that made
+  // it; only a file in the way inside a grant is told apart from out_of_grant.
+  const resolveTarget = async (path: string) => {
+    const grants = grantsNow();
+    const resolved = await ctx.port.resolveWithinGrant(path, grants);
+    if (resolved !== null) return resolved;
+    const why = (await ctx.port.explainRefusal?.(path, grants)) ?? null;
+    return why === null ? OUT_OF_GRANT : notAFolder(why);
+  };
+
   // The folders the turn context may name: exactly those `fs.list` would open
   // right now, asked the way it asks (OUTPUTS-GRANT-1). The shared
   // `resolveWithinGrant` is the authority: a grant that is moved or reached
@@ -301,8 +320,8 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       'Read the contents of a file the agent has been granted access to. Provide an absolute path. A large file comes back as an excerpt that says which lines it left out; pass startLine and endLine (1-based, inclusive) to read any part of it, including a saved tool output.',
     inputSchema: readInputSchema,
     async execute(input: ReadInput) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
-      if (resolved === null) return OUT_OF_GRANT;
+      const resolved = await resolveTarget(input.path);
+      if (typeof resolved !== 'string') return resolved;
       const result = await ctx.port.readSnapshot(resolved);
       if (!result.ok) {
         // A read that found nothing is still an OBSERVATION, and the one that
@@ -320,8 +339,8 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
     description: FS_WRITE_DESCRIPTION,
     inputSchema: writeInputSchema,
     async execute(input: WriteInput, control: ExecutionAbortOptions = {}) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
-      if (resolved === null) return OUT_OF_GRANT;
+      const resolved = await resolveTarget(input.path);
+      if (typeof resolved !== 'string') return resolved;
       const result = await ctx.port.writeFile(
         resolved,
         input.contents,
@@ -346,8 +365,8 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       'Change the contents of an existing file inside a granted folder. Provide an absolute path and the full replacement contents.',
     inputSchema: editInputSchema,
     async execute(input: EditInput, control: ExecutionAbortOptions = {}) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
-      if (resolved === null) return OUT_OF_GRANT;
+      const resolved = await resolveTarget(input.path);
+      if (typeof resolved !== 'string') return resolved;
       // No pre-read. It used to happen here purely to feed the diffstat, and it
       // was worse than useless for the drift guard: a read taken a microsecond
       // before the write always agrees with itself, so it would have made every
@@ -375,8 +394,8 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       'List the files and folders directly inside a folder the agent has been granted access to. One level only — it does not look inside subfolders. Provide an absolute path.',
     inputSchema: listInputSchema,
     async execute(input: ListInput) {
-      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
-      if (resolved === null) return OUT_OF_GRANT;
+      const resolved = await resolveTarget(input.path);
+      if (typeof resolved !== 'string') return resolved;
       const result = await ctx.port.listDirectory(resolved, MAX_LIST_ENTRIES);
       if (!result.ok) return { ok: false as const, error: result.error };
       const { entries, totalEntries } = result.value;
@@ -408,8 +427,8 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
       if (input.containsText === undefined && input.namePattern === undefined) {
         return { ok: false as const, error: createSafeToolError('search_needs_a_pattern') };
       }
-      const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
-      if (resolved === null) return OUT_OF_GRANT;
+      const resolved = await resolveTarget(input.path);
+      if (typeof resolved !== 'string') return resolved;
       const walk = await ctx.port.walkFiles(resolved, {
         maxEntries: MAX_SEARCH_ENTRIES,
         maxDepth: MAX_SEARCH_DEPTH,
@@ -575,8 +594,8 @@ export function buildFsTools(ctx: FsToolContext): ToolSet {
                 error: createSafeToolError('spreadsheet_layout_invalid'),
               };
             }
-            const resolved = await ctx.port.resolveWithinGrant(input.path, grantsNow());
-            if (resolved === null) return OUT_OF_GRANT;
+            const resolved = await resolveTarget(input.path);
+            if (typeof resolved !== 'string') return resolved;
             // W6: `sheets` is the multi-tab form and `rows` the single-tab one.
             // Both build the SAME multi-sheet workbook, so there is one write
             // path — which is what keeps a round trip (read a workbook, change a
