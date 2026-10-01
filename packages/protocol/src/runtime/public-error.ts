@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
+import { RUN_STEP_LIMIT } from './step-limits.js';
 
 export const publicErrorCodeSchema = z.enum([
   'validation_error',
@@ -168,10 +169,11 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    * RT-3 (D1): the run used its whole step allowance without finishing. A job
    * parks resumable instead and never shows this; a run with no job to park
    * ends here. Not the product breaking, and not retryable: the same request
-   * would spend the same allowance again.
+   * would spend the same allowance again. The number is RUN_STEP_LIMIT's, so the
+   * sentence follows the allowance (STEP-CAP-1, CL-1488).
    */
   step_limit_reached: {
-    message: 'Stopped after 120 steps without finishing.',
+    message: `Stopped after ${RUN_STEP_LIMIT} steps without finishing.`,
     retryable: false,
   },
   /**
@@ -284,11 +286,21 @@ const publicErrorObjectSchema = z
   })
   .strict();
 
+/**
+ * Sentences a code used to carry, which persisted records (a run's terminal
+ * stream envelope) may still hold. Read, never written: createPublicError
+ * always writes today's. STEP-CAP-1: the step allowance was 120 before CL-1460.
+ */
+const RETIRED_MESSAGES: Partial<Record<PublicErrorCode, readonly string[]>> = {
+  step_limit_reached: ['Stopped after 120 steps without finishing.'],
+};
+
 /** Only canonical, non-reflective public messages are allowed across a boundary. */
 export const publicErrorSchema = publicErrorObjectSchema.superRefine((value, context) => {
   const definition = PUBLIC_ERROR_DEFINITIONS[value.code];
   if (
-    value.message !== definition.message ||
+    (value.message !== definition.message &&
+      !(RETIRED_MESSAGES[value.code]?.includes(value.message) ?? false)) ||
     value.retryable !== definition.retryable ||
     value.action !== ('action' in definition ? definition.action : undefined)
   ) {
