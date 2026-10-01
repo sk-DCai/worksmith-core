@@ -21,6 +21,7 @@ import type { TimelineProjection } from '../projection/timeline-projection.js';
 import type { TranscriptProjectionPort } from '../projection/transcript-projection.js';
 import type { TranscriptSummaryPort } from '../projection/transcript-summary-port.js';
 import type { Result } from '../shared/result.js';
+import type { AgentProvider } from './agent-runtime-port.js';
 import type { AssembledPart, InboundAttachment } from './attachment-parts.js';
 import type { CapabilityEpoch } from './capability-epoch.js';
 import type { PromptBuilder } from './prompt-builder-types.js';
@@ -633,25 +634,8 @@ export interface Suspension {
   getSuspension(): Promise<SuspensionInfo | null>;
 }
 
+export type { AgentProvider, AgentRuntimeSnapshot } from './agent-runtime-port.js';
 export type { SkillContextProvider } from './skill-context-port.js';
-
-export interface AgentProvider {
-  loadAgentRuntimeConfig(input: { readonly agentId: string }): Promise<AgentRuntimeSnapshot>;
-}
-
-export interface AgentRuntimeSnapshot {
-  readonly agentId: string;
-  readonly displayName?: string;
-  readonly defaultModelId?: string;
-  /**
-   * The agent's configured instructions — the durable `agents.persona` column
-   * that `Agent → Configure` presents as "the instructions it follows". Absent
-   * when the agent has none; the prompt then carries no persona section.
-   */
-  readonly persona?: string;
-  /** The app's own guidance (never the user's words): stated outside the persona heading. */
-  readonly guidance?: string;
-}
 
 export interface DesignSystemProvider {
   loadDesignSystem(input: {

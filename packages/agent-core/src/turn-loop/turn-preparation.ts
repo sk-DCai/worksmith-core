@@ -119,7 +119,7 @@ export async function prepareAgentTurn(input: {
   // the same `validation` refusal below), so hoisting it cannot turn a turn that
   // runs today into one that fails.
   const agentSnapshot = await safeCall(input.ports.logger, 'agent.loadAgentRuntimeConfig', () =>
-    input.ports.agent.loadAgentRuntimeConfig({ agentId: input.turn.agentId })
+    input.ports.agent.loadAgentRuntimeConfig({ agentId: input.turn.agentId, runId: input.runId })
   );
   const modelResult = resolveModelHint(input.turn, agentSnapshot, input.ports.logger);
   if (!modelResult.ok) return modelResult;

@@ -513,3 +513,27 @@ describe('re-preparing a turn after an approval resume (L4-3b)', () => {
     }
   });
 });
+
+// POSTURE-PROMPT-1: the agent's guidance describes the run being prepared, so the
+// port is asked about that run, not only about the agent.
+describe('the agent runtime config is read for this run', () => {
+  it('passes the run id along with the agent id', async () => {
+    const asked: unknown[] = [];
+    const result = await prepareAgentTurn({
+      turn: turn({ agentRunId: 'runtime-run-7' }),
+      ports: ports({
+        agent: {
+          loadAgentRuntimeConfig: async (input) => {
+            asked.push(input);
+            return { agentId: 'agent-1' };
+          },
+        },
+      }),
+      digestLimit: 5,
+      runId: 'runtime-run-7',
+      now: () => MONDAY_AFTERNOON,
+    });
+    expect(result.ok).toBe(true);
+    expect(asked).toEqual([{ agentId: 'agent-1', runId: 'runtime-run-7' }]);
+  });
+});
