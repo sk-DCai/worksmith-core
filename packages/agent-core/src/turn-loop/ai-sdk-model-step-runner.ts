@@ -60,6 +60,7 @@ import {
   type RunLifecycleState,
 } from './run-lifecycle-normalizer.js';
 import { settledStepsReplay } from './settled-steps-replay.js';
+import { createStallWindows } from './stall-windows.js';
 import { suppressedGenerationMiddleware } from './suppressed-generation-middleware.js';
 import {
   agentIdFromRuntimeContext,
@@ -144,6 +145,8 @@ export interface CreateAiSdkModelStepRunnerOptions {
    * connection, which is why the two windows differ.
    */
   readonly firstChunkTimeoutMs?: number;
+  /** The silence window while a tool input is open (see `stall-windows.ts`). */
+  readonly toolInputStallTimeoutMs?: number;
   /**
    * The attempt-boundary spend checkpoint. Reserved before the credential lease
    * and settled once, on every exit path, by {@link openAttemptReservation}.
@@ -164,19 +167,6 @@ export interface CreateAiSdkModelStepRunnerOptions {
   /** L5-6: `inspect_output`'s pictures, attached after its results on dispatch only. */
   readonly toolOutputImages?: Pick<ToolOutputImageStore, 'get' | 'delete'>;
 }
-
-/** Generous default: any live generation emits chunks far more often. */
-export const DEFAULT_STALL_TIMEOUT_MS = 120_000;
-
-/**
- * Pre-first-chunk default. Deliberately much larger than the between-chunk
- * window: nothing has been observed yet, so silence here is expected rather
- * than diagnostic, while a dead socket is still bounded instead of hanging the
- * run forever. 600 s is 2× the 277.7 s pre-first-chunk silence of a step that
- * still completed during a provider latency window on 2026-09-28 07:29–07:58
- * UTC (RT-1; run-2026-09-24/evidence/RT-1/).
- */
-export const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 600_000;
 
 /** Locked to the protocol's canonical, non-reflective UI error strings. */
 export const SAFE_UI_CHUNK_ERROR_TEXT = {
@@ -661,8 +651,7 @@ async function dispatchModelStep(
     : null;
   let trustedLifecycleFailure: Error | null = null;
   const toolApproval = buildToolApprovalOption(options.toolApproval, input);
-  const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
-  const firstChunkTimeoutMs = options.firstChunkTimeoutMs ?? DEFAULT_FIRST_CHUNK_TIMEOUT_MS;
+  const windows = createStallWindows(options);
   let stallFailure: ModelDispatchError | null = null;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let rejectOnStall: ((failure: ModelDispatchError) => void) | null = null;
@@ -676,8 +665,9 @@ async function dispatchModelStep(
     if (stallTimer !== null) clearTimeout(stallTimer);
     // Every arm re-reads the window. `sawChunk` is a one-way latch set by
     // the first chunk of real model output, so the long allowance covers
-    // the pre-first-token phase and can never extend a mid-stream gap.
-    const windowMs = sawChunk ? stallTimeoutMs : firstChunkTimeoutMs;
+    // the pre-first-token phase and can never extend a mid-stream gap. An
+    // open tool input takes its own, longer window until it completes.
+    const windowMs = windows.windowMs(sawChunk);
     stallTimer = setTimeout(() => {
       stallTimer = null;
       const failure = new ModelStreamStallError(windowMs);
@@ -799,6 +789,7 @@ async function dispatchModelStep(
         sawChunk = true;
         onModelContent();
       }
+      windows.observe(rawChunk);
       armStallTimer();
     }
   );

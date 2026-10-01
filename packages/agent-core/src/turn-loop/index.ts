@@ -1,8 +1,6 @@
 export {
   type CreateAiSdkModelStepRunnerOptions,
   createAiSdkModelStepRunner,
-  DEFAULT_FIRST_CHUNK_TIMEOUT_MS,
-  DEFAULT_STALL_TIMEOUT_MS,
   SAFE_UI_CHUNK_ERROR_TEXT,
   type ToolApprovalQuery,
   type ToolApprovalResolver,
@@ -248,6 +246,7 @@ export {
   sourceFailoverEligibility,
   sourceFailoverLogReason,
 } from './source-failover.js';
+export { DEFAULT_FIRST_CHUNK_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from './stall-windows.js';
 export { SUSPENDED_TOOL_REFUSAL } from './suspension-refusal.js';
 export { estimateMessageTokens } from './token-estimate.js';
 export { registerToolSchemaSemanticIdentity } from './tool-definition-fingerprint.js';
