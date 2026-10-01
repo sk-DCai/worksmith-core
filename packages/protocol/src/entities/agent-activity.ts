@@ -106,6 +106,14 @@ export const agentActivityEntrySchema = z
     verb: z.string().min(1).max(AGENT_ACTIVITY_LIMITS.verbCharacters),
     /** What it happened to: a path, a tool name, a conversation. */
     target: z.string().min(1).max(AGENT_ACTIVITY_LIMITS.targetCharacters),
+    /**
+     * The whole of `target` as a person may see it, when that differs from
+     * `target`: a home folder's path from the home folder down
+     * (`~/Documents/leads.csv`, never `/Users/priya/…`). Absent when `target`
+     * already is its own display form. The Log's hover reads this, never the
+     * raw path (FOOTPRINT-HOVER-1).
+     */
+    targetDisplay: z.string().min(1).max(AGENT_ACTIVITY_LIMITS.targetCharacters).optional(),
     detail: z.string().max(AGENT_ACTIVITY_LIMITS.detailCharacters).nullable(),
     status: agentActivityStatusSchema.nullable(),
     /**
