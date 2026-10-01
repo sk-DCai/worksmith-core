@@ -72,6 +72,18 @@ export const effectiveAccessScopeSchema = z
     /** What a person calls it (the granted path, the app, the capability). */
     label: z.string().min(1),
     /**
+     * A FOLDER scope's granted path as a person may see it, when that differs:
+     * from the home folder down (`~/Design`). Absent when the path names no
+     * one's home, and for every other kind. Painted in place of `label`
+     * (FOOTPRINT-HOVER-4).
+     */
+    pathDisplay: z.string().min(1).optional(),
+    /**
+     * The folder's NAME beside `pathDisplay`: the last segment of the real path,
+     * or `~` exactly when it IS a home folder (FOOTPRINT-HOVER-2 v1.2).
+     */
+    labelDisplay: z.string().min(1).optional(),
+    /**
      * The literal target the evaluator was asked about. Stated rather than
      * implied: a read model that reported an effect without naming what it is an
      * effect ON would be unverifiable, and this is the field that lets any

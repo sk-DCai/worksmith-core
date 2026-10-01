@@ -51,7 +51,20 @@ export const folderGrantSchema = z
   .object({
     id: idSchema,
     agentId: idSchema,
+    /** The real folder: what the gate enforces and a narrowing or revoke names. */
     path: z.string().min(1),
+    /**
+     * `path` as a person may see it, when that differs: a home folder's path
+     * from the home folder down (`~/Documents`, never `/home/priya/…`). Absent
+     * when `path` names no one's home. The folder access list and the Log's
+     * "Allowed by" line paint this, never the raw path (FOOTPRINT-HOVER-4).
+     */
+    pathDisplay: z.string().min(1).optional(),
+    /**
+     * The folder's NAME beside `pathDisplay`: the last segment of the real path,
+     * or `~` exactly when it IS a home folder (FOOTPRINT-HOVER-2 v1.2).
+     */
+    labelDisplay: z.string().min(1).optional(),
     read: z.boolean(),
     write: z.boolean(),
     grantedAt: isoTimestampSchema,
