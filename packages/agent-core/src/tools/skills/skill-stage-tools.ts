@@ -48,14 +48,35 @@ const unavailable = () => ({
 });
 
 /**
- * The script is listed and staging it failed. TOOL-ERRORS-1: this shared the
- * sentence above, which named no cause and said nothing about trying again.
+ * The script is listed and failed before the runner was asked to copy it (it
+ * would not read, or its bytes failed their check). TOOL-ERRORS-1: this shared
+ * the sentence above, which named no cause and said nothing about trying again.
  */
 const notStaged = () => ({
   ok: false as const,
   reason: 'stage_failed' as const,
   note: 'That script could not be staged just now, so nothing was copied. Try once more; if it fails again, carry on without it.',
 });
+
+/**
+ * The runner was asked to copy and did not confirm it. The copy may have
+ * landed (a close that failed after the sync), whole or not, and the runner
+ * creates the file exclusively, so a second stage is refused (CX-1143 CWN1).
+ */
+const unconfirmed = () => ({
+  ok: false as const,
+  reason: 'stage_unconfirmed' as const,
+  note: 'Staging that script could not be confirmed: a copy may already be in scratch, possibly incomplete, and staging it again will be refused. Do not run it or stage it again; carry on without it, or tell the person if the task needs it.',
+});
+
+/** The call's result, or null when it throws or rejects (its text is never read). */
+async function settled<T>(call: () => Promise<T>): Promise<T | null> {
+  try {
+    return await call();
+  } catch {
+    return null;
+  }
+}
 
 /** The catalogue selects bytes; the runner alone can create the scratch file. */
 export function buildSkillStageTools(context: SkillStageToolContext): ToolSet {
@@ -67,44 +88,36 @@ export function buildSkillStageTools(context: SkillStageToolContext): ToolSet {
         inputSchema: skillStageInputSchema,
         async execute(raw) {
           const parsed = skillStageInputSchema.safeParse(raw);
-          if (!parsed.success || !context.catalogue.readAttachedFile) return unavailable();
+          const readAttachedFile = context.catalogue.readAttachedFile?.bind(context.catalogue);
+          if (!parsed.success || !readAttachedFile) return unavailable();
           const { name, path } = parsed.data;
-          try {
-            const read = await context.catalogue.readAttachedFile({
-              ...context.scope(),
-              name,
-              path,
-            });
-            if (read.status === 'unreadable') return notStaged();
-            if (read.status !== 'available') return unavailable();
-            const { file } = read;
-            if (
-              file.path !== path ||
-              !(file.bytes instanceof Uint8Array) ||
-              file.size !== file.bytes.byteLength ||
-              file.size > 1024 * 1024 ||
-              !/^sha256:[a-f0-9]{64}$/u.test(file.sha256) ||
-              !/^sha256:[a-f0-9]{64}$/u.test(file.folderHash) ||
-              `sha256:${createHash('sha256').update(file.bytes).digest('hex')}` !== file.sha256
-            )
-              return notStaged();
-            const staged = await context.stage({
-              name,
-              path,
-              bytes: file.bytes,
-              sha256: file.sha256,
-            });
-            const folder = name.slice(name.indexOf(':') + 1);
-            if (staged.scratchPath !== `skills/${folder}/${path}`) return notStaged();
-            return {
-              ok: true as const,
-              scratchPath: staged.scratchPath,
-              sha256: file.sha256,
-              folderHash: file.folderHash,
-            };
-          } catch {
+          const read = await settled(() => readAttachedFile({ ...context.scope(), name, path }));
+          if (read === null || read.status === 'unreadable') return notStaged();
+          if (read.status !== 'available') return unavailable();
+          const { file } = read;
+          if (
+            file.path !== path ||
+            !(file.bytes instanceof Uint8Array) ||
+            file.size !== file.bytes.byteLength ||
+            file.size > 1024 * 1024 ||
+            !/^sha256:[a-f0-9]{64}$/u.test(file.sha256) ||
+            !/^sha256:[a-f0-9]{64}$/u.test(file.folderHash) ||
+            `sha256:${createHash('sha256').update(file.bytes).digest('hex')}` !== file.sha256
+          )
             return notStaged();
-          }
+          // From here the runner may have written the file: a failure is unconfirmed.
+          const staged = await settled(() =>
+            context.stage({ name, path, bytes: file.bytes, sha256: file.sha256 })
+          );
+          const folder = name.slice(name.indexOf(':') + 1);
+          if (staged === null || staged.scratchPath !== `skills/${folder}/${path}`)
+            return unconfirmed();
+          return {
+            ok: true as const,
+            scratchPath: staged.scratchPath,
+            sha256: file.sha256,
+            folderHash: file.folderHash,
+          };
         },
       }),
       {

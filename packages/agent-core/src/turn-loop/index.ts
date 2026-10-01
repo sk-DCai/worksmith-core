@@ -256,6 +256,7 @@ export {
   type ToolEffectExecuteOptions,
   toolEffectExecutionContextKey,
 } from './tool-execution-context.js';
+export { nextStepForToolFailure } from './tool-failure-next-steps.js';
 export { toolOperationId } from './tool-operation-identity.js';
 export type { ToolOutputsPort } from './tool-outputs-port.js';
 export {

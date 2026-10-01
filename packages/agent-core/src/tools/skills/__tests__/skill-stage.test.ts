@@ -86,4 +86,32 @@ describe('skill.stage tool', () => {
     expect(result).toMatchObject({ ok: false, reason: 'stage_failed' });
     expect(JSON.stringify(result)).toContain('Try once more');
   });
+
+  // CX-1143 CWN1: once the runner was asked to copy, a failure may come after
+  // the bytes landed (a close that fails after the sync). "Nothing was copied,
+  // try once more" was then untrue, and the retry hits the exclusive create.
+  it.each([
+    ['the runner refuses the copy', () => stage.mockRejectedValueOnce(new Error('close failed'))],
+    [
+      'the runner reports another scratch path',
+      () => stage.mockResolvedValueOnce({ scratchPath: 'skills/other/scripts/prepare.py' }),
+    ],
+  ])('says staging could not be confirmed when %s', async (_name, arrange) => {
+    arrange();
+    const result = await execute({ name, path });
+    expect(result).toEqual({
+      ok: false,
+      reason: 'stage_unconfirmed',
+      note: 'Staging that script could not be confirmed: a copy may already be in scratch, possibly incomplete, and staging it again will be refused. Do not run it or stage it again; carry on without it, or tell the person if the task needs it.',
+    });
+  });
+
+  it('still says a check that failed before any copy is worth one more try', async () => {
+    readAttachedFile.mockRejectedValueOnce(new Error('catalogue busy'));
+    stage.mockClear();
+    const result = await execute({ name, path });
+    expect(result).toMatchObject({ ok: false, reason: 'stage_failed' });
+    expect(JSON.stringify(result)).toContain('nothing was copied. Try once more');
+    expect(stage).not.toHaveBeenCalled();
+  });
 });
