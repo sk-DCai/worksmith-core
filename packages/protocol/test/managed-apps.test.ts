@@ -241,7 +241,11 @@ const wireCases = [
   ['managedAppsFileDownloadRequestSchema', { receipt: serverIds.mad }],
 ] as const;
 
-const schemaByName = (name: string) => (managed as unknown as Record<string, z.ZodType>)[name];
+const schemaByName = (name: string): z.ZodType => {
+  const schema = (managed as unknown as Record<string, z.ZodType>)[name];
+  if (!schema) throw new Error(`Missing managed apps schema: ${name}`);
+  return schema;
+};
 
 describe('MA-3a managed apps wire additions', () => {
   it.each(wireCases)('%s accepts its documented shape and is exported by name', (name, value) => {
