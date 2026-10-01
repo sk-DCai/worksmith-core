@@ -1,26 +1,35 @@
 // What follows a model step: ONE pure rule for the two seams that decide it.
 //
-// Today two places read the same step and decide what happens next. The step
-// runner (`ai-sdk-model-step-runner.ts`) decides whether to SEAL the run's
-// message with its own `finish` chunk, because `finish(tool-calls)` is
-// normalized away and a turn that ends on a tool step would otherwise leave the
-// message open. The turn loop (`run-agent-turn.ts`, with `turn-step-outcome.ts`)
-// decides the durable checkpoint and whether to continue, suspend, yield,
-// complete or fail. Each reads the step through its own copy of the logic, so
-// the two can drift. This module states the decision once, over the facts both
-// already derive, so both seams can share it (RD-2 adopts it; nothing calls it
-// yet).
+// Two places read the same step and decide what happens next. The step runner
+// (`ai-sdk-model-step-runner.ts`) decides whether to SEAL the run's message with
+// its own `finish` chunk, because `finish(tool-calls)` is normalized away and a
+// turn that ends on a tool step would otherwise leave the message open. The turn
+// loop (`run-agent-turn.ts`) decides the durable checkpoint and whether to
+// continue, suspend, yield, complete or fail. Each used to read the step through
+// its own copy of the logic, so the two could drift. This module states the
+// decision once, over the facts both derive, and both seams ask it (RD-2): the
+// runner through `runner-step-state.ts`, the loop through `loop-step-decision.ts`.
+// The runner sees fewer facts (no guards, judge, cancellation or suspension
+// port), so its answer is the rule's answer for what it can see; when the loop's
+// fuller answer ends a tool step with an error, `open-message-seal.ts` closes
+// the message the runner left open (RUN-END-1).
 //
 // PURE: no I/O, no clock, no guard state. Facts that come from I/O or from
 // stateful guards (the progress judge, the empty-response and repetition
-// guards, cancellation, the suspension port) are INPUTS. The site map, with
+// guards, cancellation, the suspension port) are INPUTS. The stateful guards
+// must only be consulted when the rule would read them, so the rule also says
+// when that is ({@link reachesGuards}, {@link asksJudge}). The site map, with
 // file:line for every branch this mirrors, is
-// run-2026-09-24/evidence/RD-1/decision-map.md; the rows where the two seams
-// disagree today are marked there and in the table tests, with the proposed
-// answer this rule gives.
+// run-2026-09-24/evidence/RD-1/decision-map.md (re-mapped for RD-2 in
+// evidence/RD-2/plan.md); the table tests mark the rows that differed and how
+// each was ruled.
 
 import type { FinishReason } from 'ai';
 
+import type {
+  ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
+  AttemptSpendRefusal,
+} from './attempt-spend-checkpoint.js';
 import type { stallTurnErrorKind } from './failed-dispatch.js';
 import type { RunAgentTurnErrorKind } from './turn-error-types.js';
 import type { SuspensionInfo } from './types.js';
@@ -83,6 +92,9 @@ export interface ApprovalReplayState extends CompletedStepFacts {
   readonly resumeYieldSettled: boolean;
 }
 
+/** The kind a refused spend reservation fails under, as the spend checkpoint names it. */
+type SpendRefusalTurnError = (typeof ATTEMPT_SPEND_REFUSAL_TURN_ERROR)[AttemptSpendRefusal];
+
 /** Why a dispatch threw, as the loop's catch tells the causes apart. */
 export type DispatchFailure =
   | { readonly cause: 'usage-fragment-limit' }
@@ -90,13 +102,7 @@ export type DispatchFailure =
   | { readonly cause: 'ambiguous-effect' }
   | { readonly cause: 'tool-lifecycle' }
   | { readonly cause: 'stall'; readonly turnError: ReturnType<typeof stallTurnErrorKind> }
-  | {
-      readonly cause: 'spend-refused';
-      readonly turnError: Extract<
-        RunAgentTurnErrorKind,
-        'spend_ceiling_reached' | 'workspace_suspended' | 'model_unpriced' | 'validation'
-      >;
-    }
+  | { readonly cause: 'spend-refused'; readonly turnError: SpendRefusalTurnError }
   | { readonly cause: 'other' };
 
 export interface FailedDispatchState {
@@ -157,13 +163,14 @@ export type AfterFailedDispatch =
   | { readonly next: 'suspend'; readonly suspension: 'ambiguous_effect' }
   | {
       readonly next: 'fail';
-      readonly error: Exclude<
-        | 'model_usage_fragment_limit'
-        | 'tool_lifecycle_failed'
-        | ReturnType<typeof stallTurnErrorKind>
-        | Extract<DispatchFailure, { cause: 'spend-refused' }>['turnError'],
-        'model_outcome_unknown'
-      >;
+      readonly error:
+        | Exclude<
+            | 'model_usage_fragment_limit'
+            | 'tool_lifecycle_failed'
+            | ReturnType<typeof stallTurnErrorKind>,
+            'model_outcome_unknown'
+          >
+        | SpendRefusalTurnError;
     }
   /** Hand to the recovery policy: transport retry, overflow compaction, failover or backoff. */
   | { readonly next: 'recover' };
@@ -193,14 +200,57 @@ function yieldedToPerson(state: CompletedStepState): boolean {
   }
 }
 
-/** The first guard that stops a step no other reason already ended, in the loop's order. */
-function guardTrip(state: CompletedStepState, toolCallsFinish: boolean): StepFailureKind | null {
+function finishReasonOf(state: CompletedStepState): FinishReason {
+  return state.kind === 'live-step' ? state.finishReason : 'tool-calls';
+}
+
+/** What ends a step before any guard is read: a suspension, an unresolved tool step, a yield. */
+function endingBeforeGuards(state: CompletedStepState): StepDisposition | null {
+  const toolCallsFinish = finishReasonOf(state) === 'tool-calls';
+  // A suspension is not a failure, so it wins over the finish reason and the tools.
+  if (state.suspension !== null) {
+    return {
+      next: 'suspend',
+      suspension: state.suspension,
+      seal: toolCallsFinish ? 'open' : 'provider',
+    };
+  }
+  if (toolCallsFinish && !settled(state.toolCalls)) {
+    return { next: 'fail', error: 'tool_calls_unresolved', seal: 'error' };
+  }
+  if (yieldedToPerson(state)) return { next: 'yield', seal: toolCallsFinish ? 'stop' : 'provider' };
+  return null;
+}
+
+/** The failure budget, then the content guards, in the loop's order; the judge comes after. */
+function guardBeforeJudge(state: CompletedStepState): StepFailureKind | null {
   if (state.toolFailureLimitReached) return 'tool_failures_exceeded';
   // An approval replay only settles a step already generated, so the content
   // guards never see it twice.
-  const content = state.kind === 'live-step' ? state.contentGuard : null;
-  if (content !== null) return content;
-  return toolCallsFinish && state.judgedNoProgress ? 'no_progress_judged' : null;
+  return state.kind === 'live-step' ? state.contentGuard : null;
+}
+
+/**
+ * Whether the step reaches the guards: no suspension, unresolved tool step or
+ * yield ended it first. The content guards and the judge keep history, so a
+ * caller consults them only when this is true.
+ */
+export function reachesGuards(state: CompletedStepState): boolean {
+  return endingBeforeGuards(state) === null;
+}
+
+/**
+ * Whether the progress judge is asked: only a step that reaches the guards and
+ * would continue the turn (`tool-calls`), and only when neither the failure
+ * budget nor a content guard already stopped it. The judge can end the turn; it
+ * can never keep a stopped one going.
+ */
+export function asksJudge(state: CompletedStepState): boolean {
+  return (
+    finishReasonOf(state) === 'tool-calls' &&
+    reachesGuards(state) &&
+    guardBeforeJudge(state) === null
+  );
 }
 
 function finishDisposition(finishReason: FinishReason, atStepLimit: boolean): StepDisposition {
@@ -223,41 +273,41 @@ function finishDisposition(finishReason: FinishReason, atStepLimit: boolean): St
   }
 }
 
-function completedDisposition(state: CompletedStepState): StepDisposition {
-  const finishReason = state.kind === 'live-step' ? state.finishReason : 'tool-calls';
+/**
+ * What a completed step commits and how its message is sealed: everything but
+ * cancellation, which the loop reads after the commit and which never changes
+ * the commit ({@link AfterCompletedStep}).
+ */
+export function stepDisposition(state: CompletedStepState): StepDisposition {
+  const ending = endingBeforeGuards(state);
+  if (ending !== null) return ending;
+  const finishReason = finishReasonOf(state);
   const toolCallsFinish = finishReason === 'tool-calls';
-  // A suspension is not a failure, so it wins over the finish reason and the tools.
-  if (state.suspension !== null) {
-    return {
-      next: 'suspend',
-      suspension: state.suspension,
-      seal: toolCallsFinish ? 'open' : 'provider',
-    };
-  }
-  if (toolCallsFinish && !settled(state.toolCalls)) {
-    return { next: 'fail', error: 'tool_calls_unresolved', seal: 'error' };
-  }
-  if (yieldedToPerson(state)) return { next: 'yield', seal: toolCallsFinish ? 'stop' : 'provider' };
-  const trip = guardTrip(state, toolCallsFinish);
+  const trip =
+    guardBeforeJudge(state) ??
+    (toolCallsFinish && state.judgedNoProgress ? 'no_progress_judged' : null);
   if (trip !== null)
     return { next: 'fail', error: trip, seal: toolCallsFinish ? 'error' : 'provider' };
   return finishDisposition(finishReason, state.atStepLimit);
 }
 
 function afterCompletedStep(state: CompletedStepState): AfterCompletedStep {
-  const disposition = completedDisposition(state);
+  const disposition = stepDisposition(state);
   if (disposition.next === 'fail' || !state.cancelRequested) return disposition;
   return { next: 'cancelled', after: disposition };
 }
 
-function afterFailedDispatch(state: FailedDispatchState): AfterFailedDispatch {
-  const { failure } = state;
-  // The loop's own guard fails the turn before it looks at cancellation.
-  if (failure.cause === 'usage-fragment-limit') {
-    return { next: 'fail', error: 'model_usage_fragment_limit' };
-  }
-  if (state.cancelRequested) return { next: 'cancelled' };
+/**
+ * What a failed dispatch's cause leads to, once cancellation is ruled out. A
+ * fragment-limit failure is the loop's own guard and fails before cancellation
+ * is even read.
+ */
+export function failedDispatchDisposition(
+  failure: DispatchFailure
+): Exclude<AfterFailedDispatch, { readonly next: 'cancelled' }> {
   switch (failure.cause) {
+    case 'usage-fragment-limit':
+      return { next: 'fail', error: 'model_usage_fragment_limit' };
     case 'interrupted-delivery':
       return { next: 'uncertain' };
     case 'ambiguous-effect':
@@ -275,6 +325,14 @@ function afterFailedDispatch(state: FailedDispatchState): AfterFailedDispatch {
     default:
       return assertNever(failure);
   }
+}
+
+function afterFailedDispatch(state: FailedDispatchState): AfterFailedDispatch {
+  const { failure } = state;
+  if (failure.cause === 'usage-fragment-limit' || !state.cancelRequested) {
+    return failedDispatchDisposition(failure);
+  }
+  return { next: 'cancelled' };
 }
 
 /** What follows a model step: the one decision the runner and the turn loop must share. */
