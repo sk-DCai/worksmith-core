@@ -122,6 +122,24 @@ export function defaultEffortFor(
   return undefined;
 }
 
+/**
+ * The options a run's descriptor records: the given options, plus the route's
+ * default effort when the route has one and the options name none. The Bedrock
+ * transport sends that default anyway (`bedrockRequiredProviderOptions`), so
+ * writing it here changes no request; it makes the record name the effort that
+ * went out (EFFORT-DESCRIPTOR-1). Every other route's options come back as given.
+ */
+export function withRouteDefaultEffort(
+  providerId: string,
+  modelId: string,
+  options: ProviderOptions
+): ProviderOptions {
+  const effort = defaultEffortFor(providerId, modelId);
+  if (effort === undefined || ('reasoningEffort' in options && options.reasoningEffort))
+    return options;
+  return { ...options, reasoningEffort: effort };
+}
+
 /** Only the GPT-6 Sol Bedrock route accepts this model-specific option. */
 export const bedrockSolProviderOptionsSchema = commonProviderOptionsSchema
   .extend({

@@ -6,6 +6,7 @@ import {
   mapEffortToProviderOption,
   providerDescriptorSchema,
   providerSelectionSchema,
+  withRouteDefaultEffort,
 } from '../src/index.js';
 
 describe('Bedrock Sol model-specific effort boundary', () => {
@@ -72,5 +73,35 @@ describe('defaultEffortFor', () => {
     ['anthropic', 'claude-opus-5-5', undefined],
   ] as const)('%s %s defaults to %s', (providerId, modelId, effort) => {
     expect(defaultEffortFor(providerId, modelId)).toBe(effort);
+  });
+});
+
+// EFFORT-DESCRIPTOR-1: a run's record names the effort its route sends by default.
+describe('withRouteDefaultEffort', () => {
+  it.each([
+    ['global.anthropic.claude-opus-5-5', 'medium'],
+    ['us.openai.gpt-6-sol', 'high'],
+  ] as const)('writes the default the %s route sends', (modelId, effort) => {
+    const options = { maxOutputTokens: 1024 };
+    expect(withRouteDefaultEffort('bedrock', modelId, options)).toEqual({
+      maxOutputTokens: 1024,
+      reasoningEffort: effort,
+    });
+    expect(options).toEqual({ maxOutputTokens: 1024 });
+  });
+  it('keeps an effort the selection already names', () => {
+    const options = { reasoningEffort: 'low' as const };
+    expect(withRouteDefaultEffort('bedrock', 'global.anthropic.claude-opus-5-5', options)).toBe(
+      options
+    );
+  });
+  it.each([
+    ['bedrock', 'us.anthropic.claude-opus-5'],
+    ['bedrock', 'us.openai.gpt-5.6-sol'],
+    ['worksmith-managed', 'global.anthropic.claude-opus-5-5'],
+    ['anthropic', 'claude-opus-5-5'],
+  ] as const)('leaves %s %s, which has no route default, as given', (providerId, modelId) => {
+    const options = {};
+    expect(withRouteDefaultEffort(providerId, modelId, options)).toBe(options);
   });
 });
