@@ -29,6 +29,22 @@ export * from './folder-artifact.js';
 export * from './footprint.js';
 export * from './groups.js';
 export * from './inference-source.js';
+export {
+  MANAGED_APPS_EXECUTE_MAX_BYTES,
+  MANAGED_APPS_RESULT_MAX_BYTES,
+  type ManagedAppsErrorBody,
+  type ManagedAppsExecuteRequest,
+  type ManagedAppsExecuteResponse,
+  type ManagedAppsListResponse,
+  type ManagedAppTool,
+  type ManagedAppToolkit,
+  managedAppsErrorSchema,
+  managedAppsExecuteRequestSchema,
+  managedAppsExecuteResponseSchema,
+  managedAppsListResponseSchema,
+  managedAppToolkitSchema,
+  managedAppToolSchema,
+} from './managed-apps.js';
 export * from './managed-attempt.js';
 export * from './managed-catalogue.js';
 export * from './media-signatures.js';
