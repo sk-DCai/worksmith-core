@@ -171,6 +171,11 @@ const REFUSALS: Readonly<Record<CodeRunRefusedError['reason'], RefusalAdvice>> =
     note: 'Another job in this task is still running. Publishing waits until it finishes.',
     retryAllowed: false,
   },
+  // The same bytes fail the same way, so only a different file can succeed.
+  workbook_not_prepared: {
+    note: "Nothing was published: Worksmith couldn't open this workbook to recalculate its formulas, and publishing the same file again fails the same way. Build it again more simply (without charts, images or comments) and publish the new file, or write the workbook with fs.write_sheet. If neither works, tell the person.",
+    retryAllowed: false,
+  },
 };
 
 /** A failed install whose kind is known: only a download that kept failing is worth retrying. */

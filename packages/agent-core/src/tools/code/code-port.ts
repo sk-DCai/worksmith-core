@@ -47,7 +47,11 @@ export class CodeRunRefusedError extends Error {
       // it; the check runs before any write, so nothing was published (CL-470).
       | 'target_conflict'
       /** The run has no C1 episode: another job in the task is live (CL-291). */
-      | 'publication_waits_for_job',
+      | 'publication_waits_for_job'
+      // code.publish couldn't prepare a workbook's final bytes (LibreOffice failed to
+      // recalculate it, CL-234): nothing was admitted, and the same file fails the
+      // same way again (PUBLISH-REFUSAL-1).
+      | 'workbook_not_prepared',
     /** Only with `toolchain_unavailable`, and only when the kind is known. */
     readonly installFailure?: ToolchainInstallFailure
   ) {

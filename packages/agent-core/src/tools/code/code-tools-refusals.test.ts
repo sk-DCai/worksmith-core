@@ -106,6 +106,22 @@ describe('a failed first-use install says what kind of failure it was', () => {
   });
 });
 
+// PUBLISH-REFUSAL-1: a workbook that can't be prepared fails the same way on every
+// retry, so it is not the generic "may retry" refusal.
+describe('a code.publish refusal with a known cause says why and what to try next', () => {
+  it('workbook_not_prepared', async () => {
+    const refusal = new CodeRunRefusedError('workbook_not_prepared');
+    const publish = { path: 'out/leads.xlsx', target: '/granted/Leads by Region.xlsx' };
+    expect(await modelSees(refusingRun(refusal), 'code.publish', publish)).toEqual({
+      ok: false,
+      reason: 'refused',
+      refusal: 'workbook_not_prepared',
+      retryAllowed: false,
+      note: "Nothing was published: Worksmith couldn't open this workbook to recalculate its formulas, and publishing the same file again fails the same way. Build it again more simply (without charts, images or comments) and publish the new file, or write the workbook with fs.write_sheet. If neither works, tell the person.",
+    });
+  });
+});
+
 describe('invalid code tool arguments name the argument, never its value', () => {
   it('names the failing path for code.publish', async () => {
     const narrowed = z.object({ path: z.string().regex(/^[a-z]+$/u) }).strict();
