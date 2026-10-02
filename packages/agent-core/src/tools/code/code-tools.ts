@@ -173,7 +173,7 @@ const REFUSALS: Readonly<Record<CodeRunRefusedError['reason'], RefusalAdvice>> =
   },
   // The same bytes fail the same way, so only a different file can succeed.
   workbook_not_prepared: {
-    note: "Nothing was published: Worksmith couldn't open this workbook to recalculate its formulas, and publishing the same file again fails the same way. Build it again more simply (without charts, images or comments) and publish the new file, or write the workbook with fs.write_sheet. If neither works, tell the person.",
+    note: "Nothing was published: Worksmith couldn't open this workbook to recalculate its formulas, and publishing the same file again fails the same way. Check the script saved a valid .xlsx, build it again more simply and publish the new file, or write the workbook with fs.write_sheet. If neither works, tell the person.",
     retryAllowed: false,
   },
 };

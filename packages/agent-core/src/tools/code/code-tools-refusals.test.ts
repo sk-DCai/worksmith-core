@@ -117,7 +117,7 @@ describe('a code.publish refusal with a known cause says why and what to try nex
       reason: 'refused',
       refusal: 'workbook_not_prepared',
       retryAllowed: false,
-      note: "Nothing was published: Worksmith couldn't open this workbook to recalculate its formulas, and publishing the same file again fails the same way. Build it again more simply (without charts, images or comments) and publish the new file, or write the workbook with fs.write_sheet. If neither works, tell the person.",
+      note: "Nothing was published: Worksmith couldn't open this workbook to recalculate its formulas, and publishing the same file again fails the same way. Check the script saved a valid .xlsx, build it again more simply and publish the new file, or write the workbook with fs.write_sheet. If neither works, tell the person.",
     });
   });
 });
