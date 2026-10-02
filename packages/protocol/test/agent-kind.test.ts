@@ -59,3 +59,11 @@ describe('agent kind schema', () => {
     expect(agentKindSchema.safeParse({ ...website, apps: ['../gmail'] }).success).toBe(false);
   });
 });
+
+describe('a kind’s effort (EFFORT-TIDY-1)', () => {
+  it.each(['high', 'extra-high', 'ultra'])('refuses %s, above what the product runs', (effort) => {
+    expect(
+      agentKindSchema.safeParse({ ...website, model: { modelId: 'gpt-6-sol', effort } }).success
+    ).toBe(false);
+  });
+});

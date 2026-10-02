@@ -9,6 +9,7 @@ import {
   productEffort,
   providerDescriptorSchema,
   withinProductEffort,
+  withRunEffort,
 } from '../src/index.js';
 
 /**
@@ -106,5 +107,23 @@ describe('effortWithin: a saved effort on a model’s ladder', () => {
       'medium',
       'medium',
     ]);
+  });
+});
+
+describe('withRunEffort records what is sent (EFFORT-TIDY-1)', () => {
+  it.each([
+    ['global.anthropic.claude-opus-5-5', 'high'],
+    ['us.openai.gpt-6-sol', 'xhigh'],
+    ['us.openai.gpt-6-sol', 'max'],
+  ] as const)('records medium when a start on %s names %s', (modelId, reasoningEffort) => {
+    expect(withRunEffort('bedrock', modelId, { reasoningEffort }, 'medium')).toEqual({
+      reasoningEffort: 'medium',
+    });
+  });
+
+  it('records medium’s budget when a start names a larger one', () => {
+    expect(
+      withRunEffort('anthropic', 'claude-sonnet-4-5', { reasoningBudgetTokens: 65_536 }, 'medium')
+    ).toEqual({ reasoningBudgetTokens: 8_192 });
   });
 });
