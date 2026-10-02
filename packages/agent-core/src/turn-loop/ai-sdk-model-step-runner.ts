@@ -45,6 +45,7 @@ import {
   assertModelUsageFragmentLimit,
   createModelUsageObservationMiddleware,
 } from './model-usage-observation.js';
+import { stepDisposition } from './next-after-step.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import { boundedPublicPayload, splitUtf8 } from './public-tool-input.js';
 import {
@@ -75,14 +76,9 @@ export type {
   ToolApprovalStatusValue,
 } from './tool-approval-option.js';
 
+import { runnerStepState } from './runner-step-state.js';
 import { withToolInputProblems } from './tool-input-problems.js';
-import {
-  modelStepCount,
-  settleReplayedToolSteps,
-  toolFailureLimitReached,
-} from './tool-step-outcome.js';
-import { liveToolStepHasFailure } from './turn-checkpoint.js';
-import { liveStepYieldsTurnToUser, resumeYieldsTurnToUser } from './turn-yield.js';
+import { settleReplayedToolSteps } from './tool-step-outcome.js';
 import type {
   ModelResolutionRequest,
   ModelStepInput,
@@ -866,42 +862,31 @@ async function dispatchModelStep(
   const approvalSuspension = dispatchOptions.suppressGeneration
     ? undefined
     : approvalSuspensionFromSdkStep(sdkStep.content);
-  const observedSteps = dispatchOptions.suppressGeneration
-    ? replayedSteps
-    : [...replayedSteps, settledLiveStep];
-  const yieldedToUser = dispatchOptions.suppressGeneration
-    ? resumeYieldsTurnToUser([...input.messages, ...responseMessages])
-    : liveStepYieldsTurnToUser({
-        finishReason: step.finishReason,
-        step: settledLiveStep,
-        ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
-      });
-  const terminalToolFailure =
-    !approvalSuspension &&
-    (liveToolStepHasFailure({
-      finishReason: step.finishReason,
+  // RD-2: the shared rule decides how the step leaves the run's message, from
+  // what the runner can see (`runner-step-state.ts`). `finish(tool-calls)` is
+  // normalized away, so a step it ends with `stop` or `error` is sealed here,
+  // before the loop's terminal checkpoint commits; pending approvals stay open
+  // and an unknown dispatch still throws.
+  const { seal } = stepDisposition(
+    runnerStepState({
+      replay: dispatchOptions.suppressGeneration === true,
       step: dispatchOptions.suppressGeneration ? step : settledLiveStep,
-    }) ||
-      toolFailureLimitReached(observedSteps) ||
-      (!yieldedToUser &&
-        step.finishReason === 'tool-calls' &&
-        input.maxSteps !== undefined &&
-        modelStepCount(observedSteps) >= input.maxSteps));
-  // The loop terminates yields, unresolved calls and exhausted step/failure
-  // budgets. Seal the same disposition before its terminal checkpoint commits;
-  // pending approvals stay open and unknown dispatch still throws.
+      finishReason: step.finishReason,
+      approvalSuspension,
+      observedSteps: dispatchOptions.suppressGeneration
+        ? replayedSteps
+        : [...replayedSteps, settledLiveStep],
+      maxSteps: input.maxSteps,
+      messages: [...input.messages, ...responseMessages],
+    })
+  );
   if (
     !lifecycle.terminal &&
     lifecycle.pendingApprovalIds.size === 0 &&
-    (terminalToolFailure || yieldedToUser)
+    (seal === 'stop' || seal === 'error')
   ) {
     try {
-      await persistOwedChunk(
-        vendorChunkFromMirror({
-          type: 'finish',
-          finishReason: terminalToolFailure ? 'error' : 'stop',
-        })
-      );
+      await persistOwedChunk(vendorChunkFromMirror({ type: 'finish', finishReason: seal }));
     } catch (cause) {
       lifecycleByGeneration.delete(lifecycleKey);
       // Only a refusal from the durable lifecycle may claim `partial` — that is
