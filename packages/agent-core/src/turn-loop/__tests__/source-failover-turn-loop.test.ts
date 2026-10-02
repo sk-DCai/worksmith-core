@@ -261,3 +261,149 @@ describe('the turn loop’s source-failover seam', () => {
     expect(model.calls.map((call) => call.provider.modelId)).toEqual([MODEL_ID, MODEL_ID]);
   });
 });
+
+// BEDROCK-FAILOVER-1: own-key Bedrock is a resend-safe route, so its failures
+// meet the transport retry (L1-7b) first. A rate limit refused BEFORE
+// acceptance must still reach the source layer, before any re-send.
+describe('a rate limit on a resend-safe route (BEDROCK-FAILOVER-1)', () => {
+  const bedrockDescriptor: RunAgentTurnPorts['providerDescriptor'] = {
+    describe: async ({ modelId }) => ({
+      providerId: 'bedrock',
+      modelId,
+      keyReference: 'keychain:provider:pinned',
+      options: {},
+    }),
+  };
+  /** A short transport budget and a clock that jumps 10 s per reading: one re-send, then exhausted. */
+  const oneResend = () => {
+    let clock = 0;
+    return { transportRetryBudgetMs: 1_000, now: () => (clock += 10_000) };
+  };
+  const throttled = (): Error =>
+    Object.assign(rateLimited(), {
+      url: 'https://bedrock-runtime.us-east-1.amazonaws.com/model/pinned/converse-stream',
+    });
+  const noChain = (): SourceFailoverPort => ({
+    onRateLimitedDispatch: vi.fn(async () => ({
+      kind: 'frozen' as const,
+      sourceId: 'source-pinned',
+      cooldownUntil: '2026-10-02T09:01:00.000Z',
+      refusedBecause: 'no_chain_declared' as const,
+    })),
+  });
+
+  it('moves to the fallback at once instead of re-sending the throttled source', async () => {
+    const durability = createInMemoryTurnDurability();
+    const model = runner((input) => {
+      if (input.provider.modelId === MODEL_ID) throw throttled();
+      return stepResult('recovered');
+    });
+    const port = fallbackPort();
+
+    const result = await runAgentTurn(
+      INPUT,
+      basePorts({
+        modelStepRunner: model,
+        turnDurability: durability,
+        providerDescriptor: bedrockDescriptor,
+        sourceFailover: port,
+      }),
+      oneResend()
+    );
+
+    expect(result.ok).toBe(true);
+    expect(model.calls.map((call) => call.provider.modelId)).toEqual([MODEL_ID, FALLBACK_MODEL_ID]);
+    expect(port.onRateLimitedDispatch).toHaveBeenCalledTimes(1);
+    expect(port.onRateLimitedDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'rate_limit',
+        certainty: 'pre_acceptance',
+        billingStatus: 'none',
+        attempted: [{ providerId: 'bedrock', modelId: MODEL_ID }],
+      })
+    );
+    expect(durability.attempts[1]?.provider).toEqual(FALLBACK_PROVIDER);
+  });
+
+  it('with no chain, keeps the transport retry and ends model_unreachable, consulting once', async () => {
+    const model = runner(() => {
+      throw throttled();
+    });
+    const port = noChain();
+
+    const result = await runAgentTurn(
+      INPUT,
+      basePorts({
+        modelStepRunner: model,
+        providerDescriptor: bedrockDescriptor,
+        sourceFailover: port,
+      }),
+      oneResend()
+    );
+
+    expect(result).toMatchObject({ ok: false, error: { kind: 'model_unreachable' } });
+    // The same re-send as before the fix…
+    expect(model.calls.map((call) => call.provider.modelId)).toEqual([MODEL_ID, MODEL_ID]);
+    // …and the source layer is asked once per pair per step, not on every re-send.
+    expect(port.onRateLimitedDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('never consults the source layer for a 429 after model output began', async () => {
+    const calls: ModelStepInput[] = [];
+    const model: RunAgentTurnPorts['modelStepRunner'] & { readonly calls: ModelStepInput[] } = {
+      calls,
+      async runModelStep(input) {
+        calls.push(input);
+        if (input.generation === 0) {
+          await input.persistChunk?.({ type: 'start' });
+          await input.persistChunk?.({ type: 'start-step' });
+          await input.persistChunk?.({ type: 'text-start', id: 'text-1' });
+          await input.persistChunk?.({ type: 'text-delta', id: 'text-1', delta: 'Adding' });
+          throw throttled();
+        }
+        return stepResult('recovered');
+      },
+    };
+    const port = fallbackPort();
+
+    const result = await runAgentTurn(
+      INPUT,
+      basePorts({
+        modelStepRunner: model,
+        providerDescriptor: bedrockDescriptor,
+        sourceFailover: port,
+      }),
+      oneResend()
+    );
+
+    expect(result.ok).toBe(true);
+    expect(port.onRateLimitedDispatch).not.toHaveBeenCalled();
+    expect(model.calls.map((call) => call.provider.modelId)).toEqual([MODEL_ID, MODEL_ID]);
+  });
+
+  it('leaves a plain connection cut to the transport retry', async () => {
+    const model = runner((input) => {
+      if (input.generation === 0) {
+        throw Object.assign(new TypeError('fetch failed'), {
+          cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+        });
+      }
+      return stepResult('recovered');
+    });
+    const port = fallbackPort();
+
+    const result = await runAgentTurn(
+      INPUT,
+      basePorts({
+        modelStepRunner: model,
+        providerDescriptor: bedrockDescriptor,
+        sourceFailover: port,
+      }),
+      oneResend()
+    );
+
+    expect(result.ok).toBe(true);
+    expect(port.onRateLimitedDispatch).not.toHaveBeenCalled();
+    expect(model.calls.map((call) => call.provider.modelId)).toEqual([MODEL_ID, MODEL_ID]);
+  });
+});
