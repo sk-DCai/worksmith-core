@@ -127,7 +127,8 @@ export function defaultEffortFor(
  * The effort a route's request carries for a run that asks for `requested`: the
  * run's own, else the route's default ({@link defaultEffortFor}). GPT-5.6 Sol on
  * Bedrock accepts only 'high' (L2-2e), so its request carries 'high' whatever the
- * run asks for. `undefined` when the request carries none. The Bedrock transport
+ * run asks for. That route has left the catalogue and the transport refuses it
+ * (MODEL-NO-HIGH-1); this line stays as the backstop that keeps fallback off it. `undefined` when the request carries none. The Bedrock transport
  * sends exactly this, and source failover reads it to skip a rung that would run
  * above the agent's effort (EFFORT-HONOUR-1).
  */

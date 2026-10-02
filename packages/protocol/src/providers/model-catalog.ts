@@ -198,22 +198,6 @@ const modelCatalogData = [
     pricingStatus: 'price-unconfirmed',
   },
   {
-    // US Geo inference profile on Bedrock Runtime. Effort is intentionally not
-    // picker-controlled: Bedrock's shared provider option schema has no
-    // per-model reasoning field, so Sol's required high effort is trusted
-    // dispatch policy rather than a renderer-supplied option.
-    providerId: 'bedrock',
-    modelId: 'us.openai.gpt-5.6-sol',
-    displayName: 'GPT-5.6 Sol (Bedrock)',
-    contextLimit: 1_000_000,
-    maxOutputTokens: 128_000,
-    reasoningControl: 'none',
-    allowedEfforts: [],
-    image: true,
-    file: false,
-    audio: false,
-  },
-  {
     // The separately served open-weight OpenAI family.
     providerId: 'bedrock',
     modelId: 'openai.gpt-oss-120b-1:0',
@@ -494,6 +478,20 @@ export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze(
  */
 export function catalogHasProvider(providerId: string): boolean {
   return MODEL_CATALOG.some((entry) => entry.providerId === providerId);
+}
+
+/**
+ * Routes taken out of the catalogue because they only ever ran at an effort the
+ * product never uses (MODEL-NO-HIGH-1, CL-1740): GPT-5.6 Sol on Bedrock sent
+ * 'high' whatever the run asked for. Without a row nothing can select, pin or
+ * admit it. The transport refuses it by name as well, because a run in flight
+ * at upgrade, or one resumed after a crash, reaches it without admission.
+ */
+export function isRetiredRoute(model: {
+  readonly providerId: string;
+  readonly modelId: string;
+}): boolean {
+  return model.providerId === 'bedrock' && model.modelId === 'us.openai.gpt-5.6-sol';
 }
 
 /**
