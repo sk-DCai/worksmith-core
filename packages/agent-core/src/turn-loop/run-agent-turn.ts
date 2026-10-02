@@ -45,6 +45,7 @@ import { invalidTurn, safeLogContext, safeTurnError } from './safe-errors.js';
 import {
   appendDispatchRef,
   consultSourceFailover,
+  type SourceFailoverStep,
   sourceFailoverLogReason,
 } from './source-failover.js';
 import { modelStepCount, settleReplayedToolSteps } from './tool-step-outcome.js';
@@ -524,17 +525,73 @@ export async function runAgentTurn(
         if (spendRefusal !== undefined) {
           return err(safeTurnError(ATTEMPT_SPEND_REFUSAL_TURN_ERROR[spendRefusal]));
         }
+        // §3.2-3: the recovery classifier narrows what `isSafeToRetry` admits and
+        // never widens it: a deterministic refusal (a malformed request, a refused
+        // credential) is never re-sent, a transient one waits a jittered backoff.
+        // The provider's `Retry-After` rides the attempt row (under the runner), so
+        // it is not read here; a provider-stated wait could only make it LONGER.
+        const recovery = classifyRecovery({
+          cause,
+          attemptNumber: dispatch + 1,
+          maxAttempts: maxAttempts.value,
+          modelContentStreamed,
+        });
+        const transportFailure = {
+          cause,
+          providerId: dispatchProvider.providerId,
+          modelContentStreamed,
+          toolCallDispatched,
+        };
+        // W4 §3.2-4: a rate limit is the one failure whose remedy can be another
+        // source, so the source layer is asked FIRST: before the transport retry
+        // (BEDROCK-FAILOVER-1: own-key Bedrock's 429 was re-sent until its budget
+        // ran out, so its chain was dead) and before the abort branch (a provider
+        // saying "come back in four hours" is `wait_too_long`, what a fallback is
+        // for). It cannot widen anything: `sourceFailoverEligibility` re-applies
+        // `isSafeToRetry`, the unknown-spend refusal and the attempt budget, and
+        // declines all else without touching the port; `fallbackIsLegal` narrows
+        // again to `pre_acceptance`. Before a transport re-send it is asked once
+        // per pair per step, so a long budget writes one freeze, not one per send.
+        const askSource = transportRetry.askSourceFirst(transportFailure, dispatchProvider.modelId);
+        const failover: SourceFailoverStep | undefined = askSource
+          ? await consultSourceFailover({
+              port: ports.sourceFailover,
+              decision: recovery,
+              failure: {
+                runId,
+                agentId: turn.agentId,
+                attemptId: attempt.attemptId,
+                attemptNumber: attempt.attemptNumber,
+                stepIndex: currentCheckpoint.stepIndex,
+                generation: currentCheckpoint.generation,
+                provider: dispatchProvider,
+                attempted: attemptedProviders,
+              },
+            })
+          : undefined;
+        if (failover !== undefined && failover.kind !== 'declined') {
+          transportRetry.sourceAsked(transportFailure, dispatchProvider.modelId);
+          ports.logger.warn('model source failover', {
+            runId,
+            ...safeLogContext(sourceFailoverLogReason(failover)),
+          });
+        }
+        if (failover?.kind === 'fallback') {
+          // A NEW durable attempt on the FALLBACK source, not a retry of the
+          // frozen one, so no backoff: the rung does not share its window.
+          fallbackProvider = failover.target.provider;
+          currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
+            checkpoint: currentCheckpoint,
+            reason: 'retry',
+          });
+          continue;
+        }
         // L1-7b: an own-key or local dispatch cut in its transport is re-sent
         // after a wait, on its own time budget rather than the step's attempts
         // (`transport-retry.ts`). THE ONE DECISION POINT for L1-7c: a cut after
         // the reply started is resend-safe only while no tool call of this step
         // was dispatched (no tool execute started, so no effect intent exists).
-        const transport = transportRetry.next({
-          cause,
-          providerId: dispatchProvider.providerId,
-          modelContentStreamed,
-          toolCallDispatched,
-        });
+        const transport = transportRetry.next(transportFailure);
         if (transport.kind === 'exhausted') return err(safeTurnError('model_unreachable'));
         if (transport.kind === 'retry') {
           connectionDropNotice ||= modelContentStreamed;
@@ -556,25 +613,6 @@ export async function runAgentTurn(
           });
           return err(safeTurnError('model_outcome_unknown'));
         }
-        // §3.2-3: the recovery classifier decides WITHIN what `isSafeToRetry`
-        // has already admitted — it narrows and never widens, so nothing that
-        // was unsafe to redispatch becomes retryable here. What it adds is the
-        // two things a bare `isSafeToRetry` loop had no way to know: that a
-        // deterministic refusal (a malformed request, a rejected credential)
-        // will be refused identically a millisecond later, and that a transient
-        // one deserves a jittered wait rather than an immediate hammer.
-        //
-        // The provider's own `Retry-After` is NOT read here: the observation
-        // rides the attempt row's snapshot (the middleware is under the runner,
-        // which the loop cannot see into), so the backoff is pure jitter over
-        // the capped exponential curve. That is the conservative half — a
-        // provider-stated wait can only make the delay LONGER.
-        const recovery = classifyRecovery({
-          cause,
-          attemptNumber: dispatch + 1,
-          maxAttempts: maxAttempts.value,
-          modelContentStreamed,
-        });
         // §3.2-6b — THE OVERFLOW ARM, and the ONE signal that authorizes it.
         //
         // `classifyRecovery` has classified `context_overflow` as `compress`
@@ -624,45 +662,6 @@ export async function runAgentTurn(
         }
         if (dispatch + 1 >= maxAttempts.value) {
           return err(safeTurnError('model_stream_failed'));
-        }
-        // W4 §3.2-4, at the SAME seam and strictly inside it: a rate limit is
-        // the one failure whose remedy can be a different source rather than a
-        // longer wait. The consultation happens BEFORE the abort branch below
-        // on purpose — a provider that answers "come back in four hours"
-        // produces `wait_too_long`, and that is precisely the case a fallback
-        // exists for. It cannot widen anything: `sourceFailoverEligibility`
-        // re-applies `isSafeToRetry` and the unknown-spend refusal, and
-        // `fallbackIsLegal` on the far side narrows again to `pre_acceptance`.
-        const failover = await consultSourceFailover({
-          port: ports.sourceFailover,
-          decision: recovery,
-          failure: {
-            runId,
-            agentId: turn.agentId,
-            attemptId: attempt.attemptId,
-            attemptNumber: attempt.attemptNumber,
-            stepIndex: currentCheckpoint.stepIndex,
-            generation: currentCheckpoint.generation,
-            provider: dispatchProvider,
-            attempted: attemptedProviders,
-          },
-        });
-        if (failover.kind !== 'declined') {
-          ports.logger.warn('model source failover', {
-            runId,
-            ...safeLogContext(sourceFailoverLogReason(failover)),
-          });
-        }
-        if (failover.kind === 'fallback') {
-          // A fallback is a NEW durable attempt on the FALLBACK source, not a
-          // retry of the frozen one — so no backoff: the wait was the frozen
-          // source's window, and the rung we are moving to does not share it.
-          fallbackProvider = failover.target.provider;
-          currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
-            checkpoint: currentCheckpoint,
-            reason: 'retry',
-          });
-          continue;
         }
         if (recovery.action !== 'backoff-with-jitter') {
           // Visible rather than silent: the category is a closed vocabulary, so

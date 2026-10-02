@@ -3,7 +3,9 @@
 // A dispatch on a resend-safe route (the person's own-key Bedrock, or a model
 // on this machine: `isResendSafeRoute`) that fails in the TRANSPORT is sent
 // again after a wait, for as long as the run's budget allows: a dropped
-// connection, a reset, DNS, TLS, a socket timeout, or a 5xx, 429 or 408 answer.
+// connection, a reset, DNS, TLS, a socket timeout, or a 5xx, 429 or 408 answer
+// (a 429 refused before acceptance is first put to the source layer, which may
+// move the run to a fallback instead: BEDROCK-FAILOVER-1).
 // Re-sending there costs only tokens (L1-6). That holds before any model output
 // arrived (L1-7b) and, since L1-7c, after it too, while the step is RESEND-SAFE:
 // no tool call of the step has been dispatched (see `isRetryableTransportFailure`).
@@ -92,6 +94,14 @@ export function isRetryableTransportFailure(failure: TransportFailure): boolean 
  * One step's transport retries. `next` is called for each failed dispatch; the
  * budget runs from the first transport failure, so a later success and a new
  * outage in the same step share it.
+ *
+ * BEDROCK-FAILOVER-1: the loop puts a failure to the source layer BEFORE this
+ * retry may re-send it (a rate-limited source with a chain moves to its
+ * fallback at once). `sourceAsked` records a consultation that ran;
+ * `askSourceFirst` then refuses a second one for the same (provider, model)
+ * pair while this retry would re-send, so a long budget writes one freeze and
+ * one diagnostic per pair, not one per re-send. A failure this retry would NOT
+ * re-send is always put to the source layer, exactly as before.
  */
 export function createTransportRetry(options: {
   readonly budgetMs: number;
@@ -100,7 +110,15 @@ export function createTransportRetry(options: {
 }) {
   let firstFailureAt: number | undefined;
   let retries = 0;
+  const asked = new Set<string>();
+  const pair = (failure: TransportFailure, modelId: string) => `${failure.providerId}|${modelId}`;
   return {
+    askSourceFirst(failure: TransportFailure, modelId: string): boolean {
+      return !(asked.has(pair(failure, modelId)) && isRetryableTransportFailure(failure));
+    },
+    sourceAsked(failure: TransportFailure, modelId: string): void {
+      asked.add(pair(failure, modelId));
+    },
     next(failure: TransportFailure): TransportRetryDecision {
       if (!isRetryableTransportFailure(failure)) return { kind: 'not_transport' };
       const now = options.now();

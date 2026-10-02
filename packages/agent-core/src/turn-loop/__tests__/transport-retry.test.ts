@@ -147,3 +147,22 @@ describe('the transport retry budget (L1-7b)', () => {
     expect(retry.next(failure(http(400)))).toEqual({ kind: 'not_transport' });
   });
 });
+
+describe('asking the source layer before a re-send (BEDROCK-FAILOVER-1)', () => {
+  it('asks once per provider and model pair while the retry would re-send', () => {
+    const retry = createTransportRetry({ budgetMs: 120_000, now: () => 0 });
+    expect(retry.askSourceFirst(failure(http(429)), 'opus')).toBe(true);
+    retry.sourceAsked(failure(http(429)), 'opus');
+    expect(retry.askSourceFirst(failure(http(429)), 'opus')).toBe(false);
+    // Another model on the same provider is another pair.
+    expect(retry.askSourceFirst(failure(http(429)), 'sol')).toBe(true);
+  });
+
+  it('always asks about a failure the retry would not re-send', () => {
+    const retry = createTransportRetry({ budgetMs: 120_000, now: () => 0 });
+    retry.sourceAsked(failure(http(429), { providerId: 'anthropic' }), 'opus');
+    expect(retry.askSourceFirst(failure(http(429), { providerId: 'anthropic' }), 'opus')).toBe(
+      true
+    );
+  });
+});
