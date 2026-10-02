@@ -211,12 +211,11 @@ const overMediumBudget = (tokens: number | undefined): boolean =>
  * model resolver applies it to every dispatch, so nothing reaches a provider above
  * medium whatever was saved, recorded or resumed: a `reasoningEffort` above
  * medium becomes 'medium', and a thinking budget above medium's becomes medium's.
- * Lower efforts, and every managed descriptor, come back as given (the managed
- * route is MANAGED-MODEL-1's; its server sets its own effort). The same object
- * comes back when nothing changes.
+ * Lower efforts come back as given. A managed descriptor is capped too
+ * (MANAGED-MODEL-1); its server also clamps every request to low or medium, for
+ * older desktops. The same object comes back when nothing changes.
  */
 export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T): T {
-  if (descriptor.providerId === 'worksmith-managed') return descriptor;
   const { options } = descriptor;
   const capped = {
     ...('reasoningEffort' in options && aboveMedium(options.reasoningEffort)

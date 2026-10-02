@@ -52,9 +52,9 @@ describe('MODEL_CATALOG', () => {
     expect(MODEL_CATALOG.filter((entry) => entry.providerId === 'worksmith-managed')).toEqual([
       expect.objectContaining({
         modelId: 'gpt-5.6-sol',
-        displayName: 'GPT-5.6 Sol',
+        displayName: 'GPT-6.1 Sol',
         reasoningControl: 'openai-effort',
-        allowedEfforts: ['high'],
+        allowedEfforts: ['light', 'medium'],
       }),
     ]);
   });

@@ -98,7 +98,7 @@ export const modelCatalogSchema = z.array(modelCatalogEntrySchema).readonly();
 // Every row with a reasoning control offers PRODUCT_EFFORTS, light and medium (Saad:
 // low or medium, never high; EFFORT-CEILING-2). The families accept more, and the
 // mapping in effort-capability.ts still carries every level for what older builds
-// saved. The managed row keeps its own ladder (MANAGED-MODEL-1).
+// saved. The managed row offers them too (MANAGED-MODEL-1).
 
 const modelCatalogData = [
   {
@@ -439,14 +439,15 @@ const modelCatalogData = [
   },
   {
     providerId: 'worksmith-managed',
-    // Worksmith owns this stable public name. The managed service maps it to
-    // the current native route without exposing that provider-specific ID.
+    // A stable public name, separate from the route: Worksmith owns it, and the
+    // managed service maps it to GPT-6.1 Sol without exposing that provider ID
+    // (MANAGED-MODEL-1). The ChatGPT seat row of the same id keeps its own name.
     modelId: 'gpt-5.6-sol',
-    displayName: 'GPT-5.6 Sol',
+    displayName: 'GPT-6.1 Sol',
     contextLimit: 1_000_000,
     maxOutputTokens: 4096,
     reasoningControl: 'openai-effort',
-    allowedEfforts: ['high'],
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,

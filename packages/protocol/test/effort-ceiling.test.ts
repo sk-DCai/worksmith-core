@@ -77,7 +77,7 @@ describe('withinProductEffort: the one ceiling every dispatch passes', () => {
     expect(withinProductEffort(light)).toBe(light);
   });
 
-  it('leaves a managed descriptor alone: its server sets its effort (MANAGED-MODEL-1)', () => {
+  it('caps a managed descriptor too (MANAGED-MODEL-1)', () => {
     const managed = providerDescriptorSchema.parse({
       providerId: 'worksmith-managed',
       modelId: 'gpt-5.6-sol',
@@ -85,7 +85,7 @@ describe('withinProductEffort: the one ceiling every dispatch passes', () => {
       keyReference: null,
       managedScope: { profileId: 'profile-1', accountId: 'account-1', fastModelId: 'gpt-5.6-sol' },
     });
-    expect(withinProductEffort(managed)).toBe(managed);
+    expect(withinProductEffort(managed).options).toEqual({ reasoningEffort: 'medium' });
   });
 });
 
