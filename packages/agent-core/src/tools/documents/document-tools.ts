@@ -2,8 +2,14 @@ import type { FolderGrant } from '@worksmith/protocol';
 import { createSafeToolError } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import type { Result } from '../../shared/result.js';
 import type { ExecutionAbortOptions } from '../execution-control.js';
-import type { FileWorkspacePort, WriteFileOptions } from '../fs/file-workspace-port.js';
+import type {
+  FileWorkspaceError,
+  FileWorkspacePort,
+  WriteFileOptions,
+  WriteFileOutcome,
+} from '../fs/file-workspace-port.js';
 import { createInMemoryFileReadReceipts, type FileReadReceipts } from '../fs/read-receipts.js';
 import { summarizeRead, summarizeWrite } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
@@ -196,8 +202,18 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
     },
   });
 
-  /** The shared body of the two create tools — same shape, different format. */
-  const createWith = (extension: 'docx' | 'pdf', write: DocumentPort['createDocument']) =>
+  /**
+   * The shared body of the two create tools — same shape, different format.
+   * Only `doc.create`'s port reports a page estimate; it rides on the result.
+   */
+  const createWith = (
+    extension: 'docx' | 'pdf',
+    write: (
+      ...args: Parameters<DocumentPort['createPdf']>
+    ) => Promise<
+      Result<WriteFileOutcome & { readonly estimatedPages?: number }, FileWorkspaceError>
+    >
+  ) =>
     async function execute(input: CreateInput, control: ExecutionAbortOptions = {}) {
       // Both checks read no disk and disclose nothing, so they run before the
       // grant probe: a call that cannot work is refused without touching the
@@ -232,13 +248,16 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
           created: result.value.created,
           bytesWritten: result.value.bytesWritten,
           format: extension,
+          ...(result.value.estimatedPages === undefined
+            ? {}
+            : { estimatedPages: result.value.estimatedPages }),
         };
       });
     };
 
   const createDocumentTool = tool({
     description:
-      'Create a Word document (.docx) inside a granted folder from a list of blocks — headings, paragraphs, bullets, numbered items, and simple tables. The path must end in .docx. Overwrites the file if it already exists. This is the only way to produce a real .docx; fs.write only writes text.',
+      'Create a Word document (.docx) inside a granted folder from a list of blocks — headings, paragraphs, bullets, numbered items, and simple tables. The path must end in .docx. Overwrites the file if it already exists. This is the only way to produce a real .docx; fs.write only writes text. `title` is shown as the first heading, so do not repeat it as the first block. The result carries `estimatedPages`, how many US Letter pages the file is expected to print on: check it before telling the person how long the document is or that it fits a length they asked for, and when it is over, shorten or tighten the blocks and create the document again.',
     inputSchema: createInputSchema,
     execute: createWith('docx', context.documents.createDocument.bind(context.documents)),
   });

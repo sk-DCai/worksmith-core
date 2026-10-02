@@ -82,6 +82,15 @@ export interface DocumentProseRead {
 }
 
 /**
+ * What `createDocument` reports: the write, plus how many pages the written
+ * `.docx` is estimated to print on (US Letter) — the check an agent makes
+ * before it tells a person a document fits a length they asked for.
+ */
+export interface DocumentCreateOutcome extends WriteFileOutcome {
+  readonly estimatedPages: number;
+}
+
+/**
  * The four read/create operations, plus the sheet read.
  *
  * Every one takes an ALREADY-RESOLVED path: the tool checks the folder grant
@@ -95,12 +104,12 @@ export interface DocumentPort {
   readDocument(path: string): Promise<Result<DocumentProseRead, FileWorkspaceError>>;
   /** `pdf.read_text` — a real `.pdf`'s text, with its coverage stated. */
   readPdfText(path: string): Promise<Result<DocumentProseRead, FileWorkspaceError>>;
-  /** `doc.create` — author a `.docx`. */
+  /** `doc.create` — author a `.docx`, and estimate how many pages it prints on. */
   createDocument(
     path: string,
     draft: DocumentDraftInput,
     options?: WriteFileOptions
-  ): Promise<Result<WriteFileOutcome, FileWorkspaceError>>;
+  ): Promise<Result<DocumentCreateOutcome, FileWorkspaceError>>;
   /** `pdf.create` — author a `.pdf`. */
   createPdf(
     path: string,
