@@ -2,10 +2,7 @@ import type { ModelMessage } from 'ai';
 
 import { err, ok, type Result } from '../shared/result.js';
 import { postResumeAssistantMessageId } from './assistant-message-id.js';
-import {
-  ATTEMPT_SPEND_REFUSAL_TURN_ERROR,
-  isAttemptSpendRefusedError,
-} from './attempt-spend-checkpoint.js';
+import { isAttemptSpendRefusedError } from './attempt-spend-checkpoint.js';
 import { createTurnCompaction } from './boundary-compaction.js';
 import { type CapabilityEpoch, capabilityEpochTracker } from './capability-epoch.js';
 import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
@@ -17,11 +14,18 @@ import {
   ToolLifecycleFailureError,
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
+import {
+  ambiguousEffectSuspension,
+  decideCompletedStep,
+  dispatchFailureOf,
+  stepEndingOf,
+} from './loop-step-decision.js';
 import { isModelStreamStallError, isSafeToRetry } from './model-dispatch-error.js';
 import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
+import { failedDispatchDisposition } from './next-after-step.js';
 import { createOpenMessageSeal } from './open-message-seal.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
 import { selectTaskActiveToolNames } from './prepare-task-step.js';
@@ -61,11 +65,9 @@ import {
   failedStepPreparation,
   finalizeSuspension,
   interruptionRecord,
-  stepEnding,
 } from './turn-outcomes.js';
 import { compactForOverflow } from './turn-overflow-recovery.js';
 import { captureUserEvidence, prepareAgentTurn } from './turn-preparation.js';
-import { classifyCompletedStep } from './turn-step-outcome.js';
 import { resumeYieldsTurnToUser } from './turn-yield.js';
 import type {
   ModelAttempt,
@@ -491,36 +493,22 @@ export async function runAgentTurn(
           billing: modelFailure.billing,
         });
         if (duringCallCancellation) return ok(duringCallCancellation);
-        if (interruptedDelivery) return err(safeTurnError('model_outcome_unknown'));
-        if (cause instanceof AmbiguousToolEffectError) {
+        // RD-2: the shared rule says where the cause leads. A watchdog fire is
+        // recovered from the checkpoint, never re-sent here (RT-3), and a refused
+        // reservation is a workspace DECISION no retry changes (W0b): both stop
+        // under the kind that names the remedy. Only `recover` goes on below.
+        const failed = failedDispatchDisposition(dispatchFailureOf(cause, stallKind, spendRefusal));
+        if (failed.next === 'uncertain') return err(safeTurnError('model_outcome_unknown'));
+        if (failed.next === 'fail') return err(safeTurnError(failed.error));
+        if (failed.next === 'suspend') {
           return finalizeSuspension({
             turn,
             ports,
             runId,
             modelId: dispatchProvider.modelId,
             checkpoint: currentCheckpoint,
-            suspension: {
-              kind: 'ambiguous_effect',
-              toolName: cause.operation.toolName,
-              toolCallId: cause.operation.toolCallId,
-            },
+            suspension: ambiguousEffectSuspension(cause),
           });
-        }
-        if (
-          cause instanceof ToolLifecycleFailureError ||
-          cause instanceof ToolOperationConflictError
-        ) {
-          return err(safeTurnError('tool_lifecycle_failed'));
-        }
-        // RT-3: a watchdog fire is recovered from the checkpoint, never re-sent
-        // here (`stallTurnErrorKind`); off a resend-safe route it fails the turn.
-        if (stallKind) return err(safeTurnError(stallKind));
-        // A refused reservation is a workspace DECISION, and nothing about it
-        // changes inside this run: a retry would only mint a second refused
-        // attempt and a second identical row. Stop here, under the kind that
-        // names the remedy — the ceiling, the stop switch, or the price.
-        if (spendRefusal !== undefined) {
-          return err(safeTurnError(ATTEMPT_SPEND_REFUSAL_TURN_ERROR[spendRefusal]));
         }
         // §3.2-3: the recovery classifier narrows what `isSafeToRetry` admits and
         // never widens it: a deterministic refusal (a malformed request, a refused
@@ -719,11 +707,14 @@ export async function runAgentTurn(
     // predicate cannot see it. Only a genuine result yields (a question shown,
     // an ask that now waits); a settled error returns to the model.
     const resumeYieldSettled = resumeUiMessage !== undefined && resumeYieldsTurnToUser(messages);
-    const { yieldedToUser, guardTrip, durableStepError } = await classifyCompletedStep({
+    // RD-2: the shared rule decides the step (`loop-step-decision.ts`), and the
+    // guards and the judge are consulted only where it reads them.
+    const { next: decided, guardTrip } = await decideCompletedStep({
       stepResult,
       steps,
       pendingSuspension,
       resumeYieldSettled,
+      stepLimit,
       modelId: dispatchProvider.modelId,
       turnGuards,
     });
@@ -734,12 +725,7 @@ export async function runAgentTurn(
         ...safeLogContext(guardTrip.reasonCode),
       });
     }
-    const ending = stepEnding({
-      durableStepError,
-      pendingSuspension,
-      yieldedToUser,
-      finishReason: stepResult.finishReason,
-    });
+    const ending = stepEndingOf(decided, pendingSuspension, stepResult.finishReason);
     const nextInput = {
       ports,
       runId,
@@ -817,36 +803,24 @@ export async function runAgentTurn(
 
     const names = stepToolNames(stepResult.step);
     if (names.length > 0) await options.onToolStepFinish?.(names);
-    if (durableStepError) return err(durableStepError);
+    if (decided.next === 'fail') return err(safeTurnError(decided.error));
+    // The rule's `cancelled`: a cancellation read after the commit ends any other step.
     const postStepCancellation = await checkCancellation(ports);
     if (postStepCancellation) return ok(postStepCancellation);
-    if (pendingSuspension) {
-      return finalizeAgentTurn({
-        turn,
-        ports,
-        runId,
-        modelId: dispatchProvider.modelId,
-        stream: execution,
-        suspension: pendingSuspension,
-        capabilityEpoch,
-      });
-    }
-
-    // Only the two non-failing finish reasons can reach here: `durableStepError`
-    // returned above for every other one, from the SAME classification the
-    // commit above already made durable. A yielded step (`tool-calls` whose
-    // resolved call was a deliberate question to the user) finalizes instead of
-    // continuing — the same terminality its checkpoint above already recorded.
-    if (stepResult.finishReason === 'tool-calls' && !yieldedToUser) {
+    // A continuing step carries its checkpoint into the next pass, whose check
+    // parks the step limit (RT-3) once relayed messages are taken in.
+    if (decided.next === 'continue' || decided.next === 'pause-at-step-limit') {
       currentCheckpoint = nextCheckpoint;
       continue;
     }
+    // A suspension, a yield or an answer: the turn finalizes as its checkpoint says.
     return finalizeAgentTurn({
       turn,
       ports,
       runId,
       modelId: dispatchProvider.modelId,
       stream: execution,
+      ...(decided.next === 'suspend' && pendingSuspension ? { suspension: pendingSuspension } : {}),
       capabilityEpoch,
     });
   }
