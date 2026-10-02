@@ -25,12 +25,14 @@ const NEXT_STEPS = {
   already_exists: 'Choose a new file name, or read the existing file and change it instead.',
   read_failed:
     'Nothing shows the call was wrong. Try once more; if it fails again, tell the person the file could not be read.',
+  // NEXT-STEPS-2: as FALLBACK-SAVE-1 below, the permitted route leads and
+  // asking is the fallback wherever one exists (CL-1751).
   read_denied:
-    'Retrying will not help. Tell the person macOS blocked access to it, or use a copy in another granted folder.',
+    "Retrying will not help. Use the same information from a granted folder if a copy is there, carry on with the rest of the work, then tell the person which file macOS blocked. Ask only if the job can't go on without it.",
   command_cancelled: 'It was stopped on purpose. Do not run it again unless the person asks.',
   write_cancelled: 'It was stopped on purpose. Do not save again unless the person asks.',
   write_failed:
-    'Nothing shows the call was wrong. Try once more; if it fails again, save to a different folder or tell the person.',
+    'Nothing shows the call was wrong. Try once more; if it fails again, save it in another granted folder this agent may write, finish the rest of the work, then tell the person where it went and why. Ask only if no granted folder can be written.',
   // FALLBACK-SAVE-1: the action leads and asking is the fallback. With "save
   // elsewhere, or tell the person" as equal choices, a live run asked the
   // person what to do although its own folder was writable (CL-1719).
@@ -48,8 +50,9 @@ const NEXT_STEPS = {
   not_a_folder:
     'Part of this path is a file, not a folder: `fileInTheWay` names it, inside the granted folder. Choose another path, or rename that file, then try again. Access is not the problem.',
   list_denied:
-    'Retrying will not help. Tell the person macOS blocked access to that folder, or use another granted folder.',
-  list_failed: 'Try once more; if it fails again, list a different folder or tell the person.',
+    "Retrying will not help. Use another granted folder if what you need is there, carry on with the rest of the work, then tell the person which folder macOS blocked. Ask only if the job can't go on without it.",
+  list_failed:
+    "Try once more; if it fails again, carry on with what you can reach in other granted folders, then tell the person which folder could not be listed. Ask only if the job can't go on without it.",
   search_needs_a_pattern: null,
   search_failed: 'Try once more; if it fails again, search a smaller folder or list it instead.',
   command_not_allowed:
@@ -62,11 +65,11 @@ const NEXT_STEPS = {
     'Read `stderr` and `stdout` for the cause, fix the command or what it works on, then run it again.',
   command_not_installed: 'Retrying will not help. Use a different program or tool.',
   command_start_failed:
-    'Try once more; if it fails again, do the work with a different tool or tell the person.',
+    'Try once more; if it fails again, do the work with a different tool, then tell the person the program would not start. Ask only if no other tool can do it.',
   file_changed_since_read: null,
   write_blocked: 'Nothing was changed. Wait a moment, then save again.',
   write_not_replaced:
-    'The original is intact. Try once more; if it fails again, save under a new name or tell the person.',
+    "The original is intact. Try once more; if it fails again, save it under a new name, finish the rest of the work, then tell the person the new name and that the original is unchanged. Ask only if it can't be saved under any name.",
   capability_source_unreachable:
     'Try once more in a moment. If it fails again, tell the person the app may need reconnecting under Apps.',
   capability_unknown:
@@ -85,7 +88,7 @@ const NEXT_STEPS = {
     'Check the address for a typo. If it is right, the site may not exist: try a different one.',
   fetch_timed_out: 'Try once more; if it times out again, try a different page or site.',
   fetch_request_failed:
-    'Try once more; if it fails again, the site may be down: try a different one or tell the person.',
+    'Try once more; if it fails again, the site may be down: use a different site with the same information, then tell the person which site failed. Ask only if no other source will do.',
   fetch_http_error:
     '`status` says why. Retry once for a 429 or 5xx status; for any other status, check the address or try a different page.',
   fetch_response_too_large: 'Retrying will not help. Fetch a smaller or more specific page.',
@@ -113,7 +116,7 @@ const NEXT_STEPS = {
   document_too_large_to_read:
     'Retrying will not help. Ask the person for a smaller copy, or tell them it is too large.',
   tool_failed:
-    'Nothing shows the call itself was wrong. Try it once more; if it fails again, take a different route or tell the person what did not work.',
+    'Nothing shows the call itself was wrong. Try it once more; if it fails again, take a different route to the same result, then tell the person what did not work. Ask only if no other route is left.',
 } as const satisfies Record<SafeToolErrorReason, string | null>;
 
 /** Canonical `code` + `message` → catalog reason. Each pair is unique (protocol test). */
