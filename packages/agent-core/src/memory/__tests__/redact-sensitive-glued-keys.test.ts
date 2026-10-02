@@ -11,6 +11,7 @@ import {
   redactSensitive,
   redactSensitiveDetailed,
 } from '../redact-sensitive.js';
+import { compareCost, costOfMs } from './cost-ratio.js';
 
 /*
  * SECRET-MASK-3, from Claude pre-check PC7 on #514. Every value here is an
@@ -127,8 +128,8 @@ describe('a split key glued to a word by a hidden character is masked (SECRET-MA
  * text held no `-----END` at all, but an END the plain text cannot see (split
  * by a hidden character), an END before the headers, or any character outside
  * Latin-1 put it back on the slow path: about 390 ms at 64 KiB, and twice that
- * when both passes ran. Measured as in `redact-sensitive-hidden-characters`:
- * fastest of nine after warm-up.
+ * when both passes ran. Fastest of nine after warm-up, on `costOfMs`
+ * (`cost-ratio.ts`): CPU time, so a busy machine cannot push it over the budget.
  */
 describe('the PEM scan stays linear at the 64 KiB ceiling (SECRET-MASK-3)', () => {
   const MAX_CONTENT_BYTES = 64 * 1024;
@@ -136,13 +137,7 @@ describe('the PEM scan stays linear at the 64 KiB ceiling (SECRET-MASK-3)', () =
   const begins = (count: number): string => '-----BEGIN PRIVATE KEY-----'.repeat(count);
   const bestCostMs = (work: () => void): number => {
     for (let index = 0; index < 3; index += 1) work();
-    const samples: number[] = [];
-    for (let index = 0; index < 9; index += 1) {
-      const started = performance.now();
-      work();
-      samples.push(performance.now() - started);
-    }
-    return Math.min(...samples);
+    return Math.min(...Array.from({ length: 9 }, () => costOfMs(work)));
   };
 
   const shapes = (
@@ -262,24 +257,17 @@ describe('the marker-tolerant view stays linear (SECRET-MASK-3)', () => {
   // Every other character hidden between word characters: the most markers a
   // view can hold, and so the most boundaries the patterns can start at.
   const saturated = (size: number): string => 'a\u200B'.repeat(size / 2);
-  const bestCostMs = (work: () => void): number => {
-    for (let index = 0; index < 3; index += 1) work();
-    const samples: number[] = [];
-    for (let index = 0; index < 9; index += 1) {
-      const started = performance.now();
-      work();
-      samples.push(performance.now() - started);
-    }
-    return Math.min(...samples);
-  };
 
   it('costs about four times as much at 64 KiB as at 16 KiB, not sixteen', () => {
     const small = saturated(16 * 1024);
     const large = saturated(64 * 1024);
-    const smallMs = bestCostMs(() => redactSensitive(small));
-    const largeMs = bestCostMs(() => redactSensitive(large));
+    const cost = compareCost(
+      () => redactSensitive(large),
+      () => redactSensitive(small),
+      { ratio: 8 }
+    );
     // Linear measures about 4x; a rescan per marker would measure 16x.
-    expect(largeMs).toBeLessThan(Math.max(smallMs, 0.05) * 8);
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 });
 
@@ -302,27 +290,16 @@ describe('a quoted value with no closing quote stays linear in its hidden gaps (
   const STOP_MS = 5;
   const unterminated = (quote: string, gaps: number): string =>
     `password=${quote}${'a\u200B'.repeat(gaps)}a`;
-  const fastestMs = (work: () => void, samples: number): number => {
-    let best = Number.POSITIVE_INFINITY;
-    for (let index = 0; index < samples; index += 1) {
-      const started = performance.now();
-      work();
-      best = Math.min(best, performance.now() - started);
-    }
-    return best;
-  };
-  /** Per-call cost at each gap count, smallest first; unbounded once one is too slow to go on. */
-  const costsByGaps = (work: (gaps: number) => void): number[] => {
-    const costs: number[] = [];
-    for (const gaps of GAPS) {
-      if (fastestMs(() => work(gaps), 3) > STOP_MS) return [...costs, Number.POSITIVE_INFINITY];
-      const batch = (): void => {
-        for (let index = 0; index < BATCH; index += 1) work(gaps);
-      };
-      costs.push(fastestMs(batch, 9) / BATCH);
-    }
-    return costs;
-  };
+  /** Whether every gap count runs under STOP_MS, smallest first, stopping at the first that doesn't. */
+  const boundedAtEveryGap = (work: (gaps: number) => void): boolean =>
+    GAPS.every(
+      (gaps) => Math.min(...Array.from({ length: 3 }, () => costOfMs(() => work(gaps)))) <= STOP_MS
+    );
+  const batchOf =
+    (work: (gaps: number) => void, gaps: number): (() => void) =>
+    () => {
+      for (let index = 0; index < BATCH; index += 1) work(gaps);
+    };
 
   const detect = (text: string): void => void containsSensitiveData(text);
   const mask = (text: string): void => void redactSensitiveDetailed(text);
@@ -333,12 +310,17 @@ describe('a quoted value with no closing quote stays linear in its hidden gaps (
     ['single', 'containsSensitiveData', "'", detect],
     ['single', 'redactSensitiveDetailed', "'", mask],
   ] as const)('a %s-quoted value through %s', (_kind, _api, quote, call) => {
-    const costs = costsByGaps((gaps) => call(unterminated(quote, gaps)));
+    const work = (gaps: number): void => call(unterminated(quote, gaps));
 
-    expect(costs.every(Number.isFinite)).toBe(true);
+    expect(boundedAtEveryGap(work)).toBe(true);
     // 20 to 80 gaps is four times the text: linear measures about 4x, and
-    // anything worse than quadratic far more than 8x.
-    expect(costs[2]).toBeLessThan(Math.max(costs[0] ?? 0, 0.005) * 8);
+    // anything worse than quadratic far more than 8x. Per call, so the floor is
+    // a batch's worth of 0.005 ms.
+    const cost = compareCost(batchOf(work, 80), batchOf(work, 20), {
+      ratio: 8,
+      floorMs: 0.005 * BATCH,
+    });
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
     // No closing quote, so the pair never matches. Otherwise the text reads as
     // the same letters typed without the gaps do: 41 or more in a row are a
     // blob either way.

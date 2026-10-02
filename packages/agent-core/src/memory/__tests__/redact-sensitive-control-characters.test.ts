@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildDetectionView } from '../detection-view.js';
 import { containsSensitiveData, redactSensitive } from '../redact-sensitive.js';
+import { compareCost } from './cost-ratio.js';
 
 /*
  * SECRET-MASK-5: a control character a reader does not see (BELL, NUL, DEL…)
@@ -104,25 +105,13 @@ describe('a control character between a key and its value (SECRET-MASK-5)', () =
 /*
  * The view now runs on text with control characters in it, so it must stay
  * linear on hostile input at the 64 KiB admission ceiling. Same method and band
- * as `redact-sensitive-hidden-characters.test.ts`: fastest of nine, as a ratio
+ * as `redact-sensitive-hidden-characters.test.ts`: `compareCost`, as a ratio
  * against benign prose of the same size.
  */
 describe('control-character view hot-path cost (SECRET-MASK-5)', () => {
   const MAX_CONTENT_BYTES = 64 * 1024;
   const sized = (unit: string): string =>
     unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
-
-  const bestCostMs = (work: () => void): number => {
-    for (let index = 0; index < 3; index += 1) work();
-    const samples: number[] = [];
-    for (let index = 0; index < 9; index += 1) {
-      const started = performance.now();
-      work();
-      samples.push(performance.now() - started);
-    }
-    samples.sort((left, right) => left - right);
-    return samples[0] ?? Number.POSITIVE_INFINITY;
-  };
 
   const benign = sized('Please book the cafe lunch for twelve and send the invoice. ');
   const hostile: readonly (readonly [name: string, text: string])[] = [
@@ -133,14 +122,20 @@ describe('control-character view hot-path cost (SECRET-MASK-5)', () => {
   ];
 
   it.each(hostile)('detection on %s costs the same order as plain prose', (_name, text) => {
-    const benignMs = bestCostMs(() => containsSensitiveData(benign));
-    const hostileMs = bestCostMs(() => containsSensitiveData(text));
-    expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 16);
+    const cost = compareCost(
+      () => containsSensitiveData(text),
+      () => containsSensitiveData(benign),
+      { ratio: 16 }
+    );
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   it.each(hostile)('masking on %s costs the same order as plain prose', (_name, text) => {
-    const benignMs = bestCostMs(() => redactSensitive(benign));
-    const hostileMs = bestCostMs(() => redactSensitive(text));
-    expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 16);
+    const cost = compareCost(
+      () => redactSensitive(text),
+      () => redactSensitive(benign),
+      { ratio: 16 }
+    );
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 });

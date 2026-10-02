@@ -5,6 +5,7 @@ import {
   redactSensitive,
   redactSensitiveDetailed,
 } from '../redact-sensitive.js';
+import { compareCost } from './cost-ratio.js';
 
 /*
  * SECRET-MASK-2: a key pasted with an invisible or joining character inside it
@@ -243,7 +244,8 @@ describe('ordinary text with hidden characters comes out byte-identical', () => 
 /*
  * The mask runs on the RUN ADMISSION hot path at a 64 KiB ceiling, so the view
  * must stay linear. Measured as a ratio against benign prose of the same size,
- * fastest of nine, for the reasons `redact-sensitive.test.ts` records.
+ * with `compareCost` (`cost-ratio.ts`): CPU time, interleaved samples, the
+ * fastest of each side, up to three attempts.
  *
  * The band. Measured 2026-10-01 on an idle box (node 24): plain prose 0.9 ms;
  * the four hostile inputs 1.4 to 4.2 ms, a ratio of about 1.5x to 4.7x, because
@@ -257,18 +259,6 @@ describe('hidden-character view hot-path cost (SECRET-MASK-2)', () => {
   const sized = (unit: string): string =>
     unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
 
-  const bestCostMs = (work: () => void): number => {
-    for (let index = 0; index < 3; index += 1) work();
-    const samples: number[] = [];
-    for (let index = 0; index < 9; index += 1) {
-      const started = performance.now();
-      work();
-      samples.push(performance.now() - started);
-    }
-    samples.sort((left, right) => left - right);
-    return samples[0] ?? Number.POSITIVE_INFINITY;
-  };
-
   const benign = sized('Please book the cafe lunch for twelve and send the invoice. ');
   const hostile: readonly (readonly [name: string, text: string])[] = [
     ['a joiner between every character', sized('Book the cafe lunch. '.split('').join('\u200B'))],
@@ -278,14 +268,20 @@ describe('hidden-character view hot-path cost (SECRET-MASK-2)', () => {
   ];
 
   it.each(hostile)('detection on %s costs the same order as plain prose', (_name, text) => {
-    const benignMs = bestCostMs(() => containsSensitiveData(benign));
-    const hostileMs = bestCostMs(() => containsSensitiveData(text));
-    expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 16);
+    const cost = compareCost(
+      () => containsSensitiveData(text),
+      () => containsSensitiveData(benign),
+      { ratio: 16 }
+    );
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   it.each(hostile)('masking on %s costs the same order as plain prose', (_name, text) => {
-    const benignMs = bestCostMs(() => redactSensitive(benign));
-    const hostileMs = bestCostMs(() => redactSensitive(text));
-    expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 16);
+    const cost = compareCost(
+      () => redactSensitive(text),
+      () => redactSensitive(benign),
+      { ratio: 16 }
+    );
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 });

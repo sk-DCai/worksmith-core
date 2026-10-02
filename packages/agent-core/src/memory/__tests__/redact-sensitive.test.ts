@@ -5,6 +5,7 @@ import {
   redactSensitive,
   redactSensitiveDetailed,
 } from '../redact-sensitive.js';
+import { compareCost } from './cost-ratio.js';
 
 const SENTINEL = '[redacted]';
 
@@ -373,28 +374,14 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     return unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
   }
 
-  /**
-   * Fastest of nine, after warm-up — not the median.
-   *
-   * Both estimate the same thing on an idle box, but the gate runs ten package
-   * suites at once and a median is dragged an order of magnitude by CPU another
-   * suite took for the length of the sampling window. That is how the ratio
-   * below went red at 18x while the true ratio is under 2x. The minimum reports
-   * the cost when the work actually ran, and a quadratic regression is slow in
-   * EVERY sample, so it cannot hide here. The path-saturated test further down
-   * already sampled this way; this one had been left on the median.
+  /*
+   * Measured with `compareCost` (`cost-ratio.ts`), not a median: the gate runs
+   * ten package suites at once, and a median dragged by CPU another suite took
+   * once put this ratio at 18x while the true ratio is under 2x. CPU time,
+   * interleaved samples and the fastest of each side report the cost when the
+   * work actually ran; a quadratic regression is slow in EVERY sample, so it
+   * cannot hide.
    */
-  function bestCostMs(text: string): number {
-    for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
-    const samples: number[] = [];
-    for (let index = 0; index < 9; index += 1) {
-      const started = performance.now();
-      containsSensitiveData(text);
-      samples.push(performance.now() - started);
-    }
-    samples.sort((left, right) => left - right);
-    return samples[0] ?? Number.POSITIVE_INFINITY;
-  }
 
   it('costs no more on a BEGIN-saturated block than on prose of the same size', () => {
     const hostile = sized('-----BEGIN PRIVATE KEY-----');
@@ -404,11 +391,14 @@ describe('sensitive-pattern hot-path cost (M13b)', () => {
     expect(containsSensitiveData(hostile).matched).not.toContain('pem_private_key');
     expect(containsSensitiveData(benign).hit).toBe(false);
 
-    const benignMs = bestCostMs(benign);
-    const hostileMs = bestCostMs(hostile);
+    const cost = compareCost(
+      () => containsSensitiveData(hostile),
+      () => containsSensitiveData(benign),
+      { ratio: 8 }
+    );
     // Quadratic measures ~80x. Linear measures well under 1x (the guard skips
     // the pattern outright). 8x is the widest band that still separates them.
-    expect(hostileMs).toBeLessThan(Math.max(benignMs, 0.05) * 8);
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   it('still finds a real terminated PEM key after the guard', () => {
@@ -493,29 +483,18 @@ describe('redactSensitive tells a filesystem path from a base64 blob (F-66)', ()
     const MAX_CONTENT_BYTES = 64 * 1024;
     const sized = (unit: string): string =>
       unit.repeat(Math.ceil(MAX_CONTENT_BYTES / unit.length)).slice(0, MAX_CONTENT_BYTES);
-    // Fastest of N, not the median. Both estimate the same thing when the machine
-    // is idle, but the whole gate runs ten packages at once, and a median can be
-    // dragged an order of magnitude by CPU that another suite took for the length
-    // of the sampling window — which is how this test flaked at 18x while the true
-    // ratio is under 2x. The minimum reports the cost when the work actually ran,
-    // and a quadratic regression is slow in EVERY sample, so it cannot hide here.
-    const bestCostMs = (text: string): number => {
-      for (let index = 0; index < 3; index += 1) containsSensitiveData(text);
-      const samples: number[] = [];
-      for (let index = 0; index < 9; index += 1) {
-        const started = performance.now();
-        containsSensitiveData(text);
-        samples.push(performance.now() - started);
-      }
-      samples.sort((left, right) => left - right);
-      return samples[0] ?? Number.POSITIVE_INFINITY;
-    };
+    // Measured with `compareCost`, for the reasons the M13b block above gives.
 
     const paths = sized('/Users/someone/Documents/Projects/some/deep/path/file ');
     const benign = sized('The quick brown fox jumps over the lazy dog near the river bank. ');
 
     expect(containsSensitiveData(paths).hit).toBe(false);
 
-    expect(bestCostMs(paths)).toBeLessThan(Math.max(bestCostMs(benign), 0.05) * 8);
+    const cost = compareCost(
+      () => containsSensitiveData(paths),
+      () => containsSensitiveData(benign),
+      { ratio: 8 }
+    );
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 });
