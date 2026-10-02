@@ -105,7 +105,7 @@ const OPENAI_EFFORT_BY_ID: Readonly<Record<EffortId, OpenAiReasoningEffort>> = {
  * budget families (Anthropic and Gemini); the field name differs, the ladder
  * does not. `light` is a deliberately low floor, `ultra` the ceiling.
  */
-const BUDGET_TOKENS_BY_ID: Readonly<Record<EffortId, number>> = {
+export const BUDGET_TOKENS_BY_ID: Readonly<Record<EffortId, number>> = {
   light: 2_048,
   medium: 8_192,
   high: 16_384,

@@ -64,13 +64,14 @@ describe('Bedrock Sol model-specific effort boundary', () => {
 });
 
 // CL-782: each Bedrock reasoning route has its own default effort. Opus 5.5 runs
-// at 'medium' ('high' is never its default); Sol keeps 'high' (L2-2e).
+// at 'medium' ('high' is never its default); GPT-6 Sol too since CL-1742 (it
+// kept 'high' under L2-2e until then).
 describe('defaultEffortFor', () => {
   it.each([
     ['bedrock', 'global.anthropic.claude-opus-5-5', 'medium'],
     ['bedrock', 'us.anthropic.claude-opus-5-5', 'medium'],
-    ['bedrock', 'us.openai.gpt-6-sol', 'high'],
-    ['bedrock', 'global.openai.gpt-6-sol', 'high'],
+    ['bedrock', 'us.openai.gpt-6-sol', 'medium'],
+    ['bedrock', 'global.openai.gpt-6-sol', 'medium'],
     ['bedrock', 'us.anthropic.claude-opus-5', undefined],
     ['worksmith-managed', 'global.anthropic.claude-opus-5-5', undefined],
     ['anthropic', 'claude-opus-5-5', undefined],
@@ -83,7 +84,7 @@ describe('defaultEffortFor', () => {
 describe('withRouteDefaultEffort', () => {
   it.each([
     ['global.anthropic.claude-opus-5-5', 'medium'],
-    ['us.openai.gpt-6-sol', 'high'],
+    ['us.openai.gpt-6-sol', 'medium'],
   ] as const)('writes the default the %s route sends', (modelId, effort) => {
     const options = { maxOutputTokens: 1024 };
     expect(withRouteDefaultEffort('bedrock', modelId, options)).toEqual({
@@ -135,12 +136,12 @@ describe('withRunEffort', () => {
   });
   it('takes the route default when no agent effort is known', () => {
     expect(withRunEffort('bedrock', 'us.openai.gpt-6-sol', {}, undefined)).toEqual({
-      reasoningEffort: 'high',
+      reasoningEffort: 'medium',
     });
   });
   it('names the effort each Bedrock route sends: the run’s, its default, or GPT-5.6 Sol’s only high', () => {
     expect(sentEffortFor('bedrock', 'us.openai.gpt-6-sol', 'low')).toBe('low');
-    expect(sentEffortFor('bedrock', 'us.openai.gpt-6-sol', undefined)).toBe('high');
+    expect(sentEffortFor('bedrock', 'us.openai.gpt-6-sol', undefined)).toBe('medium');
     expect(sentEffortFor('bedrock', 'global.anthropic.claude-opus-5-5', undefined)).toBe('medium');
     expect(sentEffortFor('bedrock', 'us.openai.gpt-5.6-sol', 'low')).toBe('high');
     expect(sentEffortFor('bedrock', 'openai.gpt-oss-120b-1:0', undefined)).toBeUndefined();

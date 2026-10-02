@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BEDROCK_ANTHROPIC_REASONING_EFFORTS,
   BEDROCK_SOL_REASONING_EFFORTS,
+  BUDGET_TOKENS_BY_ID,
   type EffortId,
 } from './effort-capability.js';
 import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
@@ -107,19 +108,15 @@ export function isBedrockAdaptiveEffortModel(modelId: string): boolean {
 }
 
 /**
- * A route's own default effort, used when a run or a new agent names none. GPT-6
- * Sol runs at 'high' (L2-2e). Claude Opus 5.5 runs at 'medium' (CL-782, Saad
- * 2026-09-28: "opus 5.5 inside worksmith should be run on low or medium effort");
- * 'high' stays selectable but is never its default. `undefined` for every other
- * route, which keeps its caller's own default.
+ * A route's own default effort, used when a run or a new agent names none: medium
+ * for both Bedrock effort routes. Claude Opus 5.5 since CL-782 (Saad 2026-09-28:
+ * "opus 5.5 inside worksmith should be run on low or medium effort"); GPT-6 Sol
+ * since CL-1742, which overrides CL-782's "Sol keeps its own default" ('high',
+ * L2-2e). `undefined` for every other route, which keeps its caller's own default.
  */
-export function defaultEffortFor(
-  providerId: string,
-  modelId: string
-): 'medium' | 'high' | undefined {
+export function defaultEffortFor(providerId: string, modelId: string): 'medium' | undefined {
   if (providerId !== 'bedrock') return undefined;
-  if (isBedrockAdaptiveEffortModel(modelId)) return 'medium';
-  if (isBedrockSolEffortModel(modelId)) return 'high';
+  if (isBedrockAdaptiveEffortModel(modelId) || isBedrockSolEffortModel(modelId)) return 'medium';
   return undefined;
 }
 
@@ -161,12 +158,79 @@ export function withRouteDefaultEffort(
 }
 
 /**
- * The effort the product runs an agent at (Saad: low or medium, never high). An
- * agent stored above medium, which only legacy rows can be, runs at medium; the
- * row itself is left as it is. Both Bedrock effort routes accept both values.
+ * The efforts the product offers and runs (Saad, 2026-09-28: low or medium, never
+ * high). The catalogue offers exactly these, so every effort picker does too.
+ */
+export const PRODUCT_EFFORTS = ['light', 'medium'] as const satisfies readonly EffortId[];
+
+/** An effort as the product runs it: light stays light; anything above medium is medium. */
+export function productEffort(effort: EffortId): (typeof PRODUCT_EFFORTS)[number] {
+  return effort === 'light' ? 'light' : 'medium';
+}
+
+/**
+ * The effort the product runs an agent at, in the routes' own words ('low' is
+ * 'light'). Both Bedrock effort routes accept both values.
  */
 export function productReasoningEffort(agentEffort: EffortId): 'low' | 'medium' {
-  return agentEffort === 'light' ? 'low' : 'medium';
+  return productEffort(agentEffort) === 'light' ? 'low' : 'medium';
+}
+
+/**
+ * The effort a model whose ladder is `allowed` runs a saved `requested` effort at:
+ * as saved when the model offers it, else capped to {@link productEffort} when the
+ * model offers that, else the model's first offered effort. `undefined` for a model
+ * that offers none, so each caller keeps its own answer for an inert effort.
+ * Without the cap, an effort saved above medium (an old agent, a chat pin, a task
+ * link) fell to the first rung, light, once the ladder stopped at medium.
+ */
+export function effortWithin(
+  allowed: readonly EffortId[],
+  requested: EffortId
+): EffortId | undefined {
+  if (allowed.includes(requested)) return requested;
+  const capped = productEffort(requested);
+  return allowed.includes(capped) ? capped : allowed[0];
+}
+
+/** Least to most reasoning, across every route's `reasoningEffort` vocabulary. */
+export const REASONING_EFFORT_LADDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Whether a route's `reasoningEffort` is above medium on {@link REASONING_EFFORT_LADDER}. */
+const aboveMedium = (effort: string | undefined): boolean =>
+  effort !== undefined &&
+  REASONING_EFFORT_LADDER.indexOf(effort) > REASONING_EFFORT_LADDER.indexOf('medium');
+
+/** Whether a thinking budget is above the medium one, the most either budget family is sent. */
+const overMediumBudget = (tokens: number | undefined): boolean =>
+  tokens !== undefined && tokens > BUDGET_TOKENS_BY_ID.medium;
+
+/**
+ * THE product's effort ceiling (EFFORT-CEILING-2): the descriptor a dispatch
+ * builds its model from, with any effort above medium brought down to medium. The
+ * model resolver applies it to every dispatch, so nothing reaches a provider above
+ * medium whatever was saved, recorded or resumed: a `reasoningEffort` above
+ * medium becomes 'medium', and a thinking budget above medium's becomes medium's.
+ * Lower efforts, and every managed descriptor, come back as given (the managed
+ * route is MANAGED-MODEL-1's; its server sets its own effort). The same object
+ * comes back when nothing changes.
+ */
+export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T): T {
+  if (descriptor.providerId === 'worksmith-managed') return descriptor;
+  const { options } = descriptor;
+  const capped = {
+    ...('reasoningEffort' in options && aboveMedium(options.reasoningEffort)
+      ? { reasoningEffort: 'medium' as const }
+      : {}),
+    ...('reasoningBudgetTokens' in options && overMediumBudget(options.reasoningBudgetTokens)
+      ? { reasoningBudgetTokens: BUDGET_TOKENS_BY_ID.medium }
+      : {}),
+    ...('thinkingBudget' in options && overMediumBudget(options.thinkingBudget)
+      ? { thinkingBudget: BUDGET_TOKENS_BY_ID.medium }
+      : {}),
+  };
+  if (Object.keys(capped).length === 0) return descriptor;
+  return { ...descriptor, options: { ...options, ...capped } };
 }
 
 /**

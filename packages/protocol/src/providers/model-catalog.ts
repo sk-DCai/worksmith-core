@@ -1,11 +1,10 @@
 import { z } from 'zod';
+import { effortIdSchema, reasoningControlSchema } from '../runtime/effort-capability.js';
 import {
-  EFFORT_IDS,
-  type EffortId,
-  effortIdSchema,
-  reasoningControlSchema,
-} from '../runtime/effort-capability.js';
-import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
+  PRODUCT_EFFORTS,
+  runtimeModelIdSchema,
+  runtimeProviderIdSchema,
+} from '../runtime/provider-descriptor.js';
 
 /**
  * Static curated model catalog (W2). This is the single source that feeds BOTH
@@ -96,10 +95,10 @@ export type ModelCatalogEntry = z.infer<typeof modelCatalogEntrySchema>;
 
 export const modelCatalogSchema = z.array(modelCatalogEntrySchema).readonly();
 
-/** The full 5-level effort ladder, for models whose family exposes every level. */
-const ALL_EFFORTS = EFFORT_IDS;
-/** The ChatGPT seat's pre-5.6 families: the Codex backend rejects `max` (our `ultra`) for them. */
-const CHATGPT_LEGACY_EFFORTS: readonly EffortId[] = ['light', 'medium', 'high', 'extra-high'];
+// Every row with a reasoning control offers PRODUCT_EFFORTS, light and medium (Saad:
+// low or medium, never high; EFFORT-CEILING-2). The families accept more, and the
+// mapping in effort-capability.ts still carries every level for what older builds
+// saved. The managed row keeps its own ladder (MANAGED-MODEL-1).
 
 const modelCatalogData = [
   {
@@ -109,7 +108,7 @@ const modelCatalogData = [
     contextLimit: 200_000,
     maxOutputTokens: 32_000,
     reasoningControl: 'anthropic-budget',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: true,
     file: true,
     audio: false,
@@ -121,7 +120,7 @@ const modelCatalogData = [
     contextLimit: 200_000,
     maxOutputTokens: 64_000,
     reasoningControl: 'anthropic-budget',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: true,
     file: true,
     audio: false,
@@ -176,7 +175,7 @@ const modelCatalogData = [
     contextLimit: 1_000_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'bedrock-anthropic-effort',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: true,
     file: true,
     audio: false,
@@ -191,7 +190,7 @@ const modelCatalogData = [
     contextLimit: 1_050_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'bedrock-openai-effort',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: true,
     file: false,
     audio: false,
@@ -254,8 +253,8 @@ const modelCatalogData = [
      * dropped, and a live context window replaces `contextLimit`. The 272K
      * windows are the vendor's advertised figures; Spark is 128K.
      *
-     * `allowedEfforts` follows Hermes's live-verified table: `max` (our `ultra`)
-     * is gpt-5.6-only; every family takes the other four.
+     * Hermes's live-verified table has every family taking light to extra-high
+     * and gpt-5.6 `max` (our `ultra`) too; the product offers light and medium.
      *
      * `image: false` ON EVERY ROW, for two reasons. The seat's multimodal leg
      * has never been proven live (R18b owns that; flip the flag when it is).
@@ -270,7 +269,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -282,7 +281,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -294,7 +293,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: ALL_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -306,7 +305,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -318,7 +317,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -330,7 +329,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -342,7 +341,7 @@ const modelCatalogData = [
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
@@ -354,7 +353,7 @@ const modelCatalogData = [
     contextLimit: 128_000,
     maxOutputTokens: 64_000,
     reasoningControl: 'openai-effort',
-    allowedEfforts: CHATGPT_LEGACY_EFFORTS,
+    allowedEfforts: PRODUCT_EFFORTS,
     image: false,
     file: false,
     audio: false,
