@@ -91,6 +91,14 @@ export interface DocumentCreateOutcome extends WriteFileOutcome {
 }
 
 /**
+ * What `createPdf` reports: the write, plus the exact number of pages the
+ * written `.pdf` has (US Letter), from the same layout that drew them.
+ */
+export interface PdfCreateOutcome extends WriteFileOutcome {
+  readonly pages: number;
+}
+
+/**
  * The four read/create operations, plus the sheet read.
  *
  * Every one takes an ALREADY-RESOLVED path: the tool checks the folder grant
@@ -110,10 +118,10 @@ export interface DocumentPort {
     draft: DocumentDraftInput,
     options?: WriteFileOptions
   ): Promise<Result<DocumentCreateOutcome, FileWorkspaceError>>;
-  /** `pdf.create` — author a `.pdf`. */
+  /** `pdf.create` — author a `.pdf`, and count the pages it has. */
   createPdf(
     path: string,
     draft: DocumentDraftInput,
     options?: WriteFileOptions
-  ): Promise<Result<WriteFileOutcome, FileWorkspaceError>>;
+  ): Promise<Result<PdfCreateOutcome, FileWorkspaceError>>;
 }

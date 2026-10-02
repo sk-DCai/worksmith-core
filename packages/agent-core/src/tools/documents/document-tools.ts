@@ -204,14 +204,18 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
 
   /**
    * The shared body of the two create tools — same shape, different format.
-   * Only `doc.create`'s port reports a page estimate; it rides on the result.
+   * Each port reports its length on the result: `doc.create` a page estimate,
+   * `pdf.create` the exact page count.
    */
   const createWith = (
     extension: 'docx' | 'pdf',
     write: (
       ...args: Parameters<DocumentPort['createPdf']>
     ) => Promise<
-      Result<WriteFileOutcome & { readonly estimatedPages?: number }, FileWorkspaceError>
+      Result<
+        WriteFileOutcome & { readonly estimatedPages?: number; readonly pages?: number },
+        FileWorkspaceError
+      >
     >
   ) =>
     async function execute(input: CreateInput, control: ExecutionAbortOptions = {}) {
@@ -251,6 +255,7 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
           ...(result.value.estimatedPages === undefined
             ? {}
             : { estimatedPages: result.value.estimatedPages }),
+          ...(result.value.pages === undefined ? {} : { pages: result.value.pages }),
         };
       });
     };
@@ -264,7 +269,7 @@ export function buildDocumentTools(context: DocumentToolContext): ToolSet {
 
   const createPdfTool = tool({
     description:
-      'Create a PDF inside a granted folder from a list of blocks — headings, paragraphs, bullets, numbered items, and simple tables. The path must end in .pdf. Text wraps and pages break automatically. Overwrites the file if it already exists.',
+      'Create a PDF inside a granted folder from a list of blocks — headings, paragraphs, bullets, numbered items, and simple tables. The path must end in .pdf. Text wraps and pages break automatically. Overwrites the file if it already exists. `title` is shown as the first heading, so do not repeat it as the first block. The result carries `pages`, the exact number of US Letter pages the PDF has: check it before telling the person how long the PDF is or that it fits a length they asked for, and when it is over, shorten or tighten the blocks and create the PDF again.',
     inputSchema: createInputSchema,
     execute: createWith('pdf', context.documents.createPdf.bind(context.documents)),
   });

@@ -1,6 +1,7 @@
-// `doc.create` hands the agent a page estimate so it can check a length before
-// claiming one (FEATURE-REVIEW-1 J3: "It fits on one page" about a two-page
-// file). Proven against fakes: agent-core never builds a document itself.
+// `doc.create` hands the agent a page estimate, and `pdf.create` its exact page
+// count, so it can check a length before claiming one (FEATURE-REVIEW-1 J3: "It
+// fits on one page" about a two-page file). Proven against fakes: agent-core
+// never builds a document itself.
 
 import type { FolderGrant } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
@@ -39,7 +40,7 @@ const documents: DocumentPort = {
   readDocument: notImplemented,
   readPdfText: notImplemented,
   createDocument: async () => ({ ok: true, value: { ...written, estimatedPages: 2 } }),
-  createPdf: async () => ({ ok: true, value: written }),
+  createPdf: async () => ({ ok: true, value: { ...written, pages: 2 } }),
 };
 
 type Executable = {
@@ -82,10 +83,33 @@ describe('doc.create — page estimate', () => {
     expect(docCreate.description).toMatch(/before telling the person how long/);
     expect(docCreate.description).toMatch(/shorten or tighten the blocks/);
   });
+});
 
-  it('leaves pdf.create’s result as it was', async () => {
+describe('pdf.create — page count', () => {
+  it('returns the exact page count with the write, not an estimate', async () => {
     const result = await pdfCreate.execute({ path: '/Users/casey/Work/agenda.pdf', ...agenda });
-    expect(result).not.toHaveProperty('estimatedPages');
-    expect(result).toMatchObject({ ok: true, format: 'pdf' });
+    expect(result).toEqual({
+      ok: true,
+      path: '/Users/casey/Work/agenda.pdf',
+      created: true,
+      bytesWritten: 3678,
+      format: 'pdf',
+      pages: 2,
+    });
+  });
+
+  it('keeps the page count visible after the transcript sanitizer', async () => {
+    const result = await pdfCreate.execute({ path: '/Users/casey/Work/agenda.pdf', ...agenda });
+    const sanitized = sanitizePublicModelValue({ output: result }) as {
+      output: { pages?: unknown };
+    };
+    expect(sanitized.output.pages).toBe(2);
+  });
+
+  it('tells the model the title shows once and to check the count before claiming a length', () => {
+    expect(pdfCreate.description).toMatch(/do not repeat it as the first block/);
+    expect(pdfCreate.description).toContain('`pages`');
+    expect(pdfCreate.description).toMatch(/before telling the person how long/);
+    expect(pdfCreate.description).toMatch(/shorten or tighten the blocks/);
   });
 });
