@@ -151,6 +151,20 @@ describe('messaging voice section', () => {
     expect(MESSAGING_VOICE_TONE).toContain('Have opinions.');
   });
 
+  /**
+   * FALLBACK-SAVE-1 (CL-1700, CL-1719): an agent that hit a refused save asked
+   * the person what to do though a permitted folder was free, and the job was
+   * left half done. Finishing through a permitted path comes before asking.
+   */
+  it('finishes through a permitted alternative before asking', () => {
+    const principle =
+      'When a step fails and a permitted alternative exists, take it, finish the job, and say what you changed; ask only when no permitted path is left.';
+    expect(MESSAGING_VOICE_WORK_UPDATES).toContain(principle);
+    expect(MESSAGING_VOICE_WORK_UPDATES.indexOf(principle)).toBeLessThan(
+      MESSAGING_VOICE_WORK_UPDATES.indexOf('When blocked,')
+    );
+  });
+
   it('forbids narrating a plan in place of the call', () => {
     expect(MESSAGING_VOICE_ANTI_NARRATION).toContain('Act first');
     expect(MESSAGING_VOICE_ANTI_NARRATION).toContain('in place of the tool call');
