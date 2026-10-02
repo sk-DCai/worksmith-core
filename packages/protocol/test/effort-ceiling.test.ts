@@ -121,6 +121,12 @@ describe('withRunEffort records what is sent (EFFORT-TIDY-1)', () => {
     });
   });
 
+  it('records a managed start at medium too (MANAGED-MODEL-1)', () => {
+    expect(
+      withRunEffort('worksmith-managed', 'gpt-5.6-sol', { reasoningEffort: 'high' }, 'medium')
+    ).toEqual({ reasoningEffort: 'medium' });
+  });
+
   it('records medium’s budget when a start names a larger one', () => {
     expect(
       withRunEffort('anthropic', 'claude-sonnet-4-5', { reasoningBudgetTokens: 65_536 }, 'medium')

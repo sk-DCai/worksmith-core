@@ -8,7 +8,8 @@ const website = {
   skills: ['worksmith:website'],
   instructions: 'Build a website and check the result.',
   folder: 'website',
-  model: { modelId: 'gpt-6-sol', effort: 'high' },
+  // Light or medium only (EFFORT-TIDY-1); this fixture said high.
+  model: { modelId: 'gpt-6-sol', effort: 'medium' },
   proposedPosture: 'full-access',
   apps: [],
 } as const;

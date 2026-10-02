@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import { runtimeModelIdSchema } from '../runtime/provider-descriptor.js';
+import { PRODUCT_EFFORTS, runtimeModelIdSchema } from '../runtime/provider-descriptor.js';
 import {
   agentDescriptionSchema,
   agentNameSchema,
   agentPersonaSchema,
   approvalPostureSchema,
-  modelEffortSchema,
 } from './agent.js';
 import { APP_LIMITS } from './apps.js';
 import { skillDefinitionSchema } from './skill-definition.js';
@@ -39,7 +38,12 @@ export const agentKindSchema = z
       .object({
         /** Provider-neutral kind choice; the applier selects a connected source. */
         modelId: runtimeModelIdSchema,
-        effort: modelEffortSchema,
+        /**
+         * Light or medium only, what the pickers offer (EFFORT-CEILING-2). A kind
+         * naming more would load and then silently pin no model, so it fails to
+         * load instead (EFFORT-TIDY-1).
+         */
+        effort: z.enum(PRODUCT_EFFORTS),
       })
       .strict(),
     proposedPosture: approvalPostureSchema,

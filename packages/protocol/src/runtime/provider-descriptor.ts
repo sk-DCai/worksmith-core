@@ -206,17 +206,13 @@ const overMediumBudget = (tokens: number | undefined): boolean =>
   tokens !== undefined && tokens > BUDGET_TOKENS_BY_ID.medium;
 
 /**
- * THE product's effort ceiling (EFFORT-CEILING-2): the descriptor a dispatch
- * builds its model from, with any effort above medium brought down to medium. The
- * model resolver applies it to every dispatch, so nothing reaches a provider above
- * medium whatever was saved, recorded or resumed: a `reasoningEffort` above
- * medium becomes 'medium', and a thinking budget above medium's becomes medium's.
- * Lower efforts come back as given. A managed descriptor is capped too
- * (MANAGED-MODEL-1); its server also clamps every request to low or medium, for
- * older desktops. The same object comes back when nothing changes.
+ * A route's options with any effort above medium brought down to medium: a
+ * `reasoningEffort` above medium becomes 'medium', and a thinking budget above
+ * medium's becomes medium's. Lower efforts come back as given. Managed options
+ * are capped too (MANAGED-MODEL-1); its server also clamps every request to low or
+ * medium, for older desktops. The same object comes back when nothing changes.
  */
-export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T): T {
-  const { options } = descriptor;
+export function withinProductOptions(options: ProviderOptions): ProviderOptions {
   const capped = {
     ...('reasoningEffort' in options && aboveMedium(options.reasoningEffort)
       ? { reasoningEffort: 'medium' as const }
@@ -228,20 +224,43 @@ export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T)
       ? { thinkingBudget: BUDGET_TOKENS_BY_ID.medium }
       : {}),
   };
-  if (Object.keys(capped).length === 0) return descriptor;
-  return { ...descriptor, options: { ...options, ...capped } };
+  return Object.keys(capped).length === 0 ? options : { ...options, ...capped };
+}
+
+/**
+ * THE product's effort ceiling (EFFORT-CEILING-2): the descriptor a dispatch
+ * builds its model from, managed or not, its options passed through
+ * {@link withinProductOptions}. The model resolver applies it to every dispatch,
+ * so nothing reaches a provider above medium whatever was saved, recorded or
+ * resumed. The same object comes back when nothing changes.
+ */
+export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T): T {
+  const options = withinProductOptions(descriptor.options);
+  return options === descriptor.options ? descriptor : { ...descriptor, options };
 }
 
 /**
  * The options a run's descriptor records (EFFORT-HONOUR-1). Options that name an
- * effort come back as given: the composer, first use and automations already
- * chose one. Otherwise, on a route with its own default effort, the run takes
- * its AGENT's effort, clamped by {@link productReasoningEffort}, so a start with
- * empty options (the eval runner, the own-key unattended start) never runs at
- * the route's default when the agent asked for less. With no agent effort known
- * this is {@link withRouteDefaultEffort}.
+ * effort keep it: the composer, first use and automations already chose one.
+ * Otherwise, on a route with its own default effort, the run takes its AGENT's
+ * effort, clamped by {@link productReasoningEffort}, so a start with empty
+ * options (the eval runner, the own-key unattended start) never runs at the
+ * route's default when the agent asked for less. With no agent effort known the
+ * route's default applies ({@link withRouteDefaultEffort}). Either way the record
+ * ends at the product's ceiling ({@link withinProductOptions}, EFFORT-TIDY-1), so
+ * it names the effort that is actually sent.
  */
 export function withRunEffort(
+  providerId: string,
+  modelId: string,
+  options: ProviderOptions,
+  agentEffort: EffortId | undefined
+): ProviderOptions {
+  return withinProductOptions(runEffortAsked(providerId, modelId, options, agentEffort));
+}
+
+/** {@link withRunEffort} before the ceiling: the effort the run asks for. */
+function runEffortAsked(
   providerId: string,
   modelId: string,
   options: ProviderOptions,
