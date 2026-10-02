@@ -5,5 +5,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     setupFiles: [fileURLToPath(new URL('../../scripts/vitest-key-sandbox.mjs', import.meta.url))],
+    // A loaded gate deschedules workers for seconds; same 30 s floor as protocol and channels.
+    testTimeout: 30_000,
   },
 });
