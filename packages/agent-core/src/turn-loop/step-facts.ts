@@ -10,8 +10,7 @@ import type { StepSnapshot } from './types.js';
 /**
  * A step's own tool calls as the rule reads them: `toolStepOutcome` matches
  * calls to results by id, and `hasErroredToolCalls` tells a settled step with
- * an error from a clean one (the reading `liveStepYieldsTurnToUser` and
- * `liveToolStepHasFailure` take together).
+ * an error from a clean one.
  */
 export function stepToolCalls(step: StepSnapshot): StepToolCalls {
   const outcome = toolStepOutcome(step);

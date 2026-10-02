@@ -13,11 +13,10 @@ import {
   originalToolExecuteSource,
   toolSchemaSemanticIdentity,
 } from './tool-definition-fingerprint.js';
-import { isToolError, toolStepOutcome } from './tool-step-outcome.js';
+import { isToolError } from './tool-step-outcome.js';
 import { carryTurnContext } from './turn-context-carry.js';
 import type {
   Logger,
-  ModelStepResult,
   ProviderDescriptor,
   RunAgentTurnError,
   RunAgentTurnPorts,
@@ -255,18 +254,6 @@ export function terminalError(
 ): Result<RunAgentTurnResult, RunAgentTurnError> {
   if (finishReason === 'tool-calls') return err(safeTurnError('step_limit_exceeded'));
   return err(finishReasonError(finishReason) ?? safeTurnError('model_stream_failed'));
-}
-
-export function hasResolvedToolCalls(step: StepSnapshot): boolean {
-  const outcome = toolStepOutcome(step);
-  return outcome === 'failed' || outcome === 'resolved';
-}
-
-/** Unsettled calls remain terminal; a settled error is model-visible feedback. */
-export function liveToolStepHasFailure(
-  result: Pick<ModelStepResult, 'finishReason' | 'step'>
-): boolean {
-  return result.finishReason === 'tool-calls' && !hasResolvedToolCalls(result.step);
 }
 
 export function hasErroredToolCalls(step: StepSnapshot): boolean {

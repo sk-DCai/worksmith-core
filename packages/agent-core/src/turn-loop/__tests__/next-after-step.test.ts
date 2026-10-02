@@ -5,9 +5,9 @@
 // run-2026-09-24/evidence/RD-1/decision-map.md). Rows where the runner and the
 // turn loop differed carry their ruling (CL-1132: the seal follows the loop's
 // final decision, and the loop yields on the post-replay reading alone) or say
-// why they cannot arise. The two cross-check
-// blocks below feed concrete steps through the loop's adapter and main's runner
-// predicates, so "equal to what both sites do" is checked, not asserted.
+// why they cannot arise. The two cross-check blocks below feed concrete steps
+// through each layer's adapter onto the rule (loop-step-decision.ts,
+// runner-step-state.ts), so "equal to what both sites do" is checked, not asserted.
 
 import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
 import type { FinishReason, ModelMessage } from 'ai';
@@ -23,13 +23,9 @@ import {
 } from '../next-after-step.js';
 import { runnerStepState } from '../runner-step-state.js';
 import { modelStepCount, toolFailureLimitReached, toolStepOutcome } from '../tool-step-outcome.js';
-import { hasErroredToolCalls, liveToolStepHasFailure } from '../turn-checkpoint.js';
+import { hasErroredToolCalls } from '../turn-checkpoint.js';
 import type { TurnGuards } from '../turn-guards.js';
-import {
-  liveStepYieldsTurnToUser,
-  resumeYieldsTurnToUser,
-  stepYieldsTurnToUser,
-} from '../turn-yield.js';
+import { resumeYieldsTurnToUser, stepYieldsTurnToUser } from '../turn-yield.js';
 import type { ModelStepResult, StepSnapshot, SuspensionInfo } from '../types.js';
 import { live, STEP_RULE_TABLE } from './next-after-step-table.js';
 
@@ -153,21 +149,19 @@ async function loopToday(c: Case, steps: readonly StepSnapshot[]): Promise<strin
   return next.next === 'suspend' ? `suspend:${next.suspension}` : next.next;
 }
 
-/** The runner today: ai-sdk-model-step-runner.ts:875-913 over a live step. */
+/** The runner: its adapter onto the rule (runner-step-state.ts) over a live step. */
 function runnerSealToday(c: Case, steps: readonly StepSnapshot[]): MessageSeal {
-  // Any provider finish but tool-calls already closed the message
-  // (run-lifecycle-normalizer.ts:152-162), so the runner's seal is skipped (:903).
-  if (c.result.finishReason !== 'tool-calls') return 'provider';
-  const approval = c.result.suspension;
-  const yielded = liveStepYieldsTurnToUser(c.result);
-  const terminalToolFailure =
-    approval === undefined &&
-    (liveToolStepHasFailure(c.result) ||
-      toolFailureLimitReached(steps) ||
-      (!yielded && modelStepCount(steps) >= STEP_LIMIT));
-  if (approval !== undefined) return 'open';
-  if (terminalToolFailure) return 'error';
-  return yielded ? 'stop' : 'open';
+  return stepDisposition(
+    runnerStepState({
+      replay: false,
+      step: c.result.step,
+      finishReason: c.result.finishReason,
+      approvalSuspension: c.result.suspension,
+      observedSteps: steps,
+      maxSteps: STEP_LIMIT,
+      messages: [],
+    })
+  ).seal;
 }
 
 function seal(next: AfterCompletedStep): MessageSeal {

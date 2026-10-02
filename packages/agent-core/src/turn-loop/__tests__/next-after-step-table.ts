@@ -3,6 +3,7 @@
 // Shared by next-after-step.test.ts (the rule alone) and
 // next-after-step-adoption.test.ts (RD-2: each row through the real runner and
 // loop); moved here verbatim from next-after-step.test.ts.
+// Citations of turn-step-outcome.ts are to RD-1's map at 720716cc, where that file still existed.
 
 import type {
   ApprovalReplayState,

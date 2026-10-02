@@ -24,8 +24,9 @@
 //    settled, none errored). The runner then SEALS the run's message with
 //    `finish(stop)` — the SDK's `finish(tool-calls)` is normalized away on the
 //    assumption that another step follows, and the durable stream refuses a
-//    terminal envelope while the message lifecycle is open — and the loop
-//    commits the same step terminal.
+//    terminal envelope while the message lifecycle is open (the S1 regression
+//    of the first landing parked every question run `outcome_unknown` with no
+//    card) — and the loop commits the same step terminal.
 //  - APPROVAL RESUME ({@link resumeYieldsTurnToUser}): a gated `ask_user` (or a
 //    gated companion beside a settled one) suspended the step, and the resumed
 //    dispatch re-executes the approved call ATTRIBUTED TO PRIOR HISTORY — the
@@ -39,9 +40,7 @@
 import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
 import { isToolError } from './tool-step-outcome.js';
-import { hasErroredToolCalls, hasResolvedToolCalls } from './turn-checkpoint.js';
 import { stepToolNames } from './turn-helpers.js';
-import type { ModelStepResult } from './types.js';
 
 /**
  * The closed set of tools whose RESOLVED call yields the turn: to the user
@@ -95,39 +94,6 @@ export function stepYieldsTurnToUser(step: unknown): boolean {
     name === REQUEST_FROM_AGENT_TOOL_NAME
       ? stepResultWaits(step)
       : TURN_YIELDING_TOOL_NAMES.has(name)
-  );
-}
-
-/**
- * Whether the step that JUST RAN ends the turn on a yielding call: a healthy
- * `tool-calls` step — nothing suspended for approval, every call resolved,
- * none errored — whose calls include a yielding tool.
- *
- * The shared step rule (`next-after-step.ts`) composes this same reading from
- * the step's facts, and the runner and the loop ask the rule rather than call
- * this (RD-2). The runner needs the reading because of what the yield does to
- * the durable stream:
- * the SDK closes a tool step with `finish-step` and then a `finish(tool-calls)`
- * that the lifecycle normalizer drops — correctly, for a step another step
- * follows, since the run's message is sealed by that next step's chunks or by
- * the run's real `finish`. A yielding step is followed by nothing, so the
- * message would stay open forever and the store would refuse the terminal
- * envelope the loop's checkpoint asks for (`Durable terminal arrived before the
- * AI message lifecycle completed` — the S1 regression of the first landing,
- * which parked every question run `outcome_unknown` with no card). The runner
- * therefore seals the message with a `finish(stop)` exactly when the rule
- * yields, and the loop stamps the checkpoint terminal `stop` from the same
- * decision.
- */
-export function liveStepYieldsTurnToUser(
-  result: Pick<ModelStepResult, 'finishReason' | 'step' | 'suspension'>
-): boolean {
-  return (
-    result.finishReason === 'tool-calls' &&
-    result.suspension === undefined &&
-    hasResolvedToolCalls(result.step) &&
-    !hasErroredToolCalls(result.step) &&
-    stepYieldsTurnToUser(result.step)
   );
 }
 
