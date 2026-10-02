@@ -6,7 +6,7 @@
 // turn loop differed carry their ruling (CL-1132: the seal follows the loop's
 // final decision, and the loop yields on the post-replay reading alone) or say
 // why they cannot arise. The two cross-check
-// blocks below feed concrete steps through TODAY's real classifier and
+// blocks below feed concrete steps through the loop's adapter and main's runner
 // predicates, so "equal to what both sites do" is checked, not asserted.
 
 import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
@@ -25,7 +25,6 @@ import { runnerStepState } from '../runner-step-state.js';
 import { modelStepCount, toolFailureLimitReached, toolStepOutcome } from '../tool-step-outcome.js';
 import { hasErroredToolCalls, liveToolStepHasFailure } from '../turn-checkpoint.js';
 import type { TurnGuards } from '../turn-guards.js';
-import { classifyCompletedStep } from '../turn-step-outcome.js';
 import {
   liveStepYieldsTurnToUser,
   resumeYieldsTurnToUser,
@@ -126,7 +125,7 @@ function summary(next: AfterCompletedStep): string {
   }
 }
 
-/** The loop today: the real classifier, then run-agent-turn.ts:835-858 and 288-294. */
+/** The loop: its adapter onto the rule (loop-step-decision.ts), then the branch after the commit. */
 async function loopToday(c: Case, steps: readonly StepSnapshot[]): Promise<string> {
   const pending = c.port ?? c.result.suspension ?? null;
   const guards: TurnGuards = {
@@ -140,21 +139,18 @@ async function loopToday(c: Case, steps: readonly StepSnapshot[]): Promise<strin
     judgeProgress: async () =>
       c.judged ? { kind: 'no_progress_judged', reasonCode: 'test' } : null,
   };
-  const { yieldedToUser, durableStepError } = await classifyCompletedStep({
+  const { next } = await decideCompletedStep({
     stepResult: c.result,
     steps,
     pendingSuspension: pending,
     resumeYieldSettled: false,
+    stepLimit: STEP_LIMIT,
     modelId: 'test-model',
     turnGuards: guards,
   });
-  if (durableStepError) return `fail:${durableStepError.kind}`;
+  if (next.next === 'fail') return `fail:${next.error}`;
   if (c.cancel) return 'cancelled';
-  if (pending) return `suspend:${pending.kind}`;
-  if (c.result.finishReason === 'tool-calls' && !yieldedToUser) {
-    return modelStepCount(steps) >= STEP_LIMIT ? 'pause-at-step-limit' : 'continue';
-  }
-  return yieldedToUser ? 'yield' : 'complete';
+  return next.next === 'suspend' ? `suspend:${next.suspension}` : next.next;
 }
 
 /** The runner today: ai-sdk-model-step-runner.ts:875-913 over a live step. */
@@ -281,7 +277,7 @@ const cases: readonly Case[] = [
   },
 ];
 
-describe('nextAfterStep agrees with the turn loop today (real classifier)', () => {
+describe("nextAfterStep agrees with the turn loop's adapter over real steps", () => {
   it.each(cases)('$name', async (c) => {
     const { state, steps } = liveFacts(c);
     expect(summary(nextAfterStep(state))).toBe(await loopToday(c, steps));

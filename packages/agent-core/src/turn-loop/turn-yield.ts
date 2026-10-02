@@ -14,22 +14,27 @@
 // instead, arrives as an ordinary next message and starts the next run the
 // ordinary way — there is no suspension and nothing to resume.
 //
-// TWO SEAMS SHARE THIS MODULE, because the yield can arrive two ways:
-//  - LIVE ({@link liveStepYieldsTurnToUser}): the step that just ran resolved
-//    a yielding call, visible in its own `toolCalls`/`toolResults`. The runner
-//    SEALS the run's message from this predicate — the SDK's `finish(tool-calls)`
-//    is normalized away on the assumption that another step follows, and the
-//    durable stream refuses a terminal envelope while the message lifecycle is
-//    open — and the loop classifies the same step terminal from it.
+// TWO SEAMS READ THIS MODULE, through the shared step rule (`next-after-step.ts`,
+// RD-2): the runner's adapter (`runner-step-state.ts`) and the loop's
+// (`loop-step-decision.ts`) hand the rule the same facts, and the rule decides.
+// The yield can arrive two ways:
+//  - LIVE ({@link stepYieldsTurnToUser}): the step that just ran resolved a
+//    yielding call, visible in its own `toolCalls`/`toolResults`. The rule
+//    yields only for a healthy `tool-calls` step (nothing suspended, every call
+//    settled, none errored). The runner then SEALS the run's message with
+//    `finish(stop)` — the SDK's `finish(tool-calls)` is normalized away on the
+//    assumption that another step follows, and the durable stream refuses a
+//    terminal envelope while the message lifecycle is open — and the loop
+//    commits the same step terminal.
 //  - APPROVAL RESUME ({@link resumeYieldsTurnToUser}): a gated `ask_user` (or a
 //    gated companion beside a settled one) suspended the step, and the resumed
 //    dispatch re-executes the approved call ATTRIBUTED TO PRIOR HISTORY — the
-//    resumed step's own `toolCalls` are empty, so the live predicate can never
+//    resumed step's own `toolCalls` are empty, so the live reading can never
 //    see it. Worse, the SDK's resume flow follows that re-execution with a
-//    fresh provider generation, recreating every degradation above. Both the
-//    runner (which suppresses that generation) and the loop (which classifies
-//    the resumed step terminal) read this one predicate off the same message
-//    history, so they cannot disagree.
+//    fresh provider generation, recreating every degradation above. The runner
+//    (which suppresses that generation) and the loop both read this one
+//    predicate off the same message history after the replay, so they cannot
+//    disagree.
 
 import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
@@ -98,8 +103,10 @@ export function stepYieldsTurnToUser(step: unknown): boolean {
  * `tool-calls` step — nothing suspended for approval, every call resolved,
  * none errored — whose calls include a yielding tool.
  *
- * This is the ONE reading both the runner and the loop take of a live step.
- * The runner needs it because of what the yield does to the durable stream:
+ * The shared step rule (`next-after-step.ts`) composes this same reading from
+ * the step's facts, and the runner and the loop ask the rule rather than call
+ * this (RD-2). The runner needs the reading because of what the yield does to
+ * the durable stream:
  * the SDK closes a tool step with `finish-step` and then a `finish(tool-calls)`
  * that the lifecycle normalizer drops — correctly, for a step another step
  * follows, since the run's message is sealed by that next step's chunks or by
@@ -108,8 +115,9 @@ export function stepYieldsTurnToUser(step: unknown): boolean {
  * envelope the loop's checkpoint asks for (`Durable terminal arrived before the
  * AI message lifecycle completed` — the S1 regression of the first landing,
  * which parked every question run `outcome_unknown` with no card). The runner
- * therefore seals the message with a `finish(stop)` exactly when this reads
- * true, and the loop stamps the checkpoint terminal `stop` from the same call.
+ * therefore seals the message with a `finish(stop)` exactly when the rule
+ * yields, and the loop stamps the checkpoint terminal `stop` from the same
+ * decision.
  */
 export function liveStepYieldsTurnToUser(
   result: Pick<ModelStepResult, 'finishReason' | 'step' | 'suspension'>
