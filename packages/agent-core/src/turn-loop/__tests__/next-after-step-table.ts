@@ -12,7 +12,7 @@ import type {
   nextAfterStep,
 } from '../next-after-step.js';
 
-export type Mark = 'agrees' | 'NEEDS RULING' | 'unreachable today';
+export type Mark = 'agrees' | 'ruled' | 'unreachable today';
 
 export const live = (overrides: Partial<LiveStepState> = {}): LiveStepState => ({
   kind: 'live-step',
@@ -191,16 +191,16 @@ export const STEP_RULE_TABLE: readonly StepRuleRow[] = [
     state: live({ finishReason: 'stop', toolCalls: 'none', resumeYieldSettled: true }),
     next: { next: 'yield', seal: 'provider' },
   },
-  // Differences: the rule's proposed answer.
+  // Where the runner and the loop differed: ruled in CL-1132 (D1) or unreachable (D3, D4).
   {
-    site: 'D1 repetition on a tool step: loop fails; runner leaves the message open',
-    mark: 'NEEDS RULING',
+    site: 'D1 repetition on a tool step: the loop fails and seals the message the runner left open (CL-1132)',
+    mark: 'ruled',
     state: live({ contentGuard: 'repetition_detected' }),
     next: { next: 'fail', error: 'repetition_detected', seal: 'error' },
   },
   {
-    site: 'D1 judge on a tool step: loop fails; runner leaves the message open',
-    mark: 'NEEDS RULING',
+    site: 'D1 judge on a tool step: the loop fails and seals the message the runner left open (CL-1132)',
+    mark: 'ruled',
     state: live({ judgedNoProgress: true }),
     next: { next: 'fail', error: 'no_progress_judged', seal: 'error' },
   },
@@ -248,8 +248,8 @@ export const STEP_RULE_TABLE: readonly StepRuleRow[] = [
     next: { next: 'pause-at-step-limit', seal: 'error' },
   },
   {
-    site: 'D1 judge on a replay: loop fails; runner leaves the message open',
-    mark: 'NEEDS RULING',
+    site: 'D1 judge on a replay: ruled as a tool step (CL-1132), never reached: progress-judge.ts:184-186 skips replays (CX-963)',
+    mark: 'unreachable today',
     state: replay({ judgedNoProgress: true }),
     next: { next: 'fail', error: 'no_progress_judged', seal: 'error' },
   },

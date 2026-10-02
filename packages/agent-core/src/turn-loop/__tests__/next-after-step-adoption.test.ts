@@ -815,11 +815,12 @@ const DRIVERS: Readonly<Record<string, RowDrivers>> = {
       },
     },
   },
-  'D1 repetition on a tool step: loop fails; runner leaves the message open': {
-    runner: repeatedStep,
-    loop: repeatedStep,
-  },
-  'D1 judge on a tool step: loop fails; runner leaves the message open': {
+  'D1 repetition on a tool step: the loop fails and seals the message the runner left open (CL-1132)':
+    {
+      runner: repeatedStep,
+      loop: repeatedStep,
+    },
+  'D1 judge on a tool step: the loop fails and seals the message the runner left open (CL-1132)': {
     runner: judgedRepeat,
     loop: judgedRepeat,
   },
@@ -901,13 +902,14 @@ const DRIVERS: Readonly<Record<string, RowDrivers>> = {
     runner: replayed({ maxSteps: 1 }),
     loop: replayed({ maxSteps: 1 }),
   },
-  'D1 judge on a replay: loop fails; runner leaves the message open': {
-    runner: replayed(),
-    loop: {
-      unreachable:
-        'the progress check skips a replay before asking the judge (progress-judge.ts:184-186, CX-963), so no judge stops one',
+  'D1 judge on a replay: ruled as a tool step (CL-1132), never reached: progress-judge.ts:184-186 skips replays (CX-963)':
+    {
+      runner: replayed(),
+      loop: {
+        unreachable:
+          'the progress check skips a replay before asking the judge (progress-judge.ts:184-186, CX-963), so no judge stops one',
+      },
     },
-  },
   'fragment limit before cancel: loop :427-439': {
     runner: RUNNER_THROWS,
     loop: failing(() => new ModelUsageFragmentLimitError(10_000_000), { cancel: true }),

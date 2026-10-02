@@ -3,29 +3,36 @@
 // The table lives in next-after-step-table.ts, which RD-2's adoption test reads
 // too. Every row names the site it came from (file:line, from
 // run-2026-09-24/evidence/RD-1/decision-map.md). Rows where the runner and the
-// turn loop disagree today carry the rule's PROPOSED answer and a mark: the
-// orchestrator rules on each before RD-2 adopts the rule. The two cross-check
+// turn loop differed carry their ruling (CL-1132: the seal follows the loop's
+// final decision, and the loop yields on the post-replay reading alone) or say
+// why they cannot arise. The two cross-check
 // blocks below feed concrete steps through TODAY's real classifier and
 // predicates, so "equal to what both sites do" is checked, not asserted.
 
 import { ASK_USER_TOOL_NAME, REQUEST_FROM_AGENT_TOOL_NAME } from '@worksmith/protocol';
-import type { FinishReason } from 'ai';
+import type { FinishReason, ModelMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
-
+import { decideCompletedStep } from '../loop-step-decision.js';
 import {
   type AfterCompletedStep,
   type LiveStepState,
   type MessageSeal,
   nextAfterStep,
   type StepToolCalls,
+  stepDisposition,
 } from '../next-after-step.js';
+import { runnerStepState } from '../runner-step-state.js';
 import { modelStepCount, toolFailureLimitReached, toolStepOutcome } from '../tool-step-outcome.js';
 import { hasErroredToolCalls, liveToolStepHasFailure } from '../turn-checkpoint.js';
 import type { TurnGuards } from '../turn-guards.js';
 import { classifyCompletedStep } from '../turn-step-outcome.js';
-import { liveStepYieldsTurnToUser, stepYieldsTurnToUser } from '../turn-yield.js';
+import {
+  liveStepYieldsTurnToUser,
+  resumeYieldsTurnToUser,
+  stepYieldsTurnToUser,
+} from '../turn-yield.js';
 import type { ModelStepResult, StepSnapshot, SuspensionInfo } from '../types.js';
-import { live, replay, STEP_RULE_TABLE } from './next-after-step-table.js';
+import { live, STEP_RULE_TABLE } from './next-after-step-table.js';
 
 describe('nextAfterStep: the table', () => {
   it.each(STEP_RULE_TABLE)('$site [$mark]', ({ state, next }) => {
@@ -73,7 +80,7 @@ interface Case {
   readonly judged?: boolean;
   readonly cancel?: boolean;
   readonly port?: SuspensionInfo;
-  /** Where today's runner seal differs from the rule's proposed one. */
+  /** Where the runner's own seal differs from the rule's: it cannot see the guards, the judge or the port. */
   readonly runnerDiffers?: MessageSeal;
 }
 
@@ -290,30 +297,63 @@ describe("nextAfterStep agrees with the runner's seal today (real predicates)", 
   });
 });
 
-describe('D2: the approval-replay yield (NEEDS RULING)', () => {
+describe('D2: the approval-replay yield (ruled, CL-1132)', () => {
   // An approved, gated request_from_agent whose ask now waits: before the
   // replay no result exists, and turn-yield.ts:248 will not arm on an approval
-  // alone for this tool, so the loop's pre-dispatch arm (run-agent-turn.ts:313)
-  // is false while the post-replay reading is true.
-  const replayed = stepResult('tool-calls', { toolCalls: [read('r')], toolResults: [done('r')] });
+  // alone for this tool, so only the post-replay reading sees the yield.
+  // RUN-END-1 removed the loop's pre-dispatch arm: both layers read the history
+  // after the replay, and both now ask the rule (RD-2).
+  const ask = { toolCallId: 'r', toolName: REQUEST_FROM_AGENT_TOOL_NAME, input: {} };
+  const replayed = stepResult('tool-calls', {
+    toolCalls: [ask],
+    toolResults: [done('r', REQUEST_FROM_AGENT_TOOL_NAME, { waiting: true })],
+  });
+  const history: ModelMessage[] = [
+    { role: 'user', content: 'Ask Ops whether the Tuesday crew can take the Harbour Cafe.' },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', ...ask },
+        { type: 'tool-approval-request', approvalId: 'approval-r', toolCallId: 'r' },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-approval-response', approvalId: 'approval-r', approved: true },
+        {
+          type: 'tool-result',
+          toolCallId: 'r',
+          toolName: REQUEST_FROM_AGENT_TOOL_NAME,
+          output: { type: 'json', value: { waiting: true } },
+        },
+      ],
+    },
+  ];
 
-  it('today the loop continues past it, because it also needs the pre-dispatch arm', async () => {
-    const { yieldedToUser } = await classifyCompletedStep({
+  it('the loop yields on the post-replay reading alone', async () => {
+    const { next } = await decideCompletedStep({
       stepResult: { ...replayed, approvalReplay: true },
       steps: [replayed.step],
       pendingSuspension: null,
-      resumeYieldSettled: false, // armed (false) && settled (true), run-agent-turn.ts:730
+      resumeYieldSettled: resumeYieldsTurnToUser(history),
+      stepLimit: STEP_LIMIT,
       modelId: 'test-model',
       turnGuards: { observe: () => null },
     });
-    expect(yieldedToUser).toBe(false);
+    expect(next).toEqual({ next: 'yield', seal: 'stop' });
   });
 
-  it('while the runner seals the message with stop from the settled reading alone', () => {
-    // ai-sdk-model-step-runner.ts:881-882: `resumeYieldsTurnToUser` after the replay.
-    expect(nextAfterStep(replay({ resumeYieldSettled: true }))).toEqual({
-      next: 'yield',
-      seal: 'stop',
+  it('and the runner seals the message with stop from the same reading', () => {
+    const state = runnerStepState({
+      replay: true,
+      step: replayed.step,
+      finishReason: 'tool-calls',
+      approvalSuspension: undefined,
+      observedSteps: [replayed.step],
+      maxSteps: STEP_LIMIT,
+      messages: history,
     });
+    expect(stepDisposition(state)).toEqual({ next: 'yield', seal: 'stop' });
   });
 });
