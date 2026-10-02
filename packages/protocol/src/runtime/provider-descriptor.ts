@@ -124,6 +124,23 @@ export function defaultEffortFor(
 }
 
 /**
+ * The effort a route's request carries for a run that asks for `requested`: the
+ * run's own, else the route's default ({@link defaultEffortFor}). GPT-5.6 Sol on
+ * Bedrock accepts only 'high' (L2-2e), so its request carries 'high' whatever the
+ * run asks for. `undefined` when the request carries none. The Bedrock transport
+ * sends exactly this, and source failover reads it to skip a rung that would run
+ * above the agent's effort (EFFORT-HONOUR-1).
+ */
+export function sentEffortFor(
+  providerId: string,
+  modelId: string,
+  requested: string | undefined
+): string | undefined {
+  if (providerId === 'bedrock' && modelId === 'us.openai.gpt-5.6-sol') return 'high';
+  return requested ?? defaultEffortFor(providerId, modelId);
+}
+
+/**
  * The options a run's descriptor records: the given options, plus the route's
  * default effort when the route has one and the options name none. The Bedrock
  * transport sends that default anyway (`bedrockRequiredProviderOptions`), so

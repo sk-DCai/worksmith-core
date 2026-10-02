@@ -7,6 +7,7 @@ import {
   productReasoningEffort,
   providerDescriptorSchema,
   providerSelectionSchema,
+  sentEffortFor,
   withRouteDefaultEffort,
   withRunEffort,
 } from '../src/index.js';
@@ -136,5 +137,12 @@ describe('withRunEffort', () => {
     expect(withRunEffort('bedrock', 'us.openai.gpt-6-sol', {}, undefined)).toEqual({
       reasoningEffort: 'high',
     });
+  });
+  it('names the effort each Bedrock route sends: the run’s, its default, or GPT-5.6 Sol’s only high', () => {
+    expect(sentEffortFor('bedrock', 'us.openai.gpt-6-sol', 'low')).toBe('low');
+    expect(sentEffortFor('bedrock', 'us.openai.gpt-6-sol', undefined)).toBe('high');
+    expect(sentEffortFor('bedrock', 'global.anthropic.claude-opus-5-5', undefined)).toBe('medium');
+    expect(sentEffortFor('bedrock', 'us.openai.gpt-5.6-sol', 'low')).toBe('high');
+    expect(sentEffortFor('bedrock', 'openai.gpt-oss-120b-1:0', undefined)).toBeUndefined();
   });
 });
