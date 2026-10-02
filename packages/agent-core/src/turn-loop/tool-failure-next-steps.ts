@@ -31,8 +31,11 @@ const NEXT_STEPS = {
   write_cancelled: 'It was stopped on purpose. Do not save again unless the person asks.',
   write_failed:
     'Nothing shows the call was wrong. Try once more; if it fails again, save to a different folder or tell the person.',
+  // FALLBACK-SAVE-1: the action leads and asking is the fallback. With "save
+  // elsewhere, or tell the person" as equal choices, a live run asked the
+  // person what to do although its own folder was writable (CL-1719).
   write_denied:
-    'Retrying will not help. Save it in another granted folder, or tell the person macOS blocked the save.',
+    'Retrying will not help. Save it somewhere this agent may still write, such as a clearly named new folder inside a granted read-and-write folder, finish the rest of the work, then tell the person where it went and why. Ask only if no granted folder can be written.',
   write_no_space: 'Retrying will not help until space is freed. Tell the person the disk is full.',
   stat_failed: 'Try once more; if it fails again, tell the person the file could not be checked.',
   link_not_readable:

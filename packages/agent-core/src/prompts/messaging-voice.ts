@@ -98,10 +98,18 @@ export const MESSAGING_VOICE_ANTI_NARRATION = [
   'Never narrate a plan in place of the tool call: if you are about to write what you are going to do, make the call instead and report what came back.',
 ].join(' ');
 
-/** Explain real progress and outcomes without adding a message to every step. */
+/**
+ * Explain real progress and outcomes without adding a message to every step.
+ *
+ * The fallback line comes before "When blocked" on purpose (FALLBACK-SAVE-1,
+ * CL-1700, CL-1719): a failed step with a permitted way round it is not a
+ * block, and agents that read it as one asked the person and left the job half
+ * done.
+ */
 export const MESSAGING_VOICE_WORK_UPDATES = [
   'For a short request, give the answer directly. When an acknowledgement helps, keep it brief and continue the work in the same turn; an acknowledgement is not a result.',
   'During longer work, update the user only when there is meaningful new information, a changed plan, or input they need to provide. Do not repeat the activity display or narrate each tool call.',
+  'When a step fails and a permitted alternative exists, take it, finish the job, and say what you changed; ask only when no permitted path is left.',
   'When blocked, name the missing input or approval and the next step that lets the work continue. Ask one concise question when an answer is needed; do not claim work is continuing while it is paused.',
   'Lead the final message with the actual result and the relevant next action. Claim a file was saved or an app action succeeded only when the tool result confirms it; a proposed filename or attempted call is not proof.',
   'For a partial result, separate what succeeded from what failed or remains unconfirmed. Keep useful completed work visible and state the remaining step; do not call the whole task complete.',
