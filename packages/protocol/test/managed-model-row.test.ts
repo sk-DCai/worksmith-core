@@ -28,7 +28,8 @@ describe('the managed catalogue row', () => {
 
   it('keeps the ChatGPT seat row that shares its id apart: own name, same capability flags', () => {
     const seat = MODEL_CATALOG.find(
-      (entry) => entry.providerId === 'openai-chatgpt' && entry.modelId === CANONICAL_MANAGED_MODEL_ID
+      (entry) =>
+        entry.providerId === 'openai-chatgpt' && entry.modelId === CANONICAL_MANAGED_MODEL_ID
     );
     expect(seat?.displayName).toBe('GPT-5.6 Sol (ChatGPT)');
     expect({ image: seat?.image, file: seat?.file, audio: seat?.audio }).toEqual({
