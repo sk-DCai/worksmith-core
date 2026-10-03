@@ -1,4 +1,5 @@
 import type { UIMessageChunk } from 'ai';
+import type { StallWindow } from './model-dispatch-error.js';
 
 // The stall watchdog's silence windows (ai-sdk-model-step-runner.ts arms the
 // timer; this module decides how long each silence may last).
@@ -58,9 +59,17 @@ export function createStallWindows(options: StallWindowOptions) {
   );
   // Tool inputs the provider has opened and not yet completed (by toolCallId).
   const openToolInputs = new Set<string>();
+  const kind = (sawModelContent: boolean): StallWindow =>
+    !sawModelContent ? 'first_chunk' : openToolInputs.size > 0 ? 'tool_input' : 'between_chunks';
+  const ms: Record<StallWindow, number> = {
+    first_chunk: firstChunk,
+    tool_input: toolInput,
+    between_chunks: stall,
+  };
   return {
     observe: (chunk: UIMessageChunk) => trackOpenToolInput(openToolInputs, chunk),
-    windowMs: (sawModelContent: boolean) =>
-      !sawModelContent ? firstChunk : openToolInputs.size > 0 ? toolInput : stall,
+    windowMs: (sawModelContent: boolean) => ms[kind(sawModelContent)],
+    /** The window that applies now, by name, for the stall error to carry. */
+    window: kind,
   };
 }

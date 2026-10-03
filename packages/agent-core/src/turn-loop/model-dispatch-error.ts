@@ -79,10 +79,17 @@ export class ModelDispatchError extends Error {
  * itself has a definite failed outcome: no complete model result exists to
  * reconcile or resume.
  */
+/** Which silence window ran out (see `stall-windows.ts`). */
+export type StallWindow = 'first_chunk' | 'tool_input' | 'between_chunks';
+
 export class ModelStreamStallError extends ModelDispatchError {
   readonly [MODEL_STREAM_STALL_BRAND] = true;
 
-  constructor(timeoutMs: number) {
+  constructor(
+    timeoutMs: number,
+    /** The window that expired; it names the interruption cause (INTERRUPT-CAUSE-1). */
+    readonly window?: StallWindow
+  ) {
     // A stalled stream has no complete result to reconcile. The live turn can
     // fail definitively, but the provider request and billing outcome remain
     // unknown. Do not label it idempotent: a crash between attempt interruption

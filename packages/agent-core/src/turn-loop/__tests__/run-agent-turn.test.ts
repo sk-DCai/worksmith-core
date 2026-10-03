@@ -2875,3 +2875,90 @@ describe('runAgentTurn — the L1-1 routing directive', () => {
     ).toBe(false);
   });
 });
+
+// INTERRUPT-CAUSE-1: every interrupted attempt names its cause from a closed
+// vocabulary beside the reason sentence, so a run that stopped can be told apart
+// from the durable record: a dead connection, a provider answer, a stall.
+describe('an interrupted attempt records its cause', () => {
+  /** The shape a refused connect takes through the AI SDK: no status, an undici code. */
+  function connectTimeout(): Error {
+    const socketError = Object.assign(new Error('Connect Timeout Error AKIAFAKESECRET0000000'), {
+      code: 'UND_ERR_CONNECT_TIMEOUT',
+    });
+    return Object.assign(new TypeError('fetch failed', { cause: socketError }), {
+      name: 'AI_APICallError',
+      url: 'https://bedrock-runtime.us-east-1.amazonaws.com/model/secret-path/converse-stream',
+    });
+  }
+  function providerAnswer(statusCode: number): Error {
+    return Object.assign(new Error('provider said AKIAFAKESECRET0000000'), {
+      name: 'AI_APICallError',
+      url: 'https://bedrock-runtime.us-east-1.amazonaws.com/model/secret-path/converse-stream',
+      statusCode,
+    });
+  }
+
+  async function interruptedBy(thrown: () => never, cancelled = false) {
+    const durability = createInMemoryTurnDurability();
+    await runAgentTurn(
+      baseInput(),
+      basePorts({
+        modelStepRunner: runner(thrown),
+        turnDurability: durability,
+        ...(cancelled
+          ? {
+              cancellation: {
+                abortSignal: new AbortController().signal,
+                isCancelled: async () => true,
+                getReason: async () => 'user',
+              },
+            }
+          : {}),
+      }),
+      { maxModelAttempts: 1 }
+    );
+    const attempt = durability.attempts[0];
+    expect(JSON.stringify(attempt)).not.toContain('AKIAFAKESECRET');
+    expect(JSON.stringify(attempt?.cause)).not.toContain('secret-path');
+    return attempt;
+  }
+
+  it('names a dead connection with its transport code', async () => {
+    const attempt = await interruptedBy(() => {
+      throw new ModelDispatchError('unknown', 'model dispatch failed', connectTimeout());
+    });
+    expect(attempt).toMatchObject({
+      reason: 'model generation interrupted',
+      cause: { kind: 'transport_error', code: 'UND_ERR_CONNECT_TIMEOUT' },
+    });
+  });
+
+  it('names a provider error with its status, and a refusal before generation with its kind', async () => {
+    const failed = await interruptedBy(() => {
+      throw new ModelDispatchError('unknown', 'model dispatch failed', providerAnswer(503));
+    });
+    expect(failed?.cause).toEqual({ kind: 'provider_error', status: 503 });
+    const refused = await interruptedBy(() => {
+      throw new ModelDispatchError('unknown', 'model dispatch failed', providerAnswer(403));
+    });
+    expect(refused?.cause).toEqual({ kind: 'provider_rejected', code: 'credential', status: 403 });
+  });
+
+  it('names a stall by the window that ran out', async () => {
+    const silent = await interruptedBy(() => {
+      throw new ModelStreamStallError(600_000, 'first_chunk');
+    });
+    expect(silent?.cause).toEqual({ kind: 'stall_no_output' });
+  });
+
+  it('names a cancellation, and anything it cannot name is unknown, never absent', async () => {
+    const cancelled = await interruptedBy(() => {
+      throw new ModelDispatchError('unknown', 'model dispatch failed', new Error('stopped'));
+    }, true);
+    expect(cancelled?.cause).toEqual({ kind: 'cancelled' });
+    const unnamed = await interruptedBy(() => {
+      throw new ModelDispatchError('unknown', 'model dispatch failed', new Error('odd'));
+    });
+    expect(unnamed?.cause).toEqual({ kind: 'unknown' });
+  });
+});

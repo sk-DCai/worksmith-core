@@ -199,6 +199,7 @@ describe('in-memory model dispatch recovery', () => {
       await durability.interruptModelAttempt({
         attemptId: attempt.attemptId,
         reason: 'provider outcome uncertain',
+        cause: { kind: 'unknown' },
         certainty: state,
         billing: { status: 'unknown_after_interrupt' },
       });
@@ -255,6 +256,7 @@ describe('in-memory model dispatch recovery', () => {
     await durability.interruptModelAttempt({
       attemptId: accepted.attemptId,
       reason: 'accepted outcome uncertain',
+      cause: { kind: 'unknown' },
       certainty: 'accepted',
       billing: { status: 'unknown_after_interrupt' },
     });
@@ -314,6 +316,7 @@ describe('in-memory durability, a re-send after a transport failure', () => {
     await durability.interruptModelAttempt({
       attemptId: attempt.attemptId,
       reason: 'transport failed before any model output',
+      cause: { kind: 'transport_error', code: 'ECONNRESET' },
       certainty: 'unknown',
       billing: { status: 'unknown_after_interrupt' },
     });

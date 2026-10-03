@@ -1,4 +1,5 @@
 import {
+  type AttemptInterruptionCause,
   initialUIMessageLifecycleState,
   isResendSafeModelAttempt,
   isRetrySafeDispatchCertainty,
@@ -40,6 +41,7 @@ export interface InMemoryAttemptRecord {
   readonly certainty?: ModelDispatchCertainty;
   readonly result?: ModelStepResult;
   readonly reason?: string;
+  readonly cause?: AttemptInterruptionCause;
   /** Generation created by the atomic reset transaction for this interruption. */
   readonly resetGeneration?: number;
 }
@@ -237,6 +239,7 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
         ...record,
         status: 'interrupted',
         reason: input.reason,
+        cause: input.cause,
         certainty: input.certainty,
         billing: freezeBilling(input.billing),
       });
@@ -251,6 +254,7 @@ export function createInMemoryTurnDurability(): InMemoryTurnDurability {
         ...record,
         status: 'interrupted',
         reason: input.reason,
+        cause: input.cause,
         certainty: input.certainty,
         billing: freezeBilling(input.billing),
       });

@@ -17,11 +17,7 @@ import {
   ToolLifecycleFailureError,
   ToolOperationConflictError,
 } from './in-memory-tool-lifecycle.js';
-import {
-  durableChunkRefusalDetail,
-  isModelStreamStallError,
-  isSafeToRetry,
-} from './model-dispatch-error.js';
+import { isModelStreamStallError, isSafeToRetry } from './model-dispatch-error.js';
 import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
@@ -64,7 +60,7 @@ import {
   checkpointResult,
   failedStepPreparation,
   finalizeSuspension,
-  interruptionReason,
+  interruptionRecord,
   stepEnding,
 } from './turn-outcomes.js';
 import { compactForOverflow } from './turn-overflow-recovery.js';
@@ -425,6 +421,7 @@ export async function runAgentTurn(
           await ports.turnDurability.interruptModelAttempt({
             attemptId: attempt.attemptId,
             reason: error.message,
+            cause: { kind: 'usage_fragment_limit' },
             certainty: 'pre_acceptance',
             billing: { status: 'none' },
           });
@@ -453,7 +450,7 @@ export async function runAgentTurn(
         const spendRefusal = isAttemptSpendRefusedError(cause) ? cause.refused : undefined;
         const interruption = {
           attemptId: attempt.attemptId,
-          reason: interruptionReason({
+          ...interruptionRecord({
             interruptedDelivery,
             lifecycleFailure,
             dispatchRecorded,
@@ -461,7 +458,7 @@ export async function runAgentTurn(
             spendRefusal,
             preAcceptanceRejection,
             interruption: interruptionCause,
-            refusalDetail: durableChunkRefusalDetail(cause),
+            cause,
           }),
           certainty: modelFailure.certainty,
           billing: modelFailure.billing,

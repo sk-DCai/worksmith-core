@@ -1,5 +1,11 @@
 export * from './admission-lane.js';
 export * from './attachment-model-parts.js';
+export {
+  ATTEMPT_INTERRUPTION_CAUSE_KINDS,
+  type AttemptInterruptionCause,
+  type AttemptInterruptionCauseKind,
+  attemptInterruptionCauseSchema,
+} from './attempt-interruption-cause.js';
 export * from './dispatch-recovery.js';
 export * from './effort-capability.js';
 export * from './get-run-contract.js';

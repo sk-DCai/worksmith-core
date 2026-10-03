@@ -10,12 +10,18 @@
 // and keeping them beside the dispatch loop made the file long enough to hide
 // exactly that distinction.
 
+import type { AttemptInterruptionCause } from '@worksmith/protocol';
 import { err, type Result } from '../shared/result.js';
 import {
   ATTEMPT_SPEND_REFUSAL_REASON,
   type AttemptSpendRefusal,
 } from './attempt-spend-checkpoint.js';
-import { MODEL_INTERRUPTION_REASON, type ModelInterruptionCause } from './model-dispatch-error.js';
+import { attemptInterruptionCause, type InterruptionFacts } from './interruption-cause.js';
+import {
+  durableChunkRefusalDetail,
+  MODEL_INTERRUPTION_REASON,
+  type ModelInterruptionCause,
+} from './model-dispatch-error.js';
 import {
   PRE_ACCEPTANCE_REJECTION_REASON,
   type PreAcceptanceRejection,
@@ -74,6 +80,21 @@ export function interruptionReason(input: {
     return `${MODEL_INTERRUPTION_REASON.durable_chunk_refused}: ${input.refusalDetail}`;
   }
   return MODEL_INTERRUPTION_REASON[input.interruption];
+}
+
+/**
+ * The attempt row's two descriptions of one interruption: the reason sentence
+ * and the closed cause (INTERRUPT-CAUSE-1). One call, so they always describe
+ * the same branch.
+ */
+export function interruptionRecord(facts: InterruptionFacts): {
+  readonly reason: string;
+  readonly cause: AttemptInterruptionCause;
+} {
+  return {
+    reason: interruptionReason({ ...facts, refusalDetail: durableChunkRefusalDetail(facts.cause) }),
+    cause: attemptInterruptionCause(facts),
+  };
 }
 
 export function checkpointResult(

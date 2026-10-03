@@ -1,6 +1,7 @@
 // Provenance: ported from revsmith turn-loop/types.ts; Convex and org tenancy removed, employees renamed to agents, and AI SDK v7 callback names adopted.
 
 import {
+  type AttemptInterruptionCause,
   type ModelUsageObservationInput,
   type ProviderDescriptor,
   startRunSkillIdsSchema,
@@ -539,6 +540,8 @@ export interface TurnDurabilityPort {
   interruptModelAttempt(input: {
     readonly attemptId: string;
     readonly reason: string;
+    /** The closed cause beside the reason (INTERRUPT-CAUSE-1); never absent. */
+    readonly cause: AttemptInterruptionCause;
     readonly certainty: ModelDispatchCertainty;
     readonly billing: ModelAttemptBilling;
   }): Promise<void>;
@@ -546,6 +549,7 @@ export interface TurnDurabilityPort {
   failModelAttemptAndRun(input: {
     readonly attemptId: string;
     readonly reason: string;
+    readonly cause: AttemptInterruptionCause;
     readonly certainty: ModelDispatchCertainty;
     readonly billing: ModelAttemptBilling;
     readonly error: RunAgentTurnError;

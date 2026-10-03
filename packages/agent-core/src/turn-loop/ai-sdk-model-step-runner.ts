@@ -667,10 +667,10 @@ async function dispatchModelStep(
     // the first chunk of real model output, so the long allowance covers
     // the pre-first-token phase and can never extend a mid-stream gap. An
     // open tool input takes its own, longer window until it completes.
-    const windowMs = windows.windowMs(sawChunk);
+    const [windowMs, stallWindow] = [windows.windowMs(sawChunk), windows.window(sawChunk)];
     stallTimer = setTimeout(() => {
       stallTimer = null;
-      const failure = new ModelStreamStallError(windowMs);
+      const failure = new ModelStreamStallError(windowMs, stallWindow);
       stallFailure = failure;
       attemptAbortController.abort(failure);
       rejectOnStall?.(failure);
