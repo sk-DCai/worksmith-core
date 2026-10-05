@@ -1,3 +1,4 @@
+export { type BedrockRoute, bedrockRouteFor } from './bedrock-routes.js';
 export * from './local-models.js';
 export * from './managed-model-resolution.js';
 export * from './model-authority.js';

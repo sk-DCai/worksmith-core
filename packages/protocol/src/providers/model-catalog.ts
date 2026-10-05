@@ -454,6 +454,12 @@ const modelCatalogData = [
   },
 ] as const;
 
+/** The model ids of the catalogue's Bedrock rows: the keys `BEDROCK_ROUTES` must cover. */
+export type BedrockCatalogModelId = Extract<
+  (typeof modelCatalogData)[number],
+  { readonly providerId: 'bedrock' }
+>['modelId'];
+
 /** Frozen curated catalog. Parsed once so a malformed entry fails at load. */
 export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze(
   modelCatalogSchema.parse(modelCatalogData).map((entry) =>
