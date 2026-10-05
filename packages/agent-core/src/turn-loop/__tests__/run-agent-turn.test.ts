@@ -2898,22 +2898,23 @@ describe('an interrupted attempt records its cause', () => {
     });
   }
 
-  async function interruptedBy(thrown: () => never, cancelled = false) {
+  async function interruptedBy(thrown: () => never, cancelDuringCall = false) {
     const durability = createInMemoryTurnDurability();
+    // A cancellation that lands while the provider call is in flight.
+    let cancelled = false;
     await runAgentTurn(
       baseInput(),
       basePorts({
-        modelStepRunner: runner(thrown),
+        modelStepRunner: runner(() => {
+          cancelled = cancelDuringCall;
+          return thrown();
+        }),
         turnDurability: durability,
-        ...(cancelled
-          ? {
-              cancellation: {
-                abortSignal: new AbortController().signal,
-                isCancelled: async () => true,
-                getReason: async () => 'user',
-              },
-            }
-          : {}),
+        cancellation: {
+          abortSignal: new AbortController().signal,
+          isCancelled: async () => cancelled,
+          getReason: async () => (cancelled ? 'user' : null),
+        },
       }),
       { maxModelAttempts: 1 }
     );
