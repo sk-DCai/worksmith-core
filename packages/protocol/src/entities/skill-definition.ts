@@ -122,9 +122,9 @@ export const SKILL_LOADING_LIMITS = {
   bodyChars: 6000,
   // Bodies PLACED in a run's instructions (a chosen or /mentioned skill).
   // Each kind's attached verified body as shipped (apply-kind.test.ts measures
-  // them): website 5,464 (SKILL-ROOM-1); spreadsheets 5,971 (SHEET-CHECK-1);
+  // them): website 5,568 (WEBSITE-SKILL-4); spreadsheets 5,971 (SHEET-CHECK-1);
   // invoices 5,943.
-  totalBodyChars: skillTurnBudgetFromKindTotals([5_464, 5_971, 5_943]),
+  totalBodyChars: skillTurnBudgetFromKindTotals([5_568, 5_971, 5_943]),
   // Skill text READ ON DEMAND with skill.read in one run: bodies and their files.
   // SKILL-BUDGET-1 measured the largest first-party pack read in full, website,
   // at 47,389 characters (body plus every text file within fragmentChars); this
