@@ -2,9 +2,13 @@ export * from './admission-lane.js';
 export * from './attachment-model-parts.js';
 export {
   ATTEMPT_INTERRUPTION_CAUSE_KINDS,
+  ATTEMPT_INTERRUPTION_NETWORK_ERRNOS,
+  ATTEMPT_PRE_ACCEPTANCE_REJECTION_CODES,
+  ATTEMPT_SPEND_REFUSAL_CODES,
   type AttemptInterruptionCause,
   type AttemptInterruptionCauseKind,
   attemptInterruptionCauseSchema,
+  isAttemptInterruptionNetworkCode,
 } from './attempt-interruption-cause.js';
 export * from './dispatch-recovery.js';
 export * from './effort-capability.js';

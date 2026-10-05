@@ -7,7 +7,10 @@
 // the same safe extractors the recovery policy and the R21 log line already
 // trust. Nothing here reads a message, URL or response body.
 
-import type { AttemptInterruptionCause } from '@worksmith/protocol';
+import {
+  type AttemptInterruptionCause,
+  isAttemptInterruptionNetworkCode,
+} from '@worksmith/protocol';
 import type { AttemptSpendRefusal } from './attempt-spend-checkpoint.js';
 import { isModelStreamStallError, type ModelInterruptionCause } from './model-dispatch-error.js';
 import type { PreAcceptanceRejection } from './pre-acceptance-rejection.js';
@@ -60,8 +63,10 @@ export function attemptInterruptionCause(facts: InterruptionFacts): AttemptInter
 }
 
 function residualCause(cause: unknown): AttemptInterruptionCause {
+  // Only a code the durable vocabulary holds: one it can't would fail the write.
   const code = transportErrorCode(cause);
-  if (code !== undefined) return { kind: 'transport_error', code };
+  if (code !== undefined && isAttemptInterruptionNetworkCode(code))
+    return { kind: 'transport_error', code };
   const status = apiCallStatusCode(cause);
   if (status !== undefined && status >= 400 && status <= 599) {
     return { kind: 'provider_error', status };

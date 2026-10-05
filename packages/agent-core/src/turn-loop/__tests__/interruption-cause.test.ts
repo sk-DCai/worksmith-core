@@ -74,6 +74,16 @@ describe('the cause of an interrupted attempt', () => {
     expect(cause).toEqual({ kind: 'unknown' });
   });
 
+  it('never hands the store a transport code its closed vocabulary cannot hold', () => {
+    // undici's shape, but longer than any code it names: the record stays storable.
+    const odd = Object.assign(new Error('x'), { code: `UND_ERR_${'A'.repeat(60)}` });
+    expect(attemptInterruptionCause(facts({ cause: odd }))).toEqual({ kind: 'unknown' });
+    const timeout = Object.assign(new Error('connect'), { code: 'UND_ERR_CONNECT_TIMEOUT' });
+    expect(
+      attemptInterruptionCause(facts({ cause: new Error('fetch failed', { cause: timeout }) }))
+    ).toEqual({ kind: 'transport_error', code: 'UND_ERR_CONNECT_TIMEOUT' });
+  });
+
   it('describes the same branch in the reason and the cause', () => {
     expect(interruptionRecord(facts({ duringCallCancellation: true }))).toEqual({
       reason: 'model attempt cancelled',
