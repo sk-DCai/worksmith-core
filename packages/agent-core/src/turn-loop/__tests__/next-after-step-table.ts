@@ -45,7 +45,7 @@ export const replay = (overrides: Partial<ApprovalReplayState> = {}): ApprovalRe
 export const failed = (failure: DispatchFailure, cancelRequested = false) =>
   ({ kind: 'dispatch-failed', failure, cancelRequested }) as const;
 
-export const CONTINUE = { next: 'continue', seal: 'open' } as const;
+const CONTINUE = { next: 'continue', seal: 'open' } as const;
 
 export interface StepRuleRow {
   readonly site: string;

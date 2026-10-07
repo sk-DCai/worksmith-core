@@ -45,7 +45,7 @@ import { GROUP_VOICE_ADDENDUM } from '../prompts/messaging-voice.js';
 import { escapeDelimiterTags } from '../shared/untrusted-text.js';
 
 /** The tag other members' words are wrapped in before a model reads them. */
-export const UNTRUSTED_ROOM_MESSAGE_TAG = 'UNTRUSTED_ROOM_MESSAGE';
+const UNTRUSTED_ROOM_MESSAGE_TAG = 'UNTRUSTED_ROOM_MESSAGE';
 export const UNTRUSTED_ROOM_MESSAGE_OPEN = `<${UNTRUSTED_ROOM_MESSAGE_TAG}>`;
 export const UNTRUSTED_ROOM_MESSAGE_CLOSE = `</${UNTRUSTED_ROOM_MESSAGE_TAG}>`;
 

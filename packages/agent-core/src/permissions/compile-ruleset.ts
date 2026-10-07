@@ -67,17 +67,6 @@ import { EXECUTION_KEYS } from './key-classes.js';
 
 export type { PermissionTier } from './default-rules.js';
 
-/** A durable rules row (from the `rules` table), already narrowed to non-hardline. */
-export interface RulesetRuleRow {
-  /** `rules.id` — the durable identity a verdict reports for this rule. */
-  readonly id: string;
-  readonly layer: 'defaults' | 'posture' | 'card' | 'session';
-  readonly position: number;
-  readonly permission: string;
-  readonly pattern: string;
-  readonly action: 'allow' | 'ask' | 'deny';
-}
-
 /** A Regime A agent-key capability row (from `agent_keys`). */
 export interface AgentKeyRow {
   /** `agent_keys.id` — the durable identity of the four rules this row emits. */

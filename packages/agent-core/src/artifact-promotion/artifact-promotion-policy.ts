@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import type { ArtifactDraft } from './artifact-draft.js';
 
-export const ArtifactPromotionEvaluationInputSchema = z
+const ArtifactPromotionEvaluationInputSchema = z
   .object({
     resultRefId: z.string().min(1).max(128),
     /** The file this candidate is, when it is one. See `ArtifactDraftSchema.path`. */

@@ -119,7 +119,7 @@ export const COMPACTION_SURVIVAL_POLICY: readonly SurvivalRule[] = [
 /** How many references the carried-forward block may hold before it stops being cheap. */
 export const MAX_CARRIED_REFERENCES = 32;
 /** Per-reference character cap. A path longer than this is elided in the middle. */
-export const MAX_REFERENCE_CHARACTERS = 200;
+const MAX_REFERENCE_CHARACTERS = 200;
 
 /** The heading the carried-forward block renders under, inside the summary text. */
 export const RESIDUE_HEADING = '## Preserved References (verbatim, not summarized)';
@@ -160,8 +160,6 @@ export interface CompactionResidue {
   /** How many were found beyond {@link MAX_CARRIED_REFERENCES} and dropped. */
   readonly droppedCount: number;
 }
-
-export const EMPTY_RESIDUE: CompactionResidue = { references: [], droppedCount: 0 };
 
 /** Keys a tool call uses to name the file it is about. */
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'target_file', 'targetPath'] as const;

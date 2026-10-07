@@ -63,7 +63,7 @@ export interface ToolResultPruneResult {
 }
 
 /** Count Unicode code points, so a cut can never split a surrogate pair. */
-export function codePointLength(text: string): number {
+function codePointLength(text: string): number {
   return Array.from(text).length;
 }
 
@@ -75,7 +75,7 @@ export function codePointLength(text: string): number {
  * invariant, kept because it is the only thing that makes the post-condition
  * below provable rather than hopeful.
  */
-export function resolveToolResultPruneConfig(
+function resolveToolResultPruneConfig(
   config: ToolResultPruneConfig = {}
 ): ResolvedToolResultPruneConfig {
   const resolved: ResolvedToolResultPruneConfig = {

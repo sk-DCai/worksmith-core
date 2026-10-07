@@ -48,7 +48,7 @@ export function summarizeUserNotification(input: unknown): ToolSummary {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-export function coerceUserNotificationInput(input: unknown): UserNotificationSummaryInput {
+function coerceUserNotificationInput(input: unknown): UserNotificationSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   return { body: (input as Record<string, unknown>).body };
 }

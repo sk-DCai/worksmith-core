@@ -3,12 +3,9 @@
 // injects a concrete `FileWorkspacePort` (apps/desktop/src/agent/fs-workspace.ts)
 // so the tools never import `node:fs`. See w3-design.md §D1.
 
-import type { FolderGrant, SafeToolError, SafeToolErrorCode } from '@worksmith/protocol';
+import type { FolderGrant, SafeToolError } from '@worksmith/protocol';
 import type { Result } from '../../shared/result.js';
 import type { ExecutionAbortOptions } from '../execution-control.js';
-
-/** Why a filesystem operation could not be performed. */
-export type FileWorkspaceErrorCode = SafeToolErrorCode;
 
 /**
  * A typed, display-safe filesystem failure. Never carries raw host detail.

@@ -91,7 +91,7 @@ export function patternSpecificity(pattern: string): PatternSpecificity {
 }
 
 /** Score one rule: `pattern` as the target shape, `permission` as the key shape. */
-export function ruleSpecificity(rule: PermissionRule): RuleSpecificity {
+function ruleSpecificity(rule: PermissionRule): RuleSpecificity {
   return {
     target: patternSpecificity(rule.pattern),
     permission: patternSpecificity(rule.permission),
@@ -99,10 +99,7 @@ export function ruleSpecificity(rule: PermissionRule): RuleSpecificity {
 }
 
 /** Positive when `left` is narrower than `right`; 0 when they are equally so. */
-export function comparePatternSpecificity(
-  left: PatternSpecificity,
-  right: PatternSpecificity
-): number {
+function comparePatternSpecificity(left: PatternSpecificity, right: PatternSpecificity): number {
   if (left.patternClass !== right.patternClass) return left.patternClass - right.patternClass;
   if (left.literalLength !== right.literalLength) return left.literalLength - right.literalLength;
   // Inverted: spending FEWER wildcards to say the same thing is narrower.
@@ -126,7 +123,7 @@ export function compareRuleSpecificity(left: PermissionRule, right: PermissionRu
  * How SAFE an action is, highest = safest. Used only to break a specificity tie
  * (comparison 3 in the header), never as a component of specificity itself.
  */
-export const ACTION_STRICTNESS: Readonly<Record<PermissionAction, number>> = {
+const ACTION_STRICTNESS: Readonly<Record<PermissionAction, number>> = {
   deny: 2,
   ask: 1,
   allow: 0,
@@ -148,7 +145,7 @@ export interface RankedRule {
  * three comparisons in order. A total order over the candidates of one layer:
  * indices inside a layer are distinct, so the final clause never ties.
  */
-export function compareCandidates(left: RankedRule, right: RankedRule): number {
+function compareCandidates(left: RankedRule, right: RankedRule): number {
   const bySpecificity = compareRuleSpecificity(left.rule, right.rule);
   if (bySpecificity !== 0) return bySpecificity;
   const byStrictness = compareStrictness(left.rule.action, right.rule.action);

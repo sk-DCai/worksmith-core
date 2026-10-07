@@ -60,9 +60,9 @@ export interface ProgressJudge {
 }
 
 /** How many recent calls the summary carries. */
-export const PROGRESS_RECENT_CALLS = 8;
+const PROGRESS_RECENT_CALLS = 8;
 /** Repeat-point asks are at least this many model steps apart. */
-export const PROGRESS_REASK_AFTER_STEPS = 5;
+const PROGRESS_REASK_AFTER_STEPS = 5;
 /** At most this many repeat-point asks per turn invocation (plus one at the step limit). */
 export const PROGRESS_MAX_REPEAT_ASKS = 3;
 /** Tool names are short identifiers; any other name is shown as {@link OTHER_TOOL}. */

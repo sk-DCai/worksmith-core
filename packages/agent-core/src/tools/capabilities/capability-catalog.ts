@@ -37,11 +37,11 @@ import { CAPABILITY_SCOPE_SEPARATOR } from './argument-scope.js';
 import { capabilityTarget } from './permission-keys.js';
 
 /** The delimiter tag a rendered catalog block would use, neutralized at admission. */
-export const CAPABILITY_DELIMITER_TAG = 'UNTRUSTED_CAPABILITY_CATALOG';
+const CAPABILITY_DELIMITER_TAG = 'UNTRUSTED_CAPABILITY_CATALOG';
 
 /** Bounds on app-authored text. Generous enough to be useful, small enough not to be a context. */
 export const CAPABILITY_SUMMARY_MAX_CHARS = 400;
-export const CAPABILITY_NAME_MAX_CHARS = 80;
+const CAPABILITY_NAME_MAX_CHARS = 80;
 /** Never offer more than this many parameters; a longer list is an unusable call anyway. */
 const MAX_PARAMETERS = 32;
 const DEFAULT_SEARCH_LIMIT = 10;
@@ -62,7 +62,7 @@ export type CapabilityEffect = 'read' | 'write' | 'unknown';
 export type CapabilityParameterType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'file';
 
 /** What a `file` argument tells the model, ahead of whatever the app wrote. */
-export const FILE_PARAMETER_NOTE =
+const FILE_PARAMETER_NOTE =
   'The path of a file in a folder you can read; it is read from there and sent to the app.';
 
 /** One declared argument, in the shape a caller needs to supply it. */

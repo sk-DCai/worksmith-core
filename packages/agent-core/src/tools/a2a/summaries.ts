@@ -108,7 +108,7 @@ export function summarizeAgentMessage(input: unknown): ToolSummary {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-export function coerceAgentMessageInput(input: unknown): AgentMessageSummaryInput {
+function coerceAgentMessageInput(input: unknown): AgentMessageSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   return { toAgent: (input as Record<string, unknown>).toAgent };
 }

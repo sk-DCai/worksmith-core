@@ -54,7 +54,7 @@ export const ALLOWED_COMMANDS = ['git'] as const;
  * path the runner resolves a program against — so the program that runs is the
  * one in a system directory, not one earlier on the user's own `PATH`.
  */
-export const TRUSTED_PATH_DIRECTORIES = [
+const TRUSTED_PATH_DIRECTORIES = [
   '/usr/bin',
   '/bin',
   '/usr/sbin',

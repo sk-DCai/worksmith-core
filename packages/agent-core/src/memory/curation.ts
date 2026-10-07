@@ -34,9 +34,6 @@ import type { MemoryScope } from './scope.js';
 import { teachDraftFacets } from './teach-shape.js';
 import { EXPLICIT_TEACH_PERSISTENCE_LIMIT, extractTeachCandidates } from './teach-signal.js';
 
-/** Curation status an evidence row can hold (mirrors the store's enum). */
-export type EvidenceCurationStatus = 'uncurated' | 'promoted' | 'ignored';
-
 /** Kinds of evidence the deterministic pass distinguishes. */
 export type CurationEvidenceKind = 'user_message' | 'tool_finish';
 
@@ -239,21 +236,4 @@ export function curateEvidence(evidence: readonly CurationEvidenceRecord[]): Cur
     promotedEvidenceIds: Object.freeze(promotedEvidenceIds),
     ignoredEvidenceIds: Object.freeze(ignoredEvidenceIds),
   };
-}
-
-/**
- * Reserved seam for model-backed synthesis (Dreaming-style). W4 declares the
- * shape so the utility scheduler can grow a synthesis pass later without a
- * contract change; it is intentionally NOT implemented in W4 (D5).
- */
-export interface CurationModelPort {
-  /**
-   * Synthesize durable memory drafts from a batch of evidence. A future
-   * implementation revises and consolidates facts over time; W4 ships no
-   * implementation and the deterministic path never calls this.
-   */
-  synthesize(input: {
-    readonly agentId: string;
-    readonly evidence: readonly CurationEvidenceRecord[];
-  }): Promise<readonly MemoryItemDraft[]>;
 }

@@ -43,11 +43,11 @@ import type { DocumentBlock, DocumentPort } from './document-port.js';
 
 const MAX_PATH_LENGTH = 4_096;
 /** Most blocks one authored document may carry. */
-export const MAX_DOCUMENT_BLOCKS = 5_000;
+const MAX_DOCUMENT_BLOCKS = 5_000;
 /** Longest text one block may carry. */
-export const MAX_BLOCK_TEXT = 20_000;
-export const MAX_DOCUMENT_TABLE_ROWS = 500;
-export const MAX_DOCUMENT_TABLE_COLUMNS = 32;
+const MAX_BLOCK_TEXT = 20_000;
+const MAX_DOCUMENT_TABLE_ROWS = 500;
+const MAX_DOCUMENT_TABLE_COLUMNS = 32;
 
 const pathSchema = z
   .string()
@@ -121,7 +121,7 @@ const extensionOf = (path: string): string => {
 };
 
 /** Total characters a draft carries — the bound that actually binds. */
-export function draftTextLength(blocks: readonly DocumentBlock[]): number {
+function draftTextLength(blocks: readonly DocumentBlock[]): number {
   return blocks.reduce(
     (total, block) =>
       total +
@@ -133,7 +133,7 @@ export function draftTextLength(blocks: readonly DocumentBlock[]): number {
 }
 
 /** Most characters one authored document may carry across all its blocks. */
-export const MAX_DOCUMENT_TEXT = 2_000_000;
+const MAX_DOCUMENT_TEXT = 2_000_000;
 
 export function buildDocumentTools(context: DocumentToolContext): ToolSet {
   const grantsNow = (): readonly FolderGrant[] =>

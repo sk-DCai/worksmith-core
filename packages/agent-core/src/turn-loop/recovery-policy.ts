@@ -112,7 +112,7 @@ export interface ClassifyRecoveryInput {
 /** First retry waits about this long before jitter. */
 export const BASE_BACKOFF_MS = 500;
 /** The exponential curve stops growing here. */
-export const MAX_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 30_000;
 /**
  * A provider-stated wait longer than this is not something to sit through
  * silently — the run tells the user instead of parking a durable attempt for

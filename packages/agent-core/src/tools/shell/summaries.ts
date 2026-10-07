@@ -125,7 +125,7 @@ function folderOf(path: unknown, homeDir?: string): string {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-export function coerceShellInput(input: unknown): ShellRunSummaryInput {
+function coerceShellInput(input: unknown): ShellRunSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   const record = input as Record<string, unknown>;
   return { path: record.path, command: record.command, args: record.args };

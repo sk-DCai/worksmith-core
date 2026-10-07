@@ -61,7 +61,7 @@ export interface ToolOutputImageStore {
  * Pictures held at once across runs: two full calls. Each is sent once and
  * then evicted, so this bounds only the memory of calls not yet sent.
  */
-export const TOOL_OUTPUT_IMAGE_CAPACITY = 16;
+const TOOL_OUTPUT_IMAGE_CAPACITY = 16;
 
 const keyOf = (runId: string, toolCallId: string) => `${runId}\0${toolCallId}`;
 
@@ -96,7 +96,7 @@ function partsOf(message: ModelMessage): readonly ContentPart[] {
 }
 
 /** The words that stand where a sent picture was, on every later request (CL-869). */
-export function inspectOutputPlaceholder(name: string): string {
+function inspectOutputPlaceholder(name: string): string {
   return `[A picture of ${name} was shown to you earlier and removed to save space. You did see it. Inspect it again if you need its details.]`;
 }
 

@@ -25,7 +25,7 @@ export const ATTENDED_TRANSPORT_RETRY_BUDGET_MS = 2 * 60_000;
 /** A background run keeps trying for this long. */
 export const BACKGROUND_TRANSPORT_RETRY_BUDGET_MS = 30 * 60_000;
 /** No single wait is longer; a provider asking for longer ends the retries. */
-export const TRANSPORT_RETRY_MAX_WAIT_MS = 60_000;
+const TRANSPORT_RETRY_MAX_WAIT_MS = 60_000;
 
 /** The retry budget for a run in this admission lane. */
 export const transportRetryBudgetMs = (lane: RunAdmissionLane): number =>

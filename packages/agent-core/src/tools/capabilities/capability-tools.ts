@@ -50,9 +50,9 @@ export const CAPABILITY_SEARCH_TOOL_NAME = 'search_capabilities';
 export const CAPABILITY_EXECUTE_TOOL_NAME = 'execute_capability';
 
 /** Wall-clock bound on one exchange with a connected app. */
-export const CAPABILITY_TIMEOUT_MS = 30_000;
+const CAPABILITY_TIMEOUT_MS = 30_000;
 /** Characters of an app's answer kept for the model. */
-export const CAPABILITY_MAX_TEXT_CHARS = 20_000;
+const CAPABILITY_MAX_TEXT_CHARS = 20_000;
 
 /**
  * The one sentence this repo authors about every app-authored byte the model is

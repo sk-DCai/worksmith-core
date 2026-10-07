@@ -2,10 +2,10 @@ import { z } from 'zod';
 
 import { type ModelCapabilities, ModelCapabilitiesSchema } from './model-capabilities.js';
 
-export const ModelTaskKindSchema = z.enum(['chat', 'plan', 'summary', 'tool_assist']);
+const ModelTaskKindSchema = z.enum(['chat', 'plan', 'summary', 'tool_assist']);
 export type ModelTaskKind = z.infer<typeof ModelTaskKindSchema>;
 
-export const MediaKindSchema = z.enum(['image', 'file', 'audio']);
+const MediaKindSchema = z.enum(['image', 'file', 'audio']);
 export type MediaKind = z.infer<typeof MediaKindSchema>;
 
 export interface ChosenModel {
@@ -13,7 +13,7 @@ export interface ChosenModel {
   readonly capabilities: ModelCapabilities;
 }
 
-export const ModelRoutingPolicySchema = z
+const ModelRoutingPolicySchema = z
   .object({
     defaultModelByTask: z
       .object({

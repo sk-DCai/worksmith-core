@@ -120,7 +120,7 @@ function attemptedUrl(source: FetchSummaryInput): string | null {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-export function coerceFetchInput(input: unknown): FetchSummaryInput {
+function coerceFetchInput(input: unknown): FetchSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   return { url: (input as Record<string, unknown>).url };
 }

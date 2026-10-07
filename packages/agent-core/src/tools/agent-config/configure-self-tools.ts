@@ -185,10 +185,7 @@ const OLD_SIDE_CHARS = [undefined, 20, 0] as const;
  * description lines (`personaCardFits`), and the excerpt of the old text is added
  * only while the card still has room. Never throws.
  */
-export function summarizeConfigureSelf(
-  input: unknown,
-  current: ConfigureSelfProfile | null
-): ToolSummary {
+function summarizeConfigureSelf(input: unknown, current: ConfigureSelfProfile | null): ToolSummary {
   const source =
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
   const persona = Object.hasOwn(source, 'instructions');

@@ -5,7 +5,6 @@ export type {
   CompileRulesetInput,
   FolderGrantRow,
   PermissionTier,
-  RulesetRuleRow,
 } from './compile-ruleset.js';
 export {
   compileRulesetForAgent,
@@ -28,25 +27,18 @@ export {
   FS_GRANT_PREFLIGHT_RULE_ID,
   type ProjectEffectiveAccessInput,
   projectEffectiveAccess,
-  workspaceScope,
 } from './effective-access.js';
 export { evaluatePermission } from './evaluate-permission.js';
 export { evaluatePermissionBySpecificity } from './evaluate-specificity.js';
 export {
   createPermissionEvaluator,
   type DualEvaluation,
-  evaluateDual,
   type PermissionEvaluator,
   type ShadowDisagreement,
   type ShadowObserver,
 } from './shadow-eval.js';
-export {
-  ACTION_STRICTNESS,
-  compareRuleSpecificity,
-  PATTERN_CLASS,
-  type PatternSpecificity,
-  patternSpecificity,
-  type RuleSpecificity,
-  ruleSpecificity,
+export type {
+  PatternSpecificity,
+  RuleSpecificity,
 } from './specificity.js';
-export { MAX_PATTERN_LENGTH, matchesPattern, patternShape } from './wildcard-matcher.js';
+export { matchesPattern } from './wildcard-matcher.js';

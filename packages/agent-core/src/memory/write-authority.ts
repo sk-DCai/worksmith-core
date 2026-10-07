@@ -30,16 +30,15 @@
 import { err, ok, type Result } from '../shared/result.js';
 import type { MemoryItem, MemoryItemDraft, MemoryStorePort } from './memory-store-port.js';
 import { redactSensitiveDetailed } from './redact-sensitive.js';
-import { memoryNamespace } from './scope.js';
 
 // Overlap at/above this threshold with no correction signal ⇒ reinforce.
-export const REINFORCE_SIMILARITY_THRESHOLD = 0.6;
+const REINFORCE_SIMILARITY_THRESHOLD = 0.6;
 // A correction-signal draft supersedes the most similar active item at/above
 // this (looser) threshold. Below it, a correction with no clear target creates.
-export const CORRECTION_SIMILARITY_THRESHOLD = 0.3;
+const CORRECTION_SIMILARITY_THRESHOLD = 0.3;
 // Below this, unrelated content ⇒ create. Between it and the reinforce
 // threshold (no correction) ⇒ coexist.
-export const COEXIST_SIMILARITY_THRESHOLD = 0.3;
+const COEXIST_SIMILARITY_THRESHOLD = 0.3;
 
 // Explicit correction phrasings the extractor and classifier both recognize.
 // Anchored to intent words, not incidental substrings.
@@ -303,9 +302,4 @@ function redactDraftContent(draft: MemoryItemDraft): {
     draft: { ...draft, content: outcome.value },
     redaction: { applied: true, patterns: outcome.patterns },
   };
-}
-
-/** Namespace of a draft (exported for callers that group by namespace). */
-export function draftNamespace(draft: MemoryItemDraft): string {
-  return memoryNamespace(draft.scope);
 }
