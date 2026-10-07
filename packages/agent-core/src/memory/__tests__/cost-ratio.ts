@@ -84,3 +84,42 @@ export const compareCost = (
   }
   return closest ?? { subjectMs: Number.NaN, controlMs: Number.NaN, limitMs: 0, attempts };
 };
+
+/**
+ * {@link compareCost} for async work (a tool's `execute` awaits its port): the
+ * same clock, interleaved samples and attempts, each call awaited in turn.
+ */
+export const compareCostAsync = async (
+  subject: () => Promise<unknown>,
+  control: () => Promise<unknown>,
+  { ratio, floorMs = 0.05, samples = 9, warmups = 3, attempts = 3 }: CostRatioOptions
+): Promise<CostComparison> => {
+  const costOf = async (work: () => Promise<unknown>): Promise<number> => {
+    const started = costClockMs();
+    await work();
+    return costClockMs() - started;
+  };
+  let closest: CostComparison | undefined;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    for (let index = 0; index < warmups; index += 1) {
+      await control();
+      await subject();
+    }
+    let controlMs = Number.POSITIVE_INFINITY;
+    let subjectMs = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < samples; index += 1) {
+      controlMs = Math.min(controlMs, await costOf(control));
+      subjectMs = Math.min(subjectMs, await costOf(subject));
+    }
+    const comparison = {
+      subjectMs,
+      controlMs,
+      limitMs: Math.max(controlMs, floorMs) * ratio,
+      attempts: attempt,
+    };
+    if (comparison.subjectMs < comparison.limitMs) return comparison;
+    if (!closest || subjectMs / comparison.limitMs < closest.subjectMs / closest.limitMs)
+      closest = comparison;
+  }
+  return closest ?? { subjectMs: Number.NaN, controlMs: Number.NaN, limitMs: 0, attempts };
+};

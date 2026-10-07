@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { compareCost } from '../../memory/__tests__/cost-ratio.js';
 import { MAX_PATTERN_LENGTH, matchesPattern } from '../wildcard-matcher.js';
 
 describe('matchesPattern', () => {
@@ -65,12 +66,17 @@ describe('matchesPattern', () => {
     const pattern = '**a'.repeat(12); // 36 chars, well under the length bound
     const value = `${'b'.repeat(120)}X`; // never matches (no 'a', trailing 'X')
 
-    const start = performance.now();
     const result = matchesPattern(pattern, value);
-    const elapsedMs = performance.now() - start;
 
     expect(result).toBe(false);
-    expect(elapsedMs).toBeLessThan(100);
+    // Judged by cost against a quarter of the tokens, not by a wall clock a busy
+    // gate can blow (cost-ratio.ts): four times the tokens cost about four times
+    // as much here, and a backtracker's cost grows exponentially with them.
+    const match = (tokens: string) => () => {
+      for (let index = 0; index < 50; index += 1) matchesPattern(tokens, value);
+    };
+    const cost = compareCost(match(pattern), match('**a'.repeat(3)), { ratio: 8 });
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   it('still matches when the interleaved double-star pattern is satisfiable', () => {
@@ -114,12 +120,16 @@ describe('matchesPattern', () => {
     const pattern = `${'**a'.repeat(10)}TAIL_LITERAL`;
     const value = 'b'.repeat(200); // no 'a', no tail -> non-match
 
-    const start = performance.now();
     const result = matchesPattern(pattern, value);
-    const elapsedMs = performance.now() - start;
 
     expect(result).toBe(false);
-    expect(elapsedMs).toBeLessThan(250);
+    // O(T*V): four times the value costs about four times as much, judged by
+    // cost against a quarter of it rather than by a wall clock (cost-ratio.ts).
+    const match = (subject: string) => () => {
+      for (let index = 0; index < 50; index += 1) matchesPattern(pattern, subject);
+    };
+    const cost = compareCost(match(value), match('b'.repeat(50)), { ratio: 8 });
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   // --- Cross-check against a tiny, test-only reference recursive matcher. ---

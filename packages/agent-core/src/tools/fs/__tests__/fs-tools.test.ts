@@ -1,5 +1,6 @@
 import { createSafeToolError, type FolderGrant } from '@worksmith/protocol';
 import { describe, expect, it } from 'vitest';
+import { compareCostAsync } from '../../../memory/__tests__/cost-ratio.js';
 import { err, ok, type Result } from '../../../shared/result.js';
 import { getGatedToolMetadata } from '../../tool-metadata.js';
 import type {
@@ -730,14 +731,18 @@ describe('fs.search', () => {
   });
 
   it('answers a backtracking-bait name pattern promptly', async () => {
-    const startedAt = Date.now();
-    const result = await search({
-      path: '/Users/casey/Design',
-      namePattern: `${'a*'.repeat(40)}b`,
-    });
+    const bySearch = (namePattern: string) => () =>
+      search({ path: '/Users/casey/Design', namePattern });
+    const result = await bySearch(`${'a*'.repeat(40)}b`)();
     expect(result.ok).toBe(true);
     expect(result.files).toEqual([]);
-    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    // Promptly means about what a plain name search over the same folder costs,
+    // judged by cost rather than by a wall clock a busy gate can blow
+    // (cost-ratio.ts).
+    const cost = await compareCostAsync(bySearch(`${'a*'.repeat(40)}b`), bySearch('brief.md'), {
+      ratio: 4,
+    });
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   it('tells a missing folder apart from a file standing where one was expected', async () => {

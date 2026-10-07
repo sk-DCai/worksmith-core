@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { compareCost } from '../../../memory/__tests__/cost-ratio.js';
 import {
   findMatchingLines,
   looksBinary,
@@ -48,9 +49,15 @@ describe('matchesGlob', () => {
   it('answers a backtracking-bait pattern promptly instead of hanging', () => {
     const pattern = `${'a*'.repeat(40)}b`;
     const subject = 'a'.repeat(400);
-    const startedAt = Date.now();
     expect(matchesGlob(pattern, subject)).toBe(false);
-    expect(Date.now() - startedAt).toBeLessThan(250);
+    // Judged by cost against a quarter of the subject, not by a wall clock a
+    // busy gate can blow (cost-ratio.ts): four times the subject costs at most
+    // about four times as much here; a backtracker's cost grows far faster.
+    const match = (name: string) => () => {
+      for (let index = 0; index < 50; index += 1) matchesGlob(pattern, name);
+    };
+    const cost = compareCost(match(subject), match('a'.repeat(100)), { ratio: 8 });
+    expect(cost.subjectMs).toBeLessThan(cost.limitMs);
   });
 
   it('treats an empty pattern as matching nothing', () => {
