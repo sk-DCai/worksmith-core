@@ -147,9 +147,11 @@ describe('the prompt states the time', () => {
     expect(expected).not.toBeNull();
     expect(userText(prepared)).toContain(expected?.text);
     expect(prepared.instructions).not.toContain(expected?.text);
-    // One plain sentence, and it says day, clock and zone.
+    // One plain sentence, and it says day, clock and zone. The zone is the
+    // host's own name for it: an IANA id, `UTC`, or an offset such as `+00:00`
+    // (what a GMT machine resolves to).
     expect(userText(prepared)).toMatch(
-      /Today is \w+ \d{1,2} \w+ 2026, and it was \d{2}:\d{2} \([\w/+-]+\) on the user's computer when this turn started\./u
+      /Today is \w+ \d{1,2} \w+ 2026, and it was \d{2}:\d{2} \([\w/+:-]+\) on the user's computer when this turn started\./u
     );
   });
 
