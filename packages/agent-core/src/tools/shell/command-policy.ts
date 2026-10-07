@@ -54,7 +54,7 @@ export const ALLOWED_COMMANDS = ['git'] as const;
  * path the runner resolves a program against — so the program that runs is the
  * one in a system directory, not one earlier on the user's own `PATH`.
  */
-export const TRUSTED_PATH_DIRECTORIES = [
+const TRUSTED_PATH_DIRECTORIES = [
   '/usr/bin',
   '/bin',
   '/usr/sbin',
@@ -64,13 +64,13 @@ export const TRUSTED_PATH_DIRECTORIES = [
 ] as const;
 
 /** Which refusals this module can produce; each is a catalog reason. */
-export type CommandRefusalReason = Extract<
+type CommandRefusalReason = Extract<
   SafeToolErrorReason,
   'command_not_allowed' | 'command_arguments_not_allowed' | 'command_is_not_a_shell'
 >;
 
 /** A call the allowlist accepted, resolved once and read by both the card and the runner. */
-export interface ResolvedCommand {
+interface ResolvedCommand {
   readonly command: string;
   readonly args: readonly string[];
   /** `git log --oneline` — the exact argv, joined, for the approval card. */

@@ -17,7 +17,7 @@ export const ModelUsageRecordSchema = z
     outputTokens: nonnegativeSafeIntegerSchema.optional(),
   })
   .strict();
-export type ModelUsageRecord = z.infer<typeof ModelUsageRecordSchema>;
+type ModelUsageRecord = z.infer<typeof ModelUsageRecordSchema>;
 
 export interface CostMeter {
   recordModelUsage(input: ModelUsageRecord): Promise<void>;

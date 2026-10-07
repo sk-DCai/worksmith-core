@@ -2,7 +2,7 @@ import { readSafeToolError } from '@worksmith/protocol';
 import type { ModelMessage } from 'ai';
 import type { StepSnapshot } from './types.js';
 
-export const CONSECUTIVE_TOOL_FAILURE_LIMIT = 3;
+const CONSECUTIVE_TOOL_FAILURE_LIMIT = 3;
 
 /**
  * The durable attempt coordinate also advances for approval bookkeeping.

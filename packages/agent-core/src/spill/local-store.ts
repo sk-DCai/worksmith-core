@@ -39,7 +39,7 @@ export interface SpillRef {
   readonly bytes: number;
 }
 
-export interface SaveTextSpillInput {
+interface SaveTextSpillInput {
   /** The tool call whose output this is; names the file. */
   readonly callId: string;
   /** `txt` for one oversized string, `json` for a whole serialized result. */

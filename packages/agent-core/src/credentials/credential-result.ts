@@ -37,7 +37,7 @@ export const CredentialResultSchema = z.discriminatedUnion('kind', [
 ]);
 export type CredentialResult = z.infer<typeof CredentialResultSchema>;
 
-export const CredentialBrokerErrorSchema = z.discriminatedUnion('kind', [
+const CredentialBrokerErrorSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('validation'), message: z.string().max(1_000) }).strict(),
   z.object({ kind: z.literal('not_found'), message: z.string().max(1_000) }).strict(),
   z.object({ kind: z.literal('expired'), message: z.string().max(1_000) }).strict(),

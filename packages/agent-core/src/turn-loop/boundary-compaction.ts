@@ -280,7 +280,7 @@ function currentRequestIndex(messages: readonly ModelMessage[]): number | null {
  * The structured part of the summary. Model-authored data, never instructions:
  * it rides inside the untrusted summary framing like the rest of the summary.
  */
-export function taskStateBlock(state: TaskStateForCompaction): string {
+function taskStateBlock(state: TaskStateForCompaction): string {
   const section = (title: string, items: readonly string[]) =>
     `## ${title}\n${items.length > 0 ? items.map((item) => `- ${item}`).join('\n') : '- (none)'}`;
   return [
@@ -295,7 +295,7 @@ export function taskStateBlock(state: TaskStateForCompaction): string {
 }
 
 /** Log one compaction; a failed write is reported and never fails the step. */
-export async function recordCompaction(
+async function recordCompaction(
   input: TurnCompactionInput,
   entry: {
     readonly stepIndex: number;

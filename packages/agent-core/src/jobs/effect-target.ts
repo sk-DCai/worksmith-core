@@ -19,7 +19,7 @@ export interface TrustedFileTargetFacts {
   readonly requestedTrailingSeparator: boolean;
 }
 
-export interface TrustedResourceTargetFacts {
+interface TrustedResourceTargetFacts {
   readonly kind: 'app' | 'message' | 'scratch';
   readonly provider: string;
   readonly accountId: string;

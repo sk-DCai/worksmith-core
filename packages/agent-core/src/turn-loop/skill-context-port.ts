@@ -22,7 +22,7 @@ export interface SkillContextRequest {
  * (`skill.read`) or, for a skill the person mentions, placed in that turn's
  * volatile block — so editing a body never moves the cached prefix.
  */
-export interface AttachedSkillIndex {
+interface AttachedSkillIndex {
   readonly kind: 'attached-skill-index';
   readonly entries: readonly SkillIndexEntry[];
 }

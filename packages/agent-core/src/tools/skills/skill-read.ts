@@ -33,7 +33,6 @@ export const skillReadInputSchema = registerToolSchemaSemanticIdentity(
     .strict(),
   'skill.read.input@v1'
 );
-export type SkillReadInput = z.infer<typeof skillReadInputSchema>;
 
 export type SkillReadResult =
   | { readonly ok: true; readonly skill: LoadedSkillContext['skills'][number] }

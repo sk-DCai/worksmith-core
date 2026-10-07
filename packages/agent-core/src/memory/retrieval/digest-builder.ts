@@ -39,7 +39,7 @@ export interface ProvenancedFusedCandidate extends FusedCandidate {
   readonly provenanceKind?: MemoryProvenanceKind;
 }
 
-export interface ProvenancedEvidenceCandidate extends EvidenceCandidate {
+interface ProvenancedEvidenceCandidate extends EvidenceCandidate {
   readonly provenanceKind?: MemoryProvenanceKind;
 }
 

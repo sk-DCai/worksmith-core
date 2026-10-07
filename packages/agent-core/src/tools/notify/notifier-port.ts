@@ -34,7 +34,7 @@ export interface UserNotificationRequest {
  * that the machinery under it could not deliver — the run's identity did not
  * resolve, or the transport is gone. Retrying cannot help with either.
  */
-export type UserNotificationRefusal = 'delivery_failed';
+type UserNotificationRefusal = 'delivery_failed';
 
 /**
  * What the delivery boundary ASKED FOR, spelled so the tool cannot overclaim.
@@ -50,13 +50,13 @@ export type UserNotificationRefusal = 'delivery_failed';
  * applies the preference, the focus rule and the on-screen rule after this
  * returns. Nothing here may ever claim a banner was seen.
  */
-export type UserNotificationBannerRequest =
+type UserNotificationBannerRequest =
   /** The frame reached the transport. Whether it becomes a banner is main's call. */
   | 'requested'
   /** No frame was posted — the transport refused it, so only the chat row exists. */
   | 'not_attempted';
 
-export type UserNotificationOutcome =
+type UserNotificationOutcome =
   | {
       readonly posted: true;
       /** True when the body also landed in the run's conversation as a routine post. */

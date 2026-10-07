@@ -23,7 +23,6 @@ import {
 } from './path-display.js';
 import { FS_OVERWRITE_PERMISSION_KEY, type FsTargetFacts } from './permission-keys.js';
 
-export type { FolderDisplay, FolderDisplayOptions } from './path-display.js';
 export type { ToolSummary };
 
 /**

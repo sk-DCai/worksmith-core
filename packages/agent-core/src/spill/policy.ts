@@ -61,7 +61,7 @@ export type ToolResultSpill = (
   toolCallId: string
 ) => Promise<unknown>;
 
-export interface SpillLogger {
+interface SpillLogger {
   warn(message: string, context?: Readonly<Record<string, unknown>>): void;
 }
 
@@ -142,7 +142,7 @@ function lineCount(text: string): number {
  * The pointer appended to an excerpt. App-authored; never provider text. With a
  * locator it says how to read the rest; without one it says nothing was kept.
  */
-export function spillNotice(omittedBytes: number, lines: OmittedLines, locator?: string): string {
+function spillNotice(omittedBytes: number, lines: OmittedLines, locator?: string): string {
   const where = `${omittedBytes} bytes (about lines ${lines.from}–${lines.to} of ${lines.total}) left out of the middle`;
   return locator === undefined
     ? `(Excerpt: ${where}. The full output could not be saved.)`

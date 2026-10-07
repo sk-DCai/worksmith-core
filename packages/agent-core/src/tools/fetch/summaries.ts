@@ -30,7 +30,7 @@ const MAX_ECHOED_URL_CHARS = 96;
 const UNKNOWN_SITE = '(an unnamed address)';
 
 /** What the summary needs, read defensively from unknown input. */
-export interface FetchSummaryInput {
+interface FetchSummaryInput {
   readonly url?: unknown;
 }
 
@@ -120,7 +120,7 @@ function attemptedUrl(source: FetchSummaryInput): string | null {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-export function coerceFetchInput(input: unknown): FetchSummaryInput {
+function coerceFetchInput(input: unknown): FetchSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   return { url: (input as Record<string, unknown>).url };
 }

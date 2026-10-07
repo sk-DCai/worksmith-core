@@ -29,11 +29,11 @@ export const MEMORY_TYPE_WEIGHT: Readonly<Record<MemoryType, number>> = {
 
 export const SUPERSESSION_TERMINAL_WEIGHT = 1.5;
 export const LAST_CONFIRMED_WEIGHT = 1.2;
-export const RECENCY_ACCESS_WEIGHT = 1.1;
+const RECENCY_ACCESS_WEIGHT = 1.1;
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
-export const LAST_CONFIRMED_WINDOW_DAYS = 30;
-export const RECENCY_ACCESS_WINDOW_DAYS = 7;
+const LAST_CONFIRMED_WINDOW_DAYS = 30;
+const RECENCY_ACCESS_WINDOW_DAYS = 7;
 
 // Diversity + budget caps (hermes/donor numbers, LOCKED by D7).
 export const MAX_PER_SOURCE_CONVERSATION = 3;

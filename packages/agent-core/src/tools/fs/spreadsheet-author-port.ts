@@ -35,9 +35,9 @@ import type {
  * the type is the JSON type, never inferred from the text, so `"007"` is text and
  * `7` is a number.
  */
-export type SpreadsheetCell = string | number | boolean | null | { readonly formula: string };
+type SpreadsheetCell = string | number | boolean | null | { readonly formula: string };
 
-export interface SpreadsheetCellStyle {
+interface SpreadsheetCellStyle {
   readonly numberFormat?: string;
   readonly bold?: boolean;
 }

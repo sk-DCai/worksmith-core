@@ -14,7 +14,7 @@
 import type { SafeToolErrorReason } from '@worksmith/protocol';
 
 /** Why a hop never produced a response. Each is a protocol catalog reason. */
-export type TransportFailureReason = Extract<
+type TransportFailureReason = Extract<
   SafeToolErrorReason,
   'fetch_timed_out' | 'fetch_request_failed' | 'fetch_response_too_large'
 >;

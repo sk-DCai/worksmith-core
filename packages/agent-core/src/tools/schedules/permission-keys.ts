@@ -72,7 +72,7 @@ export const SCHEDULE_UPDATE_TOOL_NAME = 'update_schedule';
  * match a string that does not start with `/`. A folder grant therefore cannot
  * leak onto a routine however the ruleset compiler is later changed.
  */
-export const SCHEDULE_TARGET_PREFIX = 'schedule:';
+const SCHEDULE_TARGET_PREFIX = 'schedule:';
 
 /**
  * The target for a create, which has no id yet: the routine does not exist

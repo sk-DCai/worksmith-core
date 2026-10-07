@@ -35,7 +35,7 @@ export const SPEAK_TEXT_TOOL_NAME = 'speak_text';
  * pattern is an absolute path, so no such pattern can ever match a target that
  * does not start with `/`, however the compiler is later changed.
  */
-export const MEDIA_TARGET_PREFIX = 'media:';
+const MEDIA_TARGET_PREFIX = 'media:';
 
 export function mediaGenerationTarget(modality: 'image-gen' | 'tts'): string {
   return `${MEDIA_TARGET_PREFIX}${modality}`;

@@ -22,7 +22,7 @@ import type {
   TurnDurabilityPort,
 } from './types.js';
 
-export interface InMemoryAttemptRecord {
+interface InMemoryAttemptRecord {
   readonly attemptId: string;
   readonly runId: string;
   readonly generation: number;
@@ -46,7 +46,7 @@ export interface InMemoryAttemptRecord {
   readonly resetGeneration?: number;
 }
 
-export interface InMemoryResetRecord {
+interface InMemoryResetRecord {
   readonly runId: string;
   readonly generation: number;
   readonly reason: 'interrupted_generation' | 'retry';
@@ -59,7 +59,7 @@ export interface InMemoryChunkRecord {
   readonly chunk: UIMessageChunk;
 }
 
-export interface InMemoryApprovalResolutionRecord {
+interface InMemoryApprovalResolutionRecord {
   readonly runId: string;
   readonly resolutionId: string;
   readonly approvalId: string;

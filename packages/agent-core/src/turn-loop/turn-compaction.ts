@@ -76,7 +76,7 @@ function messageByteCount(message: unknown): number {
  * that changed nothing cannot authorize a retry, and the run fails visibly
  * instead of spinning.
  */
-export interface CompactionSurface {
+interface CompactionSurface {
   /** Monotonic. Never decreases, never resets inside a run. */
   readonly replaceGeneration: number;
 }

@@ -66,7 +66,7 @@ export const CAPABILITY_ANY_SCOPE_SUFFIX = `${CAPABILITY_SCOPE_SEPARATOR}**`;
  * recipient outranks a channel outranks a repository, because that is the order
  * in which "who is this leaving to?" gets less specific.
  */
-export const SCOPED_ARGUMENT_NAMES: readonly string[] = [
+const SCOPED_ARGUMENT_NAMES: readonly string[] = [
   'to',
   'to_email',
   'recipient',
@@ -80,7 +80,7 @@ export const SCOPED_ARGUMENT_NAMES: readonly string[] = [
 ];
 
 /** Longest scope value kept; anything longer is treated as unscopeable. */
-export const MAX_SCOPE_VALUE_CHARS = 128;
+const MAX_SCOPE_VALUE_CHARS = 128;
 
 /**
  * Characters a scope value may contain. Everything an address, a channel or a
@@ -128,7 +128,7 @@ function singleValueOf(raw: unknown): string | null {
 }
 
 /** `to=alice@acme.com` — the suffix body, shared by targets and patterns. */
-export function scopeExpression(scope: CapabilityArgumentScope): string {
+function scopeExpression(scope: CapabilityArgumentScope): string {
   return `${scope.argument}=${scope.value}`;
 }
 

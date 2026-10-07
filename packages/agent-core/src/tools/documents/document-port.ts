@@ -32,10 +32,10 @@ import type {
  */
 
 /** A cell as a READ returns it. A formula's TEXT rides in the sheet's map. */
-export type DocumentCell = string | number | boolean | null;
+type DocumentCell = string | number | boolean | null;
 
 /** One sheet a `sheet.read` returns. */
-export interface DocumentSheet {
+interface DocumentSheet {
   readonly name: string;
   readonly rows: readonly (readonly DocumentCell[])[];
   /** A1 reference → formula text, without its leading `=`. */

@@ -5,10 +5,10 @@ import { z } from 'zod';
 import { nonnegativeSafeIntegerSchema } from '../shared/integer-schemas.js';
 import { type MemoryScope, MemoryScopeSchema } from './scope.js';
 
-export const MemoryTypeSchema = z.enum(['fact', 'preference', 'procedure', 'rule', 'context']);
+const MemoryTypeSchema = z.enum(['fact', 'preference', 'procedure', 'rule', 'context']);
 export type MemoryType = z.infer<typeof MemoryTypeSchema>;
 
-export const MemoryModalitySchema = z.enum([
+const MemoryModalitySchema = z.enum([
   'fact',
   'decision',
   'hypothesis',
@@ -92,7 +92,7 @@ export interface SupersedeResult {
   readonly replacement: MemoryItem;
 }
 
-export interface ReinforceOptions {
+interface ReinforceOptions {
   /** Optional new confidence; when higher than the stored value it is adopted. */
   readonly confidence?: number;
 }

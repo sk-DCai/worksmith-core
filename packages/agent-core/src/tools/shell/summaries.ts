@@ -44,7 +44,7 @@ const MAX_FOLDER_NAME_CHARS = 40;
 const MAX_ECHOED_COMMAND_CHARS = 120;
 
 /** The `shell.run` input the card needs, read defensively from unknown input. */
-export interface ShellRunSummaryInput {
+interface ShellRunSummaryInput {
   readonly path?: unknown;
   readonly command?: unknown;
   readonly args?: unknown;
@@ -125,7 +125,7 @@ function folderOf(path: unknown, homeDir?: string): string {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-export function coerceShellInput(input: unknown): ShellRunSummaryInput {
+function coerceShellInput(input: unknown): ShellRunSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   const record = input as Record<string, unknown>;
   return { path: record.path, command: record.command, args: record.args };

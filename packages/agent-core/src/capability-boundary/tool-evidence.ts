@@ -7,7 +7,7 @@ export type ToolEvidenceSummaryKind =
   | 'command_run'
   | 'saas_object';
 
-export type ToolEvidenceEntityTypeHint =
+type ToolEvidenceEntityTypeHint =
   | 'customer'
   | 'person'
   | 'deal'
@@ -19,7 +19,7 @@ export type ToolEvidenceEntityTypeHint =
   | 'concept'
   | 'file';
 
-export interface ToolEvidenceEntityMention {
+interface ToolEvidenceEntityMention {
   readonly text: string;
   readonly typeHint?: ToolEvidenceEntityTypeHint;
 }

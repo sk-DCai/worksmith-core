@@ -91,7 +91,7 @@ export interface MemoryReadPort {
  * write authority, after the model has spoken, so nothing else in the turn can
  * tell that the stored row differs from what was asked for.
  */
-export interface MemoryWriteReceipt {
+interface MemoryWriteReceipt {
   readonly redaction: MemoryWriteRedaction;
 }
 

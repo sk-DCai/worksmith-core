@@ -37,11 +37,11 @@ import { CAPABILITY_SCOPE_SEPARATOR } from './argument-scope.js';
 import { capabilityTarget } from './permission-keys.js';
 
 /** The delimiter tag a rendered catalog block would use, neutralized at admission. */
-export const CAPABILITY_DELIMITER_TAG = 'UNTRUSTED_CAPABILITY_CATALOG';
+const CAPABILITY_DELIMITER_TAG = 'UNTRUSTED_CAPABILITY_CATALOG';
 
 /** Bounds on app-authored text. Generous enough to be useful, small enough not to be a context. */
 export const CAPABILITY_SUMMARY_MAX_CHARS = 400;
-export const CAPABILITY_NAME_MAX_CHARS = 80;
+const CAPABILITY_NAME_MAX_CHARS = 80;
 /** Never offer more than this many parameters; a longer list is an unusable call anyway. */
 const MAX_PARAMETERS = 32;
 const DEFAULT_SEARCH_LIMIT = 10;
@@ -52,17 +52,17 @@ const DEFAULT_SEARCH_LIMIT = 10;
  * permission-keys.ts. An unrecognised value normalizes to `unknown` rather than
  * to the safer-sounding `read`.
  */
-export type CapabilityEffect = 'read' | 'write' | 'unknown';
+type CapabilityEffect = 'read' | 'write' | 'unknown';
 
 /**
  * `file` is this product's own kind, not the app's: an argument the app marks
  * file-uploadable takes the PATH of a file in the agent's folders, and the host
  * reads it through the run's folder grants before anything is sent (L8-6a).
  */
-export type CapabilityParameterType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'file';
+type CapabilityParameterType = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'file';
 
 /** What a `file` argument tells the model, ahead of whatever the app wrote. */
-export const FILE_PARAMETER_NOTE =
+const FILE_PARAMETER_NOTE =
   'The path of a file in a folder you can read; it is read from there and sent to the app.';
 
 /** One declared argument, in the shape a caller needs to supply it. */
@@ -90,7 +90,7 @@ export interface CapabilityDescriptor {
 }
 
 /** A capability exactly as a connected app described it. Every field untrusted. */
-export interface RawCapability {
+interface RawCapability {
   readonly id?: unknown;
   readonly title?: unknown;
   readonly description?: unknown;
@@ -107,7 +107,7 @@ export interface CapabilitySourceSnapshot {
 }
 
 /** Why a capability an app advertised is not in the catalog. */
-export type CapabilityExclusionReason =
+type CapabilityExclusionReason =
   | 'unnamed'
   | 'duplicate'
   | 'unreadable_arguments'
@@ -122,7 +122,7 @@ export type CapabilityExclusionReason =
    */
   | 'unsafe_name';
 
-export interface CapabilityExclusion {
+interface CapabilityExclusion {
   readonly capability: string;
   readonly reason: CapabilityExclusionReason;
 }

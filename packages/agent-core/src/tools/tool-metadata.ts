@@ -26,7 +26,7 @@ import type { SkillPermissionKey } from './skills/permission-keys.js';
  * match nothing in the compiled ruleset, which fails to `ask` rather than
  * loudly — the quietest possible way to get a permission wrong.
  */
-export type ToolPermissionKey =
+type ToolPermissionKey =
   | FsPermissionKey
   | ShellPermissionKey
   | CapabilityPermissionKey

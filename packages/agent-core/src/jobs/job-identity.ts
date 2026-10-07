@@ -21,7 +21,8 @@ export type OperationIntentId = z.infer<typeof operationIntentIdSchema>;
 
 // The kind list is protocol's single typed source (C1.1 N1); re-exported for core callers.
 export { type EffectKind, effectKinds };
-export const intentStates = ['allocated', 'executing', 'succeeded', 'failed', 'uncertain'] as const;
+
+const intentStates = ['allocated', 'executing', 'succeeded', 'failed', 'uncertain'] as const;
 export type IntentState = (typeof intentStates)[number];
 
 export interface JobEffectIdentity {
@@ -34,7 +35,7 @@ export interface JobEffectIdentity {
 }
 
 const encoder = new TextEncoder();
-export const MAX_EFFECT_JSON_BYTES = 262_144;
+const MAX_EFFECT_JSON_BYTES = 262_144;
 
 const stringifyEffectJson = configure({ deterministic: compareUtf8, strict: true });
 

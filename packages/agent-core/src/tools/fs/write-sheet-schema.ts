@@ -10,23 +10,23 @@ import type { SpreadsheetSheet, SpreadsheetWorkbook } from './spreadsheet-author
  * cap is REFUSED with an authored sentence, never silently trimmed into a sheet
  * that looks whole.
  */
-export const MAX_SHEET_ROWS = 100_000;
-export const MAX_SHEET_COLUMNS = 1_000;
+const MAX_SHEET_ROWS = 100_000;
+const MAX_SHEET_COLUMNS = 1_000;
 /** Total cells one workbook may hold; bounds serialization work regardless of shape. */
 export const MAX_SHEET_CELLS = 200_000;
 /** Most tabs one authored workbook may carry. */
-export const MAX_SHEET_TABS = 64;
+const MAX_SHEET_TABS = 64;
 /** Excel's own hard limit on the characters in one cell. */
-export const MAX_CELL_TEXT = 32_767;
+const MAX_CELL_TEXT = 32_767;
 /** A formula expression, without its leading `=`. */
-export const MAX_FORMULA_LENGTH = 8_192;
+const MAX_FORMULA_LENGTH = 8_192;
 /** Excel's own hard limit on a sheet-tab name. */
-export const MAX_SHEET_NAME = 31;
+const MAX_SHEET_NAME = 31;
 /** The same path ceiling every fs tool applies. */
 const MAX_PATH_LENGTH = 4_096;
 
 /** Most distinct cell styles one sheet may declare. */
-export const MAX_SHEET_STYLES = 256;
+const MAX_SHEET_STYLES = 256;
 /** Excel's own ceilings: a number-format code, and a column width in characters. */
 const MAX_NUMBER_FORMAT = 255;
 const MAX_COLUMN_WIDTH = 255;

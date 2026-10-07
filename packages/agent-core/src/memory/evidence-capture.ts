@@ -2,7 +2,7 @@
 import type { MemoryProvenanceKind } from '@worksmith/protocol';
 import type { ToolResultEvidenceSummary } from '../capability-boundary/tool-evidence.js';
 import { redactSecrets } from '../shared/redact-secrets.js';
-import { err, ok, type Result } from '../shared/result.js';
+import { type Result } from '../shared/result.js';
 import { classifyToolEvidenceProvenance } from './provenance.js';
 
 const TITLE_LIMIT = 240;
@@ -18,7 +18,7 @@ export type EvidenceKind =
   | 'command_run'
   | 'saas_object';
 
-export interface EvidenceSourceRefInput {
+interface EvidenceSourceRefInput {
   readonly kind:
     | 'message'
     | 'tool_call'
@@ -211,19 +211,4 @@ export function projectToolFinishEvidence(input: {
     expiresAt: input.createdAt + EVIDENCE_TTL_MS,
     curationStatus: 'uncurated',
   };
-}
-
-export function evidenceCaptureFailure(
-  message: string,
-  cause?: unknown
-): Result<void, EvidenceCaptureError> {
-  return err({
-    kind: 'evidence_failed',
-    message,
-    ...(cause !== undefined ? { cause } : {}),
-  });
-}
-
-export function evidenceCaptureSuccess(): Result<void, EvidenceCaptureError> {
-  return ok(undefined);
 }

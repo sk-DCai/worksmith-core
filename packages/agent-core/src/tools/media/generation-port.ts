@@ -14,12 +14,9 @@
  * - `vendor_refused`: the provider answered and said no (content policy).
  * - `generation_failed`: the exchange itself failed (network, auth, timeout).
  */
-export type MediaGenerationRefusal =
-  | 'modality_unavailable'
-  | 'vendor_refused'
-  | 'generation_failed';
+type MediaGenerationRefusal = 'modality_unavailable' | 'vendor_refused' | 'generation_failed';
 
-export interface MediaGenerationArtifact {
+interface MediaGenerationArtifact {
   /** Absolute path of the landed file; the artifact ledger already knows it. */
   readonly path: string;
   readonly mimeType?: string;

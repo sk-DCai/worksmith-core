@@ -121,7 +121,7 @@ const PRESENTED_NOTE =
  * The shape the transcript promotion seam reads from this tool's settled
  * output part (`output.card`). Kept label-only: see the input schema note.
  */
-export interface AskUserCard {
+interface AskUserCard {
   readonly prompt: string;
   readonly options: readonly string[];
   readonly allowFreeText: boolean;

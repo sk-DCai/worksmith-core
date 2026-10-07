@@ -73,7 +73,7 @@ export interface PreparedAgentTurn {
 }
 
 /** The prompt-rendered half of {@link CapabilityEpochInput}. */
-export interface PreparedCapabilitySurface {
+interface PreparedCapabilitySurface {
   readonly persona: string | null;
   readonly title: string | null;
   /**
