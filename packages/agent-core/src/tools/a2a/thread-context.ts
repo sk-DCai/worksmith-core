@@ -128,7 +128,7 @@ export function buildThreadContextPrompt(input: ThreadContextPromptInput): strin
  * 8,000 characters, and a table retyped into prose loses its numbers; a file the
  * recipient publishes itself is handed to the asker with its reply (L8-2).
  */
-const DATA_AS_FILES_SENTENCE = (senderName: string): string =>
+export const DATA_AS_FILES_SENTENCE = (senderName: string): string =>
   `If your answer includes tables or figures, put them in a data file you publish yourself (CSV, JSON or a workbook), then summarise it here and name the file: the files you make while answering are handed to ${senderName} with your reply.`;
 
 /**

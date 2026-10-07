@@ -1,8 +1,10 @@
 import type { ToolEffectExecutionContext } from './types.js';
 
-const toolEffectExecutionContextKey: unique symbol = Symbol('worksmith.toolEffectExecutionContext');
+export const toolEffectExecutionContextKey: unique symbol = Symbol(
+  'worksmith.toolEffectExecutionContext'
+);
 
-interface ToolEffectExecuteOptions {
+export interface ToolEffectExecuteOptions {
   readonly [toolEffectExecutionContextKey]?: ToolEffectExecutionContext;
 }
 

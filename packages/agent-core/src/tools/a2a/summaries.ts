@@ -72,7 +72,7 @@ function echoedRecipient(value: unknown): string | null {
 }
 
 /** The `message_agent` input the card needs, read defensively. */
-interface AgentMessageSummaryInput {
+export interface AgentMessageSummaryInput {
   readonly toAgent?: unknown;
 }
 
@@ -108,7 +108,7 @@ export function summarizeAgentMessage(input: unknown): ToolSummary {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-function coerceAgentMessageInput(input: unknown): AgentMessageSummaryInput {
+export function coerceAgentMessageInput(input: unknown): AgentMessageSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   return { toAgent: (input as Record<string, unknown>).toAgent };
 }

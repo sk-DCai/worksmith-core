@@ -83,7 +83,7 @@ export function createUserNotificationTally(): UserNotificationTally {
 }
 
 /** The run identity the tally and the port are keyed on, resolved from live gate state. */
-interface UserNotifySender {
+export interface UserNotifySender {
   readonly agentId: string;
   /**
    * A function, not a value (F-13's shape): the tool set is built once per turn

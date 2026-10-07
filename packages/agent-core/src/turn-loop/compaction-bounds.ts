@@ -27,7 +27,7 @@
 import { estimateMessageTokens } from './token-estimate.js';
 
 /** Fraction of the model's window one summary may occupy. */
-const SUMMARY_CEILING_RATIO = 0.05;
+export const SUMMARY_CEILING_RATIO = 0.05;
 /** A summary is never squeezed below this, however small the window. */
 export const MIN_SUMMARY_CEILING_TOKENS = 1_000;
 /** …and never allowed past this, however large. */

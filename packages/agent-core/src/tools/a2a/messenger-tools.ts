@@ -40,7 +40,7 @@ import { REFUSAL_NOTES } from './refusal-notes.js';
 import { summarizeAgentMessage } from './summaries.js';
 
 /** The most files one message may hand over. */
-const A2A_ATTACHMENT_LIMIT = 8;
+export const A2A_ATTACHMENT_LIMIT = 8;
 
 /**
  * `toAgent`, `message`, and an optional `expectReply`.

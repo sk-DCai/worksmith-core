@@ -23,7 +23,7 @@ export const promotionSignalSchema = z.discriminatedUnion('reason', [
 export type PromotionSignal = z.infer<typeof promotionSignalSchema>;
 export type PromotionReason = PromotionSignal['reason'];
 
-interface TaskPromotionDecision {
+export interface TaskPromotionDecision {
   readonly kind: 'promote' | 'defer';
   readonly reason: PromotionReason;
   readonly policyVersion: 'worksmith.signal-driven.v2';

@@ -28,7 +28,7 @@ export const READ_RECEIPT_CAPACITY = 256;
  *     catches a file appearing underneath a create.
  *   - a string — observed holding bytes with this content hash.
  */
-type ObservedContent = string | null;
+export type ObservedContent = string | null;
 
 export interface FileReadReceipts {
   /** Record what a read (or a completed write) saw at `path`. */

@@ -45,7 +45,7 @@ import type { InspectImage } from './inspect-port.js';
 export const INSPECT_OUTPUT_TOOL_NAME = 'inspect_output';
 
 /** The pictures one call produced, and the words that name them. */
-interface ToolOutputImages {
+export interface ToolOutputImages {
   /** "report.pdf pages 1–3": what the provenance line names. */
   readonly label: string;
   readonly images: readonly InspectImage[];
@@ -61,7 +61,7 @@ export interface ToolOutputImageStore {
  * Pictures held at once across runs: two full calls. Each is sent once and
  * then evicted, so this bounds only the memory of calls not yet sent.
  */
-const TOOL_OUTPUT_IMAGE_CAPACITY = 16;
+export const TOOL_OUTPUT_IMAGE_CAPACITY = 16;
 
 const keyOf = (runId: string, toolCallId: string) => `${runId}\0${toolCallId}`;
 
@@ -96,7 +96,7 @@ function partsOf(message: ModelMessage): readonly ContentPart[] {
 }
 
 /** The words that stand where a sent picture was, on every later request (CL-869). */
-function inspectOutputPlaceholder(name: string): string {
+export function inspectOutputPlaceholder(name: string): string {
   return `[A picture of ${name} was shown to you earlier and removed to save space. You did see it. Inspect it again if you need its details.]`;
 }
 

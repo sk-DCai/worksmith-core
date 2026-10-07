@@ -46,7 +46,7 @@ export const MESSAGE_AGENT_TOOL_NAME = 'message_agent';
  * that does not start with `/`. A folder grant therefore cannot leak onto an
  * agent recipient however the ruleset compiler is later changed.
  */
-const A2A_TARGET_PREFIX = 'agent:';
+export const A2A_TARGET_PREFIX = 'agent:';
 
 /**
  * The permission target for one recipient: `agent:<what the sender wrote>`.

@@ -30,15 +30,16 @@
 import { err, ok, type Result } from '../shared/result.js';
 import type { MemoryItem, MemoryItemDraft, MemoryStorePort } from './memory-store-port.js';
 import { redactSensitiveDetailed } from './redact-sensitive.js';
+import { memoryNamespace } from './scope.js';
 
 // Overlap at/above this threshold with no correction signal ⇒ reinforce.
-const REINFORCE_SIMILARITY_THRESHOLD = 0.6;
+export const REINFORCE_SIMILARITY_THRESHOLD = 0.6;
 // A correction-signal draft supersedes the most similar active item at/above
 // this (looser) threshold. Below it, a correction with no clear target creates.
-const CORRECTION_SIMILARITY_THRESHOLD = 0.3;
+export const CORRECTION_SIMILARITY_THRESHOLD = 0.3;
 // Below this, unrelated content ⇒ create. Between it and the reinforce
 // threshold (no correction) ⇒ coexist.
-const COEXIST_SIMILARITY_THRESHOLD = 0.3;
+export const COEXIST_SIMILARITY_THRESHOLD = 0.3;
 
 // Explicit correction phrasings the extractor and classifier both recognize.
 // Anchored to intent words, not incidental substrings.
@@ -87,7 +88,7 @@ const STOPWORDS: ReadonlySet<string> = new Set([
   'your',
 ]);
 
-type WriteClassification = 'create' | 'reinforce' | 'supersede' | 'coexist';
+export type WriteClassification = 'create' | 'reinforce' | 'supersede' | 'coexist';
 
 export interface WriteAuthorityDecision {
   readonly classification: WriteClassification;
@@ -302,4 +303,9 @@ function redactDraftContent(draft: MemoryItemDraft): {
     draft: { ...draft, content: outcome.value },
     redaction: { applied: true, patterns: outcome.patterns },
   };
+}
+
+/** Namespace of a draft (exported for callers that group by namespace). */
+export function draftNamespace(draft: MemoryItemDraft): string {
+  return memoryNamespace(draft.scope);
 }

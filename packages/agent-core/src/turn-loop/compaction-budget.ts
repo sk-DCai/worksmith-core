@@ -31,7 +31,12 @@
 import { MODEL_CATALOG } from '@worksmith/protocol';
 
 import { resolveMaxOutputTokens } from './model-output-limits.js';
-import { DEFAULT_TRIGGER_RATIO, type TurnCompactionOptions } from './turn-compaction.js';
+import {
+  DEFAULT_CONTEXT_LIMIT_TOKENS,
+  DEFAULT_RETAIN_TOKENS,
+  DEFAULT_TRIGGER_RATIO,
+  type TurnCompactionOptions,
+} from './turn-compaction.js';
 
 /**
  * The window assumed for a model the curated catalog does not know (a
@@ -47,11 +52,11 @@ import { DEFAULT_TRIGGER_RATIO, type TurnCompactionOptions } from './turn-compac
 export const UNKNOWN_MODEL_CONTEXT_LIMIT_TOKENS = 32_768;
 
 /** Fraction of the window the retained verbatim tail is allowed to occupy. */
-const RETAIN_RATIO = 0.1;
+export const RETAIN_RATIO = 0.1;
 /** The retained tail never shrinks below this, however small the window. */
-const MIN_RETAIN_TOKENS = 2_000;
+export const MIN_RETAIN_TOKENS = 2_000;
 /** …and never grows past this, however large. Beyond it the tail IS the context. */
-const MAX_RETAIN_TOKENS = 32_000;
+export const MAX_RETAIN_TOKENS = 32_000;
 
 const CATALOG_CONTEXT_LIMITS: ReadonlyMap<string, number> = new Map(
   MODEL_CATALOG.flatMap((entry) =>
@@ -154,3 +159,12 @@ export function compactionOptionsFor(budget: ResolvedCompactionBudget): TurnComp
     ),
   };
 }
+
+/** The budget every composition falls back to when no model is known at all. */
+export const FALLBACK_COMPACTION_BUDGET: ResolvedCompactionBudget = {
+  contextLimitTokens: DEFAULT_CONTEXT_LIMIT_TOKENS,
+  triggerTokens: Math.floor(DEFAULT_CONTEXT_LIMIT_TOKENS * DEFAULT_TRIGGER_RATIO),
+  retainTokens: DEFAULT_RETAIN_TOKENS,
+  reservedOutputTokens: 0,
+  limitSource: 'unknown_model_floor',
+};

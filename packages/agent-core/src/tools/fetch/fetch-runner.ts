@@ -51,7 +51,7 @@ const REQUEST_HEADERS: Readonly<Record<string, string>> = Object.freeze({
 /** Statuses that mean "look elsewhere" rather than "here is the page". */
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-type FetchFailureReason =
+export type FetchFailureReason =
   | UrlRefusalReason
   | 'fetch_redirect_not_allowed'
   | 'fetch_too_many_redirects'

@@ -39,7 +39,7 @@ const publishCopyInputSchema = z
 export type PublishCopyInput = z.infer<typeof publishCopyInputSchema>;
 
 /** Why a copy was not saved; each has a sentence the model can act on. */
-type PublishCopyRefusal =
+export type PublishCopyRefusal =
   | 'not_granted'
   | 'own_file'
   | 'folder_unsupported'

@@ -50,10 +50,10 @@ const UNKNOWN_APP = 'a connected app';
  * The search has no per-capability target: it reads the whole catalog, so a
  * rule scoped to one entry would describe something the call does not do.
  */
-const CAPABILITY_SEARCH_TARGET = 'capability:*';
+export const CAPABILITY_SEARCH_TARGET = 'capability:*';
 
 /** The `execute_capability` input the card needs, read defensively. */
-interface CapabilityExecutionSummaryInput {
+export interface CapabilityExecutionSummaryInput {
   readonly capability?: unknown;
   /**
    * Read for ONE purpose (A2): to find the argument the call is scoped by, so
@@ -157,7 +157,7 @@ function rememberedAs(scope: CapabilityArgumentScope): string {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-function coerceCapabilityInput(input: unknown): CapabilityExecutionSummaryInput {
+export function coerceCapabilityInput(input: unknown): CapabilityExecutionSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   const record = input as Record<string, unknown>;
   return { capability: record.capability, arguments: record.arguments };

@@ -65,7 +65,7 @@ export interface CapabilityEpoch {
 }
 
 /** A resolved epoch plus whether resolving it REBUILT one (§3.2-5's "once on change"). */
-interface ResolvedCapabilityEpoch extends CapabilityEpoch {
+export interface ResolvedCapabilityEpoch extends CapabilityEpoch {
   /**
    * True only on the turn the fingerprint actually moved — the first sighting of
    * a conversation included, since that is the epoch's construction. A turn that

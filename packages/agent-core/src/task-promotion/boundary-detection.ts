@@ -7,7 +7,7 @@ export const boundaryDetectionInputSchema = z
   })
   .strict();
 
-type BoundaryAction = 'same_task' | 'new_task';
+export type BoundaryAction = 'same_task' | 'new_task';
 export interface BoundaryDecision {
   readonly action: BoundaryAction;
   readonly explicitNewTask: boolean;

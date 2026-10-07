@@ -5,7 +5,7 @@ import type { StallWindow } from './model-dispatch-error.js';
 // timer; this module decides how long each silence may last).
 
 /** Generous default: any live generation emits chunks far more often. */
-const DEFAULT_STALL_TIMEOUT_MS = 120_000;
+export const DEFAULT_STALL_TIMEOUT_MS = 120_000;
 
 /**
  * Pre-first-chunk default. Deliberately much larger than the between-chunk

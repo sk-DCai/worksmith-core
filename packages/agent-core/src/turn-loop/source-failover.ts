@@ -41,7 +41,7 @@ import type {
  * every member is a NARROWING of something the loop already decided — nothing
  * here can admit a dispatch the recovery policy refused.
  */
-type SourceFailoverRefusal =
+export type SourceFailoverRefusal =
   | 'no_port'
   | 'not_rate_limited'
   | 'outcome_not_safe_to_retry'

@@ -48,7 +48,16 @@ import {
   writeSheetInputSchema,
 } from './write-sheet-schema.js';
 
-export { MAX_SHEET_CELLS } from './write-sheet-schema.js';
+export type { FsPermissionKey } from './permission-keys.js';
+export {
+  MAX_CELL_TEXT,
+  MAX_FORMULA_LENGTH,
+  MAX_SHEET_CELLS,
+  MAX_SHEET_COLUMNS,
+  MAX_SHEET_NAME,
+  MAX_SHEET_ROWS,
+  MAX_SHEET_TABS,
+} from './write-sheet-schema.js';
 
 const MAX_PATH_LENGTH = 4_096;
 const MAX_CONTENTS_BYTES = 1_000_000;
@@ -86,15 +95,15 @@ export const MAX_LIST_ENTRIES = 250;
  */
 
 /** Directory entries one walk may visit — bounds a very WIDE tree. */
-const MAX_SEARCH_ENTRIES = 20_000;
+export const MAX_SEARCH_ENTRIES = 20_000;
 /** Directory levels one walk may descend — bounds a very DEEP tree. */
-const MAX_SEARCH_DEPTH = 12;
+export const MAX_SEARCH_DEPTH = 12;
 /**
  * Files whose contents one search may open. The walk is cheap and the reads are
  * not, so this — not the entry cap — is what bounds a query that matches
  * nothing across a large tree.
  */
-const MAX_SEARCH_FILES_READ = 400;
+export const MAX_SEARCH_FILES_READ = 400;
 /**
  * Largest file a search will open, checked against the size the WALK already
  * carries so an oversized file costs nothing at all. Matched to the tools' write
@@ -154,7 +163,7 @@ type ListInput = z.infer<typeof listInputSchema>;
 type SearchInput = z.infer<typeof searchInputSchema>;
 
 /** True when a path names an `.xlsx` file (case-insensitive). */
-function hasXlsxExtension(path: string): boolean {
+export function hasXlsxExtension(path: string): boolean {
   return path.toLowerCase().endsWith(XLSX_EXTENSION);
 }
 
@@ -171,7 +180,7 @@ const notAFolder = (refusal: InGrantRefusal) => ({
 });
 
 /** Line-based diffstat via an LCS: how many lines were added vs removed. */
-function computeLineDiffstat(
+export function computeLineDiffstat(
   before: string,
   after: string
 ): { readonly added: number; readonly removed: number } {

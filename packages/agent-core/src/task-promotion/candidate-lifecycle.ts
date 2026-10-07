@@ -15,7 +15,7 @@ export const startPromotionCandidateSchema = z
   })
   .strict();
 
-type PromotionCandidateState = 'open' | 'promoted' | 'closed' | 'discarded';
+export type PromotionCandidateState = 'open' | 'promoted' | 'closed' | 'discarded';
 export interface PromotionCandidate {
   readonly candidateId: string;
   readonly taskId: string;

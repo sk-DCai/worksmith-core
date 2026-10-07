@@ -33,7 +33,7 @@ export type SkillCatalogueRead =
   | { readonly status: 'available'; readonly skill: LoadedSkillContext['skills'][number] }
   | { readonly status: 'unavailable' };
 
-interface SkillCatalogueFile {
+export interface SkillCatalogueFile {
   readonly path: string;
   readonly bytes: Uint8Array;
   readonly size: number;
@@ -41,7 +41,7 @@ interface SkillCatalogueFile {
   readonly folderHash: string;
 }
 
-type SkillCatalogueFileRead =
+export type SkillCatalogueFileRead =
   | { readonly status: 'available'; readonly file: SkillCatalogueFile }
   /** Not attached, or the manifest lists no such file. */
   | { readonly status: 'unavailable' }

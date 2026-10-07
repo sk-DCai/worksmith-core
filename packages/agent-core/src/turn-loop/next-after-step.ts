@@ -45,7 +45,7 @@ type SuspensionKind = SuspensionInfo['kind'];
 export type StepToolCalls = 'none' | 'unresolved' | 'all-failed' | 'some-failed' | 'all-succeeded';
 
 /** What the stateful content guards say about this step (`turn-guards.ts` observe). */
-type ContentGuardTrip = 'empty_responses_exceeded' | 'repetition_detected';
+export type ContentGuardTrip = 'empty_responses_exceeded' | 'repetition_detected';
 
 /** Facts every completed step carries, live or replayed. */
 interface CompletedStepFacts {

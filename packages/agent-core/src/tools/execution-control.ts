@@ -3,6 +3,17 @@ export interface ExecutionAbortOptions {
   readonly abortSignal?: AbortSignal;
 }
 
+/**
+ * Execution adapters must stop before dispatch/commit when this signal aborts.
+ * After an irreversible commit, return the real outcome and preserve its receipt.
+ * A process adapter must propagate abort to descendants and acknowledge their
+ * termination before settling; E05 supplies that implementation. Pause controls
+ * future admission and must not abort this signal for already admitted work.
+ */
+export interface ExecutionControl {
+  readonly abortSignal: AbortSignal;
+}
+
 /** Carry both the run stop signal and any narrower attempt timeout to tools. */
 export function withExecutionAbortSignal(
   options: unknown,

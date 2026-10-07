@@ -23,7 +23,7 @@ import { NOTIFY_USER_PERMISSION_KEY, NOTIFY_USER_TARGET } from './permission-key
 const MAX_ECHOED_BODY_CHARS = 140;
 
 /** The `notify_user` input the card needs, read defensively. */
-interface UserNotificationSummaryInput {
+export interface UserNotificationSummaryInput {
   readonly body?: unknown;
 }
 
@@ -48,7 +48,7 @@ export function summarizeUserNotification(input: unknown): ToolSummary {
 }
 
 /** Best-effort input extraction for the card; never throws on odd input. */
-function coerceUserNotificationInput(input: unknown): UserNotificationSummaryInput {
+export function coerceUserNotificationInput(input: unknown): UserNotificationSummaryInput {
   if (typeof input !== 'object' || input === null) return {};
   return { body: (input as Record<string, unknown>).body };
 }

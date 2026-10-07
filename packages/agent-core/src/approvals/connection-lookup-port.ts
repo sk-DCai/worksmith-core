@@ -3,7 +3,13 @@ import { z } from 'zod';
 
 import type { Result } from '../shared/result.js';
 
-const ConnectionStatusSchema = z.enum(['active', 'pending', 'missing', 'expired', 'revoked']);
+export const ConnectionStatusSchema = z.enum([
+  'active',
+  'pending',
+  'missing',
+  'expired',
+  'revoked',
+]);
 export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
 export const ConnectionLookupQuerySchema = z
@@ -25,7 +31,7 @@ export const ConnectionLookupResultSchema = z
   .strict();
 export type ConnectionLookupResult = z.infer<typeof ConnectionLookupResultSchema>;
 
-const ConnectionLookupErrorSchema = z.discriminatedUnion('kind', [
+export const ConnectionLookupErrorSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('validation'), message: z.string().max(500) }).strict(),
   z.object({ kind: z.literal('not_found'), message: z.string().max(500) }).strict(),
   z.object({ kind: z.literal('internal'), message: z.string().max(500) }).strict(),

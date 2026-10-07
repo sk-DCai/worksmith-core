@@ -9,11 +9,11 @@ export const MEMORY_CONTENT_MIN_CHARS = 1;
 /** Keep one promoted fact comfortably below the prompt renderer's total budget. */
 export const MEMORY_CONTENT_MAX_CHARS = 1_200;
 
-const MEMORY_REPETITION_NGRAM_SIZE = 3;
+export const MEMORY_REPETITION_NGRAM_SIZE = 3;
 /** Do not judge repetition on tiny samples: ordinary short facts repeat naturally. */
 export const MEMORY_REPETITION_MIN_NGRAMS = 8;
 /** Half or more duplicate word trigrams is a strong degenerate-output signal. */
-const MEMORY_REPETITION_MAX_DUPLICATE_RATIO = 0.5;
+export const MEMORY_REPETITION_MAX_DUPLICATE_RATIO = 0.5;
 
 // Character shingles catch single-token degeneration (for example a model
 // emitting one repeated syllable). The stricter ratio keeps prose false positives

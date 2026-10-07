@@ -66,7 +66,7 @@ export type RecoveryCategory =
  *    another attempt.
  *  - `abort-visible` — stop, and show the user why.
  */
-type RecoveryAction = 'backoff-with-jitter' | 'compress' | 'abort-visible';
+export type RecoveryAction = 'backoff-with-jitter' | 'compress' | 'abort-visible';
 
 export interface RecoveryDecision {
   readonly category: RecoveryCategory;
@@ -84,7 +84,7 @@ export interface RecoveryDecision {
 }
 
 /** The closed set of reasons a category that could back off is not backing off. */
-type RetryRefusal =
+export type RetryRefusal =
   | 'outcome_not_safe_to_retry'
   | 'billing_unknown_after_interrupt'
   | 'attempts_exhausted'
@@ -112,7 +112,7 @@ export interface ClassifyRecoveryInput {
 /** First retry waits about this long before jitter. */
 export const BASE_BACKOFF_MS = 500;
 /** The exponential curve stops growing here. */
-const MAX_BACKOFF_MS = 30_000;
+export const MAX_BACKOFF_MS = 30_000;
 /**
  * A provider-stated wait longer than this is not something to sit through
  * silently — the run tells the user instead of parking a durable attempt for

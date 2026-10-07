@@ -23,7 +23,7 @@ import { nextStepForToolFailure } from './tool-failure-next-steps.js';
  * - every canonical failure gains `nextStep`, saying whether to retry, change
  *   the call or stop and tell the person (`tool-failure-next-steps.ts`).
  */
-interface ToolInputProblem {
+export interface ToolInputProblem {
   /** Path inside the input; omitted for a problem with the whole call. */
   readonly field?: string;
   readonly rule: ProblemRule;

@@ -131,7 +131,7 @@ export type ConfigureSelfChange = z.infer<typeof configureSelfInputSchema>;
 type ConfigureSelfField = keyof ConfigureSelfChange;
 
 /** What the agent is now, for the card's "before". */
-interface ConfigureSelfProfile {
+export interface ConfigureSelfProfile {
   readonly name: string;
   readonly description: string;
   readonly instructions: string;
@@ -185,7 +185,10 @@ const OLD_SIDE_CHARS = [undefined, 20, 0] as const;
  * description lines (`personaCardFits`), and the excerpt of the old text is added
  * only while the card still has room. Never throws.
  */
-function summarizeConfigureSelf(input: unknown, current: ConfigureSelfProfile | null): ToolSummary {
+export function summarizeConfigureSelf(
+  input: unknown,
+  current: ConfigureSelfProfile | null
+): ToolSummary {
   const source =
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
   const persona = Object.hasOwn(source, 'instructions');

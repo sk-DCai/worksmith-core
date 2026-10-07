@@ -56,7 +56,7 @@ import { patternShape } from './wildcard-matcher.js';
  * reaches, which is why they outrank the character counts.
  */
 export const PATTERN_CLASS = { crossing: 0, segment: 1, exact: 2 } as const;
-type PatternClass = (typeof PATTERN_CLASS)[keyof typeof PATTERN_CLASS];
+export type PatternClass = (typeof PATTERN_CLASS)[keyof typeof PATTERN_CLASS];
 
 /** One pattern's specificity, as the three numbers the ordering compares. */
 export interface PatternSpecificity {
@@ -69,7 +69,7 @@ export interface PatternSpecificity {
 }
 
 /** A rule's specificity: its target shape and its permission-key shape. */
-interface RuleSpecificity {
+export interface RuleSpecificity {
   readonly target: PatternSpecificity;
   readonly permission: PatternSpecificity;
 }
@@ -91,7 +91,7 @@ export function patternSpecificity(pattern: string): PatternSpecificity {
 }
 
 /** Score one rule: `pattern` as the target shape, `permission` as the key shape. */
-function ruleSpecificity(rule: PermissionRule): RuleSpecificity {
+export function ruleSpecificity(rule: PermissionRule): RuleSpecificity {
   return {
     target: patternSpecificity(rule.pattern),
     permission: patternSpecificity(rule.permission),
@@ -99,7 +99,10 @@ function ruleSpecificity(rule: PermissionRule): RuleSpecificity {
 }
 
 /** Positive when `left` is narrower than `right`; 0 when they are equally so. */
-function comparePatternSpecificity(left: PatternSpecificity, right: PatternSpecificity): number {
+export function comparePatternSpecificity(
+  left: PatternSpecificity,
+  right: PatternSpecificity
+): number {
   if (left.patternClass !== right.patternClass) return left.patternClass - right.patternClass;
   if (left.literalLength !== right.literalLength) return left.literalLength - right.literalLength;
   // Inverted: spending FEWER wildcards to say the same thing is narrower.
@@ -123,7 +126,7 @@ export function compareRuleSpecificity(left: PermissionRule, right: PermissionRu
  * How SAFE an action is, highest = safest. Used only to break a specificity tie
  * (comparison 3 in the header), never as a component of specificity itself.
  */
-const ACTION_STRICTNESS: Readonly<Record<PermissionAction, number>> = {
+export const ACTION_STRICTNESS: Readonly<Record<PermissionAction, number>> = {
   deny: 2,
   ask: 1,
   allow: 0,
@@ -145,7 +148,7 @@ export interface RankedRule {
  * three comparisons in order. A total order over the candidates of one layer:
  * indices inside a layer are distinct, so the final clause never ties.
  */
-function compareCandidates(left: RankedRule, right: RankedRule): number {
+export function compareCandidates(left: RankedRule, right: RankedRule): number {
   const bySpecificity = compareRuleSpecificity(left.rule, right.rule);
   if (bySpecificity !== 0) return bySpecificity;
   const byStrictness = compareStrictness(left.rule.action, right.rule.action);

@@ -101,4 +101,4 @@ export interface CodeToolPort {
 }
 
 /** C2's receipt, plus the visible notice when a workbook could not be recalculated (CL-234). */
-type CodePublishReceipt = OutputRegistrationReceipt & { readonly notice?: string };
+export type CodePublishReceipt = OutputRegistrationReceipt & { readonly notice?: string };

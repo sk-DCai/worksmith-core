@@ -48,7 +48,7 @@ import { stepToolNames } from './turn-helpers.js';
  * `request_from_agent`, which yields only when its ask was delivered and now
  * waits; a refused ask leaves the model to carry on).
  */
-const TURN_YIELDING_TOOL_NAMES: ReadonlySet<string> = new Set([
+export const TURN_YIELDING_TOOL_NAMES: ReadonlySet<string> = new Set([
   ASK_USER_TOOL_NAME,
   REQUEST_FROM_AGENT_TOOL_NAME,
 ]);

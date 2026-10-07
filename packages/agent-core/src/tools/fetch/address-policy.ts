@@ -98,7 +98,7 @@ const IPV4_TEXT = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u;
  * WHATWG URL parser before `url-policy.ts` ever calls here, and a resolver
  * answers in this form, so anything else is not an address we should guess at.
  */
-function parseIpv4(text: string): number | null {
+export function parseIpv4(text: string): number | null {
   const match = IPV4_TEXT.exec(text);
   if (match === null) return null;
   let value = 0;
@@ -111,7 +111,7 @@ function parseIpv4(text: string): number | null {
 }
 
 /** Parse an IPv6 literal (zone suffix tolerated) into its 16 bytes, or null. */
-function parseIpv6(input: string): Uint8Array | null {
+export function parseIpv6(input: string): Uint8Array | null {
   // A zone index (`fe80::1%en0`) scopes the address to an interface. It is not
   // part of the address, and dropping it must NOT make the address parse as
   // something else — fe80::1 stays link-local either way.

@@ -48,7 +48,7 @@ export interface ToolResultPruneConfig {
   readonly tailChars?: number;
 }
 
-interface ResolvedToolResultPruneConfig {
+export interface ResolvedToolResultPruneConfig {
   readonly thresholdChars: number;
   readonly headChars: number;
   readonly tailChars: number;
@@ -63,7 +63,7 @@ export interface ToolResultPruneResult {
 }
 
 /** Count Unicode code points, so a cut can never split a surrogate pair. */
-function codePointLength(text: string): number {
+export function codePointLength(text: string): number {
   return Array.from(text).length;
 }
 
@@ -75,7 +75,7 @@ function codePointLength(text: string): number {
  * invariant, kept because it is the only thing that makes the post-condition
  * below provable rather than hopeful.
  */
-function resolveToolResultPruneConfig(
+export function resolveToolResultPruneConfig(
   config: ToolResultPruneConfig = {}
 ): ResolvedToolResultPruneConfig {
   const resolved: ResolvedToolResultPruneConfig = {

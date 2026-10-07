@@ -44,3 +44,20 @@ export interface TaskRelayPort {
     target: TaskRelayTarget & { readonly reason: string }
   ): Promise<TaskRelayOutcome<{ readonly status: string }>>;
 }
+
+/**
+ * L1-8b: a task's question is answered on the TRUSTED side, never through a
+ * relay tool. The wait is keyed by its id; the desktop's `task-answer.ts`
+ * consumes it only for the person's own typed composer message in that task,
+ * and refuses every other origin, so the main agent's model can never answer a
+ * task's question on the person's behalf (R's F1). This shape stays the seam's
+ * contract; no model-facing tool implements it.
+ */
+export interface TaskQuestionRelayPort {
+  deliverAnswer(input: {
+    readonly waitId: string;
+    /** The composer message the person typed; its provenance is checked, never trusted. */
+    readonly sourceMessageId: string;
+    readonly text: string;
+  }): Promise<TaskRelayOutcome<{ readonly delivered: boolean }>>;
+}

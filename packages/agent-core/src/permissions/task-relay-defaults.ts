@@ -1,7 +1,7 @@
 import type { TaskRelayPermissionKey } from '../tools/delegation/task-relay-port.js';
 
 /** The relay tools' keys (L1-4): allowed by default, never broadened, never "always allowed". */
-const TASK_RELAY_PERMISSION_KEYS: readonly TaskRelayPermissionKey[] = [
+export const TASK_RELAY_PERMISSION_KEYS: readonly TaskRelayPermissionKey[] = [
   'task.status',
   'task.message',
   'task.stop',

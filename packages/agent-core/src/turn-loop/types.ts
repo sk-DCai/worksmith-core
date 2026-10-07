@@ -42,11 +42,13 @@ import type { MemoryReadPort, MemoryWritePort } from './memory-ports.js';
 import type { ToolOutputsPort } from './tool-outputs-port.js';
 
 export type { ProviderDescriptor } from '@worksmith/protocol';
+export type { CostMeter } from '../cost/cost-meter.js';
 export type {
   EvidenceCaptureInput,
   EvidenceCapturePort,
   EvidenceToolCallFinishEvent,
 } from '../memory/evidence-capture.js';
+export type { MemoryWriteRedaction } from '../memory/write-authority.js';
 
 export const RunAgentTurnInputSchema = z
   .object({
@@ -76,14 +78,14 @@ export const RunAgentTurnInputSchema = z
   .strict();
 export type RunAgentTurnInput = z.infer<typeof RunAgentTurnInputSchema>;
 
-interface RunAgentTurnSuccess {
+export interface RunAgentTurnSuccess {
   readonly cancelled: false;
   readonly suspended?: false;
   readonly projectedAssistantMessageIds: readonly string[];
   readonly stepCount: number;
 }
 
-interface RunAgentTurnCancelled {
+export interface RunAgentTurnCancelled {
   readonly cancelled: true;
   readonly reason: string | null;
 }
@@ -112,7 +114,7 @@ export interface ApprovalResolutionPort {
   }): Promise<unknown | null>;
 }
 
-interface RunAgentTurnSuspended {
+export interface RunAgentTurnSuspended {
   readonly cancelled: false;
   readonly suspended: true;
   readonly suspension: SuspensionInfo;
@@ -125,7 +127,7 @@ export type RunAgentTurnResult =
   | RunAgentTurnCancelled
   | RunAgentTurnSuspended;
 
-interface HistoryProvider {
+export interface HistoryProvider {
   /**
    * The prior conversation this turn continues, oldest first, EXCLUDING the
    * turn being prepared — `runAgentTurn` appends the current user message
@@ -177,7 +179,7 @@ export interface ToolRegistry {
   }): Promise<ToolSet>;
 }
 
-interface ProviderDescriptorPort {
+export interface ProviderDescriptorPort {
   describe(input: { readonly agentId: string; readonly modelId: string }): Promise<unknown>;
 }
 
@@ -187,7 +189,7 @@ interface ProviderDescriptorPort {
  * `auth` also render a source unusable, but the W4 acceptance item is about a
  * 429 and widening a freeze is how a transient limit becomes an outage.
  */
-type SourceDispatchFailureReason = 'rate_limit';
+export type SourceDispatchFailureReason = 'rate_limit';
 
 /** One (provider, model) pair this step has already dispatched against. */
 export interface ProviderDispatchRef {
@@ -621,7 +623,7 @@ export interface ToolLifecyclePort {
   readonly effectSlotFor?: EffectSlotPort;
 }
 
-interface RuntimeMetadata {
+export interface RuntimeMetadata {
   getRunId(): string;
 }
 
@@ -636,10 +638,10 @@ export interface Suspension {
   getSuspension(): Promise<SuspensionInfo | null>;
 }
 
-export type { AgentRuntimeSnapshot } from './agent-runtime-port.js';
+export type { AgentProvider, AgentRuntimeSnapshot } from './agent-runtime-port.js';
 export type { SkillContextProvider } from './skill-context-port.js';
 
-interface DesignSystemProvider {
+export interface DesignSystemProvider {
   loadDesignSystem(input: {
     readonly agentId: string;
     readonly conversationId: string;
@@ -700,7 +702,7 @@ export interface Logger {
   error(message: string, context?: Readonly<Record<string, unknown>>): void;
 }
 
-type InstructionFragmentHash = Readonly<UsageFragments[number]>;
+export type InstructionFragmentHash = Readonly<UsageFragments[number]>;
 
 /** Private, content-free measurements at the SDK provider boundary. */
 export type ModelUsageObservation = ModelUsageObservationInput;
@@ -781,5 +783,6 @@ export type {
   MemoryRecallSnippet,
   MemorySourceRef,
   MemoryWritePort,
+  MemoryWriteReceipt,
 } from './memory-ports.js';
 export type { AssembledPart, InboundAttachment };

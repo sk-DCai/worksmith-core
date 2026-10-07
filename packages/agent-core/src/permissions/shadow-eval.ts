@@ -87,7 +87,7 @@ export function evaluateDual(
  * the same folder, say — and recording those would bury the rows that matter
  * under thousands that do not.
  */
-function classifyDisagreement(
+export function classifyDisagreement(
   input: PermissionEvaluationInput,
   production: EvaluatedDecision,
   shadow: EvaluatedDecision
