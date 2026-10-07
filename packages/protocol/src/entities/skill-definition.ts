@@ -24,7 +24,7 @@ const relativeFilePathSchema = z
     'File path must stay inside the skill folder'
   );
 
-export const skillSourceSchema = z.discriminatedUnion('kind', [
+const skillSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('first-party') }).strict(),
   z.object({ kind: z.literal('folder'), originalPath: z.string().min(1) }).strict(),
   z
@@ -36,7 +36,7 @@ export const skillSourceSchema = z.discriminatedUnion('kind', [
     .strict(),
 ]);
 
-export const skillFileSchema = z
+const skillFileSchema = z
   .object({
     path: relativeFilePathSchema,
     size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
