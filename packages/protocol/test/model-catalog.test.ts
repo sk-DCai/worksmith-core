@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   anthropicProviderOptionsSchema,
+  defaultEffortFor,
   EFFORT_IDS,
   effortIdSchema,
   googleProviderOptionsSchema,
@@ -105,6 +106,17 @@ describe('MODEL_CATALOG', () => {
     expect(MODEL_CATALOG.find((row) => row.modelId === 'us.openai.gpt-6-sol')?.pricingStatus).toBe(
       'price-unconfirmed'
     );
+  });
+
+  // BEDROCK-MANTLE-1 (Saad, 2026-10-06): the Bedrock Sol row is GPT-6.1 Sol. Its
+  // stored id stays, so every saved agent, pin and run record still resolves.
+  it('names the Bedrock Sol row GPT-6.1 Sol, offered at light and medium, medium by default', () => {
+    const sol = MODEL_CATALOG.find(
+      (row) => row.providerId === 'bedrock' && row.modelId === 'us.openai.gpt-6-sol'
+    );
+    expect(sol?.displayName).toBe('GPT-6.1 Sol (Bedrock)');
+    expect(sol?.allowedEfforts).toEqual(['light', 'medium']);
+    expect(defaultEffortFor('bedrock', 'us.openai.gpt-6-sol')).toBe('medium');
   });
 
   // MODEL-NO-HIGH-1: GPT-5.6 Sol on Bedrock only ever ran at high effort, so it

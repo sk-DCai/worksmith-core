@@ -17,7 +17,7 @@ const MANTLE_LISTED = new Set([
 const bedrockRows = MODEL_CATALOG.filter((entry) => entry.providerId === 'bedrock');
 
 describe('the Bedrock route table', () => {
-  it('routes Claude and GPT-6 Sol to Mantle under listed Mantle ids', () => {
+  it('routes Claude and GPT-6.1 Sol to Mantle under listed Mantle ids', () => {
     expect(
       Object.fromEntries(bedrockRows.map((row) => [row.modelId, bedrockRouteFor(row.modelId)]))
     ).toMatchObject({
@@ -29,7 +29,8 @@ describe('the Bedrock route table', () => {
         route: 'mantle-anthropic',
         mantleModelId: 'anthropic.claude-opus-5',
       },
-      'us.openai.gpt-6-sol': { route: 'mantle-openai', mantleModelId: 'openai.gpt-6-sol' },
+      // The stored id keeps every saved agent and pin; the request goes to GPT-6.1 Sol.
+      'us.openai.gpt-6-sol': { route: 'mantle-openai', mantleModelId: 'openai.gpt-6.1-sol' },
       'openai.gpt-oss-120b-1:0': { route: 'runtime' },
     });
     for (const row of bedrockRows) {

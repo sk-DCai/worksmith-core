@@ -182,11 +182,14 @@ const modelCatalogData = [
     forcedToolChoice: false,
   },
   {
-    // AWS GPT-6 Sol pricing remains unconfirmed after checking its published
-    // pages on 2026-09-24. Never substitute OpenRouter's rate for Bedrock.
+    // GPT-6.1 Sol on Bedrock (Saad, 2026-10-06): Mantle serves this row as
+    // openai.gpt-6.1-sol (bedrock-routes.ts). The id keeps the GPT-6 Sol name it was
+    // stored under, so every saved agent, pin and run record still resolves.
+    // AWS Sol pricing remains unconfirmed after checking its published pages on
+    // 2026-09-24. Never substitute OpenRouter's rate for Bedrock.
     providerId: 'bedrock',
     modelId: 'us.openai.gpt-6-sol',
-    displayName: 'GPT-6 Sol (Bedrock)',
+    displayName: 'GPT-6.1 Sol (Bedrock)',
     contextLimit: 1_050_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'bedrock-openai-effort',
