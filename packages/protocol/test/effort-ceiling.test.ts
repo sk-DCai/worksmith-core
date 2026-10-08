@@ -8,6 +8,7 @@ import {
   PRODUCT_EFFORTS,
   productEffort,
   providerDescriptorSchema,
+  topReasoningEffort,
   withinProductEffort,
   withRunEffort,
 } from '../src/index.js';
@@ -131,5 +132,77 @@ describe('withRunEffort records what is sent (EFFORT-TIDY-1)', () => {
     expect(
       withRunEffort('anthropic', 'claude-sonnet-4-5', { reasoningBudgetTokens: 65_536 }, 'medium')
     ).toEqual({ reasoningBudgetTokens: 8_192 });
+  });
+});
+
+/**
+ * CL-1975 (Saad, 2026-10-08: "use sol 6.1 at high"): the eval-only ceiling. With
+ * none named, every model stays at medium exactly as above; 'eval-sol-high' lets
+ * GPT-6.1 Sol on Bedrock (`us.openai.gpt-6-sol`) alone run at high.
+ */
+describe('the eval-only Sol high ceiling (CL-1975)', () => {
+  const SOL = 'us.openai.gpt-6-sol';
+  const OPUS = 'global.anthropic.claude-opus-5-5';
+  const bedrock = (modelId: string, options: Record<string, unknown>) =>
+    providerDescriptorSchema.parse({
+      providerId: 'bedrock',
+      modelId,
+      options,
+      keyReference: 'safe-storage:provider:bakery',
+    });
+
+  it('allows high only for Bedrock GPT-6.1 Sol, and only under the eval ceiling', () => {
+    expect(topReasoningEffort('bedrock', SOL)).toBe('medium');
+    expect(topReasoningEffort('bedrock', SOL, 'product')).toBe('medium');
+    expect(topReasoningEffort('bedrock', SOL, 'eval-sol-high')).toBe('high');
+    for (const modelId of [OPUS, 'us.anthropic.claude-opus-5-5', 'global.openai.gpt-6-sol'])
+      expect(topReasoningEffort('bedrock', modelId, 'eval-sol-high')).toBe('medium');
+    expect(topReasoningEffort('worksmith-managed', 'gpt-5.6-sol', 'eval-sol-high')).toBe('medium');
+  });
+
+  it.each([
+    [undefined, SOL, 'medium'],
+    ['product', SOL, 'medium'],
+    [undefined, OPUS, 'medium'],
+    ['eval-sol-high', OPUS, 'medium'],
+    ['eval-sol-high', SOL, 'high'],
+  ] as const)('under %s, a %s dispatch asked for high goes out at %s', (ceiling, modelId, sent) => {
+    const descriptor = bedrock(modelId, { reasoningEffort: 'high' });
+    expect(withinProductEffort(descriptor, ceiling).options).toEqual({ reasoningEffort: sent });
+  });
+
+  it('brings Sol above high down to high under the eval ceiling, and keeps high as given', () => {
+    for (const reasoningEffort of ['xhigh', 'max'])
+      expect(
+        withinProductEffort(bedrock(SOL, { reasoningEffort }), 'eval-sol-high').options
+      ).toEqual({ reasoningEffort: 'high' });
+    const high = bedrock(SOL, { reasoningEffort: 'high' });
+    expect(withinProductEffort(high, 'eval-sol-high')).toBe(high);
+  });
+
+  it.each([
+    [undefined, SOL, 'medium'],
+    [undefined, OPUS, 'medium'],
+    ['eval-sol-high', OPUS, 'medium'],
+    ['eval-sol-high', SOL, 'high'],
+  ] as const)('under %s, a %s start by a high agent records %s', (ceiling, modelId, recorded) => {
+    expect(withRunEffort('bedrock', modelId, {}, 'high', ceiling)).toEqual({
+      reasoningEffort: recorded,
+    });
+    expect(
+      withRunEffort('bedrock', modelId, { reasoningEffort: 'high' }, 'medium', ceiling)
+    ).toEqual({ reasoningEffort: recorded });
+  });
+
+  it('keeps light and medium agents where they are under the eval ceiling', () => {
+    expect(withRunEffort('bedrock', SOL, {}, 'light', 'eval-sol-high')).toEqual({
+      reasoningEffort: 'low',
+    });
+    expect(withRunEffort('bedrock', SOL, {}, 'medium', 'eval-sol-high')).toEqual({
+      reasoningEffort: 'medium',
+    });
+    expect(withRunEffort('bedrock', SOL, {}, 'ultra', 'eval-sol-high')).toEqual({
+      reasoningEffort: 'high',
+    });
   });
 });

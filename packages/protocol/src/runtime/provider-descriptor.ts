@@ -196,10 +196,33 @@ export function effortWithin(
 /** Least to most reasoning, across every route's `reasoningEffort` vocabulary. */
 export const REASONING_EFFORT_LADDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** Whether a route's `reasoningEffort` is above medium on {@link REASONING_EFFORT_LADDER}. */
-const aboveMedium = (effort: string | undefined): boolean =>
+/**
+ * The effort ceiling a process runs under (CL-1975). 'product' is EFFORT-CEILING-2:
+ * medium for every model. 'eval-sol-high' is the one eval-only exception (Saad,
+ * 2026-10-08: "use sol 6.1 at high"): GPT-6.1 Sol on Bedrock (`us.openai.gpt-6-sol`)
+ * may run at high, and every other model stays at medium. Only the desktop main
+ * process grants it, to an unpackaged build launched with WORKSMITH_EVAL_SOL_HIGH=1
+ * (main/eval-effort-ceiling.ts); nothing a user can reach selects it.
+ */
+export type EffortCeiling = 'product' | 'eval-sol-high';
+
+/** The most `reasoningEffort` a request to this model may carry under `ceiling`. */
+export function topReasoningEffort(
+  providerId: string,
+  modelId: string,
+  ceiling: EffortCeiling = 'product'
+): 'medium' | 'high' {
+  return ceiling === 'eval-sol-high' &&
+    providerId === 'bedrock' &&
+    modelId === 'us.openai.gpt-6-sol'
+    ? 'high'
+    : 'medium';
+}
+
+/** Whether a route's `reasoningEffort` is above `top` on {@link REASONING_EFFORT_LADDER}. */
+const above = (effort: string | undefined, top: 'medium' | 'high'): boolean =>
   effort !== undefined &&
-  REASONING_EFFORT_LADDER.indexOf(effort) > REASONING_EFFORT_LADDER.indexOf('medium');
+  REASONING_EFFORT_LADDER.indexOf(effort) > REASONING_EFFORT_LADDER.indexOf(top);
 
 /** Whether a thinking budget is above the medium one, the most either budget family is sent. */
 const overMediumBudget = (tokens: number | undefined): boolean =>
@@ -211,11 +234,16 @@ const overMediumBudget = (tokens: number | undefined): boolean =>
  * medium's becomes medium's. Lower efforts come back as given. Managed options
  * are capped too (MANAGED-MODEL-1); its server also clamps every request to low or
  * medium, for older desktops. The same object comes back when nothing changes.
+ * `top` is medium unless {@link topReasoningEffort} allows high for this model
+ * (CL-1975); it raises only the `reasoningEffort` ceiling, never a budget's.
  */
-export function withinProductOptions(options: ProviderOptions): ProviderOptions {
+export function withinProductOptions(
+  options: ProviderOptions,
+  top: 'medium' | 'high' = 'medium'
+): ProviderOptions {
   const capped = {
-    ...('reasoningEffort' in options && aboveMedium(options.reasoningEffort)
-      ? { reasoningEffort: 'medium' as const }
+    ...('reasoningEffort' in options && above(options.reasoningEffort, top)
+      ? { reasoningEffort: top }
       : {}),
     ...('reasoningBudgetTokens' in options && overMediumBudget(options.reasoningBudgetTokens)
       ? { reasoningBudgetTokens: BUDGET_TOKENS_BY_ID.medium }
@@ -232,10 +260,17 @@ export function withinProductOptions(options: ProviderOptions): ProviderOptions 
  * builds its model from, managed or not, its options passed through
  * {@link withinProductOptions}. The model resolver applies it to every dispatch,
  * so nothing reaches a provider above medium whatever was saved, recorded or
- * resumed. The same object comes back when nothing changes.
+ * resumed. The same object comes back when nothing changes. The only exception
+ * is an eval launch's `ceiling` ({@link EffortCeiling}): GPT-6.1 Sol at high.
  */
-export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T): T {
-  const options = withinProductOptions(descriptor.options);
+export function withinProductEffort<T extends ProviderDescriptor>(
+  descriptor: T,
+  ceiling?: EffortCeiling
+): T {
+  const options = withinProductOptions(
+    descriptor.options,
+    topReasoningEffort(descriptor.providerId, descriptor.modelId, ceiling)
+  );
   return options === descriptor.options ? descriptor : { ...descriptor, options };
 }
 
@@ -248,15 +283,18 @@ export function withinProductEffort<T extends ProviderDescriptor>(descriptor: T)
  * route's default when the agent asked for less. With no agent effort known the
  * route's default applies ({@link withRouteDefaultEffort}). Either way the record
  * ends at the product's ceiling ({@link withinProductOptions}, EFFORT-TIDY-1), so
- * it names the effort that is actually sent.
+ * it names the effort that is actually sent. Under an eval `ceiling` that allows
+ * Sol high ({@link topReasoningEffort}), a Sol agent above medium records high.
  */
 export function withRunEffort(
   providerId: string,
   modelId: string,
   options: ProviderOptions,
-  agentEffort: EffortId | undefined
+  agentEffort: EffortId | undefined,
+  ceiling?: EffortCeiling
 ): ProviderOptions {
-  return withinProductOptions(runEffortAsked(providerId, modelId, options, agentEffort));
+  const top = topReasoningEffort(providerId, modelId, ceiling);
+  return withinProductOptions(runEffortAsked(providerId, modelId, options, agentEffort, top), top);
 }
 
 /** {@link withRunEffort} before the ceiling: the effort the run asks for. */
@@ -264,7 +302,8 @@ function runEffortAsked(
   providerId: string,
   modelId: string,
   options: ProviderOptions,
-  agentEffort: EffortId | undefined
+  agentEffort: EffortId | undefined,
+  top: 'medium' | 'high'
 ): ProviderOptions {
   if (agentEffort === undefined) return withRouteDefaultEffort(providerId, modelId, options);
   if (
@@ -272,7 +311,9 @@ function runEffortAsked(
     ('reasoningEffort' in options && options.reasoningEffort)
   )
     return options;
-  return { ...options, reasoningEffort: productReasoningEffort(agentEffort) };
+  // An agent above medium runs at high only where the ceiling allows it (CL-1975).
+  const high = top === 'high' && productEffort(agentEffort) !== agentEffort;
+  return { ...options, reasoningEffort: high ? 'high' : productReasoningEffort(agentEffort) };
 }
 
 /** Only the GPT-6 Sol Bedrock route accepts this model-specific option. */
