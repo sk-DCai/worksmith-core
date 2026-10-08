@@ -12,17 +12,17 @@ import { z } from 'zod';
 export const permissionTierSchema = z.enum(['default', 'auto-review', 'full-access']);
 export type PermissionTier = z.infer<typeof permissionTierSchema>;
 
+// The file destination, speed and send shortcut lost their Settings rows, and
+// with them the only readers of their value types (D-UI-11). The schemas and
+// stored keys stay; a restored row gets its type back with `z.infer`.
 export const fileOpenDestinationSchema = z.enum(['cursor', 'default-app', 'finder', 'terminal']);
-export type FileOpenDestination = z.infer<typeof fileOpenDestinationSchema>;
 
 export const terminalLocationSchema = z.enum(['bottom', 'right']);
 export type TerminalLocation = z.infer<typeof terminalLocationSchema>;
 
 export const speedSchema = z.enum(['standard', 'fast']);
-export type Speed = z.infer<typeof speedSchema>;
 
 export const sendShortcutSchema = z.enum(['enter', 'mod-enter']);
-export type SendShortcut = z.infer<typeof sendShortcutSchema>;
 
 export const followUpBehaviorSchema = z.enum(['queue', 'steer']);
 export type FollowUpBehavior = z.infer<typeof followUpBehaviorSchema>;
