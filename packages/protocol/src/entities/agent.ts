@@ -4,7 +4,7 @@ import { idSchema, isoTimestampSchema } from './common.js';
 
 export const DEFAULT_AGENT_ID = 'assistant' as const;
 
-export const modelEffortSchema = z.enum(['light', 'medium', 'high', 'extra-high', 'ultra']);
+const modelEffortSchema = z.enum(['light', 'medium', 'high', 'extra-high', 'ultra']);
 export type ModelEffort = z.infer<typeof modelEffortSchema>;
 
 export const approvalPostureSchema = z.enum([
