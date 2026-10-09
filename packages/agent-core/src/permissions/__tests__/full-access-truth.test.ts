@@ -4,7 +4,7 @@
 //    the web. Deleting and sending still ask."
 //
 // "Read and edit" is the share's own label in the app (folder-access-label.ts,
-// machine-tab.tsx). Each clause is checked through the real compiler and the
+// folder-access-cards.tsx). Each clause is checked through the real compiler and the
 // production evaluator, against the state choosing Full access in the app
 // creates: the agent's (or the chat's) POSTURE becomes `full-access`, and the
 // workspace settings TIER stays `default` (no product path sets it; the run
