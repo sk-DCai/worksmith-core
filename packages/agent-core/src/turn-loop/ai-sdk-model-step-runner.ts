@@ -47,7 +47,7 @@ import {
 } from './model-usage-observation.js';
 import { stepDisposition } from './next-after-step.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
-import { boundedPublicPayload, splitUtf8 } from './public-tool-input.js';
+import { boundedPublicPayload, splitUtf8, withPublicPathName } from './public-tool-input.js';
 import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
@@ -432,7 +432,7 @@ class DurableChunkPersistenceError extends Error {
 }
 
 function sanitizePublicChunk(chunk: UIMessageChunk): UIMessageChunk {
-  const safeChunk = sanitizePublicModelValue(chunk) as UIMessageChunk;
+  const safeChunk = sanitizePublicModelValue(withPublicPathName(chunk)) as UIMessageChunk;
   switch (safeChunk.type) {
     case 'error':
       return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.model };
