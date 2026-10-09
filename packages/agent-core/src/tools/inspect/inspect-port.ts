@@ -7,6 +7,10 @@
 // retained snapshot of that exact version under the agent's own principal
 // (producer or granted, checked on the read). It then turns the bytes into
 // pictures through the trusted renderers, within INSPECT_OUTPUT_LIMITS.
+//
+// A path to a page (or the folder) of a site THIS RUN wrote is the one path that
+// is pictured by version (PI1): the port registers that site's current folder
+// snapshot as the run's own output, then reads that version as above.
 
 /** What the model asked to look at. Exactly one kind per call. */
 export type InspectTarget =
@@ -41,8 +45,15 @@ export type InspectRefusal =
   | 'unsupported_kind'
   /** Main is already drawing its bound of pictures for this app session. */
   | 'busy'
-  /** A web page by path: a site is pictured by its registered version. */
+  /**
+   * A web page that is not part of a site this run wrote (or a FILE version of
+   * one): a site is pictured by its registered folder version.
+   */
   | 'site_by_version'
+  /** The run's own site is over the registration limits (PI1). */
+  | 'site_too_large'
+  /** The run's own site could not be registered: a link, a change mid-capture (PI1). */
+  | 'site_not_registered'
   | 'unreadable'
   | 'encrypted'
   | 'no_pages'
@@ -64,6 +75,11 @@ export type InspectResult =
       readonly images: readonly InspectImage[];
       /** Pages in a PDF, so the model can ask for the rest. */
       readonly pageCount?: number;
+      /**
+       * A site pictured by its path (PI1): the folder version this look
+       * registered (or found unchanged), so the model can name it again.
+       */
+      readonly site?: { readonly artifactId: string; readonly version: number };
     }
   | { readonly kind: 'refused'; readonly reason: InspectRefusal };
 

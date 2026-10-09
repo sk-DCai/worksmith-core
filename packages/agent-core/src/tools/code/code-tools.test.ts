@@ -395,3 +395,23 @@ describe('code tool definitions across a rebuild', () => {
     );
   });
 });
+
+// PI1: a conflict on a file the agent wrote itself points at the route that
+// works. The description stays as it was: it is part of the pinned fingerprint
+// above, and the refusal is where the agent meets the wrong route.
+describe('code.publish guidance for a site written with fs.write', () => {
+  it('pins the target_conflict refusal text', async () => {
+    const context = fixture();
+    vi.mocked(context.port.publish).mockRejectedValueOnce(
+      new CodeRunRefusedError('target_conflict')
+    );
+    const tools = buildCodeTools({ ...context, enabled: true });
+    await expect(
+      execute(tools, 'code.publish', { path: 'index.html', target: '/granted/site/index.html' })
+    ).resolves.toMatchObject({
+      ok: false,
+      refusal: 'target_conflict',
+      note: "Nothing was published: a file is already at the target that code.publish didn't put there (written with fs.write, say), or it changed during the publish. If that file already holds what you want, you're done: a file you wrote with fs.write needs no publishing. To check a website you wrote, call inspect_output with the path of its index.html; Worksmith registers the site and shows it. Otherwise publish to a new file name.",
+    });
+  });
+});

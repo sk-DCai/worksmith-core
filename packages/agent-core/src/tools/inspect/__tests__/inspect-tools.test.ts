@@ -261,3 +261,61 @@ describe('the checkpoint fingerprint', () => {
     );
   });
 });
+
+// PI1: a site the run wrote is pictured by its path, and the result names the
+// version; each site refusal says exactly which route works.
+describe('inspect_output on a website by its path', () => {
+  it('names the registered site version and how to look again after a change', async () => {
+    const run = harness({
+      kind: 'images',
+      name: 'sparkle',
+      fileKind: 'site',
+      images: [picture({ caption: '1440 px wide' })],
+      site: { artifactId: 'site-1', version: 2 },
+    });
+    const result = await run.call({ path: '/Users/sam/Work/sparkle/index.html' });
+    expect(result).toMatchObject({
+      ok: true,
+      name: 'sparkle',
+      site: { artifactId: 'site-1', version: 2 },
+    });
+    expect(String(result.note)).toContain(
+      'This website is registered as version 2: its artifactId and version (in "site") name it in a message or a later look. After you change the site, look again by its path for a new version.'
+    );
+  });
+
+  it('adds nothing about a site to any other picture', async () => {
+    const result = await harness(rendered).call({ path: '/Users/sam/Work/invoice.pdf' });
+    expect(result).not.toHaveProperty('site');
+    expect(String(result.note)).not.toContain('website');
+  });
+
+  it.each([
+    [
+      'site_by_version',
+      'A website is pictured by its registered folder version, not as a single page or a code.publish file receipt. To check a site you wrote in this job with fs.write or fs.edit, give the path of its index.html (or its folder) in a folder you can edit: Worksmith registers the site and shows it, with its artifactId and version. This page is not part of such a site; otherwise give the artifactId and version of a registered site.',
+    ],
+    [
+      'site_too_large',
+      'This website is too large to register and picture, or it sits at the top of a broad folder full of other web files. Put the site in a folder of its own holding only its pages, styles, scripts and images, then look at it again by the path of its index.html.',
+    ],
+    [
+      'site_not_registered',
+      'Worksmith could not register this website to picture it: its folder holds a link, a file changed while it was being saved, or part of it could not be read. Keep the site as ordinary files in one folder with no links, then look again; if it fails again, carry on without the pictures and say so.',
+    ],
+  ] as const)('pins the %s refusal text', async (reason, note) => {
+    const run = harness({ kind: 'refused', reason });
+    await expect(run.call({ path: '/Users/sam/Work/sparkle/index.html' })).resolves.toEqual({
+      ok: false,
+      reason,
+      note,
+    });
+  });
+
+  it('tells the model a website is looked at by its index.html path', () => {
+    const { definition } = harness(rendered);
+    expect(definition.description).toContain(
+      'For a website you wrote in this job, give the path of its index.html (or its folder): Worksmith registers the site as it is now and names its artifactId and version, so you can check it before you answer; code.publish is for single files, not sites.'
+    );
+  });
+});

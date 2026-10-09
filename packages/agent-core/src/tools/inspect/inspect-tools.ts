@@ -21,6 +21,12 @@
 // picture, rather than quietly ignored: in inv-t02 r1 the model "zoomed" into a
 // photo with ever-changing widths, and each look was a new call to RG-1. Only
 // the port knows the kind (it reads the bytes), so this is checked on its answer.
+//
+// A SITE THE RUN WROTE, BY ITS PATH (PI1). A site is pictured by its registered
+// folder version, and sites were registered only at turn finalization, so an
+// agent could not check a site before answering. Its index.html path (or its
+// folder) now registers the run's own site through the port and pictures that
+// version; the result names it in `site`, and the refusals say which route works.
 
 import { estimateImageTokens, INSPECT_OUTPUT_LIMITS } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
@@ -59,7 +65,7 @@ const inspectInputSchema = z
   .strict();
 type InspectInput = z.infer<typeof inspectInputSchema>;
 
-const INSPECT_DESCRIPTION = `Look at a file you made, as pictures: a PDF's pages, an image file (for example a scanned invoice), a workbook's sheets as they show in the grid, or a website you built (by its artifactId and version) as screenshots. Give either a path inside your folders, or an artifactId and version. "pages" picks up to ${INSPECT_OUTPUT_LIMITS.maxImages} PDF pages or workbook sheets, numbered from 1 (the first ones by default). "widths" sets a website's screenshot widths in pixels (1440 and 390 by default). Neither applies to anything else, and a call that gives one where it does not apply is refused. A picture is shown at one fixed size; looking again shows the same picture. The pictures follow the result as an attachment from Worksmith, once, and stay only for the next step, so write down everything you will need from them in your reply. Use it to check a layout, read a scan, or confirm a fix.`;
+const INSPECT_DESCRIPTION = `Look at a file you made, as pictures: a PDF's pages, an image file (for example a scanned invoice), a workbook's sheets as they show in the grid, or a website you built as screenshots. Give either a path inside your folders, or an artifactId and version. For a website you wrote in this job, give the path of its index.html (or its folder): Worksmith registers the site as it is now and names its artifactId and version, so you can check it before you answer; code.publish is for single files, not sites. "pages" picks up to ${INSPECT_OUTPUT_LIMITS.maxImages} PDF pages or workbook sheets, numbered from 1 (the first ones by default). "widths" sets a website's screenshot widths in pixels (1440 and 390 by default). Neither applies to anything else, and a call that gives one where it does not apply is refused. A picture is shown at one fixed size; looking again shows the same picture. The pictures follow the result as an attachment from Worksmith, once, and stay only for the next step, so write down everything you will need from them in your reply. Use it to check a layout, read a scan, or confirm a fix.`;
 
 /** The options each kind of file takes; any other option given is refused. */
 const APPLIES_TO: Readonly<Record<InspectFileKind, readonly ('pages' | 'widths')[]>> = {
@@ -112,7 +118,11 @@ const REFUSAL_NOTES: Readonly<Record<InspectRefusal | ToolRefusal, string>> = {
     'Only PDFs and PNG or JPEG images can be pictured. Read other files with fs.read.',
   busy: 'Worksmith is already drawing pictures for other work. Try again in a moment.',
   site_by_version:
-    'A website is pictured by its registered version, not by a path. Give its artifactId and version (a receipt or message names them).',
+    'A website is pictured by its registered folder version, not as a single page or a code.publish file receipt. To check a site you wrote in this job with fs.write or fs.edit, give the path of its index.html (or its folder) in a folder you can edit: Worksmith registers the site and shows it, with its artifactId and version. This page is not part of such a site; otherwise give the artifactId and version of a registered site.',
+  site_too_large:
+    'This website is too large to register and picture, or it sits at the top of a broad folder full of other web files. Put the site in a folder of its own holding only its pages, styles, scripts and images, then look at it again by the path of its index.html.',
+  site_not_registered:
+    'Worksmith could not register this website to picture it: its folder holds a link, a file changed while it was being saved, or part of it could not be read. Keep the site as ordinary files in one folder with no links, then look again; if it fails again, carry on without the pictures and say so.',
   unreadable: 'The file could not be opened as a PDF or an image; it may be damaged.',
   encrypted: 'The PDF is password-protected, so its pages cannot be shown.',
   no_pages: 'None of the pages asked for exist in that PDF.',
@@ -125,6 +135,13 @@ const REFUSAL_NOTES: Readonly<Record<InspectRefusal | ToolRefusal, string>> = {
   pages_not_for_site:
     'pages only picks PDF pages or workbook sheets; a website is shown whole at each width. Nothing was shown this time. Leave pages out; widths sets the screenshot widths.',
 };
+
+const PICTURES_NOTE =
+  'The pictures follow this result as an attachment from Worksmith, this once. Write down what you need from them now: looking again later shows the same pictures. Call inspect_output again only if you cannot see them.';
+
+/** What a site pictured by its path is now (PI1): its version, and how to look after a change. */
+const siteNote = (version: number) =>
+  `This website is registered as version ${version}: its artifactId and version (in "site") name it in a message or a later look. After you change the site, look again by its path for a new version.`;
 
 /** The refusal for an option given where it does nothing, or null when every option applies. */
 function inapplicableOption(kind: InspectFileKind, input: InspectInput): ToolRefusal | null {
@@ -237,7 +254,11 @@ export function buildInspectTools(ctx: InspectToolContext): ToolSet {
           width: image.width,
           height: image.height,
         })),
-        note: 'The pictures follow this result as an attachment from Worksmith, this once. Write down what you need from them now: looking again later shows the same pictures. Call inspect_output again only if you cannot see them.',
+        ...(result.site === undefined ? {} : { site: result.site }),
+        note:
+          result.site === undefined
+            ? PICTURES_NOTE
+            : `${PICTURES_NOTE} ${siteNote(result.site.version)}`,
       };
     },
   });

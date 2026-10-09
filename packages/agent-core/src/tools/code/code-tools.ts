@@ -164,7 +164,7 @@ const REFUSALS: Readonly<Record<CodeRunRefusedError['reason'], RefusalAdvice>> =
     retryAllowed: false,
   },
   target_conflict: {
-    note: "Nothing was published: a file is already at the target that code.publish didn't put there (written with fs.write, say), or it changed during the publish. If that file already holds what you want, you're done; otherwise publish to a new file name.",
+    note: "Nothing was published: a file is already at the target that code.publish didn't put there (written with fs.write, say), or it changed during the publish. If that file already holds what you want, you're done: a file you wrote with fs.write needs no publishing. To check a website you wrote, call inspect_output with the path of its index.html; Worksmith registers the site and shows it. Otherwise publish to a new file name.",
     retryAllowed: false,
   },
   publication_waits_for_job: {
