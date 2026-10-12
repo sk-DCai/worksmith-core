@@ -1,4 +1,12 @@
-import { boundedPayloadSchema, RUNTIME_LIMITS, utf8ByteLength } from '@worksmith/protocol';
+import {
+  boundedPayloadSchema,
+  fileNameLabel,
+  RUNTIME_LIMITS,
+  utf8ByteLength,
+} from '@worksmith/protocol';
+import type { UIMessageChunk } from 'ai';
+import { redactSensitiveDetailed } from '../memory/redact-sensitive.js';
+import { PRIVATE_PATH_PLACEHOLDER, redactPrivatePaths } from './private-path-redaction.js';
 
 /**
  * The durable, public copy of a tool call's input and a tool's output, kept
@@ -82,4 +90,81 @@ export function boundedPublicPayload(value: unknown): unknown {
     if (fits(shown)) return shown;
   }
   return notShown(value);
+}
+
+/**
+ * WHICH FILE A CALL IS ON, WITHOUT WHERE IT IS (crisp CR-5).
+ *
+ * Every file-system tool takes an absolute `path`, and the public stream hides
+ * each private path whole (PRIV-1), so the chat's live line could only ever say
+ * "Reading a file". The Log already names the file — "Read harrow-bakery.md" —
+ * by its last segment, through the product's secret mask. This puts that SAME
+ * name on the public copy of the call, beside the still-redacted path:
+ *
+ *   `{ path: '[REDACTED_PATH]', pathName: 'harrow-bakery.md' }`
+ *
+ * Only the public projection gets it. The tool runs, and the checkpoint keeps,
+ * the model's own input, so a resumed call re-dispatches exactly what was asked.
+ */
+
+/** The public input's key for the masked base name of a `path` the stream redacted. */
+const PUBLIC_PATH_NAME_KEY = 'pathName';
+
+/** The tools whose `path` is the file or folder the call acts on: read, write, list, search. */
+const FILE_PATH_TOOLS: ReadonlySet<string> = new Set([
+  'fs.read',
+  'fs.write',
+  'fs.edit',
+  'fs.list',
+  'fs.search',
+  'fs.write_sheet',
+  'sheet.read',
+  'doc.read',
+  'doc.create',
+  'pdf.read_text',
+  'pdf.create',
+]);
+
+/** The folders whose children are people's home folders, as the Log's home rule reads them. */
+const HOME_PARENTS: ReadonlySet<string> = new Set(['users', 'home', 'homes']);
+
+/**
+ * The Log's mask: `desk-surface-store.ts` builds the Log's reader with
+ * `displayTitleFor(text).title`, which is this.
+ */
+const logMask = (text: string): string => redactSensitiveDetailed(text).value;
+
+/**
+ * Whether the path ends AT a home folder (`/Users/priya`, `~priya`), whose name
+ * is a username. The Log never names one, so neither does the live line.
+ */
+function endsAtHome(path: string): boolean {
+  const segments = path.split(/[/\\]+/u).filter((segment) => segment.length > 0);
+  const parent = segments.at(-2)?.normalize('NFKC').toLowerCase();
+  return (
+    segments.at(-1)?.startsWith('~') === true || (parent !== undefined && HOME_PARENTS.has(parent))
+  );
+}
+
+/** The masked base name for a private `path`, or null when the Log would not name it. */
+function publicPathName(path: string): string | null {
+  if (redactPrivatePaths(path) !== PRIVATE_PATH_PLACEHOLDER || endsAtHome(path)) return null;
+  return fileNameLabel(path, logMask);
+}
+
+/**
+ * `chunk` with {@link PUBLIC_PATH_NAME_KEY} added to its input when it is a
+ * file-system call whose `path` the public pass will redact, and the Log's rule
+ * names it. Every other chunk comes back as it was. Runs on the RAW chunk, just
+ * before the public pass, which then treats the name like any other field.
+ */
+export function withPublicPathName(chunk: UIMessageChunk): UIMessageChunk {
+  if (chunk.type !== 'tool-input-available' && chunk.type !== 'tool-input-error') return chunk;
+  if (!FILE_PATH_TOOLS.has(chunk.toolName)) return chunk;
+  const input: unknown = chunk.input;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return chunk;
+  const path: unknown = (input as { readonly path?: unknown }).path;
+  if (typeof path !== 'string') return chunk;
+  const name = publicPathName(path);
+  return name === null ? chunk : { ...chunk, input: { ...input, [PUBLIC_PATH_NAME_KEY]: name } };
 }

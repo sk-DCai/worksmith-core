@@ -89,7 +89,6 @@ export * from './model-sources.js';
 export * from './onboarding-card.js';
 export * from './output-registration.js';
 export * from './permission-shadow.js';
-export * from './plugin-install.js';
 export * from './private-test-account.js';
 export * from './project.js';
 export * from './provider-connection.js';
