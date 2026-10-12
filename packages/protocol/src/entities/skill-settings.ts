@@ -5,9 +5,9 @@ import { runtimeIdSchema } from '../runtime/limits.js';
  * Durable skill decisions (QA 2026-08-04 defect #6). Two decision kinds share
  * one skill-key namespace:
  *
- *   - ENABLEMENT: the skill details switch ("Enabled for all agents") —
- *     whether a skill is globally available at all. Keyed by the skill's
- *     catalogue id (see {@link skillKeySchema}).
+ *   - ENABLEMENT: the plugin-detail switch — whether an installed skill is
+ *     globally available at all. Keyed `<pluginId>:<skillId>` for plugin
+ *     skills and by the bare catalog id for installed catalog skills.
  *   - ATTACHMENT: the agent Skills switch — whether an available skill is
  *     switched on for one specific agent.
  *
@@ -27,10 +27,9 @@ export const SKILL_SETTINGS_LIMITS = {
 } as const;
 
 /**
- * One skill's durable key: the skill's catalogue id, verbatim —
- * `worksmith:<skill>` for a skill included with Worksmith, `pack:<name>` for one
- * added from a folder (`:` is inside the runtime-id alphabet). A key whose skill
- * no longer exists stays readable, so a saved decision is never silently lost.
+ * One skill's durable key. Plugin skills use `<pluginId>:<skillId>` (both ids
+ * are runtime-id-safe, and `:` is inside the runtime-id alphabet); catalog
+ * skills use their catalog id verbatim.
  */
 export const skillKeySchema = runtimeIdSchema;
 

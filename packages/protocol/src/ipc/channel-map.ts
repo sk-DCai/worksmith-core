@@ -9,6 +9,7 @@ import { artifactChannels } from './artifact-document.js';
 import { automationChannels } from './automation-channels.js';
 import { browserChannels } from './browser-channels.js';
 import { channelsChannels } from './channels-channels.js';
+import { composioChannels } from './composio-channels.js';
 import { firstUseChannels } from './first-use-channels.js';
 import { footprintsChannels } from './footprints-channels.js';
 import { groupsChannels } from './groups-channels.js';
@@ -37,6 +38,7 @@ type ComposedChannelMap = {
   readonly a2a: typeof a2aChannels;
   readonly apps: typeof appsChannels;
   readonly groups: typeof groupsChannels;
+  readonly composio: typeof composioChannels;
   readonly skills: typeof skillsChannels;
   readonly models: ModelsChannels;
   readonly browser: typeof browserChannels;
@@ -68,6 +70,7 @@ export const channelMap: ComposedChannelMap = {
   a2a: a2aChannels,
   apps: appsChannels,
   groups: groupsChannels,
+  composio: composioChannels,
   skills: skillsChannels,
   models: modelsChannels,
   browser: browserChannels,

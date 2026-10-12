@@ -10,11 +10,6 @@ export {
   type VerifiedSkill,
   verifiedSkillSchema,
 } from './entities/skill-definition.js';
-export {
-  CONTROL_OR_FORMAT,
-  fileNameLabel,
-  survivesMask,
-} from './file-name-label.js';
 export * from './ipc/index.js';
 export * from './jobs/effect-key-encoding.js';
 export * from './providers/index.js';

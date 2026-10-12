@@ -23,3 +23,5 @@ export const skillPackSchema = z.object({
   contentHash: contentHashSchema,
   installedAt: isoTimestampSchema,
 });
+
+export type SkillPack = z.infer<typeof skillPackSchema>;

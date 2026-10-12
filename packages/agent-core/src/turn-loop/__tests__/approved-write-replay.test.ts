@@ -399,10 +399,7 @@ describe('approved fs.write replay through the real SDK resume surface', () => {
       persistedChunks
         .filter((chunk) => chunk.type === 'tool-input-delta')
         .map((chunk) => chunk.inputTextDelta)
-    ).toEqual([
-      // CR-5: the masked base name rides beside the redacted path; nothing else does.
-      JSON.stringify({ path: '[REDACTED_PATH]', contents: '[REDACTED]', pathName: 'expenses.csv' }),
-    ]);
+    ).toEqual([JSON.stringify({ path: '[REDACTED_PATH]', contents: '[REDACTED]' })]);
 
     // The internal collector kept valid raw delta state even though the public
     // bytes did not. Approving this suspended message therefore replays the
@@ -440,7 +437,7 @@ describe('approved fs.write replay through the real SDK resume surface', () => {
         expect.objectContaining({
           type: 'tool-fs.write',
           state: 'output-available',
-          input: { path: '[REDACTED_PATH]', contents: '[REDACTED]', pathName: 'expenses.csv' },
+          input: { path: '[REDACTED_PATH]', contents: '[REDACTED]' },
         }),
       ]),
     });
@@ -524,7 +521,7 @@ describe('approved fs.write replay through the real SDK resume surface', () => {
         expect.objectContaining({
           type: 'tool-fs.write',
           state: 'output-available',
-          input: { path: '[REDACTED_PATH]', contents: '[REDACTED]', pathName: 'expenses.csv' },
+          input: { path: '[REDACTED_PATH]', contents: '[REDACTED]' },
         }),
       ]),
     });
