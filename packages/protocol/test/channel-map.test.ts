@@ -77,7 +77,7 @@ const validCatalogEntry = {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
 describe('channelMap.models', () => {
-  it('declares model management, activity/default overrides, W4 sources and ChatGPT sign-in channels', () => {
+  it('declares model management, W4 sources and ChatGPT sign-in channels', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
@@ -91,8 +91,6 @@ describe('channelMap.models', () => {
         // lands — TODO(W4:sources-relay).
         'listSources',
         'setAgentPin',
-        'setAgentActivityModel',
-        'setAgentModelFollowsDefault',
         'setSourceFallback',
         'setWorkspaceDefault',
         'refreshSourceQuota',
