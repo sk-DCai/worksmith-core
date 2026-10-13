@@ -77,7 +77,7 @@ const validCatalogEntry = {
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
 describe('channelMap.models', () => {
-  it('declares the seven model-management channels, the five W4 source channels, and the ChatGPT sign-in channels', () => {
+  it('declares model management, activity/default overrides, W4 sources and ChatGPT sign-in channels', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
@@ -91,6 +91,8 @@ describe('channelMap.models', () => {
         // lands — TODO(W4:sources-relay).
         'listSources',
         'setAgentPin',
+        'setAgentActivityModel',
+        'setAgentModelFollowsDefault',
         'setSourceFallback',
         'setWorkspaceDefault',
         'refreshSourceQuota',
@@ -114,6 +116,15 @@ describe('channelMap.models', () => {
     for (const channel of Object.values({ ...models })) {
       expect(channel.kind).toBe('invoke');
     }
+  });
+});
+
+describe('channelMap.account', () => {
+  it('preserves session/catalogue methods and registers the two dedicated credit reads', () => {
+    expect(Object.keys(channelMap.account).sort()).toEqual(
+      ['get', 'catalogue', 'signIn', 'signOut', 'withdrawSignIn', 'credit', 'usage'].sort()
+    );
+    for (const channel of Object.values(channelMap.account)) expect(channel.kind).toBe('invoke');
   });
 });
 
