@@ -90,11 +90,20 @@ describe('a spaced private path in the persisted stream', () => {
     );
 
     const input = chunks.find((chunk) => chunk.type === 'tool-input-available');
-    expect(input).toMatchObject({ input: { path: '[REDACTED_PATH]' } });
+    // CR-5: the input also carries the file's masked base name, as its own field.
+    expect(input).toMatchObject({
+      input: { path: '[REDACTED_PATH]', pathName: 'Coffee Cart Sales Tracker.xlsx' },
+    });
     const output = chunks.find((chunk) => chunk.type === 'tool-output-available');
     expect(output).toMatchObject({ output: { path: '[REDACTED_PATH]' } });
     const persisted = JSON.stringify(chunks);
     expect(persisted).toContain('"path":"[REDACTED_PATH]"');
-    expect(persisted).not.toContain('Cart Sales Tracker');
+    expect(persisted).not.toContain('/Users/jo/Work');
+    // Outside that one field, no word of the name leaks (the PRIV-1 tail form).
+    const outsideName = persisted.replace(
+      /\\*"pathName\\*":\\*"Coffee Cart Sales Tracker\.xlsx\\*"/gu,
+      ''
+    );
+    expect(outsideName).not.toContain('Cart Sales Tracker');
   });
 });
