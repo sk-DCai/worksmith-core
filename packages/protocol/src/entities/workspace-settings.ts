@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { workspaceModalityDefaultsSchema } from '../runtime/modality.js';
 import { modelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
-import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
+import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 import { modelCapabilitySchema } from './inference-source.js';
 
 /**
@@ -140,6 +140,8 @@ export const workspaceSettingsValuesSchema = z
     spendCeiling: spendCeilingSchema.nullable(),
     relayEndpoint: relayEndpointSchema.nullable(),
     defaultPins: workspaceDefaultPinsSchema.nullable(),
+    /** Missing only on an older transport; null means no chosen main bot. */
+    mainAgentId: idSchema.nullable().optional(),
   })
   .strict();
 export type WorkspaceSettingsValues = z.infer<typeof workspaceSettingsValuesSchema>;
@@ -150,6 +152,7 @@ export const WORKSPACE_SETTINGS_DEFAULTS: WorkspaceSettingsValues = Object.freez
   spendCeiling: null,
   relayEndpoint: null,
   defaultPins: null,
+  mainAgentId: null,
 });
 
 /**
