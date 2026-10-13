@@ -4,6 +4,7 @@ export * from './account-usage.js';
 export * from './agent.js';
 export * from './agent-activity.js';
 export * from './agent-activity-model.js';
+export * from './agent-creation-defaults.js';
 export * from './agent-creation-intent.js';
 export * from './agent-key.js';
 export * from './agent-kind.js';
