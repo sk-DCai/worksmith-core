@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import {
+  setAgentActivityModelRequestSchema,
+  setAgentModelFollowsDefaultRequestSchema,
+} from '../entities/agent-activity-model.js';
+import {
   connectionStatusSchema,
   modelSourcesReadModelSchema,
   providerConnectionSchema,
@@ -140,6 +144,17 @@ export const modelsChannels = {
    * to, and re-deriving that client-side is how the picker and the Overview card
    * end up disagreeing about what an agent is running.
    */
+  setAgentActivityModel: defineChannel({
+    request: requestCap(setAgentActivityModelRequestSchema, 'Set-agent-activity-model request'),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
+  }),
+  setAgentModelFollowsDefault: defineChannel({
+    request: requestCap(
+      setAgentModelFollowsDefaultRequestSchema,
+      'Set-agent-model-default request'
+    ),
+    response: publicResponseSchema(modelSourcesReadModelSchema),
+  }),
   setAgentPin: defineChannel({
     request: requestCap(setAgentModelPinRequestSchema, 'Set-agent-model-pin request'),
     response: publicResponseSchema(modelSourcesReadModelSchema),

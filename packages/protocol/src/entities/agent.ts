@@ -34,6 +34,8 @@ export const agentSchema = z.object({
   // still require runtimeModelIdSchema.
   defaultModelId: z.string().min(1),
   defaultEffort: modelEffortSchema,
+  /** Missing on older transports means legacy explicit selection. */
+  modelFollowsDefault: z.boolean().optional(),
   approvalPosture: approvalPostureSchema,
   paused: z.boolean().default(false),
   /** Null for an active roster member; archive preserves the row and transcript. */
