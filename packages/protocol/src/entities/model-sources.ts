@@ -10,7 +10,6 @@ import {
   workspaceModalityDefaultsSchema,
 } from '../runtime/modality.js';
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
-import { agentActivityModelSchema } from './agent-activity-model.js';
 import { agentModelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { idSchema } from './common.js';
 import {
@@ -130,8 +129,6 @@ const agentModalityMatricesSchema = z.record(idSchema, agentModalityMatrixSchema
 export interface ModelSourcesReadModel {
   readonly sources: readonly ModelSourceView[];
   readonly pins: readonly z.infer<typeof agentModelPinSchema>[];
-  /** Absent only on an older transport; new writers always include this list. */
-  readonly activityModels?: readonly z.infer<typeof agentActivityModelSchema>[];
   readonly workspaceDefaults: z.infer<typeof workspaceDefaultPinsSchema> | null;
   readonly toolDefaults: z.infer<typeof workspaceToolDefaultsSchema>;
   readonly addOptions: readonly SourceAdoptionOption[];
@@ -144,7 +141,6 @@ export const modelSourcesReadModelSchema = z
   .object({
     sources: z.array(modelSourceViewSchema).max(1_000),
     pins: z.array(agentModelPinSchema).max(10_000),
-    activityModels: z.array(agentActivityModelSchema).max(20_000).default([]),
     workspaceDefaults: workspaceDefaultPinsSchema.nullable(),
     toolDefaults: workspaceToolDefaultsSchema,
     addOptions: z.array(sourceAdoptionOptionSchema).max(1_000),
