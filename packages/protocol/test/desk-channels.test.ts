@@ -140,10 +140,17 @@ describe('desk namespaces', () => {
     // MEMBER (the composite `runs → tasks` key is not relaxed), and these are
     // the write and the read that record which task belongs to which member.
     expect(Object.keys(channelMap.groups).sort()).toEqual([
+      'addMember',
       'bindTask',
       'create',
+      'delete',
       'list',
+      'listArchived',
       'listTasks',
+      'removeMember',
+      'rename',
+      'restore',
+      'setLead',
     ]);
     for (const namespace of [channelMap.a2a, channelMap.apps, channelMap.groups]) {
       for (const channel of Object.values(namespace)) {
@@ -501,14 +508,17 @@ describe('groups channels', () => {
     ).not.toThrow();
     // The rows travel with the bindings; a bindings-only reply is incomplete.
     expect(() => channelMap.groups.listTasks.response.parse(ok({ bindings: [binding] }))).toThrow();
-    // Bounded by the membership cap: a room holds at most one task per member.
+    // Bound historical bindings independently: former members keep their conversations.
     expect(() =>
       channelMap.groups.listTasks.response.parse(
         ok({
-          bindings: Array.from({ length: GROUP_LIMITS.membersPerGroup + 1 }, (_unused, index) => ({
-            ...binding,
-            agentId: `agent-${index}`,
-          })),
+          bindings: Array.from(
+            { length: GROUP_LIMITS.taskBindingsPerGroup + 1 },
+            (_unused, index) => ({
+              ...binding,
+              agentId: `agent-${index}`,
+            })
+          ),
           tasks: [],
         })
       )
@@ -517,10 +527,13 @@ describe('groups channels', () => {
       channelMap.groups.listTasks.response.parse(
         ok({
           bindings: [binding],
-          tasks: Array.from({ length: GROUP_LIMITS.membersPerGroup + 1 }, (_unused, index) => ({
-            ...memberTask,
-            id: `task-${index}`,
-          })),
+          tasks: Array.from(
+            { length: GROUP_LIMITS.taskBindingsPerGroup + 1 },
+            (_unused, index) => ({
+              ...memberTask,
+              id: `task-${index}`,
+            })
+          ),
         })
       )
     ).toThrow();

@@ -1,4 +1,5 @@
 // Frozen pre-split map from 308ea841. Keep only in this test; do not import in production.
+
 import { z } from 'zod';
 import {
   A2A_LIMITS,
@@ -99,6 +100,7 @@ import type { ChannelMap, ChannelNamespace } from '../channel-map.js';
 import { effectiveAccessChannel } from '../effective-access-channel.js';
 import { type firstUseChannels, withFirstUseChannels } from '../first-use-channels.js';
 import { folderAccessChannels, machineAccessResponseSchema } from '../folder-access-channels.js';
+import { groupsChannels } from '../groups-channels.js';
 import { memoryCategorySchema, memoryItemSchema } from '../memory-channel-schemas.js';
 import { modelsChannels as modelsChannelDefinitions } from '../models-channels.js';
 import { notificationChannels } from '../notification-channels.js';
@@ -693,6 +695,13 @@ const channelMapBase = {
    * this only records where it belongs.
    */
   groups: {
+    addMember: groupsChannels.addMember,
+    removeMember: groupsChannels.removeMember,
+    setLead: groupsChannels.setLead,
+    rename: groupsChannels.rename,
+    delete: groupsChannels.delete,
+    restore: groupsChannels.restore,
+    listArchived: groupsChannels.listArchived,
     list: defineChannel({
       request: z.undefined(),
       response: publicResponseSchema(
@@ -711,7 +720,7 @@ const channelMapBase = {
       response: publicResponseSchema(
         z
           .object({
-            bindings: z.array(groupTaskBindingSchema).max(GROUP_LIMITS.membersPerGroup),
+            bindings: z.array(groupTaskBindingSchema).max(GROUP_LIMITS.taskBindingsPerGroup),
             /**
              * The bound tasks THEMSELVES, not only which ids they are.
              *
@@ -722,7 +731,7 @@ const channelMapBase = {
              * is exactly where those rows belong, so the exclusion stands
              * everywhere else.
              */
-            tasks: z.array(taskSchema).max(GROUP_LIMITS.membersPerGroup),
+            tasks: z.array(taskSchema).max(GROUP_LIMITS.taskBindingsPerGroup),
           })
           .strict()
       ),

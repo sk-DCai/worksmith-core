@@ -16,6 +16,8 @@ import { idSchema, isoTimestampSchema } from './common.js';
 export const GROUP_LIMITS = {
   groups: 200,
   membersPerGroup: 16,
+  /** Includes retained bindings for members who left; independent of live roster size. */
+  taskBindingsPerGroup: 256,
   nameCharacters: 60,
   /**
    * The roster line under a room's name. Clamped rather than unbounded because
@@ -91,6 +93,8 @@ const agentGroupObjectSchema = z
     /** Every member, lead included, in join order. */
     memberIds: z.array(idSchema).min(1).max(GROUP_LIMITS.membersPerGroup),
     createdAt: isoTimestampSchema,
+    /** Absent/null for an active room; soft deletion retains its history. */
+    archivedAt: isoTimestampSchema.nullable().optional(),
   })
   .strict();
 
@@ -173,3 +177,15 @@ export const bindGroupTaskRequestSchema = z
   .object({ groupId: idSchema, agentId: idSchema, taskId: idSchema })
   .strict();
 export type BindGroupTaskRequest = z.infer<typeof bindGroupTaskRequestSchema>;
+
+/** Add/remove/setLead use the same strict identity pair. */
+export const groupMemberRequestSchema = z
+  .object({ groupId: runtimeIdSchema, agentId: runtimeIdSchema })
+  .strict();
+export type GroupMemberRequest = z.infer<typeof groupMemberRequestSchema>;
+export const groupIdentityRequestSchema = z.object({ groupId: runtimeIdSchema }).strict();
+export type GroupIdentityRequest = z.infer<typeof groupIdentityRequestSchema>;
+export const renameGroupRequestSchema = z
+  .object({ groupId: runtimeIdSchema, name: agentGroupNameSchema })
+  .strict();
+export type RenameGroupRequest = z.infer<typeof renameGroupRequestSchema>;
