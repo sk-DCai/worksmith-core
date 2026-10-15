@@ -39,6 +39,11 @@ export const agentSchema = z.object({
   modelFollowsDefault: z.boolean().optional(),
   approvalPosture: approvalPostureSchema,
   paused: z.boolean().default(false),
+  /**
+   * Runtime-owned agents.list summary: leased running/stopping runs in every
+   * conversation, including model retry waits. Queued and suspended work is excluded.
+   */
+  runningRunCount: z.number().int().nonnegative().optional(),
   /** Null for an active roster member; archive preserves the row and transcript. */
   archivedAt: isoTimestampSchema.nullable().optional(),
   createdAt: isoTimestampSchema,
