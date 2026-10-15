@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RUNTIME_LIMITS, withSerializedByteCap } from './limits.js';
+import { retryRefusalReasonSchema } from './retry-eligibility.js';
 import { RUN_STEP_LIMIT } from './step-limits.js';
 
 export const publicErrorCodeSchema = z.enum([
@@ -283,6 +284,7 @@ const publicErrorObjectSchema = z
     message: z.string().min(1).max(RUNTIME_LIMITS.errorTextBytes),
     retryable: z.boolean(),
     action: publicErrorActionSchema.optional(),
+    details: z.object({ reason: retryRefusalReasonSchema }).strict().optional(),
   })
   .strict();
 

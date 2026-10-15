@@ -9,6 +9,7 @@ import {
   withSerializedByteCap,
 } from './limits.js';
 import { publicErrorSchema, publicResponseSchema } from './public-error.js';
+import { runRetrySchema } from './retry-eligibility.js';
 import { type UIMessageChunk, uiMessageChunkSchema } from './ui-message-chunk.js';
 import {
   hasPendingToolApproval,
@@ -20,8 +21,6 @@ import {
   uiMessageChunkSequenceSchema,
   uiMessageLifecycleStateSchema,
 } from './ui-message-lifecycle.js';
-
-/** Cross-boundary semantics are LOCKED in docs/contracts/w1-runtime.md. */
 
 export const runStatusSchema = z.enum([
   'queued',
@@ -58,10 +57,11 @@ export const runtimeRunSchema = z
     cancelRequested: z.boolean(),
     createdAt: isoTimestampSchema,
     updatedAt: isoTimestampSchema,
+    retry: runRetrySchema.optional(),
+    retryOfRunId: runtimeIdSchema.nullable().optional(),
   })
   .strict();
 export type RuntimeRun = z.infer<typeof runtimeRunSchema>;
-
 export const startRunResponseSchema = publicResponseSchema(
   z.object({ run: runtimeRunSchema }).strict()
 );

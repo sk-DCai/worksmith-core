@@ -173,6 +173,8 @@ export function assistantSnapshotText(assistantJson: string): string {
 export const taskTurnSchema = z
   .object({
     runId: runtimeIdSchema,
+    /** Derived from runtime lineage on reads; absent on older payloads. */
+    retryOfRunId: runtimeIdSchema.nullable().optional(),
     prompt: boundedTextSchema(TASK_TURN_LIMITS.promptBytes),
     projectId: runtimeIdSchema.nullable(),
     selection: taskTurnSelectionSchema,
