@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { idSchema, isoTimestampSchema } from './common.js';
+import { ONBOARDING_KIND_IDS } from './onboarding-kind-id.js';
 
 export const DEFAULT_AGENT_ID = 'assistant' as const;
 
@@ -90,6 +91,8 @@ export const agentCreateRequestSchema = z
      * Not a column: it only decides whether the create starts the driver.
      */
     onboard: z.literal(false).optional(),
+    /** Apply the starter's setup during creation, without onboarding or a posture upgrade. */
+    kind: z.enum(ONBOARDING_KIND_IDS).optional(),
   })
   .strict();
 export type AgentCreateRequest = z.infer<typeof agentCreateRequestSchema>;

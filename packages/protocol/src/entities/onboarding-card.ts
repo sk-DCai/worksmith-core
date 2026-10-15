@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import type { ApprovalPosture } from './agent.js';
+import { ONBOARDING_KIND_IDS, type OnboardingKindId } from './onboarding-kind-id.js';
+
+export { ONBOARDING_KIND_IDS, type OnboardingKindId } from './onboarding-kind-id.js';
 
 /**
  * The set-up cards Worksmith itself draws while a new agent sets up (L7-2,
@@ -58,9 +61,6 @@ export type OnboardingActionId = z.infer<typeof onboardingActionIdSchema>;
  * this package; a desktop test pins every field here to the loaded kinds and
  * each pack's required tools.
  */
-export const ONBOARDING_KIND_IDS = ['website', 'spreadsheets', 'invoices'] as const;
-export type OnboardingKindId = (typeof ONBOARDING_KIND_IDS)[number];
-
 export interface OnboardingKind {
   readonly id: OnboardingKindId;
   /** The kind's name, as the card shows it. */
