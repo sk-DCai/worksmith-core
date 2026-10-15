@@ -68,6 +68,8 @@ import {
   getRunResponseSchema,
   publicResponseSchema,
   RUNTIME_LIMITS,
+  retryRunRequestSchema,
+  retryRunResponseSchema,
   runStreamControlSchema,
   runStreamDeliverySchema,
   runStreamLifecycleCheckpointSchema,
@@ -282,6 +284,10 @@ const agentChannelDefinitions = {
   recoverRuntime: defineChannel({
     request: z.undefined(),
     response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+  }),
+  retryRun: defineChannel({
+    request: retryRunRequestSchema,
+    response: retryRunResponseSchema,
   }),
   startRun: defineChannel({
     request: startRunRequestSchema,

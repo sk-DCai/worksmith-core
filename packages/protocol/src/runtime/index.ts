@@ -18,6 +18,7 @@ export * from './message-break.js';
 export * from './modality.js';
 export * from './provider-descriptor.js';
 export * from './public-error.js';
+export * from './retry-run-contract.js';
 export * from './run-contract.js';
 export * from './run-stream-state.js';
 export * from './safe-tool-error.js';

@@ -9,6 +9,8 @@ import {
   getRunResponseSchema,
   publicResponseSchema,
   RUNTIME_LIMITS,
+  retryRunRequestSchema,
+  retryRunResponseSchema,
   runStreamControlSchema,
   runStreamDeliverySchema,
   runStreamLifecycleCheckpointSchema,
@@ -35,6 +37,10 @@ const agentChannelDefinitions = {
   startRun: defineChannel({
     request: startRunRequestSchema,
     response: startRunResponseSchema,
+  }),
+  retryRun: defineChannel({
+    request: retryRunRequestSchema,
+    response: retryRunResponseSchema,
   }),
   getRun: defineChannel({
     request: getRunRequestSchema,
