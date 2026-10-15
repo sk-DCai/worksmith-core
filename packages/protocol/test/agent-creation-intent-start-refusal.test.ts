@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { agentCreationIntentSchema, createPublicError } from '../src/index.js';
+import {
+  agentCreationIntentSchema,
+  createPublicError,
+  firstUseStateSchema,
+  isFirstUsePersonalBedrockModel,
+} from '../src/index.js';
 
 /** A goal whose agent exists and whose first start is still owed. */
 const created = {
@@ -71,4 +76,54 @@ describe('a refused first start on the persisted intent (D-4 / D-R24)', () => {
     });
     expect(agentCreationIntentSchema.parse(JSON.parse(JSON.stringify(failed)))).toEqual(failed);
   });
+});
+
+it.each([
+  'claude-sonnet-4-5',
+  'openai/gpt-5',
+  'gpt-5.6-sol',
+  'installed-local-model',
+])('retains unbound first-use records for personal model %s', (modelId) => {
+  const record = {
+    ...created,
+    model: { kind: 'personal', pin: { sourceId: 'own-source', modelId, effort: 'light' } },
+  };
+  expect(agentCreationIntentSchema.parse(record).model?.pin.modelId).toBe(modelId);
+  expect(
+    agentCreationIntentSchema.safeParse({
+      ...record,
+      model: { ...record.model, pin: { ...record.model.pin, effort: 'high' } },
+    }).success
+  ).toBe(false);
+});
+
+it('adds display-only runnable source facts while accepting older first-use responses', () => {
+  const state = {
+    profileId: 'profile',
+    firstRunId: 'first-run',
+    revision: 0,
+    stage: 'draft',
+    draft: '',
+    intent: null,
+    recovered: false,
+    resetEnabled: false,
+  };
+  expect(firstUseStateSchema.safeParse(state).success).toBe(true);
+  const choice = {
+    sourceId: 'own-source',
+    providerId: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    effort: 'medium',
+  };
+  expect(
+    firstUseStateSchema.parse({ ...state, runnablePersonalModels: [choice] }).runnablePersonalModels
+  ).toEqual([choice]);
+  expect(
+    firstUseStateSchema.safeParse({
+      ...state,
+      runnablePersonalModels: [{ ...choice, keyReference: 'forbidden' }],
+    }).success
+  ).toBe(false);
+  expect(isFirstUsePersonalBedrockModel('us.openai.gpt-6-sol')).toBe(true);
+  expect(isFirstUsePersonalBedrockModel('us.openai.gpt-5.6-sol')).toBe(false);
 });

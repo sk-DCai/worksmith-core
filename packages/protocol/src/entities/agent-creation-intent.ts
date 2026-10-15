@@ -34,11 +34,25 @@ export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'global.anthropic.claude-opus
 export function isFirstUsePersonalBedrockModel(modelId: string): boolean {
   return modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID || modelId === 'us.openai.gpt-6-sol';
 }
+/** Legacy Bedrock predicate retained for existing renderer callers. */
 export function isUnboundFirstUseModelSelection(selection: CreationModelSelection | null): boolean {
   return (
     selection?.kind === 'personal' &&
     isFirstUsePersonalBedrockModel(selection.pin.modelId) &&
     selection.pin.effort === null
+  );
+}
+/** Structural check only: utility resolves the exact source; main verifies its native binding. */
+export function isUnboundPersonalFirstUseModelSelection(
+  selection: CreationModelSelection | null
+): boolean {
+  return (
+    selection?.kind === 'personal' &&
+    // Retired high-only route: preserve its existing fail-closed recovery.
+    selection.pin.modelId !== 'us.openai.gpt-5.6-sol' &&
+    (selection.pin.effort === null ||
+      selection.pin.effort === 'light' ||
+      selection.pin.effort === 'medium')
   );
 }
 
@@ -149,7 +163,7 @@ export const agentCreationIntentSchema = z
       }
       if (
         intent.accountId === null &&
-        (!intent.firstRunId || !isUnboundFirstUseModelSelection(intent.model))
+        (!intent.firstRunId || !isUnboundPersonalFirstUseModelSelection(intent.model))
       )
         context.addIssue({
           code: z.ZodIssueCode.custom,

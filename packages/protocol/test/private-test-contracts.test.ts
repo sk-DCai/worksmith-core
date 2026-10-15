@@ -211,7 +211,7 @@ describe('authority and state boundary checks', () => {
     ).toBe(false);
   });
 
-  it('allows an unbound configured intent only for exact personal Bedrock Sol first use', () => {
+  it('allows unbound personal first use with its generation and product effort limits', () => {
     const fixture = PRIVATE_TEST_INTENT_FIXTURES.configured;
     const exact = {
       ...fixture,
@@ -229,7 +229,7 @@ describe('authority and state boundary checks', () => {
     expect(
       agentCreationIntentSchema.safeParse({
         ...exact,
-        model: { ...exact.model, pin: { ...exact.model.pin, modelId: 'anthropic.claude' } },
+        model: { ...exact.model, pin: { ...exact.model.pin, modelId: 'us.openai.gpt-5.6-sol' } },
       }).success
     ).toBe(false);
     expect(

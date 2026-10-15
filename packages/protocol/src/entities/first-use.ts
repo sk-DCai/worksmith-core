@@ -7,6 +7,7 @@ import {
   agentCreationIntentSchema,
   creationModelSelectionSchema,
 } from './agent-creation-intent.js';
+import { modelPinSchema } from './agent-model-pin.js';
 
 /** Editable typing is distinct from a captured creation intent; it may be blank. */
 export const firstUseDraftSchema = z.string().max(32_000);
@@ -19,6 +20,10 @@ export const firstUseStateSchema = z
     draft: firstUseDraftSchema,
     intent: agentCreationIntentSchema.nullable(),
     selectedModel: creationModelSelectionSchema.nullable().optional(),
+    /** Current utility-owned choices; display data, never setup authority. */
+    runnablePersonalModels: z
+      .array(modelPinSchema.extend({ providerId: runtimeProviderIdSchema }).strict())
+      .optional(),
     recovered: z.boolean(),
     resetEnabled: z.boolean(),
     /** Transient command refusal alongside the unchanged saved state; never durable authority. */
@@ -45,6 +50,7 @@ export const firstUseMutationSchema = z.discriminatedUnion('action', [
       action: z.literal('select-model'),
       revision: z.number().int().nonnegative().safe(),
       providerId: runtimeProviderIdSchema,
+      sourceId: runtimeIdSchema.optional(),
       modelId: runtimeModelIdSchema,
       effort: effortIdSchema.nullable().optional(),
     })
