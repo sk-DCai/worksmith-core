@@ -166,6 +166,13 @@ export const taskAttemptStepSchema = z
      * null while no run has been admitted for the episode yet.
      */
     runId: stepIdSchema.nullable(),
+    /**
+     * The PRODUCT run (`runs.id`) behind `runId`, the identity the agent's
+     * activity names its runs and receipts by, so a run's ending recorded there
+     * can be placed in this episode. Null while no run was admitted; absent
+     * from records written before it was projected.
+     */
+    productRunId: stepIdSchema.nullable().optional(),
   })
   .strict();
 
