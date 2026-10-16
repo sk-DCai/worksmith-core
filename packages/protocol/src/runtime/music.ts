@@ -20,7 +20,7 @@ export const musicAvailabilitySchema = z.discriminatedUnion('available', [
   z
     .object({
       available: z.literal(false),
-      reason: z.enum(['managed_media_unavailable', 'minimax_not_connected']),
+      reason: z.enum(['no_gateway_models', 'managed_media_unavailable', 'minimax_not_connected']),
       detail: z.string().max(500),
     })
     .strict(),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  musicAvailabilitySchema,
   musicGenerationInputSchema,
   parseTranscriptAttachmentAudioUrl,
   parseTranscriptAttachmentImageUrl,
@@ -28,6 +29,20 @@ describe('music inputs and attachment identities', () => {
     expect(
       musicGenerationInputSchema.safeParse({ prompt: 'x'.repeat(2001), instrumental: true }).success
     ).toBe(false);
+  });
+  it('accepts Gateway absence and preserves older availability reads', () => {
+    for (const reason of [
+      'no_gateway_models',
+      'managed_media_unavailable',
+      'minimax_not_connected',
+    ])
+      expect(
+        musicAvailabilitySchema.safeParse({
+          available: false,
+          reason,
+          detail: 'Connect MiniMax to make music.',
+        }).success
+      ).toBe(true);
   });
   it('uses a canonical audio URL that carries no native filesystem path', () => {
     const identity = { messageId: 'message-music', artifactId: 'attachment-music' };

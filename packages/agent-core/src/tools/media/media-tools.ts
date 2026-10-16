@@ -9,6 +9,7 @@ import { musicGenerationInputSchema } from '@worksmith/protocol';
 
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { registerToolSchemaSemanticIdentity } from '../../turn-loop/tool-definition-fingerprint.js';
 import { echoToolArgument } from '../fs/summaries.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { MediaGenerationOutcome, MediaGenerationPort } from './generation-port.js';
@@ -27,6 +28,13 @@ const MEDIA_PROMPT_MAX_CHARS = 4_000;
 const MEDIA_VOICE_MAX_CHARS = 64;
 /** What an approval card shows of a prompt. */
 const SUMMARY_PROMPT_CHARS = 140;
+
+// Lyrics/instrumental validation is a refinement; give approvals and durable
+// replay a stable identity across utility restarts.
+const musicInputSchema = registerToolSchemaSemanticIdentity(
+  musicGenerationInputSchema,
+  'generate_music:v1:prompt-1-2000:lyrics-1-3500-or-instrumental-without-lyrics:strict'
+);
 
 const generateImageInputSchema = z
   .object({ prompt: z.string().min(1).max(MEDIA_PROMPT_MAX_CHARS) })
@@ -103,47 +111,50 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
       return toolResult(await port.speakText(input), 'tts');
     },
   });
-  const generateMusic = port.generateMusic;
-  const music: ToolSet =
-    generateMusic === undefined
-      ? {}
-      : {
-          [GENERATE_MUSIC_TOOL_NAME]: attachGatedToolMetadata(
-            tool({
-              description:
-                'Make a song from a description and lyrics, or instrumental music, using this bot’s music model. Saves an MP3 audio file in the chat. Costs provider quota. Only use when the user asks for music. Supply lyrics for vocals, or instrumental:true without lyrics. MiniMax requires an existing paying account with music API access.',
-              inputSchema: musicGenerationInputSchema,
-              async execute(input, context) {
-                return toolResult(
-                  await generateMusic(input, {
-                    toolCallId: context.toolCallId,
-                    ...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
-                  }),
-                  'music-gen'
-                );
-              },
+  const generateMusic =
+    port.generateMusic ??
+    (async () => ({
+      ok: false as const,
+      refusal: 'modality_unavailable' as const,
+      detail: 'Connect a MiniMax API key in Settings to make music.',
+    }));
+  const music: ToolSet = {
+    [GENERATE_MUSIC_TOOL_NAME]: attachGatedToolMetadata(
+      tool({
+        description:
+          'Make a song from a description and lyrics, or instrumental music, using this bot’s music model. Saves an MP3 audio file in the chat. Costs provider quota. Only use when the user asks for music. Supply lyrics for vocals, or instrumental:true without lyrics. MiniMax requires an existing paying account with music API access.',
+        inputSchema: musicInputSchema,
+        async execute(input, context) {
+          return toolResult(
+            await generateMusic(input, {
+              toolCallId: context.toolCallId,
+              ...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
             }),
-            {
-              permissionKey: MUSIC_GENERATE_PERMISSION_KEY,
-              riskProfile: 'medium',
-              targetKind: 'capability',
-              summarize: (input) => {
-                const parsed = musicGenerationInputSchema.safeParse(input);
-                return {
-                  question: 'Generate music?',
-                  riskProfile: 'medium',
-                  target: mediaGenerationTarget('music-gen'),
-                  redactedArgs: parsed.success
-                    ? {
-                        ...excerpt('prompt', parsed.data.prompt),
-                        vocals: parsed.data.instrumental ? 'Instrumental' : 'With supplied lyrics',
-                      }
-                    : {},
-                };
-              },
-            }
-          ),
-        };
+            'music-gen'
+          );
+        },
+      }),
+      {
+        permissionKey: MUSIC_GENERATE_PERMISSION_KEY,
+        riskProfile: 'medium',
+        targetKind: 'capability',
+        summarize: (input) => {
+          const parsed = musicGenerationInputSchema.safeParse(input);
+          return {
+            question: 'Generate music?',
+            riskProfile: 'medium',
+            target: mediaGenerationTarget('music-gen'),
+            redactedArgs: parsed.success
+              ? {
+                  ...excerpt('prompt', parsed.data.prompt),
+                  vocals: parsed.data.instrumental ? 'Instrumental' : 'With supplied lyrics',
+                }
+              : {},
+          };
+        },
+      }
+    ),
+  };
   return {
     [GENERATE_IMAGE_TOOL_NAME]: attachGatedToolMetadata(generateImage, {
       permissionKey: MEDIA_GENERATE_PERMISSION_KEY,

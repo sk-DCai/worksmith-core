@@ -138,10 +138,17 @@ it('offers video behind the same paid-generation Ask gate and provides an action
 });
 
 describe('music tool consent and availability', () => {
-  it('appears only when the port has a runnable music capability', () => {
-    expect(buildMediaTools(portAnswering({ ok: true, artifacts: [] }))).not.toHaveProperty(
-      GENERATE_MUSIC_TOOL_NAME
-    );
+  it('keeps Music available with connection guidance when no source is connected', async () => {
+    const unavailable = buildMediaTools(portAnswering({ ok: true, artifacts: [] }));
+    expect(unavailable).toHaveProperty(GENERATE_MUSIC_TOOL_NAME);
+    expect(
+      await run(unavailable, GENERATE_MUSIC_TOOL_NAME, { prompt: 'Folk', instrumental: true })
+    ).toMatchObject({
+      ok: false,
+      refusal: 'modality_unavailable',
+      note: expect.stringContaining('connect a MiniMax'),
+      detail: expect.stringContaining('Connect a MiniMax'),
+    });
     const tools = buildMediaTools({
       ...portAnswering({ ok: true, artifacts: [] }),
       generateMusic: async () => ({

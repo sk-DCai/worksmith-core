@@ -49,7 +49,7 @@ export interface MediaGenerationPort {
     readonly prompt: string;
     readonly seconds?: number;
   }): Promise<MediaGenerationOutcome>;
-  /** Absent unless a MiniMax key is connected and own-provider media is allowed. */
+  /** Always offered by desktop; missing sources return connection guidance. */
   generateMusic?(
     input: MusicGenerationInput,
     context: MediaExecutionContext
