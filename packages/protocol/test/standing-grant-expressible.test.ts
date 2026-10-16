@@ -122,6 +122,8 @@ describe('standingGrantExpressible', () => {
       'web.fetch',
       'a2a.message',
       'media.generate',
+      'media.music',
+      'media.edit',
       'capability.trigger',
       'runtime.delegate',
       'task.status',
