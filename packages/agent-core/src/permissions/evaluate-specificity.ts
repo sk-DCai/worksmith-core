@@ -1,3 +1,4 @@
+import { boundWorkspaceAppDecision } from './workspace-app-policy.js';
 // The SPECIFICITY evaluator (plan §7 W5): specificity-wins WITHIN a layer, with
 // layer precedence preserved exactly as it is today.
 //
@@ -65,7 +66,7 @@ export function evaluatePermissionBySpecificity(
  * `decideByLastMatch`, and the entry dual-eval uses so one parse serves both
  * strategies.
  */
-export function decideBySpecificity(
+function decideBySpecificityWithoutWorkspace(
   input: PermissionEvaluationInput,
   ruleset: CompiledRuleset
 ): EvaluatedDecision {
@@ -101,4 +102,15 @@ export function decideBySpecificity(
   }
 
   return { decision: DEFAULT_DECISION, rule: null, index: null };
+}
+
+export function decideBySpecificity(
+  input: PermissionEvaluationInput,
+  ruleset: CompiledRuleset
+): EvaluatedDecision {
+  return boundWorkspaceAppDecision(
+    input,
+    ruleset,
+    decideBySpecificityWithoutWorkspace(input, ruleset)
+  );
 }

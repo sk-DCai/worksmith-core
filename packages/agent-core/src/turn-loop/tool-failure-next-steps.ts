@@ -70,6 +70,8 @@ const NEXT_STEPS = {
   write_blocked: 'Nothing was changed. Wait a moment, then save again.',
   write_not_replaced:
     "The original is intact. Try once more; if it fails again, save it under a new name, finish the rest of the work, then tell the person the new name and that the original is unchanged. Ask only if it can't be saved under any name.",
+  workspace_app_blocked:
+    'The workspace blocks this app action. Retrying the same action will not help. Tell the person it needs a workspace policy change.',
   capability_source_unreachable:
     'Try once more in a moment. If it fails again, tell the person the app may need reconnecting under Apps.',
   capability_unknown:

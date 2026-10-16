@@ -119,5 +119,6 @@ export * from './transcript-crash-repair.js';
 export * from './transcript-message.js';
 export * from './transcript-model-remap.js';
 export * from './transcript-provider-override.js';
+export * from './workspace-app-policy.js';
 export * from './workspace-settings.js';
 export * from './workspace-suspensions.js';

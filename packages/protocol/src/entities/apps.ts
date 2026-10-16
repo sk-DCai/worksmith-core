@@ -6,6 +6,7 @@ import {
 } from './agent-key.js';
 import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 import { connectionStatusSchema, vendorAccountIdSchema } from './connection.js';
+import { workspaceAppPolicySchema } from './workspace-app-policy.js';
 
 /**
  * The Apps chip contracts (D-A4/D-A9/D-A10): Composio toolkits granted per
@@ -383,6 +384,7 @@ export const appToolMatrixRowSchema = z
     /** What the tool's bucket says on this agent × connection. */
     bucketMode: appToolPolicyModeSchema,
     effectiveMode: appToolPolicyModeSchema,
+    workspaceMode: appToolPolicyModeSchema.optional(),
     /**
      * The ARGUMENT-SCOPED exceptions standing beside this tool's own decision
      * (A2, W5): "never email outside the company" is `effectiveMode`, and
@@ -401,6 +403,7 @@ export const appToolMatrixRowSchema = z
             /** `<argument>=<pattern>`, e.g. `to=*@acme.com`. */
             argScope: z.string().min(3).max(160),
             mode: appToolPolicyModeSchema,
+            effectiveMode: appToolPolicyModeSchema.optional(),
           })
           .strict()
       )
@@ -427,6 +430,7 @@ export const appToolMatrixSchema = z
      */
     capabilities: capabilityGrantsSchema.nullable(),
     readOnlyMode: z.boolean(),
+    workspacePolicy: workspaceAppPolicySchema.optional(),
     rows: z.array(appToolMatrixRowSchema).max(APP_LIMITS.tools),
   })
   .strict();

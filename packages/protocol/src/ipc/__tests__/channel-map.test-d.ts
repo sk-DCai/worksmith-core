@@ -108,6 +108,7 @@ import { modelsChannels as modelsChannelDefinitions } from '../models-channels.j
 import { notificationChannels } from '../notification-channels.js';
 import { transcriptArtifactReferenceChannel } from '../transcript-artifact-reference-channel.js';
 import { type transcriptChannels, withTranscriptChannels } from '../transcript-channels.js';
+import { workspaceAppPolicyChannels } from '../workspace-app-policy-channels.js';
 import { workspaceChannels } from '../workspace-channels.js';
 
 const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) =>
@@ -646,6 +647,7 @@ const channelMapBase = {
    * Bucket writes are NOT here — they reuse `permissions.setAgentKey`.
    */
   apps: {
+    ...workspaceAppPolicyChannels,
     listConnections: defineChannel({
       request: z.undefined(),
       response: publicResponseSchema(

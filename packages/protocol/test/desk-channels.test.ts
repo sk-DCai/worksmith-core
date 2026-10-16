@@ -132,9 +132,11 @@ describe('desk namespaces', () => {
       'connect',
       'disconnect',
       'getToolMatrix',
+      'getWorkspacePolicy',
       'listCatalog',
       'listConnections',
       'setToolPolicy',
+      'setWorkspacePolicy',
     ]);
     // `bindTask` / `listTasks` arrived with Wave C2: a room is one task PER
     // MEMBER (the composite `runs → tasks` key is not relaxed), and these are

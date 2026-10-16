@@ -195,6 +195,10 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   // the word "server": these sentences are read by the same person the approval
   // card's banned-vocabulary rule protects, and neither word tells them
   // anything.
+  workspace_app_blocked: {
+    code: 'capability_failed',
+    message: 'This app action is blocked by the workspace policy.',
+  },
   capability_source_unreachable: {
     code: 'io_error',
     message: 'That connected app could not be reached.',

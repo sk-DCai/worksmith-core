@@ -102,6 +102,10 @@ export const compiledRulesetSchema = z
     agentId: idSchema,
     /** Layers in enforced order (defaults, posture, card, session); last match wins. */
     layers: z.array(rulesetLayerSchema),
+    /** Workspace app ceilings apply after ordinary and standing rules; individual approvals still pass the gate. */
+    workspaceAppRules: z
+      .array(permissionRuleSchema.extend({ action: z.enum(['ask', 'deny']) }))
+      .optional(),
     /** Unconditional deny rules no layer can override (hermes tier 1). */
     hardlineBlocklist: z.array(hardlineRuleSchema),
   })

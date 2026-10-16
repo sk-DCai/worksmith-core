@@ -1,14 +1,17 @@
+import type { EvaluatedDecision } from './permission-evaluation-types.js';
+
+export type { EvaluatedDecision } from './permission-evaluation-types.js';
+
 import {
   type CompiledRuleset,
   compiledRulesetSchema,
   type PermissionDecision,
   type PermissionEvaluationInput,
-  type PermissionRule,
   permissionEvaluationInputSchema,
   type RulesetLayerTag,
 } from '@worksmith/protocol';
-
 import { ruleMatches } from './rule-match.js';
+import { boundWorkspaceAppDecision } from './workspace-app-policy.js';
 
 /**
  * Pure permission evaluator (W3 §D3). Given a gated tool call's
@@ -52,22 +55,6 @@ export function evaluatePermission(
   return decideByLastMatch(validInput, validRuleset).decision;
 }
 
-/**
- * A verdict together with the rule that produced it.
- *
- * The rule rides beside the decision for exactly one consumer: dual-eval shadow
- * mode has to say WHY two evaluators disagreed, and "the shadow matched a
- * strictly narrower rule" is a statement about the two rules, not about the two
- * verdicts. `rule` is null for the hardline and no-match outcomes, which are
- * synthetic and carry no row.
- */
-export interface EvaluatedDecision {
-  readonly decision: PermissionDecision;
-  readonly rule: PermissionRule | null;
-  /** The deciding rule's index inside its layer, or null for a synthetic outcome. */
-  readonly index: number | null;
-}
-
 /** The unconditional deny every evaluator answers a hardline match with. */
 export const HARDLINE_DECISION: PermissionDecision = {
   effect: 'deny',
@@ -101,7 +88,7 @@ export function hardlineDenies(
  * paying the schema cost twice on the gate's hot path; the public entry point
  * above is the validating one.
  */
-export function decideByLastMatch(
+function decideByLastMatchWithoutWorkspace(
   input: PermissionEvaluationInput,
   ruleset: CompiledRuleset
 ): EvaluatedDecision {
@@ -152,4 +139,15 @@ export function decideByLastMatch(
  */
 export function positionalRuleId(layer: RulesetLayerTag, ruleIndex: number): string {
   return `${layer}#${ruleIndex}`;
+}
+
+export function decideByLastMatch(
+  input: PermissionEvaluationInput,
+  ruleset: CompiledRuleset
+): EvaluatedDecision {
+  return boundWorkspaceAppDecision(
+    input,
+    ruleset,
+    decideByLastMatchWithoutWorkspace(input, ruleset)
+  );
 }

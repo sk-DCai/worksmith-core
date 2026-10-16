@@ -10,6 +10,7 @@ import {
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
 import { connectionIdSchema, requestCap } from './channel-schemas.js';
+import { workspaceAppPolicyChannels } from './workspace-app-policy-channels.js';
 
 /**
  * The Apps chip (D-A4/D-A9/D-A10). Reads are real against the catalog cache
@@ -19,6 +20,7 @@ import { connectionIdSchema, requestCap } from './channel-schemas.js';
  * Bucket writes are NOT here — they reuse `permissions.setAgentKey`.
  */
 const appsChannelDefinitions = {
+  ...workspaceAppPolicyChannels,
   listConnections: defineChannel({
     request: z.undefined(),
     response: publicResponseSchema(

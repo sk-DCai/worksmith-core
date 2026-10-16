@@ -51,7 +51,6 @@ import {
   type PermissionRule,
   type RulesetLayer,
 } from '@worksmith/protocol';
-
 import {
   CAPABILITY_ANY_SCOPE_SUFFIX,
   CAPABILITY_SCOPE_SEPARATOR,
@@ -64,6 +63,7 @@ import {
   type PermissionTier,
 } from './default-rules.js';
 import { EXECUTION_KEYS } from './key-classes.js';
+import { compileWorkspaceAppRules } from './workspace-app-policy.js';
 
 export type { PermissionTier } from './default-rules.js';
 
@@ -135,6 +135,7 @@ export interface ApprovalGrantRow {
 }
 
 export interface CompileRulesetInput {
+  readonly workspaceAppToolDecisions?: readonly CapabilityToolDecisionRow[];
   readonly agentId: string;
   readonly posture: ApprovalPosture;
   readonly permissionTier: PermissionTier;
@@ -246,6 +247,9 @@ export function compileRulesetForAgent(input: CompileRulesetInput): CompiledRule
     agentId: input.agentId,
     layers,
     hardlineBlocklist: compileHardlineBlocklist(input.hardlineWritePatterns),
+    ...(input.workspaceAppToolDecisions?.length
+      ? { workspaceAppRules: compileWorkspaceAppRules(input.workspaceAppToolDecisions) }
+      : {}),
   };
 }
 
