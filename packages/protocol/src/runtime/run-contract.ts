@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { isoTimestampSchema } from '../entities/common.js';
 import {
   generationSchema,
   RUNTIME_LIMITS,
@@ -9,7 +8,26 @@ import {
   withSerializedByteCap,
 } from './limits.js';
 import { publicErrorSchema, publicResponseSchema } from './public-error.js';
-import { runRetrySchema } from './retry-eligibility.js';
+import {
+  resumableRunStatusSchema,
+  runStatusSchema,
+  runtimeRunSchema,
+  terminalRunStatusSchema,
+} from './run-state-contract.js';
+
+export type {
+  ResumableRunStatus,
+  RunStatus,
+  RuntimeRun,
+} from './run-state-contract.js';
+export type TerminalRunStatus = z.infer<typeof terminalRunStatusSchema>;
+export {
+  resumableRunStatusSchema,
+  runStatusSchema,
+  runtimeRunSchema,
+  terminalRunStatusSchema,
+} from './run-state-contract.js';
+
 import { type UIMessageChunk, uiMessageChunkSchema } from './ui-message-chunk.js';
 import {
   hasPendingToolApproval,
@@ -22,46 +40,6 @@ import {
   uiMessageLifecycleStateSchema,
 } from './ui-message-lifecycle.js';
 
-export const runStatusSchema = z.enum([
-  'queued',
-  'running',
-  'waiting_for_approval',
-  'reconciling',
-  'outcome_unknown',
-  'completed',
-  'failed',
-  'cancelled',
-]);
-export type RunStatus = z.infer<typeof runStatusSchema>;
-
-export const terminalRunStatusSchema = z.enum(['completed', 'failed', 'cancelled']);
-export type TerminalRunStatus = z.infer<typeof terminalRunStatusSchema>;
-
-export const resumableRunStatusSchema = z.enum([
-  'queued',
-  'running',
-  'waiting_for_approval',
-  'reconciling',
-  'outcome_unknown',
-]);
-export type ResumableRunStatus = z.infer<typeof resumableRunStatusSchema>;
-
-export const runtimeRunSchema = z
-  .object({
-    runId: runtimeIdSchema,
-    taskId: runtimeIdSchema,
-    inputMessageId: runtimeIdSchema,
-    status: runStatusSchema,
-    generation: generationSchema,
-    lastSequence: uiSequenceSchema.nullable(),
-    cancelRequested: z.boolean(),
-    createdAt: isoTimestampSchema,
-    updatedAt: isoTimestampSchema,
-    retry: runRetrySchema.optional(),
-    retryOfRunId: runtimeIdSchema.nullable().optional(),
-  })
-  .strict();
-export type RuntimeRun = z.infer<typeof runtimeRunSchema>;
 export const startRunResponseSchema = publicResponseSchema(
   z.object({ run: runtimeRunSchema }).strict()
 );

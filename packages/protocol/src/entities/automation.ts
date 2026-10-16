@@ -117,6 +117,7 @@ export const automationInboxItemSchema = z
     id: idSchema,
     taskId: idSchema,
     runId: idSchema,
+    routineId: idSchema.nullable().optional(),
     agentId: idSchema,
     agentName: z.string().min(1).max(200),
     title: z.string().min(1).max(200),

@@ -41,6 +41,7 @@ export const analyticsWorkItemSchema = z
   .object({
     taskId: idSchema,
     runId: idSchema,
+    routineId: idSchema.nullable().optional(),
     agentId: idSchema,
     title: z.string().min(1),
     lifecycle: taskLifecycleSchema,

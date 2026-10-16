@@ -28,6 +28,7 @@ export const runSchema = z
   .object({
     id: idSchema,
     taskId: idSchema,
+    routineId: idSchema.nullable().optional(),
     agentId: idSchema,
     agentSnapshotRef: z.string().min(1),
     startedAt: isoTimestampSchema,

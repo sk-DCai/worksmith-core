@@ -132,6 +132,7 @@ export const agentActivityEntrySchema = z
     /** Advisory drill-in handles; nullable because not every source has both. */
     taskId: idSchema.nullable(),
     runId: idSchema.nullable(),
+    routineId: idSchema.nullable().optional(),
     occurredAt: isoTimestampSchema,
     /** Approval decision scope; null when no mode was recorded, omitted for other sources. */
     grantMode: grantModeSchema.nullable().optional(),

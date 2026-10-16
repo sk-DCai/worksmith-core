@@ -114,8 +114,31 @@ export type AgentGroup = z.infer<typeof agentGroupSchema>;
  * speech may still expose its opening title and task time as the legacy
  * fallback, with a null author because nobody said that title in the room.
  */
+/** Live room work, counted by current members. Unread or failed is never an idle projection. */
+export const roomActivitySchema = z
+  .object({
+    roomId: idSchema,
+    state: z.enum(['idle', 'working', 'needs_you']),
+    workingCount: z.number().int().nonnegative().max(GROUP_LIMITS.membersPerGroup),
+    needsYouCount: z.number().int().nonnegative().max(GROUP_LIMITS.membersPerGroup),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const expected =
+      value.needsYouCount > 0 ? 'needs_you' : value.workingCount > 0 ? 'working' : 'idle';
+    if (value.state !== expected)
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['state'],
+        message: 'Room state must match its activity counts',
+      });
+  });
+export type RoomActivity = z.infer<typeof roomActivitySchema>;
+
 export const agentGroupSummarySchema = agentGroupObjectSchema
   .extend({
+    /** Present on current room reads. Missing from an older producer means unknown. */
+    activity: roomActivitySchema.optional(),
     lastLine: z.string().min(1).max(GROUP_LIMITS.lastLineCharacters).nullable(),
     lastActivityAt: isoTimestampSchema.nullable(),
     /**

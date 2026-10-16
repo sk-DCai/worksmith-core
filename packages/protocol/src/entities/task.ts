@@ -188,6 +188,7 @@ export type TaskEffectResolutionRequest = z.infer<typeof taskEffectResolutionReq
 
 const taskFields = {
   id: idSchema,
+  routineId: idSchema.nullable().optional(),
   projectId: idSchema.nullable(),
   sessionId: idSchema.nullable().optional(),
   title: z.string().min(1),
