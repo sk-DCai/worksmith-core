@@ -18,6 +18,7 @@ import {
 } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
 import { conversationReadChannel } from './conversation-read-channel.js';
+import { transcriptSaveChannels } from './transcript-save-channels.js';
 
 /**
  * The `transcript` namespace — the two READS of the durable transcript
@@ -46,6 +47,7 @@ const responseCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string)
   withSerializedByteCap(schema, RUNTIME_LIMITS.responseBytes, label);
 
 export const transcriptChannels = {
+  ...transcriptSaveChannels,
   conversationState: conversationReadChannel,
   /**
    * One page of a conversation, keyed on the ORDINAL and nothing else (C-5).
