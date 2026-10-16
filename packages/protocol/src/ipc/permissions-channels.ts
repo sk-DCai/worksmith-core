@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  agentKeySchema,
   approvalGrantSchema,
   approvalPostureSchema,
   capabilityGrantsSchema,
@@ -30,6 +31,8 @@ const permissionsChannelDefinitions = {
           connectionId: connectionIdSchema,
           capabilities: capabilityGrantsSchema,
           readOnlyMode: z.boolean(),
+          /** Atomically create only if absent; otherwise return the existing key unchanged. */
+          ifAbsent: z.literal(true).optional(),
           /**
            * L6 F8 selection: make this the account the agent's runs use for
            * the connection's toolkit. OMITTED LEAVES THE CHOICE ALONE — a
@@ -42,7 +45,12 @@ const permissionsChannelDefinitions = {
         .strict(),
       'Set-agent-key request'
     ),
-    response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),
+    response: publicResponseSchema(
+      z.union([
+        z.object({ ok: z.literal(true) }).strict(),
+        z.object({ ok: z.literal(true), created: z.boolean(), grant: agentKeySchema }).strict(),
+      ])
+    ),
   }),
   setFolderGrant: defineChannel({
     request: requestCap(
