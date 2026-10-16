@@ -35,7 +35,7 @@ const managedMediaInputSchema = z.discriminatedUnion('modality', [
       request: z
         .object({
           text: z.string().min(1).max(32_000),
-          voice: z.string().min(1).max(256),
+          voice: z.string().min(1).max(256).optional(),
           format: z.enum(['mp3', 'wav', 'opus']).optional(),
         })
         .strict(),
@@ -73,7 +73,8 @@ export const managedMediaAttemptRequestSchema = managedAttemptRequestSchema
     audioBase64: z
       .string()
       .max(35 * 1024 * 1024)
-      .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u)
+      .regex(/^[A-Za-z0-9+/]*={0,2}$/u)
+      .refine((value) => value.length % 4 === 0, 'Invalid base64 length')
       .optional(),
   })
   .strict();
@@ -90,7 +91,8 @@ export const managedMediaResultSchema = z
               .string()
               .min(1)
               .max(MANAGED_MEDIA_RESPONSE_MAX_BYTES)
-              .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u),
+              .regex(/^[A-Za-z0-9+/]*={0,2}$/u)
+              .refine((value) => value.length % 4 === 0, 'Invalid base64 length'),
             mediaType: z.enum([
               'image/png',
               'image/jpeg',

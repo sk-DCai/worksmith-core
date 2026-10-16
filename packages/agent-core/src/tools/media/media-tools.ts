@@ -102,16 +102,16 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
     description:
       'Generate an image from a text prompt, using the image model configured for this bot. The image is saved as a file and recorded in this task’s artifacts; the result lists the saved paths. Use it when the user asks for a picture, diagram-as-image, or visual asset — not for charts you can build from data files.',
     inputSchema: generateImageInputSchema,
-    async execute(input: z.infer<typeof generateImageInputSchema>) {
-      return toolResult(await port.generateImage(input), 'image-gen');
+    async execute(input: z.infer<typeof generateImageInputSchema>, context) {
+      return toolResult(await port.generateImage(input, context), 'image-gen');
     },
   });
   const speakText = tool({
     description:
       'Turn text into spoken audio, using the voice model configured for this bot. The audio is saved as a file and recorded in this task’s artifacts; the result lists the saved paths. Use it only when the user asked to hear something.',
     inputSchema: speakTextInputSchema,
-    async execute(input: z.infer<typeof speakTextInputSchema>) {
-      return toolResult(await port.speakText(input), 'tts');
+    async execute(input: z.infer<typeof speakTextInputSchema>, context) {
+      return toolResult(await port.speakText(input, context), 'tts');
     },
   });
   const generateMusic =
@@ -194,16 +194,21 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
     [GENERATE_VIDEO_TOOL_NAME]: attachGatedToolMetadata(
       tool({
         description:
-          'Create a video from a prompt using this bot’s video model. Saves a video file in this task’s artifacts. Use it when the user asks for a video. For music on a video, create the video and music, then use the available media editing tool to combine their saved artifacts.',
+          'Create a video from a prompt using this bot’s video model. Defaults to its cheapest supported resolution; request a higher resolution only when the user asks. Optional resolution (for example 480p, 720p, 1080p) and aspectRatio (for example 16:9, 9:16, 1:1) must be supported by the configured model. Saves a video file in this task’s artifacts. Use it when the user asks for a video. For music on a video, create the video and music, then use the available media editing tool to combine their saved artifacts.',
         inputSchema: z
           .object({
             prompt: z.string().min(1).max(MEDIA_PROMPT_MAX_CHARS),
-            seconds: z.number().int().min(1).max(20).optional(),
+            seconds: z.number().int().min(1).max(30).optional(),
+            resolution: z.string().min(1).max(32).optional(),
+            aspectRatio: z.string().min(1).max(32).optional(),
           })
           .strict(),
-        async execute(input) {
+        async execute(input, context) {
           return toolResult(
-            (await port.generateVideo?.(input)) ?? { ok: false, refusal: 'modality_unavailable' },
+            (await port.generateVideo?.(input, context)) ?? {
+              ok: false,
+              refusal: 'modality_unavailable',
+            },
             'video-gen'
           );
         },

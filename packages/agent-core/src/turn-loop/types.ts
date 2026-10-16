@@ -377,6 +377,7 @@ export interface StepSnapshot {
 }
 
 export interface ModelStepResult {
+  readonly waitingForCredit?: boolean;
   /** SDK approval replay only; no provider generation was dispatched. */
   readonly approvalReplay?: boolean;
   readonly uiMessages: readonly UIMessage[];
@@ -423,6 +424,8 @@ export interface TurnExecutionResult {
 }
 
 export interface TurnCheckpoint {
+  /** Proved unsent media remains in the private tool replay state. */
+  readonly waitingForCredit?: boolean;
   readonly runId: string;
   readonly inputMessageId: string;
   readonly revision: number;
@@ -607,6 +610,8 @@ export type ToolReservation =
   | { readonly kind: 'interrupted'; readonly reason: string };
 
 export interface ToolLifecyclePort {
+  /** Re-read authority after adapter loading, immediately before external dispatch. */
+  readonly beforeDispatch?: (operation: ToolOperation) => ToolReservation;
   /** Permission decision and durable effect reservation happen here. */
   beforeExecute(operation: ToolOperation): Promise<ToolReservation>;
   /** Durable result, footprint, and audit/evidence-source row happen here. */
@@ -653,6 +658,7 @@ export interface DesignSystemProvider {
 export interface ArtifactPromotionPort {
   readonly policy: ArtifactPromotionPolicy;
   promote(input: {
+    readonly abortSignal?: AbortSignal;
     readonly draft: ArtifactDraft;
     readonly agentId: string;
     readonly conversationId: string;

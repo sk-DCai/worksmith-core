@@ -45,6 +45,7 @@ export async function buildCheckpoint(input: {
   readonly uiMessages: TurnCheckpoint['uiMessages'];
   readonly privateUiMessage?: TurnCheckpoint['privateUiMessage'];
   readonly availableToolNames: readonly string[];
+  readonly waitingForCredit?: boolean;
   readonly terminalFinishReason?: TurnCheckpoint['terminalFinishReason'];
   readonly terminalError?: RunAgentTurnError;
   readonly terminalSuspension?: TurnCheckpoint['terminalSuspension'];
@@ -103,6 +104,7 @@ export async function buildCheckpoint(input: {
       activeTools,
       steps: input.steps,
       uiMessages: input.uiMessages,
+      ...(input.waitingForCredit ? { waitingForCredit: true } : {}),
       ...(input.privateUiMessage ? { privateUiMessage: input.privateUiMessage } : {}),
       ...(input.terminalFinishReason ? { terminalFinishReason: input.terminalFinishReason } : {}),
       ...(input.terminalError ? { terminalError: input.terminalError } : {}),

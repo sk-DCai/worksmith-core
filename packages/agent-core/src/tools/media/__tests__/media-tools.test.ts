@@ -134,7 +134,7 @@ it('offers video behind the same paid-generation Ask gate and provides an action
   expect(
     await run(enabled, 'generate_video', { prompt: 'A garden walk', seconds: 8 })
   ).toMatchObject({ ok: true, artifacts: [{ mimeType: 'video/mp4' }] });
-  expect(generateVideo).toHaveBeenCalledWith({ prompt: 'A garden walk', seconds: 8 });
+  expect(generateVideo).toHaveBeenCalledWith({ prompt: 'A garden walk', seconds: 8 }, {});
 });
 
 describe('music tool consent and availability', () => {
@@ -198,4 +198,16 @@ describe('music tool consent and availability', () => {
       artifacts: [{ path: '/output/song.mp3', mimeType: 'audio/mpeg' }],
     });
   });
+});
+
+it('exposes video resolution and aspect ratio and forwards explicit user quality choices', async () => {
+  const generateVideo = vi.fn(async () => ({ ok: true as const, artifacts: [] }));
+  const tools = buildMediaTools({ ...portAnswering({ ok: true, artifacts: [] }), generateVideo });
+  const input = { prompt: 'A garden walk', seconds: 2, resolution: '1080p', aspectRatio: '9:16' };
+  const schema = tools.generate_video!.inputSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  expect(schema.safeParse(input).success).toBe(true);
+  await run(tools, 'generate_video', input);
+  expect(generateVideo).toHaveBeenCalledWith(input, {});
 });

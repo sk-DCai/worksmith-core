@@ -1,4 +1,12 @@
 import {
+  SAFE_UI_CHUNK_ERROR_TEXT,
+  sanitizeCollectorChunkError,
+  sanitizePublicChunk,
+} from './model-chunk-sanitizer.js';
+
+export { SAFE_UI_CHUNK_ERROR_TEXT } from './model-chunk-sanitizer.js';
+
+import {
   type LanguageModel,
   type ModelMessage,
   readUIMessageStream,
@@ -33,6 +41,7 @@ import {
   settlementForResult,
 } from './attempt-spend-checkpoint.js';
 import { withConnectionDropNotice } from './connection-drop-notice.js';
+import { DeferredToolDispatches } from './deferred-tool-dispatch.js';
 import { trustedToolLifecycleError } from './in-memory-tool-lifecycle.js';
 import { createMessageBreakChunkTransform } from './message-break-stream.js';
 import {
@@ -40,14 +49,14 @@ import {
   type ModelDispatchError,
   ModelStreamStallError,
 } from './model-dispatch-error.js';
-import { sanitizeModelStepResult, sanitizePublicModelValue } from './model-step-sanitizer.js';
+import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import {
   assertModelUsageFragmentLimit,
   createModelUsageObservationMiddleware,
 } from './model-usage-observation.js';
 import { stepDisposition } from './next-after-step.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
-import { boundedPublicPayload, splitUtf8, withPublicPathName } from './public-tool-input.js';
+import { boundedPublicPayload, splitUtf8 } from './public-tool-input.js';
 import {
   createRateLimitObservationMiddleware,
   type RateLimitObservation,
@@ -163,14 +172,6 @@ export interface CreateAiSdkModelStepRunnerOptions {
   /** L5-6: `inspect_output`'s pictures, attached after its results on dispatch only. */
   readonly toolOutputImages?: Pick<ToolOutputImageStore, 'get' | 'delete'>;
 }
-
-/** Locked to the protocol's canonical, non-reflective UI error strings. */
-export const SAFE_UI_CHUNK_ERROR_TEXT = {
-  model: 'The model stream did not complete.',
-  toolInput: 'The tool input could not be prepared.',
-  toolOutput: 'The tool did not complete.',
-  abort: 'The run was stopped.',
-} as const;
 
 function totalTokenCount(value: unknown): number | undefined {
   if (typeof value === 'number') return value;
@@ -431,37 +432,6 @@ class DurableChunkPersistenceError extends Error {
   }
 }
 
-function sanitizePublicChunk(chunk: UIMessageChunk): UIMessageChunk {
-  const safeChunk = sanitizePublicModelValue(withPublicPathName(chunk)) as UIMessageChunk;
-  switch (safeChunk.type) {
-    case 'error':
-      return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.model };
-    case 'tool-input-error':
-      return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolInput };
-    case 'tool-output-error':
-      return { ...safeChunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolOutput };
-    case 'abort':
-      return { ...safeChunk, reason: SAFE_UI_CHUNK_ERROR_TEXT.abort };
-    default:
-      return safeChunk;
-  }
-}
-
-function sanitizeCollectorChunkError(chunk: UIMessageChunk): UIMessageChunk {
-  switch (chunk.type) {
-    case 'error':
-      return { ...chunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.model };
-    case 'tool-input-error':
-      return { ...chunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolInput };
-    case 'tool-output-error':
-      return { ...chunk, errorText: SAFE_UI_CHUNK_ERROR_TEXT.toolOutput };
-    case 'abort':
-      return { ...chunk, reason: SAFE_UI_CHUNK_ERROR_TEXT.abort };
-    default:
-      return chunk;
-  }
-}
-
 function publishDetached(
   chunk: UIMessageChunk,
   input: ModelStepInput,
@@ -645,6 +615,7 @@ async function dispatchModelStep(
         await postResumeAssistantMessageId({ runId: input.runId, stepIndex: input.stepIndex })
       )
     : null;
+  const deferredTools = new DeferredToolDispatches(input.runId, input.messages);
   let trustedLifecycleFailure: Error | null = null;
   const toolApproval = buildToolApprovalOption(options.toolApproval, input);
   const windows = createStallWindows(options);
@@ -716,7 +687,8 @@ async function dispatchModelStep(
     onToolExecutionEnd: ({ toolOutput }) => {
       resumeStallTimerAfterTool();
       if (toolOutput.type !== 'tool-error') return;
-      trustedLifecycleFailure ??= trustedToolLifecycleError(toolOutput.error);
+      if (!deferredTools.observe(toolOutput.toolCallId, toolOutput.error))
+        trustedLifecycleFailure ??= trustedToolLifecycleError(toolOutput.error);
     },
     onError: () => {},
   });
@@ -764,7 +736,9 @@ async function dispatchModelStep(
   // (Observed live: a local provider connection died mid-stream and the
   // run sat "working" indefinitely.)
   const { stream: collectStream, persist: persistOwedChunk } = persistBeforeCollection(
-    input.connectionDropNotice ? withConnectionDropNotice(rawUiStream) : rawUiStream,
+    deferredTools.stream(
+      input.connectionDropNotice ? withConnectionDropNotice(rawUiStream) : rawUiStream
+    ),
     input,
     options,
     lifecycle,
@@ -882,6 +856,7 @@ async function dispatchModelStep(
   );
   if (
     !lifecycle.terminal &&
+    deferredTools.calls.size === 0 &&
     lifecycle.pendingApprovalIds.size === 0 &&
     (seal === 'stop' || seal === 'error')
   ) {
@@ -905,48 +880,50 @@ async function dispatchModelStep(
   // the next real generation, whose durable coordinate gives it a different id.
   if (dispatchOptions.suppressGeneration) lifecycle.pendingMessageOpening = null;
   if (lifecycle.terminal) lifecycleByGeneration.delete(lifecycleKey);
-  return sanitizeModelStepResult({
-    ...(dispatchOptions.suppressGeneration ? { approvalReplay: true } : {}),
-    uiMessages: responseMessage ? [responseMessage] : [],
-    ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
-    responseMessages: withToolInputProblems(responseMessages, sdkStep, input),
-    step: {
-      callId: step.callId,
-      stepNumber: step.stepNumber,
-      model: step.model,
-      content: step.content,
-      text: step.text,
-      reasoning: step.reasoning,
-      reasoningText: step.reasoningText,
-      files: step.files,
-      sources: step.sources,
-      toolCalls: step.toolCalls,
-      staticToolCalls: step.staticToolCalls,
-      dynamicToolCalls: step.dynamicToolCalls,
-      toolResults: dispatchOptions.suppressGeneration
-        ? step.toolResults
-        : settledLiveStep.toolResults,
-      staticToolResults: step.staticToolResults,
-      dynamicToolResults: step.dynamicToolResults,
+  return sanitizeModelStepResult(
+    deferredTools.result({
+      ...(dispatchOptions.suppressGeneration ? { approvalReplay: true } : {}),
+      uiMessages: responseMessage ? [responseMessage] : [],
+      ...(responseMessage ? { privateUiMessage: responseMessage } : {}),
+      responseMessages: withToolInputProblems(responseMessages, sdkStep, input),
+      step: {
+        callId: step.callId,
+        stepNumber: step.stepNumber,
+        model: step.model,
+        content: step.content,
+        text: step.text,
+        reasoning: step.reasoning,
+        reasoningText: step.reasoningText,
+        files: step.files,
+        sources: step.sources,
+        toolCalls: step.toolCalls,
+        staticToolCalls: step.staticToolCalls,
+        dynamicToolCalls: step.dynamicToolCalls,
+        toolResults: dispatchOptions.suppressGeneration
+          ? step.toolResults
+          : settledLiveStep.toolResults,
+        staticToolResults: step.staticToolResults,
+        dynamicToolResults: step.dynamicToolResults,
+        finishReason: step.finishReason,
+        rawFinishReason: step.rawFinishReason,
+        usage: step.usage,
+        performance: step.performance,
+        warnings: step.warnings,
+        response: step.response,
+        providerMetadata: step.providerMetadata,
+        // The observation rides the step snapshot because that snapshot IS the
+        // attempt row's durable metadata (`outputSnapshotJson`). Only parsed
+        // NUMBERS travel: the durable sanitizer drops keys named `headers` /
+        // `responseHeaders` precisely because a raw header map carries cookies,
+        // request ids and authorization echoes.
+        ...(rateLimit ? { rateLimit } : {}),
+      },
       finishReason: step.finishReason,
-      rawFinishReason: step.rawFinishReason,
-      usage: step.usage,
-      performance: step.performance,
-      warnings: step.warnings,
-      response: step.response,
-      providerMetadata: step.providerMetadata,
-      // The observation rides the step snapshot because that snapshot IS the
-      // attempt row's durable metadata (`outputSnapshotJson`). Only parsed
-      // NUMBERS travel: the durable sanitizer drops keys named `headers` /
-      // `responseHeaders` precisely because a raw header map carries cookies,
-      // request ids and authorization echoes.
-      ...(rateLimit ? { rateLimit } : {}),
-    },
-    finishReason: step.finishReason,
-    ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
-    usage: {
-      inputTokens: totalTokenCount(step.usage.inputTokens),
-      outputTokens: totalTokenCount(step.usage.outputTokens),
-    },
-  });
+      ...(approvalSuspension ? { suspension: approvalSuspension } : {}),
+      usage: {
+        inputTokens: totalTokenCount(step.usage.inputTokens),
+        outputTokens: totalTokenCount(step.usage.outputTokens),
+      },
+    })
+  );
 }

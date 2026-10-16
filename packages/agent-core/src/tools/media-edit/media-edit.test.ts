@@ -59,14 +59,25 @@ describe('local media edit tools', () => {
         riskProfile: 'low',
       });
     const controller = new AbortController();
-    await tools.trim_media?.execute?.(
-      { artifactId: 'a', startSeconds: 0, durationSeconds: 1 },
-      { toolCallId: 'call', messages: [], context: undefined, abortSignal: controller.signal }
-    );
-    expect(edit).toHaveBeenCalledWith(
-      { operation: 'trim_media', artifactId: 'a', startSeconds: 0, durationSeconds: 1 },
-      expect.objectContaining({ abortSignal: controller.signal, toolCallId: 'call' })
-    );
+    controller.abort();
+    const calls = [
+      ['trim_media', { artifactId: 'a', startSeconds: 0, durationSeconds: 1 }],
+      ['add_audio_to_video', { videoArtifactId: 'v', audioArtifactId: 'a' }],
+      ['join_media', { artifactIds: ['a', 'b'] }],
+      ['images_to_video', { imageArtifactIds: ['i'], audioArtifactId: 'a' }],
+    ] as const;
+    for (const [name, input] of calls) {
+      await tools[name]?.execute?.(input, {
+        toolCallId: name,
+        messages: [],
+        context: undefined,
+        abortSignal: controller.signal,
+      });
+      expect(edit).toHaveBeenLastCalledWith(
+        expect.objectContaining({ operation: name }),
+        expect.objectContaining({ abortSignal: controller.signal, toolCallId: name })
+      );
+    }
   });
   it('rejects paths, arbitrary command arguments, nonfinite times and mixed operations', () => {
     expect(

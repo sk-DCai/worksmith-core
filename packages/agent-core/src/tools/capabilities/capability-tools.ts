@@ -28,6 +28,7 @@
 import { createSafeToolError } from '@worksmith/protocol';
 import { type ToolSet, tool } from 'ai';
 import { z } from 'zod';
+import { checkToolDispatch } from '../dispatch-deferral.js';
 import { attachGatedToolMetadata } from '../tool-metadata.js';
 import {
   CAPABILITY_SUMMARY_MAX_CHARS,
@@ -197,6 +198,7 @@ export function buildCapabilityTools(ctx: CapabilityToolContext): ToolSet {
         sourceId: descriptor.sourceId,
         capabilityId: descriptor.capabilityId,
         arguments: args.value,
+        authorizeDispatch: () => checkToolDispatch(options),
         timeoutMs: CAPABILITY_TIMEOUT_MS,
         maxTextChars: CAPABILITY_MAX_TEXT_CHARS,
         ...(options?.toolCallId === undefined ? {} : { toolCallId: options.toolCallId }),

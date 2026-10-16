@@ -52,7 +52,11 @@ import {
 } from './source-failover.js';
 import { modelStepCount, settleReplayedToolSteps } from './tool-step-outcome.js';
 import { ATTENDED_TRANSPORT_RETRY_BUDGET_MS, createTransportRetry } from './transport-retry.js';
-import { approvalResumeUiMessage, resumeApprovalIfResolved } from './turn-approval-resume.js';
+import {
+  approvalReplayStreamMode,
+  approvalResumeUiMessage,
+  resumeApprovalIfResolved,
+} from './turn-approval-resume.js';
 import {
   buildCheckpoint,
   describeProvider,
@@ -300,9 +304,7 @@ export async function runAgentTurn(
 
     let stepResult: ModelStepResult | undefined;
     let completedAttempt: ModelAttempt | undefined;
-    // Set when a provider-confirmed context overflow was recovered by a
-    // compaction that PROVABLY shrank the surface, so this step is dispatched
-    // again from the smaller checkpoint with a fresh attempt budget.
+    // A proven context reduction lets this step restart its dispatch budget.
     let overflowRecovered = false;
     const approvalResumeGeneration = resumeUiMessage ? currentCheckpoint.generation : null;
     // L1-7d: the stream generation already showing this step's settled prefix.
@@ -391,10 +393,10 @@ export async function runAgentTurn(
             ...(resumeUiMessage
               ? {
                   resumeUiMessage,
-                  resumeStreamMode:
-                    currentCheckpoint.generation === approvalResumeGeneration
-                      ? ('continue' as const)
-                      : ('reset' as const),
+                  resumeStreamMode: approvalReplayStreamMode(
+                    currentCheckpoint,
+                    approvalResumeGeneration
+                  ),
                 }
               : {}),
             ...(ports.turnDurability.writeChunk
@@ -667,11 +669,7 @@ export async function runAgentTurn(
         : [...currentCheckpoint.steps, stepResult.step],
       [...currentCheckpoint.messages, ...stepResult.responseMessages]
     );
-    // A resumed approval CONTINUED the suspended assistant message (see
-    // ModelStepInput.resumeUiMessage), so its completed snapshot supersedes that
-    // message instead of appending a second copy of it — and, since D-63,
-    // whatever the model wrote AFTER the gate is split off as the next message
-    // of the turn rather than merged into the one that asked for permission.
+    // D-63: replay updates the suspended message; later model prose starts a new one.
     const resumedMessage = stepResult.uiMessages[0];
     const uiMessages =
       resumeUiMessage !== undefined && resumedMessage !== undefined
@@ -746,6 +744,7 @@ export async function runAgentTurn(
       hooks: compaction.atStep(stepResult, currentCheckpoint.stepIndex),
       capabilityEpoch,
       ...ending,
+      ...(stepResult.waitingForCredit ? { waitingForCredit: true, skipAssembly: true } : {}),
     };
     const next = await buildCheckpoint(nextInput);
     const prepared = next.ok
@@ -792,6 +791,7 @@ export async function runAgentTurn(
       billing,
     });
     if (prepared.error) return err(prepared.error);
+    if (stepResult.waitingForCredit) return err(safeTurnError('waiting_for_credit'));
 
     const names = stepToolNames(stepResult.step);
     if (names.length > 0) await options.onToolStepFinish?.(names);

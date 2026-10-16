@@ -140,3 +140,13 @@ export async function resumeApprovalIfResolved(
     return err(safeTurnError('model_outcome_unknown'));
   }
 }
+
+/** A credit grant resets the stream generation; an answered approval continues its open message. */
+export function approvalReplayStreamMode(
+  checkpoint: Pick<TurnCheckpoint, 'generation' | 'waitingForCredit'>,
+  generation: number | null
+): 'continue' | 'reset' {
+  return checkpoint.generation === generation && !checkpoint.waitingForCredit
+    ? 'continue'
+    : 'reset';
+}

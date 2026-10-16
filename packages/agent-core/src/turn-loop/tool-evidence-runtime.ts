@@ -5,6 +5,11 @@ import {
 } from '../capability-boundary/tool-evidence.js';
 import type { ToolResultSpill } from '../spill/policy.js';
 import {
+  ToolDispatchDeferredError,
+  ToolDispatchDeniedError,
+  withToolDispatchGuard,
+} from '../tools/dispatch-deferral.js';
+import {
   ToolDispatchCancelledError,
   withExecutionAbortSignal,
 } from '../tools/execution-control.js';
@@ -133,6 +138,12 @@ export function wrapToolsWithToolFinishCallback(
               reservation.executionContext
             );
           }
+          if (lifecycle && operation && lifecycle.port.beforeDispatch) {
+            const current = operation;
+            executionOptions = withToolDispatchGuard(executionOptions, () =>
+              lifecycle.port.beforeDispatch!(current)
+            );
+          }
           try {
             if (lifecycle && (await isCancelled(lifecycle.cancellation, options))) {
               throw cancellationError();
@@ -180,6 +191,11 @@ export function wrapToolsWithToolFinishCallback(
             );
             return result;
           } catch (error) {
+            if (error instanceof ToolDispatchDeniedError) {
+              if (lifecycle && operation)
+                await lifecycle.port.afterExecute({ operation, result: error.result });
+              return replayCachedResult(error.result);
+            }
             if (
               error instanceof AmbiguousToolEffectError ||
               error instanceof ToolLifecycleFailureError
@@ -199,6 +215,7 @@ export function wrapToolsWithToolFinishCallback(
                 );
               }
             }
+            if (error instanceof ToolDispatchDeferredError) throw error;
             await notifyToolFinish(
               callback,
               {

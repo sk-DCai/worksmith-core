@@ -1,3 +1,4 @@
+import { pendingAnsweredToolApprovals } from './pending-tool-approvals.js';
 /**
  * Reading and rebuilding the durable approval state a dispatch resumes from.
  *
@@ -165,7 +166,16 @@ export function createSettledDenialReplayFilter(
  * whose output it is about to receive (F-62).
  */
 export function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UIMessageChunk[] {
-  const responses = input.messages
+  const pendingIds = new Set(
+    [...pendingAnsweredToolApprovals(input.messages).values()].map(
+      (response) => response.approvalId
+    )
+  );
+  for (const part of input.resumeUiMessage?.parts ?? []) {
+    const approval = (part as { approval?: { id?: string } }).approval;
+    if (approval?.id) pendingIds.add(approval.id);
+  }
+  const allResponses = input.messages
     .flatMap((message) =>
       message.role === 'tool' && Array.isArray(message.content) ? message.content : []
     )
@@ -184,6 +194,13 @@ export function approvalResetLifecyclePrefix(input: ModelStepInput): readonly UI
         typeof part.approvalId === 'string' &&
         typeof part.approved === 'boolean'
     );
+  const responses = [
+    ...new Map(
+      allResponses
+        .filter((response) => pendingIds.has(response.approvalId))
+        .map((response) => [response.approvalId, response])
+    ).values(),
+  ];
   if (responses.length === 0) throw new TypeError('Approval resume response is missing');
 
   return [
@@ -249,6 +266,15 @@ function approvalResetCallChunks(
       approved: response.approved,
       ...(response.reason === undefined ? {} : { reason: response.reason }),
     }),
+    ...(toolPart.state === 'output-available' && Object.hasOwn(toolPart, 'output')
+      ? [
+          vendorChunkFromMirror({
+            type: 'tool-output-available',
+            toolCallId,
+            output: toolPart.output,
+          }),
+        ]
+      : []),
   ];
 }
 

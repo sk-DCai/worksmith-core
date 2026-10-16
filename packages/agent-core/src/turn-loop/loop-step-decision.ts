@@ -93,6 +93,8 @@ function withGuardTrip(state: CompletedStepState, trip: TurnGuardTrip): Complete
 export async function decideCompletedStep(
   loop: LoopStep
 ): Promise<{ readonly next: StepDisposition; readonly guardTrip: TurnGuardTrip | null }> {
+  if (loop.stepResult.waitingForCredit)
+    return { next: { next: 'continue', seal: 'open' }, guardTrip: null };
   const { stepResult, steps, turnGuards } = loop;
   let state = unguardedState(loop);
   if (!reachesGuards(state)) return { next: stepDisposition(state), guardTrip: null };

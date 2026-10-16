@@ -45,18 +45,29 @@ export interface MediaExecutionContext {
 }
 
 export interface MediaGenerationPort {
-  generateVideo?(input: {
-    readonly prompt: string;
-    readonly seconds?: number;
-  }): Promise<MediaGenerationOutcome>;
+  generateVideo?(
+    input: {
+      readonly prompt: string;
+      readonly seconds?: number;
+      readonly resolution?: string;
+      readonly aspectRatio?: string;
+    },
+    context?: MediaExecutionContext
+  ): Promise<MediaGenerationOutcome>;
   /** Always offered by desktop; missing sources return connection guidance. */
   generateMusic?(
     input: MusicGenerationInput,
     context: MediaExecutionContext
   ): Promise<MediaGenerationOutcome>;
-  generateImage(input: { readonly prompt: string }): Promise<MediaGenerationOutcome>;
-  speakText(input: {
-    readonly text: string;
-    readonly voice?: string;
-  }): Promise<MediaGenerationOutcome>;
+  generateImage(
+    input: { readonly prompt: string },
+    context?: MediaExecutionContext
+  ): Promise<MediaGenerationOutcome>;
+  speakText(
+    input: {
+      readonly text: string;
+      readonly voice?: string;
+    },
+    context?: MediaExecutionContext
+  ): Promise<MediaGenerationOutcome>;
 }

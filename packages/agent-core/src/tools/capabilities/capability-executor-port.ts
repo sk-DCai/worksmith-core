@@ -38,6 +38,8 @@ export interface CapabilityExecutionRequest {
    * the tool. Absent, a call that carries or returns a file is refused.
    */
   readonly files?: CapabilityFileAccess;
+  /** Trusted live permission check supplied by the executing lifecycle, never model input. */
+  readonly authorizeDispatch?: () => void;
 }
 
 /** A file read for sending, or why it could not be. */
