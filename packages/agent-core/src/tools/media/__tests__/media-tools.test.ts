@@ -146,7 +146,7 @@ describe('music tool consent and availability', () => {
     ).toMatchObject({
       ok: false,
       refusal: 'modality_unavailable',
-      note: expect.stringContaining('connect a MiniMax'),
+      note: expect.stringContaining('Connect MiniMax'),
       detail: expect.stringContaining('Connect a MiniMax'),
     });
     const tools = buildMediaTools({

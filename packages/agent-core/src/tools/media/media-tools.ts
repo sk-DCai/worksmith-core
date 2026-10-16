@@ -15,8 +15,8 @@ import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { MediaGenerationOutcome, MediaGenerationPort } from './generation-port.js';
 import {
   GENERATE_IMAGE_TOOL_NAME,
-  GENERATE_VIDEO_TOOL_NAME,
   GENERATE_MUSIC_TOOL_NAME,
+  GENERATE_VIDEO_TOOL_NAME,
   MEDIA_GENERATE_PERMISSION_KEY,
   MUSIC_GENERATE_PERMISSION_KEY,
   mediaGenerationTarget,
@@ -73,7 +73,10 @@ function excerpt(key: 'prompt' | 'text', value: string): Readonly<Record<string,
   return echoed === null ? {} : { [key]: echoed };
 }
 
-function toolResult(outcome: MediaGenerationOutcome, kind: 'image-gen' | 'video-gen' | 'tts' | 'music-gen') {
+function toolResult(
+  outcome: MediaGenerationOutcome,
+  kind: 'image-gen' | 'video-gen' | 'tts' | 'music-gen'
+) {
   if (!outcome.ok) {
     return {
       ok: false as const,

@@ -41,6 +41,8 @@ export const SPEAK_TEXT_TOOL_NAME = 'speak_text';
  */
 const MEDIA_TARGET_PREFIX = 'media:';
 
-export function mediaGenerationTarget(modality: 'image-gen' | 'video-gen' | 'tts' | 'music-gen'): string {
+export function mediaGenerationTarget(
+  modality: 'image-gen' | 'video-gen' | 'tts' | 'music-gen'
+): string {
   return `${MEDIA_TARGET_PREFIX}${modality}`;
 }
