@@ -14,6 +14,7 @@ import {
 } from '../entities/index.js';
 import { publicResponseSchema, RUNTIME_LIMITS, withSerializedByteCap } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
+import { routineChannel } from './routine-channel.js';
 
 /**
  * The `automation` namespace — W6's durable scheduler and its hermetic
@@ -30,6 +31,7 @@ const requestCap = <Schema extends z.ZodTypeAny>(schema: Schema, label: string) 
   withSerializedByteCap(schema, RUNTIME_LIMITS.requestBytes, label);
 
 export const automationChannels = {
+  routine: routineChannel,
   list: defineChannel({
     request: z.undefined(),
     response: publicResponseSchema(automationListSchema),
