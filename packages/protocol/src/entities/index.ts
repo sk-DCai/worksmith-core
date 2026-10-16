@@ -1,4 +1,5 @@
 export * from './a2a.js';
+export * from './account-identity.js';
 export * from './account-session.js';
 export * from './account-usage.js';
 export * from './agent.js';

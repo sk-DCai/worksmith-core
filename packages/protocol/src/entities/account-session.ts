@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sessionIdentitySchema } from './account-identity.js';
 import { managedReadinessSchema } from './private-test-account.js';
 
 /** Public account projection: no SDK client JWT or short-lived bearer. */
@@ -21,6 +22,8 @@ export const accountSessionSchema = z
       .nullable(),
     message: z.string().max(512),
     readiness: managedReadinessSchema.nullable(),
+    identity: sessionIdentitySchema.optional(),
+    identityStatus: z.enum(['ready', 'unavailable']).optional(),
   })
   .strict();
 export type AccountSession = z.infer<typeof accountSessionSchema>;
