@@ -46,6 +46,7 @@ export const taskTurnStatusSchema = z.enum([
   'streaming',
   'running',
   'waiting_for_approval',
+  'waiting_for_credit',
   'reconciling',
   'outcome_unknown',
   'stopping',
