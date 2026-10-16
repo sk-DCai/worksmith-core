@@ -83,6 +83,8 @@ export const startRunRequestSchema = withSerializedByteCap(
       inputMessageId: runtimeIdSchema,
       content: boundedTextSchema(),
       provider: providerSelectionSchema,
+      /** Resolve durable bot settings at admission; absent preserves explicit legacy starts. */
+      modelActivity: z.enum(['chat', 'tasks', 'all-work']).optional(),
       /** W5 A1: roster identity; omission defaults to the trusted built-in assistant. */
       agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
       /** Room identity survives a refused first binding; admission binds it atomically. */

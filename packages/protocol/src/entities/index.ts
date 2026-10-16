@@ -96,6 +96,7 @@ export * from './permission-shadow.js';
 export * from './private-test-account.js';
 export * from './project.js';
 export * from './provider-connection.js';
+export * from './resolve-agent-model.js';
 export * from './ruleset.js';
 export * from './run.js';
 export * from './run-usage.js';

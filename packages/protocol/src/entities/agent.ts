@@ -90,6 +90,8 @@ const agentMutableFields = {
 export const agentCreateRequestSchema = z
   .object({
     ...agentMutableFields,
+    /** Explicit Default intent; older callers name a concrete model. */
+    modelFollowsDefault: z.boolean().optional(),
     /**
      * L7-2: `false` creates the agent WITHOUT the in-conversation set-up (L7-6's
      * created agents, and the offline fallback that runs the local script).
