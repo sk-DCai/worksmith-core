@@ -110,6 +110,7 @@ export * from './schedule-def.js';
 export * from './settings.js';
 export * from './skill-pack.js';
 export * from './skill-settings.js';
+export * from './source-classification.js';
 export * from './spend-status.js';
 export * from './task.js';
 export * from './task-step.js';
