@@ -20,6 +20,7 @@ export {
 } from './approval-operation-scope.js';
 export * from './approval-request.js';
 export * from './apps.js';
+export * from './archived-agent.js';
 export * from './artifact-ref.js';
 export * from './automation.js';
 export * from './cadence.js';

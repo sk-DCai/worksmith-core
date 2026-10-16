@@ -169,7 +169,9 @@ describe('desk namespaces', () => {
       'getTranscriptRetention',
       'list',
       'listActivity',
+      'listArchived',
       'onboardingAction',
+      'restore',
       'update',
     ]);
   });

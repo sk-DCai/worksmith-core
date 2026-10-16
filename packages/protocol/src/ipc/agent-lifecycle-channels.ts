@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { agentSchema, isoTimestampSchema } from '../entities/index.js';
+import {
+  agentRestoreResultSchema,
+  agentSchema,
+  archivedAgentSchema,
+  isoTimestampSchema,
+} from '../entities/index.js';
 import {
   publicResponseSchema,
   RUNTIME_LIMITS,
@@ -37,6 +42,18 @@ const retentionOutcome = (status: 'cancelled' | 'exported' | 'deleted') =>
   z.object({ status: z.literal(status), state: agentTranscriptRetentionStateSchema }).strict();
 
 export const agentLifecycleChannels = {
+  listArchived: defineChannel({
+    request: z.object({}).strict(),
+    response: publicResponseSchema(
+      z.object({ agents: z.array(archivedAgentSchema).max(1000) }).strict()
+    ),
+  }),
+  restore: defineChannel({
+    request: z
+      .object({ agentId: runtimeIdSchema, restoreToken: z.string().regex(/^[a-f0-9]{32}$/u) })
+      .strict(),
+    response: publicResponseSchema(agentRestoreResultSchema),
+  }),
   archive: defineChannel({
     request: withSerializedByteCap(
       z.object({ agentId: runtimeIdSchema }).strict(),
