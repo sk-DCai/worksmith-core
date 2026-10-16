@@ -62,14 +62,14 @@ describe('grantSubtreePattern', () => {
 });
 
 describe('compileRulesetForAgent', () => {
-  it('locks the compiled ruleset bytes including the separate music permission', () => {
+  it('locks the compiled ruleset bytes including music and local editing permissions', () => {
     const baseline = baseInput({ agentId: 'byte-lock' });
     const cases = [
       {
         name: 'default / ask-before-changes',
         input: baseline,
-        byteLength: 3185,
-        sha256: '747791d9b08baaa991ae4bed9afb9e1e1ab162288430b118c46111516306b111',
+        byteLength: 3280,
+        sha256: 'fe56f0b19a82dd7d3ba7c782fdd4107e16b31a5612f35c0a7fd88c1be86ffb03',
       },
       {
         name: 'auto-review / approve-in-granted',
@@ -79,8 +79,8 @@ describe('compileRulesetForAgent', () => {
           permissionTier: 'auto-review',
           folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
         }),
-        byteLength: 3304,
-        sha256: '33a1549429394a12e90b5c3eb62f052d1eb4880494bc67c7a7ced43bd94b8064',
+        byteLength: 3399,
+        sha256: '0416072db3551f99620b86b57071b53780b0048c329b8871aea6c479b1987d48',
       },
       {
         name: 'full-access / full-access',
@@ -112,8 +112,8 @@ describe('compileRulesetForAgent', () => {
           capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
           hardlineWritePatterns: ['/sample/private/**'],
         }),
-        byteLength: 7381,
-        sha256: 'a995f490b29a318f39b82e0ffea036e3edfcd1b35ede0b31bd74862606d0119b',
+        byteLength: 7476,
+        sha256: '53318a4e41376a008449c9a86e27ba9a4129c7900e9cfab1f83c340930414bb9',
       },
     ];
 
