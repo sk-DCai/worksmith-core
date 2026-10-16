@@ -34,14 +34,6 @@ export const FIRST_USE_PERSONAL_BEDROCK_MODEL_ID = 'global.anthropic.claude-opus
 export function isFirstUsePersonalBedrockModel(modelId: string): boolean {
   return modelId === FIRST_USE_PERSONAL_BEDROCK_MODEL_ID || modelId === 'us.openai.gpt-6-sol';
 }
-/** Legacy Bedrock predicate retained for existing renderer callers. */
-export function isUnboundFirstUseModelSelection(selection: CreationModelSelection | null): boolean {
-  return (
-    selection?.kind === 'personal' &&
-    isFirstUsePersonalBedrockModel(selection.pin.modelId) &&
-    selection.pin.effort === null
-  );
-}
 /** Structural check only: utility resolves the exact source; main verifies its native binding. */
 export function isUnboundPersonalFirstUseModelSelection(
   selection: CreationModelSelection | null
