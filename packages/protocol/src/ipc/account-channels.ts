@@ -10,6 +10,7 @@ import { defineChannel } from './channel.js';
 export const accountChannels = {
   get: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
   catalogue: defineChannel({ request: z.undefined(), response: managedCatalogueSchema.nullable() }),
+  /** Null means no verified account/configuration; authenticated read failures reject. */
   credit: defineChannel({ request: z.undefined(), response: accountCreditSchema.nullable() }),
   usage: defineChannel({
     request: accountUsageRequestSchema,
