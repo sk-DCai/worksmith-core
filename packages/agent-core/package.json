@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./sensitive": {
+      "types": "./src/sensitive.ts",
+      "import": "./src/sensitive.ts"
     }
   },
   "scripts": {
