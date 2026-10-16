@@ -129,6 +129,15 @@ export const storedWorkspaceModelConfigurationSchema = z
           }
   );
 
+export const workspaceRunSourceSchema = z.enum(['worksmith', 'own']);
+export type WorkspaceRunSource = z.infer<typeof workspaceRunSourceSchema>;
+export const workspaceRunSourcePresetsSchema = z
+  .object({
+    worksmith: workspaceDefaultPinsSchema.nullable().optional(),
+    own: workspaceDefaultPinsSchema.nullable().optional(),
+  })
+  .strict();
+
 /** The mutable fields of the singleton, without its row identity. */
 export const workspaceSettingsValuesSchema = z
   .object({
@@ -145,6 +154,8 @@ export const workspaceSettingsValuesSchema = z
     mainAgentId: idSchema.nullable().optional(),
     /** Present on current reads; existing transports may omit this setting. */
     approvalPosture: approvalPostureSchema.optional(),
+    /** Null preserves a workspace configured before the source switch existed. */
+    runSource: workspaceRunSourceSchema.nullable().optional(),
   })
   .strict();
 export type WorkspaceSettingsValues = z.infer<typeof workspaceSettingsValuesSchema>;
@@ -157,6 +168,7 @@ export const WORKSPACE_SETTINGS_DEFAULTS: WorkspaceSettingsValues = Object.freez
   defaultPins: null,
   mainAgentId: 'assistant',
   approvalPosture: 'ask-before-changes',
+  runSource: null,
 });
 
 /**

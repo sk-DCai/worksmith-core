@@ -20,7 +20,7 @@ import {
   sourceFallbackPolicySchema,
   sourceKindSchema,
 } from './inference-source.js';
-import { workspaceDefaultPinsSchema } from './workspace-settings.js';
+import { workspaceDefaultPinsSchema, workspaceRunSourceSchema } from './workspace-settings.js';
 
 /** A validated model choice attached to one adopted source. */
 export const sourceModelChoiceSchema = z
@@ -132,6 +132,14 @@ export interface ModelSourcesReadModel {
   readonly pins: readonly z.infer<typeof agentModelPinSchema>[];
   /** Absent only on an older transport; new writers always include this list. */
   readonly activityModels?: readonly z.infer<typeof agentActivityModelSchema>[];
+  readonly workspaceRunSource?: z.infer<typeof workspaceRunSourceSchema> | null;
+  readonly workspaceSettingsVersion?: number;
+  readonly runSourceStatus?:
+    | 'legacy'
+    | 'ready'
+    | 'own-provider-not-connected'
+    | 'model-required'
+    | 'source-unavailable';
   readonly workspaceDefaults: z.infer<typeof workspaceDefaultPinsSchema> | null;
   readonly toolDefaults: z.infer<typeof workspaceToolDefaultsSchema>;
   readonly addOptions: readonly SourceAdoptionOption[];
@@ -145,6 +153,17 @@ export const modelSourcesReadModelSchema = z
     sources: z.array(modelSourceViewSchema).max(1_000),
     pins: z.array(agentModelPinSchema).max(10_000),
     activityModels: z.array(agentActivityModelSchema).max(20_000).default([]),
+    workspaceRunSource: workspaceRunSourceSchema.nullable().optional(),
+    workspaceSettingsVersion: z.number().int().positive().optional(),
+    runSourceStatus: z
+      .enum([
+        'legacy',
+        'ready',
+        'own-provider-not-connected',
+        'model-required',
+        'source-unavailable',
+      ])
+      .optional(),
     workspaceDefaults: workspaceDefaultPinsSchema.nullable(),
     toolDefaults: workspaceToolDefaultsSchema,
     addOptions: z.array(sourceAdoptionOptionSchema).max(1_000),
