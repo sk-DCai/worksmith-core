@@ -140,7 +140,7 @@ export const workspaceSettingsValuesSchema = z
     spendCeiling: spendCeilingSchema.nullable(),
     relayEndpoint: relayEndpointSchema.nullable(),
     defaultPins: workspaceDefaultPinsSchema.nullable(),
-    /** Missing only on an older transport; null means no chosen main bot. */
+    /** Missing only on an older transport; null means an explicit None. */
     mainAgentId: idSchema.nullable().optional(),
   })
   .strict();
@@ -152,7 +152,7 @@ export const WORKSPACE_SETTINGS_DEFAULTS: WorkspaceSettingsValues = Object.freez
   spendCeiling: null,
   relayEndpoint: null,
   defaultPins: null,
-  mainAgentId: null,
+  mainAgentId: 'assistant',
 });
 
 /**

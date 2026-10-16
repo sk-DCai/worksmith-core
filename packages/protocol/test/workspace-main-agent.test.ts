@@ -15,7 +15,7 @@ describe('workspace main-bot contract', () => {
     expect(workspaceSettingsPatchSchema.parse({ mainAgentId: 'bot' })).toEqual({
       mainAgentId: 'bot',
     });
-    expect(WORKSPACE_SETTINGS_DEFAULTS.mainAgentId).toBeNull();
+    expect(WORKSPACE_SETTINGS_DEFAULTS.mainAgentId).toBe('assistant');
   });
   it('keeps older read payloads compatible but refuses invalid IDs/extra authority fields and stale token shapes', () => {
     const { mainAgentId: _legacyMissing, ...legacy } = WORKSPACE_SETTINGS_DEFAULTS;
