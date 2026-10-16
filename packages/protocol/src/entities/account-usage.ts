@@ -12,11 +12,11 @@ function after(value: string, previous: string): boolean {
 const identity = {
   version: z.literal(1),
   accountId: runtimeIdSchema,
-  mode: z.literal('shadow'),
+  mode: z.enum(['shadow', 'enforced']),
   currency: z.literal('USD'),
   unit: z.literal('usd-microcents'),
 };
-/** Metered liabilities only. This contract does not claim billed payments or admission authority. */
+/** Metered liabilities and enforced availability. This read carries no payment or dispatch authority. */
 export const accountCreditSchema = z
   .object({
     ...identity,
@@ -30,6 +30,8 @@ export const accountCreditSchema = z
       })
       .strict(),
     lowThresholdMicrocents: money,
+    /** Reserve needed by the last refused step; no payment authority. */
+    requiredReserveMicrocents: money.positive().optional(),
     state: z.enum(['ok', 'low', 'out']),
     unmeteredAttempts: z.number().int().nonnegative().safe(),
   })
@@ -45,10 +47,10 @@ export const accountCreditSchema = z
       context.addIssue({
         code: 'custom',
         path: ['balance'],
-        message: 'Shadow balance disagrees with liabilities',
+        message: 'Credit balance disagrees with liabilities',
       });
     const expected =
-      balance.availableMicrocents <= 0
+      balance.availableMicrocents < (value.requiredReserveMicrocents ?? 1)
         ? 'out'
         : balance.availableMicrocents <= value.lowThresholdMicrocents
           ? 'low'

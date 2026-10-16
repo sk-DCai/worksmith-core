@@ -136,6 +136,7 @@ export type MarkAutomationInboxReadRequest = z.infer<typeof markAutomationInboxR
 
 /** Durable disposition recorded by the W6 admission path when work is not admitted. */
 export const automationDispositionCodeSchema = z.enum([
+  'credit_exhausted',
   'rate_cap',
   'trigger_disabled',
   'agent_unavailable',
@@ -147,7 +148,13 @@ export const automationDispositionCodeSchema = z.enum([
 export type AutomationDispositionCode = z.infer<typeof automationDispositionCodeSchema>;
 
 /** Durable state of one fired occurrence (a schedule claim or an event batch). */
-export const automationRunStateSchema = z.enum(['claimed', 'admitted', 'deferred', 'refused']);
+export const automationRunStateSchema = z.enum([
+  'claimed',
+  'admitted',
+  'deferred',
+  'refused',
+  'skipped',
+]);
 export type AutomationRunState = z.infer<typeof automationRunStateSchema>;
 
 /**

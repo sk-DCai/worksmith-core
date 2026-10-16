@@ -8,6 +8,7 @@ const TURN_ERROR_MESSAGES = {
   tool_registry_failed: 'Tools are unavailable.',
   tool_lifecycle_failed: 'A tool could not be completed safely.',
   model_outcome_unknown: 'The model result could not be confirmed.',
+  waiting_for_credit: 'This task is waiting for Worksmith credit.',
   model_stream_failed: 'The model stream did not complete.',
   model_unreachable: "Couldn't reach the model.",
   model_usage_fragment_limit: `Model usage supports at most ${MODEL_USAGE_FRAGMENT_LIMIT} total fragments, including tools.`,

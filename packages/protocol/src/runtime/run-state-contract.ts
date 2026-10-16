@@ -7,6 +7,7 @@ export const runStatusSchema = z.enum([
   'queued',
   'running',
   'waiting_for_approval',
+  'waiting_for_credit',
   'reconciling',
   'outcome_unknown',
   'completed',
@@ -21,6 +22,7 @@ export const resumableRunStatusSchema = z.enum([
   'queued',
   'running',
   'waiting_for_approval',
+  'waiting_for_credit',
   'reconciling',
   'outcome_unknown',
 ]);

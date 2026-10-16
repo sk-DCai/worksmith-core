@@ -9,6 +9,7 @@ export type RunAgentTurnErrorKind =
   | 'model_stream_failed'
   // L1-7b: the own-key transport retries ran out without reaching the model.
   | 'model_unreachable'
+  | 'waiting_for_credit'
   | 'model_usage_fragment_limit'
   | 'tool_calls_unresolved'
   | 'tool_failures_exceeded'

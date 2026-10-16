@@ -242,6 +242,7 @@ export const managedAttemptErrorSchema = z
       'attempt_outcome_unknown',
       'attempt_refused',
       'test_limit_exceeded',
+      'credit_exhausted',
     ]),
     dispatch: z.enum(['not_dispatched', 'unknown']),
     diagnostic: managedAttemptDiagnosticSchema.optional(),

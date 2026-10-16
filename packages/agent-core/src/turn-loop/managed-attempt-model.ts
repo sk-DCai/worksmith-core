@@ -302,3 +302,17 @@ function createManagedStreamModel<T>(
     },
   };
 }
+
+/** Only a verified service refusal before dispatch can park a task for credit. */
+export function isManagedCreditRefusal(cause: unknown): boolean {
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): boolean => {
+    if (value instanceof ManagedAttemptError)
+      return value.code === 'credit_exhausted' && value.dispatch === 'not_dispatched';
+    if (typeof value !== 'object' || value === null || seen.has(value)) return false;
+    seen.add(value);
+    const wrapped = value as { cause?: unknown; errors?: unknown[] };
+    return visit(wrapped.cause) || (Array.isArray(wrapped.errors) && wrapped.errors.some(visit));
+  };
+  return visit(cause);
+}

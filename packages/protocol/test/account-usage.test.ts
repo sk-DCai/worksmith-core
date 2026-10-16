@@ -159,3 +159,12 @@ describe('dedicated bounded shadow credit contract', () => {
     expect(channelMap.account.credit.request.parse(undefined)).toBeUndefined();
   });
 });
+
+it('enforced credit reports out when a positive balance cannot fund the required reserve', () => {
+  const value = { ...credit(1), mode: 'enforced', requiredReserveMicrocents: 100, state: 'out' };
+  expect(accountCreditSchema.parse(value).state).toBe('out');
+  expect(accountCreditSchema.safeParse({ ...value, state: 'low' }).success).toBe(false);
+  expect(accountCreditSchema.safeParse({ ...value, requiredReserveMicrocents: 0 }).success).toBe(
+    false
+  );
+});

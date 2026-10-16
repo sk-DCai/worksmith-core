@@ -1,11 +1,16 @@
 import { isResendSafeRoute } from '@worksmith/protocol';
+import { isManagedCreditRefusal } from './managed-attempt-model.js';
 import {
   classifyModelInterruption,
   dispatchError,
   ModelDispatchError,
   withInterruption,
 } from './model-dispatch-error.js';
+import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
 import { classifyPreAcceptanceRejection } from './pre-acceptance-rejection.js';
+import { safeTurnError } from './safe-errors.js';
+import { checkCancellation } from './turn-helpers.js';
+import type { RunAgentTurnError, RunAgentTurnPorts } from './types.js';
 
 /** What the turn loop knows about a model dispatch that threw. */
 export interface FailedDispatchInput {
@@ -77,4 +82,41 @@ export function stallTurnErrorKind(
 ): 'model_unreachable' | 'model_outcome_unknown' | 'model_stream_failed' {
   if (!isResendSafeRoute(providerId)) return 'model_stream_failed';
   return toolCallDispatched ? 'model_outcome_unknown' : 'model_unreachable';
+}
+
+/** Local usage guards and verified credit refusals interrupt without spend or provider retry. */
+export async function interruptUndispatchedGuard(
+  ports: RunAgentTurnPorts,
+  cause: unknown,
+  attemptId: string,
+  streamed: boolean
+) {
+  // Only our local guard may supply trusted fragment diagnostics.
+  if (cause instanceof ModelUsageFragmentLimitError) {
+    const guard: RunAgentTurnError = {
+      ...safeTurnError('model_usage_fragment_limit'),
+      fragmentLimit: cause.diagnostics,
+    };
+    await ports.turnDurability.interruptModelAttempt({
+      attemptId,
+      reason: guard.message,
+      cause: { kind: 'usage_fragment_limit' },
+      certainty: 'pre_acceptance',
+      billing: { status: 'none' },
+    });
+    return { guard, duringCallCancellation: null };
+  }
+  const duringCallCancellation = await checkCancellation(ports);
+  if (!duringCallCancellation && !streamed && isManagedCreditRefusal(cause)) {
+    const guard = safeTurnError('waiting_for_credit');
+    await ports.turnDurability.interruptModelAttempt({
+      attemptId,
+      reason: guard.message,
+      cause: { kind: 'credit_exhausted' },
+      certainty: 'pre_acceptance',
+      billing: { status: 'none' },
+    });
+    return { guard, duringCallCancellation };
+  }
+  return { guard: undefined, duringCallCancellation };
 }

@@ -1,5 +1,4 @@
 import type { ModelMessage } from 'ai';
-
 import { err, ok, type Result } from '../shared/result.js';
 import { postResumeAssistantMessageId } from './assistant-message-id.js';
 import { isAttemptSpendRefusedError } from './attempt-spend-checkpoint.js';
@@ -7,7 +6,11 @@ import { createTurnCompaction } from './boundary-compaction.js';
 import { type CapabilityEpoch, capabilityEpochTracker } from './capability-epoch.js';
 import { compactionOptionsFor, resolveCompactionBudget } from './compaction-budget.js';
 import { compactionTasks } from './compaction-task.js';
-import { classifyFailedDispatch, stallTurnErrorKind } from './failed-dispatch.js';
+import {
+  classifyFailedDispatch,
+  interruptUndispatchedGuard,
+  stallTurnErrorKind,
+} from './failed-dispatch.js';
 import {
   AmbiguousToolEffectError,
   InterruptedToolDeliveryError,
@@ -24,7 +27,6 @@ import { isModelStreamStallError, isSafeToRetry } from './model-dispatch-error.j
 import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
-import { ModelUsageFragmentLimitError } from './model-usage-observation.js';
 import { failedDispatchDisposition } from './next-after-step.js';
 import { createOpenMessageSeal } from './open-message-seal.js';
 import { isModelContentChunk } from './pre-acceptance-rejection.js';
@@ -413,23 +415,13 @@ export async function runAgentTurn(
         completedAttempt = attempt;
         break;
       } catch (cause) {
-        // Only our local guard can take this path. A provider exception with
-        // the same name or message must never supply trusted diagnostics.
-        if (cause instanceof ModelUsageFragmentLimitError) {
-          const error: RunAgentTurnError = {
-            ...safeTurnError('model_usage_fragment_limit'),
-            fragmentLimit: cause.diagnostics,
-          };
-          await ports.turnDurability.interruptModelAttempt({
-            attemptId: attempt.attemptId,
-            reason: error.message,
-            cause: { kind: 'usage_fragment_limit' },
-            certainty: 'pre_acceptance',
-            billing: { status: 'none' },
-          });
-          return err(error);
-        }
-        const duringCallCancellation = await checkCancellation(ports);
+        const { guard, duringCallCancellation } = await interruptUndispatchedGuard(
+          ports,
+          cause,
+          attempt.attemptId,
+          modelContentStreamed
+        );
+        if (guard) return err(guard);
         const interruptedDelivery = cause instanceof InterruptedToolDeliveryError;
         const lifecycleFailure =
           cause instanceof AmbiguousToolEffectError ||

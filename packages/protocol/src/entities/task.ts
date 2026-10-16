@@ -147,6 +147,7 @@ export type TaskInterruption = z.infer<typeof taskInterruptionSchema>;
 export const TASK_WAIT_KINDS = [
   'reconciliation',
   'approval',
+  'credit',
   'answer',
   'colleague',
   'child-task',

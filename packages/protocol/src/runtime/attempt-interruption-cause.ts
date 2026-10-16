@@ -21,6 +21,7 @@ export const ATTEMPT_INTERRUPTION_CAUSE_KINDS = [
   'aborted',
   'cancelled',
   'spend_refused',
+  'credit_exhausted',
   'stream_refused',
   'tool_delivery_lost',
   'tool_lifecycle',
@@ -116,6 +117,7 @@ export const attemptInterruptionCauseSchema = z.discriminatedUnion('kind', [
   bare('runtime_interrupted'),
   bare('run_failed'),
   bare('app_stopped'),
+  bare('credit_exhausted'),
   bare('unknown'),
 ]);
 export type AttemptInterruptionCause = z.infer<typeof attemptInterruptionCauseSchema>;

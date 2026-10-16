@@ -17,6 +17,7 @@ export const publicErrorCodeSchema = z.enum([
   'agent_paused',
   'workspace_suspended',
   'spend_ceiling_reached',
+  'credit_exhausted',
   'model_unpriced',
   'progress_stalled',
   'step_limit_reached',
@@ -125,6 +126,7 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    * "stopped until you resume it" for a budget they set would look for a switch
    * that is not the one they need.
    */
+  credit_exhausted: { message: 'You’re out of Worksmith credit.', retryable: false },
   spend_ceiling_reached: {
     message: 'This workspace reached its spending limit for now.',
     retryable: false,
