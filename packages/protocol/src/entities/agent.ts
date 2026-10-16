@@ -4,6 +4,8 @@ import { idSchema, isoTimestampSchema } from './common.js';
 import { ONBOARDING_KIND_IDS } from './onboarding-kind-id.js';
 
 export const DEFAULT_AGENT_ID = 'assistant' as const;
+export const avatarExpressionSchema = z.enum(['open', 'wide', 'happy', 'sleepy', 'wink']);
+export type AvatarExpression = z.infer<typeof avatarExpressionSchema>;
 
 const modelEffortSchema = z.enum(['light', 'medium', 'high', 'extra-high', 'ultra']);
 export type ModelEffort = z.infer<typeof modelEffortSchema>;
@@ -19,6 +21,8 @@ export const agentSchema = z.object({
   id: idSchema,
   name: z.string().min(1),
   avatarGlyph: z.string().min(1).max(8),
+  /** Absent only on older transports; the original expression is open. */
+  avatarExpression: avatarExpressionSchema.optional(),
   accentColor: z.string().regex(/^#[\da-f]{6}$/i),
   description: z
     .string()
@@ -74,6 +78,7 @@ export const agentPersonaSchema = z.string().min(1).max(2_000);
 const agentMutableFields = {
   name: agentNameSchema,
   avatarGlyph: z.string().min(1).max(8),
+  avatarExpression: avatarExpressionSchema.optional(),
   accentColor: z.string().regex(/^#[\da-f]{6}$/i),
   description: agentDescriptionSchema,
   persona: agentPersonaSchema,
