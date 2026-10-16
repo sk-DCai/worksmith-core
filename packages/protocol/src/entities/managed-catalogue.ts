@@ -116,7 +116,7 @@ export const managedCatalogueSchema = z
         scope: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
       })
       .strict(),
-    models: z.array(managedCatalogueModelSchema).max(8),
+    models: z.array(managedCatalogueModelSchema).max(128),
     kinds: z.array(managedKindCatalogueSchema).length(6).optional(),
     /**
      * Present only when a reviewed price is overdue for its recheck: `display` is
