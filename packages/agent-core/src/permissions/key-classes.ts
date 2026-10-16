@@ -72,7 +72,7 @@ export const CAPABILITY_EXECUTION_KEYS = ['capability.execute'] as const;
 export const NETWORK_KEYS = ['web.fetch'] as const;
 
 /** Generation spends quota the way an app call does; full-access broadens it the same way. */
-export const MEDIA_GENERATION_KEYS = ['media.generate'] as const;
+export const MEDIA_GENERATION_KEYS = ['media.generate', 'media.music'] as const;
 
 /**
  * Running agent code (L3-1). Available ONLY under Full access: the default is a

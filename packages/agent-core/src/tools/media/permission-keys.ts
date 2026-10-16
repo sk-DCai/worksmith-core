@@ -18,13 +18,16 @@
 // there would mint a row claiming consent about a folder. A standing policy
 // for media belongs to a future rules surface, not to a mislabelled grant.
 
-/** The permission key every media generation is judged under. */
-export type MediaPermissionKey = 'media.generate';
+/** Media generation keys; music approvals are separate from image and speech. */
+export type MediaPermissionKey = 'media.generate' | 'media.music';
 
-/** The one key in {@link MediaPermissionKey}, as a value. */
+/** The existing image and speech generation key. */
 export const MEDIA_GENERATE_PERMISSION_KEY: MediaPermissionKey = 'media.generate';
 
 /** The tool ids the model calls and every registration site keys on. */
+export const MUSIC_GENERATE_PERMISSION_KEY: MediaPermissionKey = 'media.music';
+export const GENERATE_MUSIC_TOOL_NAME = 'generate_music';
+
 export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
 export const GENERATE_VIDEO_TOOL_NAME = 'generate_video';
 export const SPEAK_TEXT_TOOL_NAME = 'speak_text';
@@ -38,6 +41,6 @@ export const SPEAK_TEXT_TOOL_NAME = 'speak_text';
  */
 const MEDIA_TARGET_PREFIX = 'media:';
 
-export function mediaGenerationTarget(modality: 'image-gen' | 'video-gen' | 'tts'): string {
+export function mediaGenerationTarget(modality: 'image-gen' | 'video-gen' | 'tts' | 'music-gen'): string {
   return `${MEDIA_TARGET_PREFIX}${modality}`;
 }

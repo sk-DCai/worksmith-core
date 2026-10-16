@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentModalityMatrixSchema,
+  MEDIA_MODALITIES,
   modalitySelectionSchema,
   resolveMediaModality,
 } from '../src/runtime/modality.js';
@@ -44,5 +45,25 @@ describe('resolveMediaModality', () => {
       kind: 'unavailable',
       modality: 'video-gen',
     });
+  });
+});
+
+describe('music is the fifth media kind', () => {
+  const music = { providerId: 'minimax', modelId: 'music-3.0' } as const;
+  it('keeps older matrices and resolves workspace inheritance and a bot override', () => {
+    expect(MEDIA_MODALITIES).toHaveLength(5);
+    expect(agentModalityMatrixSchema.parse({ 'music-gen': music })).toEqual({ 'music-gen': music });
+    expect(resolveMediaModality('music-gen', {}, { 'music-gen': music })).toEqual({
+      kind: 'inherited',
+      selection: music,
+    });
+    expect(
+      resolveMediaModality(
+        'music-gen',
+        { 'music-gen': { ...music, modelId: 'music-2.6' } },
+        { 'music-gen': music }
+      )
+    ).toMatchObject({ kind: 'agent', selection: { modelId: 'music-2.6' } });
+    expect(resolveMediaModality('music-gen', {}, {})).toMatchObject({ kind: 'unavailable' });
   });
 });

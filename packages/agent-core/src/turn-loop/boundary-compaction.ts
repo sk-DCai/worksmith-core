@@ -56,6 +56,7 @@ const PUBLISHING_TOOLS: ReadonlySet<string> = new Set([
   'fs.write_sheet',
   'code.publish',
   'media.generate',
+  'generate_music',
 ]);
 
 /** What one committed step says about where it left the work. */

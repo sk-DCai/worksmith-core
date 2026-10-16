@@ -9,6 +9,7 @@ import {
   type WorkspaceModalityDefaults,
   workspaceModalityDefaultsSchema,
 } from '../runtime/modality.js';
+import { type MusicAvailability, musicAvailabilitySchema } from '../runtime/music.js';
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { agentActivityModelSchema } from './agent-activity-model.js';
 import { agentModelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
@@ -149,6 +150,8 @@ export interface ModelSourcesReadModel {
   readonly agentModalities: Readonly<Record<string, AgentModalityMatrix>>;
   /** The workspace media defaults every unpinned agent inherits. */
   readonly modalityDefaults: WorkspaceModalityDefaults;
+  /** Present on B15-capable transports; absent means availability has not been read. */
+  readonly music?: MusicAvailability;
 }
 export const modelSourcesReadModelSchema = z
   .object({
@@ -172,6 +175,7 @@ export const modelSourcesReadModelSchema = z
     addOptions: z.array(sourceAdoptionOptionSchema).max(1_000),
     agentModalities: agentModalityMatricesSchema,
     modalityDefaults: workspaceModalityDefaultsSchema,
+    music: musicAvailabilitySchema.optional(),
   })
   .strict() as unknown as z.ZodType<ModelSourcesReadModel>;
 

@@ -62,14 +62,14 @@ describe('grantSubtreePattern', () => {
 });
 
 describe('compileRulesetForAgent', () => {
-  it('locks the compiled ruleset bytes after adding the agent.configure defaults', () => {
+  it('locks the compiled ruleset bytes including the separate music permission', () => {
     const baseline = baseInput({ agentId: 'byte-lock' });
     const cases = [
       {
         name: 'default / ask-before-changes',
         input: baseline,
-        byteLength: 3090,
-        sha256: 'b00400b20b2fd6597ed36866dca7c1846cc0f1900f9e3544df244923b3713402',
+        byteLength: 3185,
+        sha256: '747791d9b08baaa991ae4bed9afb9e1e1ab162288430b118c46111516306b111',
       },
       {
         name: 'auto-review / approve-in-granted',
@@ -79,8 +79,8 @@ describe('compileRulesetForAgent', () => {
           permissionTier: 'auto-review',
           folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
         }),
-        byteLength: 3209,
-        sha256: 'c7cf2b8507daf902ff8ece6cfe7c1921edec0bdf954ef92e8233b9296b98707b',
+        byteLength: 3304,
+        sha256: '33a1549429394a12e90b5c3eb62f052d1eb4880494bc67c7a7ced43bd94b8064',
       },
       {
         name: 'full-access / full-access',
@@ -112,8 +112,8 @@ describe('compileRulesetForAgent', () => {
           capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
           hardlineWritePatterns: ['/sample/private/**'],
         }),
-        byteLength: 7073,
-        sha256: 'cc2c5b1d7875aedcc3a8d11e71e17867c482973e6fa47adc27c2fb893768a111',
+        byteLength: 7381,
+        sha256: 'a995f490b29a318f39b82e0ffea036e3edfcd1b35ede0b31bd74862606d0119b',
       },
     ];
 
@@ -884,22 +884,43 @@ describe('compileRulesetForAgent', () => {
     expect(layerOf(ruleset, 'session')?.rules).toEqual([]);
   });
 
-  describe('generating media is its own permission (media.generate)', () => {
-    const generation = { permission: 'media.generate', target: 'media:image-gen' };
+  describe.each([
+    'media.generate',
+    'media.music',
+  ])('generating media has a separate permission (%s)', (permission) => {
+    const generation = {
+      permission,
+      target: permission === 'media.music' ? 'media:music-gen' : 'media:image-gen',
+    };
 
     it('defaults to ask, and says so rather than relying on the fallthrough', () => {
       const ruleset = compileRulesetForAgent(baseInput());
       expect(layerOf(ruleset, 'defaults')?.rules).toEqual(
         expect.arrayContaining([
           {
-            id: 'builtin:defaults:media.generate',
-            permission: 'media.generate',
+            id: `builtin:defaults:${permission}`,
+            permission,
             pattern: '**',
             action: 'ask',
           },
         ])
       );
       expect(evaluatePermission(generation, ruleset)).toMatchObject({ effect: 'ask' });
+    });
+
+    it('cannot borrow a folder grant or a remembered approval', () => {
+      const ruleset = compileRulesetForAgent(
+        baseInput({
+          posture: 'approve-in-granted',
+          permissionTier: 'auto-review',
+          folderGrants: [{ id: 'music-folder', path: '/', read: true, write: true }],
+          approvalGrants: [
+            { id: 'music-remembered', permissionKey: permission, pattern: '**', expiresAt: null },
+          ],
+        })
+      );
+      expect(evaluatePermission(generation, ruleset)).toMatchObject({ effect: 'ask' });
+      expect(layerOf(ruleset, 'session')?.rules).toEqual([]);
     });
 
     it('broadens to allow only under the full-access tier', () => {

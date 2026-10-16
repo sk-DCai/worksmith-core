@@ -254,3 +254,11 @@ describe('checkpoint compaction at a sub-task boundary (L2-5)', () => {
     expect(records[0]).not.toHaveProperty('summaryVersion');
   });
 });
+
+describe('music output boundary', () => {
+  it('recognizes a completed music tool call as publishing an output', () => {
+    expect(
+      stepBoundary({ responseMessages: roundTrip('music', 'generate_music', 20) })
+    ).toMatchObject({ boundary: true, published: true });
+  });
+});

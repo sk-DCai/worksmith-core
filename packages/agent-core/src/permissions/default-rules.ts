@@ -219,6 +219,12 @@ export function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
+    {
+      id: builtinRuleId('defaults', 'media.music'),
+      permission: 'media.music',
+      pattern: '**',
+      action: 'ask',
+    },
     // Messaging another agent in THIS workspace allows (D-A5). Commands, app calls
     // and fetches leave the machine; a message to a peer leaves nothing and confers
     // nothing — the recipient is an agent the user created and scoped, and every

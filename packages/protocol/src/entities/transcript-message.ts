@@ -473,6 +473,9 @@ export const transcriptAppendKeySchema = z
  * twice. Spelled once, here, so no writer invents its own dialect.
  */
 export const transcriptAppendKey = {
+  /** One generated music attachment, idempotent across an approved tool replay. */
+  music: (input: { readonly runId: string; readonly toolCallId: string }): string =>
+    `music:${input.runId}:${input.toolCallId}`,
   /** The runtime's own assistant message, keyed by the run and the UI message. */
   runtimeAssistant: (input: { readonly runId: string; readonly uiMessageId: string }): string =>
     `run:${input.runId}:msg:${input.uiMessageId}`,

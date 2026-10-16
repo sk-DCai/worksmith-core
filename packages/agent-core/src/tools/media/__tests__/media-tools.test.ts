@@ -4,7 +4,9 @@ import type { MediaGenerationOutcome, MediaGenerationPort } from '../generation-
 import { buildMediaTools } from '../media-tools.js';
 import {
   GENERATE_IMAGE_TOOL_NAME,
+  GENERATE_MUSIC_TOOL_NAME,
   MEDIA_GENERATE_PERMISSION_KEY,
+  MUSIC_GENERATE_PERMISSION_KEY,
   mediaGenerationTarget,
   SPEAK_TEXT_TOOL_NAME,
 } from '../permission-keys.js';
@@ -133,4 +135,60 @@ it('offers video behind the same paid-generation Ask gate and provides an action
     await run(enabled, 'generate_video', { prompt: 'A garden walk', seconds: 8 })
   ).toMatchObject({ ok: true, artifacts: [{ mimeType: 'video/mp4' }] });
   expect(generateVideo).toHaveBeenCalledWith({ prompt: 'A garden walk', seconds: 8 });
+});
+
+describe('music tool consent and availability', () => {
+  it('appears only when the port has a runnable music capability', () => {
+    expect(buildMediaTools(portAnswering({ ok: true, artifacts: [] }))).not.toHaveProperty(
+      GENERATE_MUSIC_TOOL_NAME
+    );
+    const tools = buildMediaTools({
+      ...portAnswering({ ok: true, artifacts: [] }),
+      generateMusic: async () => ({
+        ok: true,
+        artifacts: [{ path: '/output/song.mp3', mimeType: 'audio/mpeg' }],
+      }),
+    });
+    const metadata = getGatedToolMetadata(tools[GENERATE_MUSIC_TOOL_NAME]);
+    expect(metadata).toMatchObject({
+      permissionKey: MUSIC_GENERATE_PERMISSION_KEY,
+      targetKind: 'capability',
+      riskProfile: 'medium',
+    });
+    const summary = metadata?.summarize({
+      prompt: 'Gentle folk\nMorning light',
+      lyrics: '[Verse] Private supplied lyrics',
+    });
+    expect(summary).toMatchObject({
+      question: 'Generate music?',
+      target: 'media:music-gen',
+      redactedArgs: { prompt: 'Gentle folk Morning light', vocals: 'With supplied lyrics' },
+    });
+    expect(JSON.stringify(summary)).not.toContain('Private');
+  });
+  it('forwards cancellation and the exact approved tool identity, returning playable audio metadata', async () => {
+    const controller = new AbortController();
+    let seen: unknown;
+    const tools = buildMediaTools({
+      ...portAnswering({ ok: true, artifacts: [] }),
+      generateMusic: async (input, context) => {
+        seen = { input, context };
+        return { ok: true, artifacts: [{ path: '/output/song.mp3', mimeType: 'audio/mpeg' }] };
+      },
+    });
+    const execute = tools[GENERATE_MUSIC_TOOL_NAME]?.execute;
+    if (!execute) throw new Error('Music tool missing');
+    const result = await execute(
+      { prompt: 'Folk', instrumental: true },
+      { toolCallId: 'call-music', messages: [], context: undefined, abortSignal: controller.signal }
+    );
+    expect(seen).toEqual({
+      input: { prompt: 'Folk', instrumental: true },
+      context: { toolCallId: 'call-music', abortSignal: controller.signal },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      artifacts: [{ path: '/output/song.mp3', mimeType: 'audio/mpeg' }],
+    });
+  });
 });

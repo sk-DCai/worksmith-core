@@ -16,6 +16,7 @@ export * from './get-run-contract.js';
 export * from './limits.js';
 export * from './message-break.js';
 export * from './modality.js';
+export * from './music.js';
 export * from './provider-descriptor.js';
 export * from './public-error.js';
 export * from './retry-eligibility.js';

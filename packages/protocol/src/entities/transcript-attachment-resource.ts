@@ -13,7 +13,7 @@ interface ParsedUrl {
 }
 declare const URL: new (input: string) => ParsedUrl;
 
-/** Renderer-readable identity for one durable image; it never contains a native path. */
+/** Renderer-readable identity for one durable media attachment; it never contains a native path. */
 export const TRANSCRIPT_ATTACHMENT_SCHEME = 'worksmith-attachment';
 
 export interface TranscriptAttachmentResourceIdentity {
@@ -22,9 +22,20 @@ export interface TranscriptAttachmentResourceIdentity {
 }
 
 export function transcriptAttachmentImageUrl(input: TranscriptAttachmentResourceIdentity): string {
+  return attachmentUrl('image', input);
+}
+
+export function transcriptAttachmentAudioUrl(input: TranscriptAttachmentResourceIdentity): string {
+  return attachmentUrl('audio', input);
+}
+
+function attachmentUrl(
+  kind: 'image' | 'audio',
+  input: TranscriptAttachmentResourceIdentity
+): string {
   const messageId = runtimeIdSchema.parse(input.messageId);
   const artifactId = runtimeIdSchema.parse(input.artifactId);
-  return `${TRANSCRIPT_ATTACHMENT_SCHEME}://image/${encodeURIComponent(messageId)}/${encodeURIComponent(artifactId)}`;
+  return `${TRANSCRIPT_ATTACHMENT_SCHEME}://${kind}/${encodeURIComponent(messageId)}/${encodeURIComponent(artifactId)}`;
 }
 
 /**
@@ -34,11 +45,24 @@ export function transcriptAttachmentImageUrl(input: TranscriptAttachmentResource
 export function parseTranscriptAttachmentImageUrl(
   input: string
 ): TranscriptAttachmentResourceIdentity | null {
+  return parseAttachmentUrl(input, 'image');
+}
+
+export function parseTranscriptAttachmentAudioUrl(
+  input: string
+): TranscriptAttachmentResourceIdentity | null {
+  return parseAttachmentUrl(input, 'audio');
+}
+
+function parseAttachmentUrl(
+  input: string,
+  kind: 'image' | 'audio'
+): TranscriptAttachmentResourceIdentity | null {
   try {
     const url = new URL(input);
     if (
       url.protocol !== `${TRANSCRIPT_ATTACHMENT_SCHEME}:` ||
-      url.hostname !== 'image' ||
+      url.hostname !== kind ||
       url.username !== '' ||
       url.password !== '' ||
       url.port !== '' ||
@@ -52,7 +76,7 @@ export function parseTranscriptAttachmentImageUrl(
     const messageId = runtimeIdSchema.parse(decodeURIComponent(segments[1] ?? ''));
     const artifactId = runtimeIdSchema.parse(decodeURIComponent(segments[2] ?? ''));
     const parsed = { messageId, artifactId };
-    return url.href === transcriptAttachmentImageUrl(parsed) ? parsed : null;
+    return url.href === attachmentUrl(kind, parsed) ? parsed : null;
   } catch {
     return null;
   }

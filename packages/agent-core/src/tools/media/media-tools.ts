@@ -1,6 +1,7 @@
-// `generate_image` and `speak_text` — the model-facing half of the media stack.
+import { musicGenerationInputSchema } from '@worksmith/protocol';
+// Image, speech and music tools — the model-facing half of the media stack.
 //
-// Both resolve through the agent's modality matrix (L0 seam), so which vendor
+// All resolve through the agent's modality matrix (L0 seam), so which vendor
 // answers is a SETTINGS fact, never a tool argument: a model that could name a
 // provider could also name the wrong one and spend the wrong quota. The result
 // names the landed files; the artifact ledger and the transcript's attachment
@@ -14,7 +15,9 @@ import type { MediaGenerationOutcome, MediaGenerationPort } from './generation-p
 import {
   GENERATE_IMAGE_TOOL_NAME,
   GENERATE_VIDEO_TOOL_NAME,
+  GENERATE_MUSIC_TOOL_NAME,
   MEDIA_GENERATE_PERMISSION_KEY,
+  MUSIC_GENERATE_PERMISSION_KEY,
   mediaGenerationTarget,
   SPEAK_TEXT_TOOL_NAME,
 } from './permission-keys.js';
@@ -42,6 +45,8 @@ const speakTextInputSchema = z
  * facade states).
  */
 const REFUSAL_NOTES = {
+  modality_unavailable:
+    'No model is configured for this kind of generation. Nothing was produced and retrying will not help: tell the user to pick a model for it in this bot’s settings.',
   vendor_refused:
     'The provider declined to generate this content. Nothing was produced. Do not rephrase and retry more than once; tell the user what was declined.',
   generation_failed:
@@ -60,15 +65,17 @@ function excerpt(key: 'prompt' | 'text', value: string): Readonly<Record<string,
   return echoed === null ? {} : { [key]: echoed };
 }
 
-function toolResult(outcome: MediaGenerationOutcome, kind: 'image-gen' | 'video-gen' | 'tts') {
+function toolResult(outcome: MediaGenerationOutcome, kind: 'image-gen' | 'video-gen' | 'tts' | 'music-gen') {
   if (!outcome.ok) {
     return {
       ok: false as const,
       refusal: outcome.refusal,
       note:
         outcome.refusal === 'modality_unavailable'
-          ? `Worksmith can create ${kind === 'video-gen' ? 'video' : kind === 'tts' ? 'spoken audio' : 'images'}. ${kind === 'video-gen' ? 'Sign in to Worksmith and select Worksmith under Run my bots on in Settings.' : kind === 'tts' ? 'Connect OpenAI or Groq in Settings, or sign in to Worksmith for voice.' : 'Connect OpenAI or OpenRouter in Settings, or sign in to Worksmith for images.'} Continue once that source is connected; do not claim Worksmith cannot do this.`
-          : REFUSAL_NOTES[outcome.refusal],
+          ? `Worksmith can create ${kind === 'music-gen' ? 'music' : kind === 'video-gen' ? 'video' : kind === 'tts' ? 'spoken audio' : 'images'}. ${kind === 'music-gen' ? 'Connect MiniMax in Settings to make music.' : kind === 'video-gen' ? 'Sign in to Worksmith and select Worksmith under Run my bots on in Settings.' : kind === 'tts' ? 'Connect OpenAI or Groq in Settings, or sign in to Worksmith for voice.' : 'Connect OpenAI or OpenRouter in Settings, or sign in to Worksmith for images.'} Continue once that source is connected; do not claim Worksmith cannot do this.`
+          : outcome.refusal === 'generation_failed' && outcome.retryable === false
+            ? 'The generation could not finish. Resolve the reported problem before trying again.'
+            : REFUSAL_NOTES[outcome.refusal],
       ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
     };
   }
@@ -96,6 +103,47 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
       return toolResult(await port.speakText(input), 'tts');
     },
   });
+  const generateMusic = port.generateMusic;
+  const music: ToolSet =
+    generateMusic === undefined
+      ? {}
+      : {
+          [GENERATE_MUSIC_TOOL_NAME]: attachGatedToolMetadata(
+            tool({
+              description:
+                'Make a song from a description and lyrics, or instrumental music, using this bot’s music model. Saves an MP3 audio file in the chat. Costs provider quota. Only use when the user asks for music. Supply lyrics for vocals, or instrumental:true without lyrics. MiniMax requires an existing paying account with music API access.',
+              inputSchema: musicGenerationInputSchema,
+              async execute(input, context) {
+                return toolResult(
+                  await generateMusic(input, {
+                    toolCallId: context.toolCallId,
+                    ...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
+                  }),
+                  'music-gen'
+                );
+              },
+            }),
+            {
+              permissionKey: MUSIC_GENERATE_PERMISSION_KEY,
+              riskProfile: 'medium',
+              targetKind: 'capability',
+              summarize: (input) => {
+                const parsed = musicGenerationInputSchema.safeParse(input);
+                return {
+                  question: 'Generate music?',
+                  riskProfile: 'medium',
+                  target: mediaGenerationTarget('music-gen'),
+                  redactedArgs: parsed.success
+                    ? {
+                        ...excerpt('prompt', parsed.data.prompt),
+                        vocals: parsed.data.instrumental ? 'Instrumental' : 'With supplied lyrics',
+                      }
+                    : {},
+                };
+              },
+            }
+          ),
+        };
   return {
     [GENERATE_IMAGE_TOOL_NAME]: attachGatedToolMetadata(generateImage, {
       permissionKey: MEDIA_GENERATE_PERMISSION_KEY,
@@ -164,5 +212,6 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
         }),
       }
     ),
+    ...music,
   };
 }

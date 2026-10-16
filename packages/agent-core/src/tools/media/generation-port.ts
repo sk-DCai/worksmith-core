@@ -27,13 +27,33 @@ export interface MediaGenerationArtifact {
 
 export type MediaGenerationOutcome =
   | { readonly ok: true; readonly artifacts: readonly MediaGenerationArtifact[] }
-  | { readonly ok: false; readonly refusal: MediaGenerationRefusal; readonly detail?: string };
+  | {
+      readonly ok: false;
+      readonly refusal: MediaGenerationRefusal;
+      readonly detail?: string;
+      readonly retryable?: boolean;
+    };
+
+export interface MusicGenerationInput {
+  readonly prompt: string;
+  readonly lyrics?: string;
+  readonly instrumental?: boolean;
+}
+export interface MediaExecutionContext {
+  readonly toolCallId: string;
+  readonly abortSignal?: AbortSignal;
+}
 
 export interface MediaGenerationPort {
   generateVideo?(input: {
     readonly prompt: string;
     readonly seconds?: number;
   }): Promise<MediaGenerationOutcome>;
+  /** Absent unless a MiniMax key is connected and own-provider media is allowed. */
+  generateMusic?(
+    input: MusicGenerationInput,
+    context: MediaExecutionContext
+  ): Promise<MediaGenerationOutcome>;
   generateImage(input: { readonly prompt: string }): Promise<MediaGenerationOutcome>;
   speakText(input: {
     readonly text: string;

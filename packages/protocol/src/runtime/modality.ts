@@ -2,19 +2,19 @@ import { z } from 'zod';
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from './provider-descriptor.js';
 
 /**
- * The five things an agent can ask a model to do. `chat` is the main
+ * The six things an agent can ask a model to do. `chat` is the main
  * conversational model — the provider/model pair every agent already carries
- * as its default; the other four are the media modalities from the agent
+ * as its default; the other five are the media modalities from the agent
  * bundle (INTENT §2: an agent is a bundle of many models, and the provider
  * mark on a row represents the MAIN model only).
  */
-export const modalitySchema = z.enum(['chat', 'image-gen', 'video-gen', 'tts', 'stt']);
+export const modalitySchema = z.enum(['chat', 'image-gen', 'video-gen', 'tts', 'stt', 'music-gen']);
 export type Modality = z.infer<typeof modalitySchema>;
 
 export const MODALITIES = modalitySchema.options;
 
 /** The modalities an agent configures beyond its main chat pair. */
-export const mediaModalitySchema = z.enum(['image-gen', 'video-gen', 'tts', 'stt']);
+export const mediaModalitySchema = z.enum(['image-gen', 'video-gen', 'tts', 'stt', 'music-gen']);
 export type MediaModality = z.infer<typeof mediaModalitySchema>;
 
 export const MEDIA_MODALITIES = mediaModalitySchema.options;
@@ -42,6 +42,7 @@ export const agentModalityMatrixSchema = z
     'video-gen': modalitySelectionSchema.optional(),
     tts: modalitySelectionSchema.optional(),
     stt: modalitySelectionSchema.optional(),
+    'music-gen': modalitySelectionSchema.optional(),
   })
   .strict()
   .readonly();
