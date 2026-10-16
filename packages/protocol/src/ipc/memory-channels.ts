@@ -9,6 +9,7 @@ import {
 import { defineChannel } from './channel.js';
 import { requestCap, responseCap } from './channel-schemas.js';
 import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas.js';
+import { memoryTrashChannel } from './memory-trash-channel.js';
 
 /**
  * The "What ‹agent› knows" surface (W4 §D8). Every channel reads or writes the
@@ -22,6 +23,7 @@ import { memoryCategorySchema, memoryItemSchema } from './memory-channel-schemas
  * agent's context only the next time it starts a task (W4 §D6).
  */
 const memoryChannelDefinitions = {
+  trash: memoryTrashChannel,
   listForAgent: defineChannel({
     request: requestCap(
       z.object({ agentId: runtimeIdSchema, includeArchived: z.boolean() }).strict(),

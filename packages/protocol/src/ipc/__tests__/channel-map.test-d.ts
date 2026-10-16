@@ -103,6 +103,7 @@ import { type firstUseChannels, withFirstUseChannels } from '../first-use-channe
 import { folderAccessChannels, machineAccessResponseSchema } from '../folder-access-channels.js';
 import { groupsChannels } from '../groups-channels.js';
 import { memoryCategorySchema, memoryItemSchema } from '../memory-channel-schemas.js';
+import { memoryTrashChannel } from '../memory-trash-channel.js';
 import { modelsChannels as modelsChannelDefinitions } from '../models-channels.js';
 import { notificationChannels } from '../notification-channels.js';
 import { transcriptArtifactReferenceChannel } from '../transcript-artifact-reference-channel.js';
@@ -843,6 +844,7 @@ const channelMapBase = {
    * agent's context only the next time it starts a task (W4 §D6).
    */
   memory: {
+    trash: memoryTrashChannel,
     listForAgent: defineChannel({
       request: requestCap(
         z.object({ agentId: runtimeIdSchema, includeArchived: z.boolean() }).strict(),
