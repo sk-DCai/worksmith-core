@@ -81,6 +81,7 @@ describe('channelMap.models', () => {
     expect(Object.keys(models).sort()).toEqual(
       [
         'connectProvider',
+        'cancelProviderConnect',
         'disconnectProvider',
         'listCatalog',
         'listConnections',
@@ -578,4 +579,27 @@ describe('models key isolation', () => {
       models.listLocalModels.request.parse({ connectionId: 'conn-1', ...keyBearing })
     ).toThrow();
   });
+});
+
+it('provider-connect cancellation is handle-only and key tests distinguish refusal from reachability', () => {
+  expect(
+    channelMap.models.cancelProviderConnect.request.parse({ attemptId: 'connect-one' })
+  ).toEqual({ attemptId: 'connect-one' });
+  expect(() =>
+    channelMap.models.cancelProviderConnect.request.parse({
+      attemptId: 'connect-one',
+      key: 'synthetic-secret',
+    })
+  ).toThrow();
+  for (const outcome of ['cancelled', 'committed', 'failed'])
+    expect(
+      channelMap.models.cancelProviderConnect.response.parse({ ok: true, value: { outcome } })
+    ).toMatchObject({ ok: true, value: { outcome } });
+  for (const outcome of ['refused', 'unreachable'])
+    expect(
+      channelMap.models.testConnection.response.parse({
+        ok: true,
+        value: { status: 'error', outcome },
+      })
+    ).toMatchObject({ ok: true, value: { status: 'error', outcome } });
 });

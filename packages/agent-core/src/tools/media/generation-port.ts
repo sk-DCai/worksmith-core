@@ -30,6 +30,10 @@ export type MediaGenerationOutcome =
   | { readonly ok: false; readonly refusal: MediaGenerationRefusal; readonly detail?: string };
 
 export interface MediaGenerationPort {
+  generateVideo?(input: {
+    readonly prompt: string;
+    readonly seconds?: number;
+  }): Promise<MediaGenerationOutcome>;
   generateImage(input: { readonly prompt: string }): Promise<MediaGenerationOutcome>;
   speakText(input: {
     readonly text: string;

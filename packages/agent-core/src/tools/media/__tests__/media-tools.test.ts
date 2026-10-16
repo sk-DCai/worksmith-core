@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getGatedToolMetadata } from '../../tool-metadata.js';
 import type { MediaGenerationOutcome, MediaGenerationPort } from '../generation-port.js';
 import { buildMediaTools } from '../media-tools.js';
@@ -102,4 +102,35 @@ describe('buildMediaTools', () => {
       expect(result.note.length).toBeGreaterThan(20);
     }
   });
+});
+
+it('offers video behind the same paid-generation Ask gate and provides an actionable missing-source remedy', async () => {
+  const tools = buildMediaTools(portAnswering({ ok: false, refusal: 'modality_unavailable' }));
+  const metadata = getGatedToolMetadata(tools.generate_video);
+  expect(metadata).toMatchObject({
+    permissionKey: 'media.generate',
+    riskProfile: 'medium',
+    targetKind: 'capability',
+  });
+  expect(metadata?.summarize({ prompt: 'A garden walk' })).toMatchObject({
+    question: 'Generate a video?',
+    target: 'media:video-gen',
+  });
+  expect(await run(tools, 'generate_video', { prompt: 'A garden walk' })).toMatchObject({
+    ok: false,
+    refusal: 'modality_unavailable',
+    note: expect.stringContaining('Sign in to Worksmith'),
+  });
+  const generateVideo = vi.fn(async () => ({
+    ok: true as const,
+    artifacts: [{ path: '/workspace/output/walk.mp4', mimeType: 'video/mp4' }],
+  }));
+  const enabled = buildMediaTools({
+    ...portAnswering({ ok: false, refusal: 'generation_failed' }),
+    generateVideo,
+  });
+  expect(
+    await run(enabled, 'generate_video', { prompt: 'A garden walk', seconds: 8 })
+  ).toMatchObject({ ok: true, artifacts: [{ mimeType: 'video/mp4' }] });
+  expect(generateVideo).toHaveBeenCalledWith({ prompt: 'A garden walk', seconds: 8 });
 });

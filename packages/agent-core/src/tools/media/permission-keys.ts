@@ -26,6 +26,7 @@ export const MEDIA_GENERATE_PERMISSION_KEY: MediaPermissionKey = 'media.generate
 
 /** The tool ids the model calls and every registration site keys on. */
 export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
+export const GENERATE_VIDEO_TOOL_NAME = 'generate_video';
 export const SPEAK_TEXT_TOOL_NAME = 'speak_text';
 
 /**
@@ -37,6 +38,6 @@ export const SPEAK_TEXT_TOOL_NAME = 'speak_text';
  */
 const MEDIA_TARGET_PREFIX = 'media:';
 
-export function mediaGenerationTarget(modality: 'image-gen' | 'tts'): string {
+export function mediaGenerationTarget(modality: 'image-gen' | 'video-gen' | 'tts'): string {
   return `${MEDIA_TARGET_PREFIX}${modality}`;
 }

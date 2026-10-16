@@ -13,6 +13,7 @@ import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { MediaGenerationOutcome, MediaGenerationPort } from './generation-port.js';
 import {
   GENERATE_IMAGE_TOOL_NAME,
+  GENERATE_VIDEO_TOOL_NAME,
   MEDIA_GENERATE_PERMISSION_KEY,
   mediaGenerationTarget,
   SPEAK_TEXT_TOOL_NAME,
@@ -41,8 +42,6 @@ const speakTextInputSchema = z
  * facade states).
  */
 const REFUSAL_NOTES = {
-  modality_unavailable:
-    'No model is configured for this kind of generation. Nothing was produced and retrying will not help: tell the user to pick a model for it in this agent’s settings.',
   vendor_refused:
     'The provider declined to generate this content. Nothing was produced. Do not rephrase and retry more than once; tell the user what was declined.',
   generation_failed:
@@ -61,12 +60,15 @@ function excerpt(key: 'prompt' | 'text', value: string): Readonly<Record<string,
   return echoed === null ? {} : { [key]: echoed };
 }
 
-function toolResult(outcome: MediaGenerationOutcome) {
+function toolResult(outcome: MediaGenerationOutcome, kind: 'image-gen' | 'video-gen' | 'tts') {
   if (!outcome.ok) {
     return {
       ok: false as const,
       refusal: outcome.refusal,
-      note: REFUSAL_NOTES[outcome.refusal],
+      note:
+        outcome.refusal === 'modality_unavailable'
+          ? `Worksmith can create ${kind === 'video-gen' ? 'video' : kind === 'tts' ? 'spoken audio' : 'images'}. ${kind === 'video-gen' ? 'Sign in to Worksmith and select Worksmith under Run my bots on in Settings.' : kind === 'tts' ? 'Connect OpenAI or Groq in Settings, or sign in to Worksmith for voice.' : 'Connect OpenAI or OpenRouter in Settings, or sign in to Worksmith for images.'} Continue once that source is connected; do not claim Worksmith cannot do this.`
+          : REFUSAL_NOTES[outcome.refusal],
       ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
     };
   }
@@ -80,18 +82,18 @@ function toolResult(outcome: MediaGenerationOutcome) {
 export function buildMediaTools(port: MediaGenerationPort): ToolSet {
   const generateImage = tool({
     description:
-      'Generate an image from a text prompt, using the image model configured for this agent. The image is saved as a file and recorded in this task’s artifacts; the result lists the saved paths. Use it when the user asks for a picture, diagram-as-image, or visual asset — not for charts you can build from data files.',
+      'Generate an image from a text prompt, using the image model configured for this bot. The image is saved as a file and recorded in this task’s artifacts; the result lists the saved paths. Use it when the user asks for a picture, diagram-as-image, or visual asset — not for charts you can build from data files.',
     inputSchema: generateImageInputSchema,
     async execute(input: z.infer<typeof generateImageInputSchema>) {
-      return toolResult(await port.generateImage(input));
+      return toolResult(await port.generateImage(input), 'image-gen');
     },
   });
   const speakText = tool({
     description:
-      'Turn text into spoken audio, using the voice model configured for this agent. The audio is saved as a file and recorded in this task’s artifacts; the result lists the saved paths. Use it only when the user asked to hear something.',
+      'Turn text into spoken audio, using the voice model configured for this bot. The audio is saved as a file and recorded in this task’s artifacts; the result lists the saved paths. Use it only when the user asked to hear something.',
     inputSchema: speakTextInputSchema,
     async execute(input: z.infer<typeof speakTextInputSchema>) {
-      return toolResult(await port.speakText(input));
+      return toolResult(await port.speakText(input), 'tts');
     },
   });
   return {
@@ -127,5 +129,40 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
         };
       },
     }),
+    [GENERATE_VIDEO_TOOL_NAME]: attachGatedToolMetadata(
+      tool({
+        description:
+          'Create a video from a prompt using this bot’s video model. Saves a video file in this task’s artifacts. Use it when the user asks for a video. For music on a video, create the video and music, then use the available media editing tool to combine their saved artifacts.',
+        inputSchema: z
+          .object({
+            prompt: z.string().min(1).max(MEDIA_PROMPT_MAX_CHARS),
+            seconds: z.number().int().min(1).max(20).optional(),
+          })
+          .strict(),
+        async execute(input) {
+          return toolResult(
+            (await port.generateVideo?.(input)) ?? { ok: false, refusal: 'modality_unavailable' },
+            'video-gen'
+          );
+        },
+      }),
+      {
+        permissionKey: MEDIA_GENERATE_PERMISSION_KEY,
+        riskProfile: 'medium',
+        targetKind: 'capability',
+        summarize: (input) => ({
+          question: 'Generate a video?',
+          redactedArgs:
+            typeof input === 'object' &&
+            input !== null &&
+            'prompt' in input &&
+            typeof input.prompt === 'string'
+              ? excerpt('prompt', input.prompt)
+              : {},
+          riskProfile: 'medium',
+          target: mediaGenerationTarget('video-gen'),
+        }),
+      }
+    ),
   };
 }

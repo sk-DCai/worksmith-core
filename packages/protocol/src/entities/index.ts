@@ -23,6 +23,7 @@ export * from './apps.js';
 export * from './archived-agent.js';
 export * from './artifact-ref.js';
 export * from './automation.js';
+export * from './bot-kind-defaults.js';
 export * from './cadence.js';
 export * from './channel.js';
 export * from './channel-voice-audio.js';

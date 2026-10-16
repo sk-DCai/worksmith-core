@@ -12,6 +12,7 @@ import {
 import { runtimeModelIdSchema, runtimeProviderIdSchema } from '../runtime/provider-descriptor.js';
 import { agentActivityModelSchema } from './agent-activity-model.js';
 import { agentModelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
+import { type BotKindDefaults, botKindDefaultsSchema } from './bot-kind-defaults.js';
 import { idSchema } from './common.js';
 import {
   type InferenceSource,
@@ -128,6 +129,7 @@ const agentModalityMatricesSchema = z.record(idSchema, agentModalityMatrixSchema
 
 /** ONE renderer read model for sources, pins, defaults, workspace tools and Add-source truth. */
 export interface ModelSourcesReadModel {
+  readonly kindDefaults?: BotKindDefaults;
   readonly sources: readonly ModelSourceView[];
   readonly pins: readonly z.infer<typeof agentModelPinSchema>[];
   /** Absent only on an older transport; new writers always include this list. */
@@ -150,6 +152,7 @@ export interface ModelSourcesReadModel {
 }
 export const modelSourcesReadModelSchema = z
   .object({
+    kindDefaults: botKindDefaultsSchema.optional(),
     sources: z.array(modelSourceViewSchema).max(1_000),
     pins: z.array(agentModelPinSchema).max(10_000),
     activityModels: z.array(agentActivityModelSchema).max(20_000).default([]),
