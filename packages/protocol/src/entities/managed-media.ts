@@ -23,6 +23,8 @@ const managedMediaInputSchema = z.discriminatedUnion('modality', [
         .object({
           prompt: z.string().min(1).max(32_000),
           seconds: z.number().int().min(1).max(30).optional(),
+          resolution: z.string().min(1).max(32).optional(),
+          aspectRatio: z.string().min(1).max(32).optional(),
         })
         .strict(),
     })
