@@ -13,8 +13,8 @@ import { MODEL_CATALOG } from '../src/providers/model-catalog.js';
 describe('the managed catalogue row', () => {
   const managed = MODEL_CATALOG.filter((entry) => entry.providerId === MANAGED_PROVIDER_ID);
 
-  it('is one GPT-6.1 Sol row under the stable public id', () => {
-    expect(managed).toHaveLength(1);
+  it('retains GPT-6.1 Sol under the stable public id alongside reviewed Gateway choices', () => {
+    expect(managed.length).toBeGreaterThan(1);
     expect(managed[0]).toMatchObject({
       modelId: CANONICAL_MANAGED_MODEL_ID,
       displayName: 'GPT-6.1 Sol',

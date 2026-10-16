@@ -49,15 +49,20 @@ describe('MODEL_CATALOG', () => {
     expect(covered.has('openrouter')).toBe(true);
   });
 
-  it('offers only the stable public Sol identity for Worksmith managed', () => {
-    expect(MODEL_CATALOG.filter((entry) => entry.providerId === 'worksmith-managed')).toEqual([
-      expect.objectContaining({
-        modelId: 'gpt-5.6-sol',
-        displayName: 'GPT-6.1 Sol',
-        reasoningControl: 'openai-effort',
-        allowedEfforts: ['light', 'medium'],
-      }),
-    ]);
+  it('keeps the stable public Sol identity alongside the reviewed managed choices', () => {
+    expect(MODEL_CATALOG.filter((entry) => entry.providerId === 'worksmith-managed')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          modelId: 'gpt-5.6-sol',
+          displayName: 'GPT-6.1 Sol',
+          reasoningControl: 'openai-effort',
+          allowedEfforts: ['light', 'medium'],
+        }),
+        expect.objectContaining({ modelId: 'anthropic/claude-opus-5.5' }),
+        expect.objectContaining({ modelId: 'openai/gpt-6.1-sol' }),
+        expect.objectContaining({ modelId: 'openai/gpt-6-luna' }),
+      ])
+    );
   });
 
   it('feeds capabilitiesByModelId with three booleans per model', () => {
