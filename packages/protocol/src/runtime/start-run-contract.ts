@@ -85,6 +85,8 @@ export const startRunRequestSchema = withSerializedByteCap(
       provider: providerSelectionSchema,
       /** W5 A1: roster identity; omission defaults to the trusted built-in assistant. */
       agentId: runtimeIdSchema.default(DEFAULT_AGENT_ID),
+      /** Room identity survives a refused first binding; admission binds it atomically. */
+      groupId: runtimeIdSchema.optional(),
       threadRootId: runtimeIdSchema.optional(),
       /**
        * The message this send ANSWERS, in the same conversation (the finalised
