@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { workspaceModalityDefaultsSchema } from '../runtime/modality.js';
+import { approvalPostureSchema } from './agent.js';
 import { modelPinSchema, workspaceToolDefaultsSchema } from './agent-model-pin.js';
 import { idSchema, isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 import { modelCapabilitySchema } from './inference-source.js';
@@ -142,6 +143,8 @@ export const workspaceSettingsValuesSchema = z
     defaultPins: workspaceDefaultPinsSchema.nullable(),
     /** Missing only on an older transport; null means an explicit None. */
     mainAgentId: idSchema.nullable().optional(),
+    /** Present on current reads; existing transports may omit this setting. */
+    approvalPosture: approvalPostureSchema.optional(),
   })
   .strict();
 export type WorkspaceSettingsValues = z.infer<typeof workspaceSettingsValuesSchema>;
@@ -153,6 +156,7 @@ export const WORKSPACE_SETTINGS_DEFAULTS: WorkspaceSettingsValues = Object.freez
   relayEndpoint: null,
   defaultPins: null,
   mainAgentId: 'assistant',
+  approvalPosture: 'ask-before-changes',
 });
 
 /**

@@ -39,6 +39,7 @@ export const machineAccessResponseSchema = z
         folders: z.array(folderGrantSchema).max(1_000),
         workspace: workspaceAccessSchema.optional(),
         posture: approvalPostureSchema,
+        postureFollowsDefault: z.boolean().optional(),
       })
       .strict(),
   })

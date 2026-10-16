@@ -188,7 +188,7 @@ const permissionsChannelDefinitions = {
   }),
   setPosture: defineChannel({
     request: requestCap(
-      z.object({ agentId: runtimeIdSchema, posture: approvalPostureSchema }).strict(),
+      z.object({ agentId: runtimeIdSchema, posture: approvalPostureSchema.nullable() }).strict(),
       'Set-posture request'
     ),
     response: publicResponseSchema(z.object({ ok: z.literal(true) }).strict()),

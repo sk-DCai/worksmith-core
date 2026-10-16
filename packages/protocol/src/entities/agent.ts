@@ -41,7 +41,9 @@ export const agentSchema = z.object({
   defaultEffort: modelEffortSchema,
   /** Missing on older transports means legacy explicit selection. */
   modelFollowsDefault: z.boolean().optional(),
+  /** Effective posture; the flag distinguishes inheritance from an override. */
   approvalPosture: approvalPostureSchema,
+  approvalFollowsDefault: z.boolean().optional(),
   paused: z.boolean().default(false),
   /**
    * Runtime-owned agents.list summary: leased running/stopping runs in every
@@ -86,6 +88,7 @@ const agentMutableFields = {
   defaultModelId: runtimeModelIdSchema,
   defaultEffort: modelEffortSchema,
   approvalPosture: approvalPostureSchema,
+  approvalFollowsDefault: z.boolean().optional(),
 } as const;
 
 /**
