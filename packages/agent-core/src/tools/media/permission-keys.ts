@@ -19,7 +19,7 @@
 // for media belongs to a future rules surface, not to a mislabelled grant.
 
 /** Media generation keys; music approvals are separate from image and speech. */
-export type MediaPermissionKey = 'media.generate' | 'media.music';
+export type MediaPermissionKey = 'media.generate' | 'media.music' | 'media.edit';
 
 /** The existing image and speech generation key. */
 export const MEDIA_GENERATE_PERMISSION_KEY: MediaPermissionKey = 'media.generate';

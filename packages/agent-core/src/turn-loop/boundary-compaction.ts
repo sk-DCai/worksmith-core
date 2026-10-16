@@ -57,6 +57,10 @@ const PUBLISHING_TOOLS: ReadonlySet<string> = new Set([
   'code.publish',
   'media.generate',
   'generate_music',
+  'add_audio_to_video',
+  'trim_media',
+  'join_media',
+  'images_to_video',
 ]);
 
 /** What one committed step says about where it left the work. */

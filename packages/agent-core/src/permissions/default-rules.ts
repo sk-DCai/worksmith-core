@@ -225,6 +225,13 @@ export function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
       pattern: '**',
       action: 'ask',
     },
+    // Local derived media uses only this bot's existing artifacts and creates new files.
+    {
+      id: builtinRuleId('defaults', 'media.edit'),
+      permission: 'media.edit',
+      pattern: '**',
+      action: 'allow',
+    },
     // Messaging another agent in THIS workspace allows (D-A5). Commands, app calls
     // and fetches leave the machine; a message to a peer leaves nothing and confers
     // nothing — the recipient is an agent the user created and scoped, and every

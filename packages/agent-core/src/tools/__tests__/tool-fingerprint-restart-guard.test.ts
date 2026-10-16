@@ -35,6 +35,7 @@ const BUILDERS = [
   ['fs/fs-tools.js', 'buildFsTools'],
   ['inspect/inspect-tools.js', 'buildInspectTools'],
   ['media/media-tools.js', 'buildMediaTools'],
+  ['media-edit/index.js', 'buildMediaEditingTools'],
   ['notify/notify-tools.js', 'buildUserNotifyTools'],
   ['schedules/schedule-tools.js', 'buildScheduleTools'],
   ['shell/shell-tools.js', 'buildShellTools'],

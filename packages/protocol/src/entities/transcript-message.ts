@@ -476,6 +476,8 @@ export const transcriptAppendKey = {
   /** One generated music attachment, idempotent across an approved tool replay. */
   music: (input: { readonly runId: string; readonly toolCallId: string }): string =>
     `music:${input.runId}:${input.toolCallId}`,
+  mediaEdit: (input: { readonly runId: string; readonly toolCallId: string }): string =>
+    `media-edit:${input.runId}:${input.toolCallId}`,
   /** The runtime's own assistant message, keyed by the run and the UI message. */
   runtimeAssistant: (input: { readonly runId: string; readonly uiMessageId: string }): string =>
     `run:${input.runId}:msg:${input.uiMessageId}`,
@@ -563,7 +565,7 @@ export const transcriptAppendKey = {
 } as const;
 
 /** One durable kind vocabulary shared by the wire, trusted staging and SQLite. */
-export const transcriptAttachmentKindSchema = z.enum(['image', 'pdf', 'text', 'audio']);
+export const transcriptAttachmentKindSchema = z.enum(['image', 'pdf', 'text', 'audio', 'video']);
 export type TranscriptAttachmentKind = z.infer<typeof transcriptAttachmentKindSchema>;
 
 /**

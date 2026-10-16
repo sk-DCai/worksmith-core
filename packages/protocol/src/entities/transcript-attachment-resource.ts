@@ -30,7 +30,7 @@ export function transcriptAttachmentAudioUrl(input: TranscriptAttachmentResource
 }
 
 function attachmentUrl(
-  kind: 'image' | 'audio',
+  kind: 'image' | 'audio' | 'video',
   input: TranscriptAttachmentResourceIdentity
 ): string {
   const messageId = runtimeIdSchema.parse(input.messageId);
@@ -56,7 +56,7 @@ export function parseTranscriptAttachmentAudioUrl(
 
 function parseAttachmentUrl(
   input: string,
-  kind: 'image' | 'audio'
+  kind: 'image' | 'audio' | 'video'
 ): TranscriptAttachmentResourceIdentity | null {
   try {
     const url = new URL(input);
@@ -80,4 +80,13 @@ function parseAttachmentUrl(
   } catch {
     return null;
   }
+}
+
+export function transcriptAttachmentVideoUrl(input: TranscriptAttachmentResourceIdentity): string {
+  return attachmentUrl('video', input);
+}
+export function parseTranscriptAttachmentVideoUrl(
+  input: string
+): TranscriptAttachmentResourceIdentity | null {
+  return parseAttachmentUrl(input, 'video');
 }
