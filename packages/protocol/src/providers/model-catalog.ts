@@ -5,6 +5,7 @@ import {
   runtimeModelIdSchema,
   runtimeProviderIdSchema,
 } from '../runtime/provider-descriptor.js';
+import { MANAGED_MODEL_OFFERS } from './managed-offers.js';
 
 /**
  * Static curated model catalog (W2). This is the single source that feeds BOTH
@@ -465,12 +466,28 @@ export type BedrockCatalogModelId = Extract<
 
 /** Frozen curated catalog. Parsed once so a malformed entry fails at load. */
 export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze(
-  modelCatalogSchema.parse(modelCatalogData).map((entry) =>
-    Object.freeze({
-      ...entry,
-      allowedEfforts: Object.freeze([...entry.allowedEfforts]),
-    })
-  )
+  modelCatalogSchema
+    .parse([
+      ...modelCatalogData,
+      ...MANAGED_MODEL_OFFERS.filter((row) => row.kind === 'chat').map((row) => ({
+        providerId: 'worksmith-managed',
+        modelId: row.id,
+        displayName: row.name,
+        contextLimit: row.contextWindow,
+        maxOutputTokens: Math.min(4096, row.maxOutputTokens),
+        reasoningControl: row.reasoning ? 'openai-effort' : 'none',
+        allowedEfforts: row.reasoning ? PRODUCT_EFFORTS : [],
+        image: false,
+        file: false,
+        audio: false,
+      })),
+    ])
+    .map((entry) =>
+      Object.freeze({
+        ...entry,
+        allowedEfforts: Object.freeze([...entry.allowedEfforts]),
+      })
+    )
 );
 
 /**

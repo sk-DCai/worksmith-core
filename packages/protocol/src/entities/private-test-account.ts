@@ -85,6 +85,7 @@ export const managedReadinessSchema = z.discriminatedUnion('status', [
       ]),
       /** Present when the service refused the session, so the desktop can say why. */
       detail: sessionRefusalDetailSchema.optional(),
+      modelUnavailableReason: z.literal('gateway_key_missing').optional(),
       observedAt: isoTimestampSchema,
     })
     .strict(),

@@ -184,6 +184,7 @@ export const managedAttemptDiagnosticSchema = z
     failure: managedAttemptFailureSchema.optional(),
     usage: managedUsageSchema.nullable(),
     route: managedRouteSchema,
+    mediaQuantity: z.number().finite().nonnegative().max(1000000).optional(),
     gatewayGenerationId: z.string().max(256).nullable(),
     gatewayCost: z
       .string()

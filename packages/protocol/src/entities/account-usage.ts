@@ -74,16 +74,30 @@ const legacyPrice = z
     accountingVersion: z.literal(1),
   })
   .strict();
-const price = z.union([legacyPrice, z.object({
-  publicModelId: z.string().min(1).max(128), nativeModelId: z.string().min(1).max(128),
-  region: z.literal('global'), verifiedAt: isoTimestampSchema, recheckAfter: isoTimestampSchema,
-  pricing: gatewayPricingSchema, markupPercent: z.number().int().min(0).max(100),
-  accountingVersion: z.literal(2), kind: managedModelKindSchema,
-  mediaReserve: z.object({
-    unit: z.enum(['image', 'second', 'character', 'minute']), quantity: z.number().int().nonnegative().safe(),
-    rate: z.string().regex(/^(0|[1-9]\d{0,5})(\.\d{1,18})?$/u),
-  }).strict().optional(),
-}).strict()]);
+const price = z.union([
+  legacyPrice,
+  z
+    .object({
+      publicModelId: z.string().min(1).max(128),
+      nativeModelId: z.string().min(1).max(128),
+      region: z.literal('global'),
+      verifiedAt: isoTimestampSchema,
+      recheckAfter: isoTimestampSchema,
+      pricing: gatewayPricingSchema,
+      markupPercent: z.number().int().min(0).max(100),
+      accountingVersion: z.literal(2),
+      kind: managedModelKindSchema,
+      mediaReserve: z
+        .object({
+          unit: z.enum(['image', 'second', 'character', 'minute']),
+          quantity: z.number().int().nonnegative().safe(),
+          rate: z.string().regex(/^(0|[1-9]\d{0,5})(\.\d{1,18})?$/u),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+]);
 export const accountUsageAttemptSchema = z
   .object({
     attemptId: runtimeIdSchema,
@@ -104,6 +118,9 @@ export const accountUsageAttemptSchema = z
       'outcome-unknown',
       'refused',
     ]),
+    upstreamPayer: z
+      .enum(['bedrock-byok', 'gateway-credits', 'direct-bedrock', 'unknown'])
+      .optional(),
     price,
   })
   .strict()
