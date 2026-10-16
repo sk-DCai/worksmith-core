@@ -19,6 +19,7 @@ describe('atomic agent-key patch contract', () => {
     { field: 'capability', capability: 'write', value: 'ask' },
     { field: 'capability', capability: 'send', value: 'allow' },
     { field: 'capability', capability: 'delete', value: 'block' },
+    { field: 'readOnlyMode', value: true },
     { field: 'readOnlyMode', value: false },
     { field: 'preferred', value: true },
   ])('accepts exactly one field: %j', (patch) => {
