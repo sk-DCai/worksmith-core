@@ -38,16 +38,16 @@ export const mediaEditRequestSchema = z.discriminatedUnion('operation', [
   imagesToVideoSchema.extend({ operation: z.literal('images_to_video') }),
 ]);
 export type MediaEditRequest = z.infer<typeof mediaEditRequestSchema>;
-export interface MediaEditExecution {
+interface MediaEditExecution {
   readonly toolCallId: string;
   readonly abortSignal?: AbortSignal | undefined;
 }
-export interface OwnedMedia {
+interface OwnedMedia {
   readonly artifactId: string;
   readonly name: string;
   readonly mimeType: string;
 }
-export type MediaEditResult =
+type MediaEditResult =
   | {
       readonly ok: true;
       readonly artifactId: string;
@@ -124,7 +124,7 @@ export function buildMediaEditingTools(port: MediaEditingPort): ToolSet {
   tools.list_media = attachGatedToolMetadata(
     tool({
       description:
-        'List audio, video and image artifacts available to this bot. Use these artifact IDs for local editing. A failed read is an error, never an empty successful result.',
+        'List recorded audio, video and image artifacts within this bot’s transcript and current folder grants. File integrity is verified when editing. Use these artifact IDs for local editing. A failed read is an error, never an empty successful result.',
       inputSchema: z.object({}).strict(),
       execute: async () => ({ media: await port.list() }),
     }),
