@@ -89,11 +89,22 @@ export const modelsChannels = {
           accountLabel: z.string().min(1).max(256),
           baseUrl: providerBaseUrlSchema.optional(),
           key: providerKeyInputSchema.optional(),
+          /** Stable per attempt, allowing cancellation before anything is committed. */
+          attemptId: runtimeIdSchema.optional(),
         })
         .strict(),
       'Connect-provider request'
     ),
     response: publicResponseSchema(z.object({ connection: providerConnectionSchema }).strict()),
+  }),
+  cancelProviderConnect: defineChannel({
+    request: requestCap(
+      z.object({ attemptId: runtimeIdSchema }).strict(),
+      'Cancel-provider-connect request'
+    ),
+    response: publicResponseSchema(
+      z.object({ outcome: z.enum(['cancelled', 'committed', 'failed']) }).strict()
+    ),
   }),
   disconnectProvider: defineChannel({
     request: requestCap(
@@ -107,7 +118,14 @@ export const modelsChannels = {
       z.object({ connectionId: connectionIdSchema }).strict(),
       'Test-connection request'
     ),
-    response: publicResponseSchema(z.object({ status: connectionStatusSchema }).strict()),
+    response: publicResponseSchema(
+      z
+        .object({
+          status: connectionStatusSchema,
+          outcome: z.enum(['ok', 'refused', 'unreachable']).optional(),
+        })
+        .strict()
+    ),
   }),
   listCatalog: defineChannel({
     request: z.undefined(),
