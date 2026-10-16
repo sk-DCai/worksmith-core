@@ -200,7 +200,14 @@ export const deleteAutomationRequestSchema = z.object({ id: idSchema }).strict()
 export type DeleteAutomationRequest = z.infer<typeof deleteAutomationRequestSchema>;
 
 export const deleteAutomationResultSchema = z
-  .object({ deletedScheduleId: idSchema.nullable(), deletedTriggerId: idSchema.nullable() })
+  .object({
+    deletedScheduleId: idSchema.nullable(),
+    deletedTriggerId: idSchema.nullable(),
+    restore: z
+      .object({ restoreToken: idSchema, restoreUntil: z.string().datetime() })
+      .strict()
+      .optional(),
+  })
   .strict();
 export type DeleteAutomationResult = z.infer<typeof deleteAutomationResultSchema>;
 

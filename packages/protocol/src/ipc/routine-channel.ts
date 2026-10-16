@@ -25,6 +25,7 @@ const attempt = z
     reason: z.string().min(1).max(512),
     occurredAt: z.string().datetime(),
     runtimeRunId: runtimeIdSchema.nullable(),
+    productRunId: runtimeIdSchema.nullable(),
     taskId: runtimeIdSchema.nullable(),
     manual: z.boolean(),
   })
@@ -34,6 +35,7 @@ const attempt = z
 export const routineChannel = defineChannel({
   request: z.discriminatedUnion('action', [
     z.object({ ...base, action: z.literal('get') }).strict(),
+    z.object({ ...base, action: z.literal('restore'), restoreToken: runtimeIdSchema }).strict(),
     z
       .object({
         ...base,
