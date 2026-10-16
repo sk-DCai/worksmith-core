@@ -7,6 +7,7 @@ export * from './agent-activity-model.js';
 export * from './agent-creation-defaults.js';
 export * from './agent-creation-intent.js';
 export * from './agent-key.js';
+export * from './agent-key-patch.js';
 export * from './agent-kind.js';
 export * from './agent-model-pin.js';
 export * from './agent-workspace.js';

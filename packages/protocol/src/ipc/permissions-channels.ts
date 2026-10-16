@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import {
-  agentKeySchema,
   approvalGrantSchema,
   approvalPostureSchema,
   capabilityGrantsSchema,
   folderGrantSchema,
 } from '../entities/index.js';
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
+import { agentKeyResponseSchema, patchAgentKeyChannel } from './agent-key-patch-channel.js';
 import { defineChannel } from './channel.js';
 import { connectionIdSchema, requestCap, responseCap } from './channel-schemas.js';
 import { effectiveAccessChannel } from './effective-access-channel.js';
@@ -48,10 +48,13 @@ const permissionsChannelDefinitions = {
     response: publicResponseSchema(
       z.union([
         z.object({ ok: z.literal(true) }).strict(),
-        z.object({ ok: z.literal(true), created: z.boolean(), grant: agentKeySchema }).strict(),
+        z
+          .object({ ok: z.literal(true), created: z.boolean(), grant: agentKeyResponseSchema })
+          .strict(),
       ])
     ),
   }),
+  patchAgentKey: patchAgentKeyChannel,
   setFolderGrant: defineChannel({
     request: requestCap(
       z

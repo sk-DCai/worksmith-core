@@ -9,7 +9,6 @@ import {
   agentCreateRequestSchema,
   agentGroupSchema,
   agentGroupSummarySchema,
-  agentKeySchema,
   agentPatchSchema,
   agentSchema,
   agentThreadMessageSchema,
@@ -87,6 +86,7 @@ import {
   withSerializedByteCap,
 } from '../../runtime/index.js';
 import { type accountChannels, withAccountChannels } from '../account-channels.js';
+import { agentKeyResponseSchema, patchAgentKeyChannel } from '../agent-key-patch-channel.js';
 import { agentLifecycleChannels } from '../agent-lifecycle-channels.js';
 import {
   artifactContentSchema,
@@ -157,10 +157,13 @@ const permissionsChannelDefinitions = {
     response: publicResponseSchema(
       z.union([
         z.object({ ok: z.literal(true) }).strict(),
-        z.object({ ok: z.literal(true), created: z.boolean(), grant: agentKeySchema }).strict(),
+        z
+          .object({ ok: z.literal(true), created: z.boolean(), grant: agentKeyResponseSchema })
+          .strict(),
       ])
     ),
   }),
+  patchAgentKey: patchAgentKeyChannel,
   setFolderGrant: defineChannel({
     request: requestCap(
       z
