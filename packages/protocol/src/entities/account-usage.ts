@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { runtimeIdSchema } from '../runtime/limits.js';
 import { isoTimestampSchema } from './common.js';
 import { tokenPriceScopeSchema } from './managed-catalogue.js';
+import { gatewayPricingSchema, managedModelKindSchema } from './managed-kinds.js';
 
 const money = z.number().int().nonnegative().safe();
 // Runtime IDs are ASCII: this matches SQLite BINARY order without browser/Node APIs.
@@ -61,7 +62,7 @@ export const accountCreditSchema = z
   });
 export type AccountCredit = z.infer<typeof accountCreditSchema>;
 
-const price = z
+const legacyPrice = z
   .object({
     publicModelId: z.literal('gpt-5.6-sol'),
     nativeModelId: z.literal('openai.gpt-6.1-sol'),
@@ -73,6 +74,16 @@ const price = z
     accountingVersion: z.literal(1),
   })
   .strict();
+const price = z.union([legacyPrice, z.object({
+  publicModelId: z.string().min(1).max(128), nativeModelId: z.string().min(1).max(128),
+  region: z.literal('global'), verifiedAt: isoTimestampSchema, recheckAfter: isoTimestampSchema,
+  pricing: gatewayPricingSchema, markupPercent: z.number().int().min(0).max(100),
+  accountingVersion: z.literal(2), kind: managedModelKindSchema,
+  mediaReserve: z.object({
+    unit: z.enum(['image', 'second', 'character', 'minute']), quantity: z.number().int().nonnegative().safe(),
+    rate: z.string().regex(/^(0|[1-9]\d{0,5})(\.\d{1,18})?$/u),
+  }).strict().optional(),
+}).strict()]);
 export const accountUsageAttemptSchema = z
   .object({
     attemptId: runtimeIdSchema,

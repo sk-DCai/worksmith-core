@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isoTimestampSchema } from './common.js';
+import { managedKindCatalogueSchema } from './managed-kinds.js';
 
 /** USD per token, kept decimal throughout; never infer a missing price as zero. */
 export const tokenRateSchema = z.string().regex(/^(0|[1-9]\d{0,5})(\.\d{1,18})?$/u);
@@ -99,7 +100,7 @@ export const managedCatalogueModelSchema = z
 /** Read-only catalogue; does not confer dispatch authority or introduce a provider registry. */
 export const managedCatalogueSchema = z
   .object({
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     freshness: z.enum(['fresh', 'stale', 'unavailable']),
     observedAt: isoTimestampSchema.nullable(),
     checkedAt: isoTimestampSchema,
@@ -116,6 +117,7 @@ export const managedCatalogueSchema = z
       })
       .strict(),
     models: z.array(managedCatalogueModelSchema).max(8),
+    kinds: z.array(managedKindCatalogueSchema).length(6).optional(),
     /**
      * Present only when a reviewed price is overdue for its recheck: `display` is
      * the shown list price, `route` the service's private route cost. Prices
@@ -134,6 +136,8 @@ export const managedCatalogueSchema = z
   .superRefine((value, ctx) => {
     const ids = value.models.map((model) => model.id);
     if (
+      (value.version === 3 ? value.kinds === undefined : value.kinds !== undefined) ||
+      (value.kinds && new Set(value.kinds.map((row) => row.kind)).size !== 6) ||
       (value.version === 1 &&
         value.models.some((model) =>
           model.prices.some((price) => price.tierBasis !== undefined)

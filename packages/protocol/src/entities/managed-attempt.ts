@@ -34,6 +34,8 @@ export const managedThinkingMetadataSchema = z
     anthropic: thinking.optional(),
     amazonBedrock: thinking.optional(),
     bedrock: thinking.optional(),
+    openai: z.object({ reasoningEncryptedContent: text.optional() }).strict().optional(),
+    google: z.object({ thoughtSignature: text.optional() }).strict().optional(),
   })
   .strict();
 const textPart = z.object({ type: z.literal('text'), text }).strict();
@@ -142,7 +144,7 @@ export const managedUsageSchema = z.object({
   outputTokens: z.object({ total: count, text: count, reasoning: count }),
 });
 export const managedRouteSchema = z.object({
-  requestedProvider: z.literal('bedrock'),
+  requestedProvider: z.enum(['bedrock', 'gateway']),
   actualProvider: z.string().max(128).nullable(),
   actualModel: z.string().max(128).nullable(),
   credentialType: z.enum(['byok', 'system']).nullable(),

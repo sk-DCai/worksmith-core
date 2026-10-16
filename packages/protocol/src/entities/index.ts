@@ -87,6 +87,8 @@ export {
 } from './managed-apps.js';
 export * from './managed-attempt.js';
 export * from './managed-catalogue.js';
+export * from './managed-kinds.js';
+export * from './managed-media.js';
 export * from './media-signatures.js';
 export * from './memory-provenance.js';
 export * from './model-sources.js';
