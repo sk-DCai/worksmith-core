@@ -20,7 +20,6 @@ export type {
   RunStatus,
   RuntimeRun,
 } from './run-state-contract.js';
-export type TerminalRunStatus = z.infer<typeof terminalRunStatusSchema>;
 export {
   resumableRunStatusSchema,
   runStatusSchema,

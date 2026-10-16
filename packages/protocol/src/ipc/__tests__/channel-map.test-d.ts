@@ -460,6 +460,64 @@ const tasksChannelDefinitions = {
 interface TasksChannels extends Readonly<typeof tasksChannelDefinitions> {}
 const tasksChannels: TasksChannels = tasksChannelDefinitions;
 
+const frozenAgentsDefinitions = {
+  ...agentLifecycleChannels,
+  list: defineChannel({
+    request: z.undefined(),
+    response: responseCap(z.array(agentSchema).max(1_000), 'Agent-list response'),
+  }),
+  get: defineChannel({
+    request: requestCap(z.object({ agentId: runtimeIdSchema }).strict(), 'Agent-get request'),
+    response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+  }),
+  create: defineChannel({
+    request: requestCap(agentCreateRequestSchema, 'Agent-create request'),
+    response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+  }),
+  update: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema, patch: agentPatchSchema }).strict(),
+      'Agent-update request'
+    ),
+    response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
+  }),
+  /**
+   * The Log chip (D-A8, narrowed). One agent's activity, newest first, merged
+   * from the four durable sources that already record it — footprints,
+   * approval requests, assistant messages and runs. Read-only: everything the
+   * Log can act on (Approve/Deny on a held row) travels on the approval
+   * channels that already exist.
+   */
+  listActivity: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          agentId: runtimeIdSchema,
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(AGENT_ACTIVITY_LIMITS.entries)
+            .default(AGENT_ACTIVITY_LIMITS.defaultLimit),
+        })
+        .strict(),
+      'Agent-activity request'
+    ),
+    response: publicResponseSchema(agentActivityPageSchema),
+  }),
+  /**
+   * L7-2 (ruling D1): one click on a set-up card Worksmith itself drew. The
+   * utility runs the action's trusted writer only on that agent's open card,
+   * once, and answers with a plain outcome (a refusal is not an error).
+   */
+  onboardingAction: defineChannel({
+    request: requestCap(onboardingActionRequestSchema, 'Onboarding-action request'),
+    response: publicResponseSchema(onboardingActionResultSchema),
+  }),
+} as const;
+interface FrozenAgentsChannels extends Readonly<typeof frozenAgentsDefinitions> {}
+const frozenAgents: FrozenAgentsChannels = frozenAgentsDefinitions;
+
 const channelMapBase = {
   /** Main-process window/menu/tray + approval-token authority. */
   shell: {
@@ -575,61 +633,7 @@ const channelMapBase = {
    * neither claim an identity nor forge provenance. `update` is also how
    * pause/resume travels (a `paused` patch). Handlers land in a later slice.
    */
-  agents: {
-    ...agentLifecycleChannels,
-    list: defineChannel({
-      request: z.undefined(),
-      response: responseCap(z.array(agentSchema).max(1_000), 'Agent-list response'),
-    }),
-    get: defineChannel({
-      request: requestCap(z.object({ agentId: runtimeIdSchema }).strict(), 'Agent-get request'),
-      response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
-    }),
-    create: defineChannel({
-      request: requestCap(agentCreateRequestSchema, 'Agent-create request'),
-      response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
-    }),
-    update: defineChannel({
-      request: requestCap(
-        z.object({ agentId: runtimeIdSchema, patch: agentPatchSchema }).strict(),
-        'Agent-update request'
-      ),
-      response: publicResponseSchema(z.object({ agent: agentSchema }).strict()),
-    }),
-    /**
-     * The Log chip (D-A8, narrowed). One agent's activity, newest first, merged
-     * from the four durable sources that already record it — footprints,
-     * approval requests, assistant messages and runs. Read-only: everything the
-     * Log can act on (Approve/Deny on a held row) travels on the approval
-     * channels that already exist.
-     */
-    listActivity: defineChannel({
-      request: requestCap(
-        z
-          .object({
-            agentId: runtimeIdSchema,
-            limit: z
-              .number()
-              .int()
-              .min(1)
-              .max(AGENT_ACTIVITY_LIMITS.entries)
-              .default(AGENT_ACTIVITY_LIMITS.defaultLimit),
-          })
-          .strict(),
-        'Agent-activity request'
-      ),
-      response: publicResponseSchema(agentActivityPageSchema),
-    }),
-    /**
-     * L7-2 (ruling D1): one click on a set-up card Worksmith itself drew. The
-     * utility runs the action's trusted writer only on that agent's open card,
-     * once, and answers with a plain outcome (a refusal is not an error).
-     */
-    onboardingAction: defineChannel({
-      request: requestCap(onboardingActionRequestSchema, 'Onboarding-action request'),
-      response: publicResponseSchema(onboardingActionResultSchema),
-    }),
-  },
+  agents: frozenAgents,
 
   /**
    * Agent-to-agent pair threads (D-A5/D-A13). READ-ONLY by construction: there
