@@ -37,6 +37,10 @@ export const managedKindModelSchema = z
     creator: z.string().min(1).max(64),
     kind: managedModelKindSchema,
     route: managedModelRouteSchema,
+    defaultFor: z
+      .array(z.enum(['chat', 'tasks', 'fast', 'image-gen', 'video-gen', 'tts', 'stt', 'music-gen']))
+      .max(8)
+      .default([]),
     capabilities: z
       .object({
         tools: z.boolean(),
@@ -53,6 +57,13 @@ export const managedKindModelSchema = z
   })
   .strict()
   .superRefine((row, ctx) => {
+    if (
+      new Set(row.defaultFor).size !== row.defaultFor.length ||
+      row.defaultFor.some((role) =>
+        row.kind === 'chat' ? !['chat', 'tasks', 'fast'].includes(role) : role !== row.kind
+      )
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid default role for model kind' });
     if ((row.availability === 'available') !== (row.reason === null))
       ctx.addIssue({ code: 'custom', message: 'Model availability requires an explicit reason' });
   });
@@ -62,10 +73,17 @@ export const managedKindCatalogueSchema = z
     availability,
     reason,
     models: z.array(managedKindModelSchema).max(128),
+    defaultModelId: z.string().min(1).max(128).nullable().default(null),
   })
   .strict()
   .superRefine((row, ctx) => {
     if (
+      (row.defaultModelId !== null &&
+        !row.models.some(
+          (model) => model.id === row.defaultModelId && model.defaultFor.includes(row.kind)
+        )) ||
+      new Set(row.models.flatMap((model) => model.defaultFor)).size !==
+        row.models.flatMap((model) => model.defaultFor).length ||
       row.models.some((model) => model.kind !== row.kind) ||
       new Set(row.models.map((model) => model.id)).size !== row.models.length ||
       (row.availability === 'available') !==

@@ -87,6 +87,13 @@ const price = z.union([
       markupPercent: z.number().int().min(0).max(100),
       accountingVersion: z.literal(2),
       kind: managedModelKindSchema,
+      mediaPrice: z
+        .object({
+          unit: z.enum(['image', 'second', 'character', 'minute']),
+          rate: z.string().regex(/^(0|[1-9]\d{0,5})(\.\d{1,18})?$/u),
+        })
+        .strict()
+        .optional(),
       mediaReserve: z
         .object({
           unit: z.enum(['image', 'second', 'character', 'minute']),
