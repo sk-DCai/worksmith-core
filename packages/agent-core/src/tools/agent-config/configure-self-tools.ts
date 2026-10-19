@@ -154,6 +154,7 @@ export interface ConfigureSelfToolContext {
 const DESCRIPTION = [
   'Change your own name, one-line description or instructions when the person asks you to,',
   'or when they have agreed what you should be called or do. Set only the fields that change.',
+  'Your current name is already applied: do not repeat it or ask to rename yourself to the name already requested at creation.',
   'Nothing else about you (model, folders, permissions, apps) can change this way.',
 ].join(' ');
 
@@ -212,8 +213,8 @@ function summarizeConfigureSelf(input: unknown, current: ConfigureSelfProfile | 
   }
   return {
     question: persona
-      ? 'Let this agent rewrite its own instructions? It follows them in every later conversation.'
-      : 'Let this agent change its own name or description?',
+      ? 'Let this bot rewrite its own instructions? It follows them in every later conversation.'
+      : 'Let this bot change its own name or description?',
     redactedArgs,
     ...(persona
       ? {

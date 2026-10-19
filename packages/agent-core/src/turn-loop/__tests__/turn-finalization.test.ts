@@ -176,3 +176,42 @@ describe('finalization promotes ask_user output to the durable question part', (
     expect(projection.written[0]?.parts).toEqual([]);
   });
 });
+
+it('promotes a connection tool result into durable chat cards without another model dispatch', async () => {
+  const projection = recordingProjection();
+  const card = {
+    type: 'connector-card',
+    toolkitSlug: 'gmail',
+    name: 'Gmail',
+    agentId: 'agent-1',
+    status: 'authorize',
+    access: 'not-granted',
+    connectionId: 'composio-gmail',
+  } as const;
+  const message = {
+    id: 'connection-message',
+    role: 'assistant',
+    parts: [
+      {
+        type: 'text',
+        text: 'I can summarize important mail and draft replies. Give this bot access to get started.',
+      },
+      {
+        type: 'tool-suggest_app_connection',
+        toolCallId: 'connection-card',
+        input: { toolkitSlug: 'gmail' },
+        state: 'output-available',
+        output: { ok: true, cards: [card] },
+      },
+    ],
+  } as unknown as UIMessage;
+  const result = await finalizeAgentTurn({
+    turn: TURN,
+    ports: buildPorts(projection.port),
+    runId: 'run-1',
+    modelId: MODEL_ID,
+    stream: { uiMessages: [message], steps: [], finishReason: 'stop' },
+  });
+  expect(result.ok).toBe(true);
+  expect(projection.written).toEqual([expect.objectContaining({ parts: [card] })]);
+});
