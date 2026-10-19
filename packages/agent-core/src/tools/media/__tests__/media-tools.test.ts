@@ -146,8 +146,9 @@ describe('music tool consent and availability', () => {
     ).toMatchObject({
       ok: false,
       refusal: 'modality_unavailable',
-      note: expect.stringContaining('Connect MiniMax'),
-      detail: expect.stringContaining('Connect a MiniMax'),
+      retryable: false,
+      note: expect.stringContaining('Do not retry'),
+      detail: 'Music is unavailable with the current connection.',
     });
     const tools = buildMediaTools({
       ...portAnswering({ ok: true, artifacts: [] }),
@@ -210,4 +211,16 @@ it('exposes video resolution and aspect ratio and forwards explicit user quality
   expect(schema.safeParse(input).success).toBe(true);
   await run(tools, 'generate_video', input);
   expect(generateVideo).toHaveBeenCalledWith(input, {});
+});
+
+it('omits unsupported music and explains the capability in turn context without provider signup advice', () => {
+  const tools = buildMediaTools({
+    ...portAnswering({ ok: true, artifacts: [] }),
+    musicAvailable: false,
+    musicUnavailableReason: 'Music is not available with Worksmith credit yet.',
+  });
+  expect(tools.generate_music).toBeUndefined();
+  const note = getGatedToolMetadata(tools.generate_image)?.turnContext?.();
+  expect(note).toContain('Music is not available with Worksmith credit yet.');
+  expect(note).not.toMatch(/MiniMax|API key/iu);
 });
