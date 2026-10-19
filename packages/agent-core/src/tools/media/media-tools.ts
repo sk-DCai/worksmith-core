@@ -1,4 +1,5 @@
 import { musicGenerationInputSchema } from '@worksmith/protocol';
+import { redactSensitive } from '../../memory/redact-sensitive.js';
 // Image, speech and music tools — the model-facing half of the media stack.
 //
 // All resolve through the agent's modality matrix (L0 seam), so which vendor
@@ -17,6 +18,7 @@ import {
   GENERATE_IMAGE_TOOL_NAME,
   GENERATE_MUSIC_TOOL_NAME,
   GENERATE_VIDEO_TOOL_NAME,
+  IMAGE_GENERATE_PERMISSION_KEY,
   MEDIA_GENERATE_PERMISSION_KEY,
   MUSIC_GENERATE_PERMISSION_KEY,
   mediaGenerationTarget,
@@ -69,7 +71,7 @@ const REFUSAL_NOTES = {
  * whitespace-only prompt yields no line at all.
  */
 function excerpt(key: 'prompt' | 'text', value: string): Readonly<Record<string, string>> {
-  const echoed = echoToolArgument(value, SUMMARY_PROMPT_CHARS);
+  const echoed = echoToolArgument(redactSensitive(value), SUMMARY_PROMPT_CHARS);
   return echoed === null ? {} : { [key]: echoed };
 }
 
@@ -160,7 +162,7 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
   };
   return {
     [GENERATE_IMAGE_TOOL_NAME]: attachGatedToolMetadata(generateImage, {
-      permissionKey: MEDIA_GENERATE_PERMISSION_KEY,
+      permissionKey: IMAGE_GENERATE_PERMISSION_KEY,
       // Spends the user's provider quota, produces a file, cannot touch what
       // already exists: the middle, argued like `a2a.message`, not defaulted.
       riskProfile: 'medium',
@@ -171,7 +173,9 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
         const parsed = generateImageInputSchema.safeParse(toolInput);
         return {
           question: 'Generate an image?',
-          redactedArgs: parsed.success ? excerpt('prompt', parsed.data.prompt) : {},
+          redactedArgs: parsed.success
+            ? { ...excerpt('prompt', parsed.data.prompt), modality: 'image-gen' }
+            : {},
           riskProfile: 'medium',
           target: mediaGenerationTarget('image-gen'),
         };

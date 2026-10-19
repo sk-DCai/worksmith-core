@@ -138,6 +138,19 @@ export const agentActivityEntrySchema = z
     grantMode: grantModeSchema.nullable().optional(),
     /** Approval settlement time; null while waiting, omitted for other sources. */
     resolvedAt: isoTimestampSchema.nullable().optional(),
+    /** Execution-time evidence, absent for legacy receipts. Raw tool payloads never cross here. */
+    execution: z
+      .object({
+        toolCallId: idSchema,
+        redactedArgs: z.record(z.string(), z.unknown()),
+        resultSummary: z.string().max(512).nullable(),
+        permissionKey: z.string().max(128),
+        authorityKind: z.enum(['once', 'always', 'chat', 'task', 'rule']),
+        authorityId: z.string().max(256),
+        authoritySummary: z.string().max(512),
+      })
+      .strict()
+      .optional(),
     /** Persisted model-usage skill records, bounded for the Log; absent on older rows. */
     skillFragments: usageFragmentsSchema.max(AGENT_ACTIVITY_LIMITS.skillFragments).optional(),
     /** Skill items not shown by the bounded list, including cut aggregate counts. */

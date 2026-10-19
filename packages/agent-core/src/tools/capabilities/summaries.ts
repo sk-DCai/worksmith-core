@@ -35,6 +35,7 @@ import {
   scopeGrantExpression,
 } from './argument-scope.js';
 import { type CapabilityCatalog, findCapability } from './capability-catalog.js';
+import { connectedOperationSummary } from './operation-summary.js';
 import { CAPABILITY_EXECUTE_PERMISSION_KEY } from './permission-keys.js';
 
 /**
@@ -82,7 +83,7 @@ export function summarizeCapabilityExecution(
   /**
    * The ACCOUNT this run's calls reach for this capability, when the run froze
    * one (L6 F8). Named on the card because a workspace can hold a work mailbox
-   * and a personal one: "Let the agent use Send email in Connected apps?" is a
+   * and a personal one: "Let the bot use Send email in Connected apps?" is a
    * question the person cannot answer without knowing which of the two it is
    * about — the F-11 shape (a card describing the wrong act) pointed at an
    * account instead of a file. Absent leaves the copy exactly as W3 shipped it.
@@ -100,7 +101,7 @@ export function summarizeCapabilityExecution(
     // regardless is the F-11 mistake pointed the other way.
     const attempted = echoToolArgument(source.capability, MAX_ECHOED_NAME_CHARS);
     return {
-      question: `The agent tried to use ${attempted === null ? 'a capability' : `“${attempted}”`}, which no connected app offers. Let it keep going?`,
+      question: `The bot tried to use ${attempted === null ? 'a capability' : `“${attempted}”`}, which no connected app offers. Let it keep going?`,
       redactedArgs: attempted === null ? {} : { capability: attempted },
       riskProfile: 'high',
       target: source.capability === undefined ? undefined : String(source.capability),
@@ -120,6 +121,7 @@ export function summarizeCapabilityExecution(
   );
   const app = account === null ? sourceName : `${sourceName} (${account})`;
   const scope = capabilityArgumentScope(source.arguments);
+  const operation = connectedOperationSummary(descriptor.capability, source.arguments);
   return {
     // The SCOPE is named on the card, and that is not decoration (A2). A
     // standing answer here is remembered as a pattern over this argument, so a
@@ -129,18 +131,27 @@ export function summarizeCapabilityExecution(
     // disk. Where the call cannot be scoped the sentence is exactly the one W3
     // shipped, so nothing changed for the calls this does not apply to.
     question:
-      scope === null
-        ? `Let the agent use “${title}” in ${app}? What that app does with it cannot be checked from here.`
-        : `Let the agent use “${title}” in ${app}, with ${scope.argument} set to ${scope.value}? Always allow would remember ${rememberedAs(scope)}, and what that app does with it cannot be checked from here.`,
+      operation !== null
+        ? `${operation} Allow this bot to continue?`
+        : scope === null
+          ? `Let the bot use “${title}” in ${app}? What that app does with it cannot be checked from here.`
+          : `Let the bot use “${title}” in ${app}, with ${scope.argument} set to ${scope.value}? Always allow would remember ${rememberedAs(scope)}, and what that app does with it cannot be checked from here.`,
     // The IDENTITY, not the arguments — with the ONE argument the answer is
     // remembered against as the stated exception. A capability's other
     // arguments are whatever the app declared (free text, a whole document,
     // someone's address) and the card is a consent surface, not a payload
     // viewer.
     redactedArgs:
-      scope === null
-        ? { capability: descriptor.capability, app }
-        : { capability: descriptor.capability, app, scope: `${scope.argument}=${scope.value}` },
+      operation !== null
+        ? {
+            capability: descriptor.capability,
+            app,
+            operation,
+            ...(scope ? { scope: `${scope.argument}=${scope.value}` } : {}),
+          }
+        : scope === null
+          ? { capability: descriptor.capability, app }
+          : { capability: descriptor.capability, app, scope: `${scope.argument}=${scope.value}` },
     riskProfile: 'high',
     // The declared key is already `capability.execute`; stating it again here
     // would imply this call reclassified, which only a disk-truth probe ever
@@ -167,7 +178,7 @@ function coerceCapabilityInput(input: unknown): CapabilityExecutionSummaryInput 
  * The card for searching the catalog. Reaches nothing and changes nothing, so
  * the compiled ruleset allows it and this is never rendered in practice — it
  * exists because a gated tool without a summary would fall back to the
- * runtime's generic "Allow the agent to continue with this step?", which says
+ * runtime's generic "Allow the bot to continue with this step?", which says
  * less than nothing.
  */
 export function summarizeCapabilitySearch(input: unknown): ToolSummary {
@@ -179,8 +190,8 @@ export function summarizeCapabilitySearch(input: unknown): ToolSummary {
   return {
     question:
       query === null
-        ? 'Look through the apps this agent is connected to?'
-        : `Look through the apps this agent is connected to for “${query}”?`,
+        ? 'Look through the apps this bot is connected to?'
+        : `Look through the apps this bot is connected to for “${query}”?`,
     redactedArgs: query === null ? {} : { query },
     riskProfile: 'low',
     target: CAPABILITY_SEARCH_TARGET,

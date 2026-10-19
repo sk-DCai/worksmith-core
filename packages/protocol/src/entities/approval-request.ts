@@ -89,6 +89,8 @@ export const approvalInboxItemSchema = z
     agentId: idSchema,
     /** Transcript conversation this approval must be rendered within. */
     conversationId: idSchema.optional(),
+    /** Additional conversations allowed to show this SAME receiving-run request. */
+    originConversationIds: z.array(idSchema).max(16).optional(),
     toolName: z.string().min(1).max(128),
     permissionKey: z.string().min(1).max(128),
     riskProfile: riskProfileSchema,

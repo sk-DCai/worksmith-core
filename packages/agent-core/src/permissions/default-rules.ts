@@ -214,6 +214,12 @@ export function compileDefaultsLayer(tier: PermissionTier): PermissionRule[] {
     // own media providers, so it asks — and says so here rather than riding
     // the evaluator's fallthrough (deep-review S3).
     {
+      id: builtinRuleId('defaults', 'media.image'),
+      permission: 'media.image',
+      pattern: '**',
+      action: 'ask',
+    },
+    {
       id: builtinRuleId('defaults', 'media.generate'),
       permission: 'media.generate',
       pattern: '**',

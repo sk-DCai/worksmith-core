@@ -17,6 +17,7 @@ export {
 } from './file-name-label.js';
 export * from './ipc/index.js';
 export * from './jobs/effect-key-encoding.js';
+export { mediaVideoDefaults } from './media-video-defaults.js';
 export * from './providers/index.js';
 export * from './runtime/index.js';
 export { cutToWholeCharacters } from './text-cut.js';

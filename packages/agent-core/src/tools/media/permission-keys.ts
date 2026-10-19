@@ -12,16 +12,17 @@
 // workspace peer leaves nothing), a generation leaves the workspace and spends
 // money the moment it runs, so it takes the evaluator's fail-closed fallthrough
 // like `shell.run` and `capability.execute` do. The full-access tier broadens
-// it with the same keys it broadens those (compile-ruleset.ts), and it is
-// listed in NON_GRANTABLE_PERMISSION_KEYS: none of the durable grant
-// categories describes it (they name files and commands), so an "Always allow"
-// there would mint a row claiming consent about a folder. A standing policy
-// for media belongs to a future rules surface, not to a mislabelled grant.
+// it with the same keys it broadens other paid tools. Pictures have a separate,
+// rememberable key and exact modality target; all credit and dispatch safeguards
+// still apply after the permission gate.
 
 /** Media generation keys; music approvals are separate from image and speech. */
-export type MediaPermissionKey = 'media.generate' | 'media.music' | 'media.edit';
+export type MediaPermissionKey = 'media.image' | 'media.generate' | 'media.music' | 'media.edit';
 
-/** The existing image and speech generation key. */
+/** Picture consent is remembered per bot without widening video, speech or music. */
+export const IMAGE_GENERATE_PERMISSION_KEY: MediaPermissionKey = 'media.image';
+
+/** Video and speech generation continue to ask per call. */
 export const MEDIA_GENERATE_PERMISSION_KEY: MediaPermissionKey = 'media.generate';
 
 /** The tool ids the model calls and every registration site keys on. */

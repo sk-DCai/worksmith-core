@@ -68,8 +68,8 @@ describe('compileRulesetForAgent', () => {
       {
         name: 'default / ask-before-changes',
         input: baseline,
-        byteLength: 3280,
-        sha256: 'fe56f0b19a82dd7d3ba7c782fdd4107e16b31a5612f35c0a7fd88c1be86ffb03',
+        byteLength: 3375,
+        sha256: 'b36e88bdc873af7329a23111bc89c01e8093cb20ba1c04ff36f6c0f7327842d8',
       },
       {
         name: 'auto-review / approve-in-granted',
@@ -79,8 +79,8 @@ describe('compileRulesetForAgent', () => {
           permissionTier: 'auto-review',
           folderGrants: [{ id: 'folder-auto', path: '/sample/auto', read: true, write: true }],
         }),
-        byteLength: 3399,
-        sha256: '0416072db3551f99620b86b57071b53780b0048c329b8871aea6c479b1987d48',
+        byteLength: 3494,
+        sha256: '8820b2bbe61411f954d9798c46e8f4b758300e40f240e0d468b2474340ac96d2',
       },
       {
         name: 'full-access / full-access',
@@ -112,16 +112,21 @@ describe('compileRulesetForAgent', () => {
           capabilityToolDecisions: [{ toolSlug: 'SAMPLE_SEND', mode: 'deny' }],
           hardlineWritePatterns: ['/sample/private/**'],
         }),
-        byteLength: 7476,
-        sha256: '53318a4e41376a008449c9a86e27ba9a4129c7900e9cfab1f83c340930414bb9',
+        byteLength: 7784,
+        sha256: 'e36cebe5ef8ca9da827efd47afb7a905339f5b8dd94e247ae3c266d20ea91655',
       },
     ];
 
-    for (const { name, input, byteLength, sha256 } of cases) {
-      const bytes = Buffer.from(JSON.stringify(compileRulesetForAgent(input)), 'utf8');
-      expect(bytes.length, name).toBe(byteLength);
-      expect(createHash('sha256').update(bytes).digest('hex'), name).toBe(sha256);
-    }
+    expect(
+      cases.map(({ name, input }) => {
+        const bytes = Buffer.from(JSON.stringify(compileRulesetForAgent(input)), 'utf8');
+        return {
+          name,
+          byteLength: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      })
+    ).toEqual(cases.map(({ name, byteLength, sha256 }) => ({ name, byteLength, sha256 })));
   });
 
   it('emits the enforced layer order with built-in defaults (fs.read allow, doom_loop ask)', () => {
