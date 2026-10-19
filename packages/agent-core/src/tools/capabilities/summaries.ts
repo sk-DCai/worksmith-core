@@ -82,7 +82,7 @@ export function summarizeCapabilityExecution(
   /**
    * The ACCOUNT this run's calls reach for this capability, when the run froze
    * one (L6 F8). Named on the card because a workspace can hold a work mailbox
-   * and a personal one: "Let the agent use Send email in Connected apps?" is a
+   * and a personal one: "Let the bot use Send email in Connected apps?" is a
    * question the person cannot answer without knowing which of the two it is
    * about — the F-11 shape (a card describing the wrong act) pointed at an
    * account instead of a file. Absent leaves the copy exactly as W3 shipped it.
@@ -100,7 +100,7 @@ export function summarizeCapabilityExecution(
     // regardless is the F-11 mistake pointed the other way.
     const attempted = echoToolArgument(source.capability, MAX_ECHOED_NAME_CHARS);
     return {
-      question: `The agent tried to use ${attempted === null ? 'a capability' : `“${attempted}”`}, which no connected app offers. Let it keep going?`,
+      question: `The bot tried to use ${attempted === null ? 'a capability' : `“${attempted}”`}, which no connected app offers. Let it keep going?`,
       redactedArgs: attempted === null ? {} : { capability: attempted },
       riskProfile: 'high',
       target: source.capability === undefined ? undefined : String(source.capability),
@@ -130,8 +130,8 @@ export function summarizeCapabilityExecution(
     // shipped, so nothing changed for the calls this does not apply to.
     question:
       scope === null
-        ? `Let the agent use “${title}” in ${app}? What that app does with it cannot be checked from here.`
-        : `Let the agent use “${title}” in ${app}, with ${scope.argument} set to ${scope.value}? Always allow would remember ${rememberedAs(scope)}, and what that app does with it cannot be checked from here.`,
+        ? `Let the bot use “${title}” in ${app}? What that app does with it cannot be checked from here.`
+        : `Let the bot use “${title}” in ${app}, with ${scope.argument} set to ${scope.value}? Always allow would remember ${rememberedAs(scope)}, and what that app does with it cannot be checked from here.`,
     // The IDENTITY, not the arguments — with the ONE argument the answer is
     // remembered against as the stated exception. A capability's other
     // arguments are whatever the app declared (free text, a whole document,
@@ -179,8 +179,8 @@ export function summarizeCapabilitySearch(input: unknown): ToolSummary {
   return {
     question:
       query === null
-        ? 'Look through the apps this agent is connected to?'
-        : `Look through the apps this agent is connected to for “${query}”?`,
+        ? 'Look through the apps this bot is connected to?'
+        : `Look through the apps this bot is connected to for “${query}”?`,
     redactedArgs: query === null ? {} : { query },
     riskProfile: 'low',
     target: CAPABILITY_SEARCH_TARGET,

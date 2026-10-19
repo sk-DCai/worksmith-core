@@ -39,7 +39,7 @@ describe('summarizeWebFetch — the approval card', () => {
     // A refused URL is refused whatever the user says (F-12). The card says so
     // rather than asking permission for something that cannot happen.
     const summary = summarizeWebFetch({ url: 'http://169.254.169.254/latest/meta-data/' });
-    expect(summary.question).toMatch(/not one this agent may open|cannot/i);
+    expect(summary.question).toMatch(/not one this bot may open|cannot/i);
   });
 
   it('does not throw on odd input', () => {
@@ -71,7 +71,7 @@ describe('the fetch card in plain words', () => {
     const summary = summarizeWebFetch({ url: 'http://169.254.169.254/latest/meta-data' });
 
     expect(summary.question).not.toContain('/latest/meta-data');
-    expect(summary.question).toContain('not one this agent may open');
+    expect(summary.question).toContain('not one this bot may open');
   });
 
   it('says “an unnamed address” when the refused string has no host to name', () => {

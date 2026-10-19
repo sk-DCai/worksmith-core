@@ -212,8 +212,8 @@ function summarizeConfigureSelf(input: unknown, current: ConfigureSelfProfile | 
   }
   return {
     question: persona
-      ? 'Let this agent rewrite its own instructions? It follows them in every later conversation.'
-      : 'Let this agent change its own name or description?',
+      ? 'Let this bot rewrite its own instructions? It follows them in every later conversation.'
+      : 'Let this bot change its own name or description?',
     redactedArgs,
     ...(persona
       ? {

@@ -52,8 +52,8 @@ function summarizeHandoverRead(input: unknown) {
   return {
     question:
       version === undefined
-        ? 'Let this agent read a file another agent handed over to it?'
-        : `Let this agent read version ${version.version} of a file another agent handed over to it?`,
+        ? 'Let this bot read a file another bot handed over to it?'
+        : `Let this bot read version ${version.version} of a file another bot handed over to it?`,
     redactedArgs:
       version === undefined ? {} : { artifactId: version.artifactId, version: version.version },
     // Reads bytes the producer already shared with exactly this agent, and

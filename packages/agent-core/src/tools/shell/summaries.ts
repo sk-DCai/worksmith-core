@@ -83,7 +83,7 @@ export function summarizeShellRun(input: unknown, homeDir?: string): ToolSummary
   // they answer is the F-11 mistake pointed the other way.
   const attempted = echoToolArgument(attemptedLine(source), MAX_ECHOED_COMMAND_CHARS);
   return {
-    question: `The agent tried to run something in ${folderName(source.path)} that is not one this agent may run. Let it keep going?`,
+    question: `The bot tried to run something in ${folderName(source.path)} that is not one this bot may run. Let it keep going?`,
     redactedArgs: { path: folder, ...(attempted === null ? {} : { command: attempted }) },
     riskProfile: 'high',
   };

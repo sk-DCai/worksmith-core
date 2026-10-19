@@ -202,7 +202,7 @@ function summarizeInspect(input: unknown, ctx: InspectToolContext) {
   const target = parsed.success ? targetOf(parsed.data) : null;
   if (target?.kind === 'artifact') {
     return {
-      question: `Let this agent look at version ${target.version} of one of its files?`,
+      question: `Let this bot look at version ${target.version} of one of its files?`,
       redactedArgs: { artifactId: target.artifactId, version: target.version },
       riskProfile: 'low' as const,
       permissionKey: ARTIFACT_READ_PERMISSION_KEY,

@@ -104,13 +104,13 @@ export function buildTaskRelayTools(ctx: TaskRelayToolContext): ToolSet {
     [TASK_STATUS_TOOL_NAME]: gated(
       status,
       'task.status',
-      'Allow the agent to check on a task?',
+      'Allow the bot to check on a task?',
       () => ({})
     ),
     [TASK_MESSAGE_TOOL_NAME]: gated(
       message,
       'task.message',
-      'Allow the agent to send instructions to a task?',
+      'Allow the bot to send instructions to a task?',
       (input) => ({
         message:
           (messageInput.safeParse(input).success
@@ -118,7 +118,7 @@ export function buildTaskRelayTools(ctx: TaskRelayToolContext): ToolSet {
             : null) ?? 'Instructions',
       })
     ),
-    [TASK_STOP_TOOL_NAME]: gated(stop, 'task.stop', 'Allow the agent to stop a task?', (input) => ({
+    [TASK_STOP_TOOL_NAME]: gated(stop, 'task.stop', 'Allow the bot to stop a task?', (input) => ({
       reason:
         (stopInput.safeParse(input).success
           ? echoToolArgument(stopInput.parse(input).reason, 160)

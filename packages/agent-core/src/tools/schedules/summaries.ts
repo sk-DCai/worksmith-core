@@ -144,8 +144,8 @@ export function summarizeScheduleCreate(
     return {
       question:
         title === null
-          ? `Let this agent set a one-time reminder for ${moment}?`
-          : `Let this agent set a one-time reminder, “${title}”, for ${moment}?`,
+          ? `Let this bot set a one-time reminder for ${moment}?`
+          : `Let this bot set a one-time reminder, “${title}”, for ${moment}?`,
       redactedArgs: {
         ...(title === null ? {} : { routine: title }),
         when: withZone(moment, timeZone, defaultTimeZone),
@@ -157,8 +157,8 @@ export function summarizeScheduleCreate(
   return {
     question:
       title === null
-        ? 'Let this agent set up a routine for itself? It will run on its own, on a repeating timetable, with nobody watching.'
-        : `Let this agent set up the routine “${title}” for itself? It will run on its own, on a repeating timetable, with nobody watching.`,
+        ? 'Let this bot set up a routine for itself? It will run on its own, on a repeating timetable, with nobody watching.'
+        : `Let this bot set up the routine “${title}” for itself? It will run on its own, on a repeating timetable, with nobody watching.`,
     // Name and cadence, never the prompt. See the head-of-file note. The
     // cadence is `describeCadence`'s sentence, the same one the routine's own
     // row will read back — the card used to print the expression (WS-15).
@@ -181,7 +181,7 @@ export function summarizeScheduleCreate(
  */
 export function summarizeScheduleList(): ToolSummary {
   return {
-    question: 'Let this agent look at the routines it already has?',
+    question: 'Let this bot look at the routines it already has?',
     redactedArgs: {},
     riskProfile: 'low',
     target: SCHEDULE_LIST_TARGET,
@@ -320,8 +320,8 @@ export function summarizeScheduleUpdate(
   return {
     question:
       currentTitle === null
-        ? 'Let this agent change one of its own routines? Only what is shown here changes — it stays the same routine, and its past work is kept.'
-        : `Let this agent change its routine “${currentTitle}”? Only what is shown here changes — it stays the same routine, and its past work is kept.`,
+        ? 'Let this bot change one of its own routines? Only what is shown here changes — it stays the same routine, and its past work is kept.'
+        : `Let this bot change its routine “${currentTitle}”? Only what is shown here changes — it stays the same routine, and its past work is kept.`,
     // The routine's ID is deliberately absent: it was rendered as a row labelled
     // "Routine" carrying a hash, which is the opposite of naming the thing
     // (DS-05). The question above names it; the target below addresses it.
@@ -373,8 +373,8 @@ export function summarizeScheduleSetEnabled(
   return {
     question:
       title === null
-        ? `Let this agent ${act} one of its own routines?`
-        : `Let this agent ${act} its routine “${title}”?`,
+        ? `Let this bot ${act} one of its own routines?`
+        : `Let this bot ${act} its routine “${title}”?`,
     redactedArgs: {},
     riskProfile: 'medium',
     target: id === null ? undefined : scheduleTarget(id),
@@ -398,8 +398,8 @@ export function summarizeScheduleDelete(input: unknown, current: ScheduleDef | n
   return {
     question:
       title === null
-        ? 'Let this agent delete one of its own routines? The routine stops for good; past results are kept.'
-        : `Let this agent delete its routine “${title}”? The routine stops for good; past results are kept.`,
+        ? 'Let this bot delete one of its own routines? The routine stops for good; past results are kept.'
+        : `Let this bot delete its routine “${title}”? The routine stops for good; past results are kept.`,
     // The question is the whole card. A row repeating the title would be noise,
     // and the row that used to carry the id was a hash nobody can act on.
     redactedArgs: {},

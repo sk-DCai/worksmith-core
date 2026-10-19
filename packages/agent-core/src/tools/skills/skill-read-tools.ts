@@ -42,7 +42,7 @@ function summarizeSkillRead(input: unknown): ToolSummary {
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>).name : null;
   const shown = typeof name === 'string' && SKILL_NAME.test(name) ? name : null;
   return {
-    question: 'Let this agent read one of the skills attached to it?',
+    question: 'Let this bot read one of the skills attached to it?',
     redactedArgs: shown === null ? {} : { name: shown },
     riskProfile: 'low',
     target: SKILL_READ_TARGET,

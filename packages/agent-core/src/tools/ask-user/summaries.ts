@@ -45,8 +45,8 @@ export function summarizeAskUser(input: unknown): ToolSummary {
   return {
     question:
       optionCount === null
-        ? 'Let this agent ask you a question with clickable choices?'
-        : `Let this agent ask you a question with ${optionCount} clickable choices?`,
+        ? 'Let this bot ask you a question with clickable choices?'
+        : `Let this bot ask you a question with ${optionCount} clickable choices?`,
     // A count, never the words. See the head-of-file note.
     redactedArgs: optionCount === null ? {} : { options: optionCount },
     riskProfile: 'low',

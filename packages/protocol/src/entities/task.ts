@@ -91,7 +91,7 @@ const TASK_ORIGIN_LABELS: Readonly<Record<TaskOrigin, string>> = {
   chat: 'Chat',
   schedule: 'Scheduled',
   trigger: 'Triggered',
-  agent: 'From another agent',
+  agent: 'From another bot',
   channel: 'From a channel',
   delegated: 'Delegated task',
 };
@@ -110,7 +110,7 @@ const TASK_ORIGIN_PHRASES: Readonly<Record<TaskOrigin, string>> = {
   chat: 'started from a chat',
   schedule: 'started by a schedule',
   trigger: 'started by a trigger',
-  agent: 'started by another agent',
+  agent: 'started by another bot',
   channel: 'started from a channel',
   delegated: 'started as delegated work',
 };
