@@ -173,3 +173,10 @@ describe('chatScopedGrantExpressible', () => {
     expect(chatScopedGrantExpressible(key)).toBe(false);
   });
 });
+
+it('allows remembering pictures per bot while other paid media stay per call', () => {
+  expect(standingGrantExpressible('media.image')).toBe(true);
+  expect(chatScopedGrantExpressible('media.image')).toBe(false);
+  expect(standingGrantExpressible('media.generate')).toBe(false);
+  expect(standingGrantExpressible('media.music')).toBe(false);
+});
