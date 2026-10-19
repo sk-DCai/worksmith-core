@@ -6,6 +6,7 @@ import {
   accountUsageRequestSchema,
 } from '../entities/account-usage.js';
 import { managedCatalogueSchema } from '../entities/managed-catalogue.js';
+import { taskUsageRequestSchema, taskUsageSchema } from '../entities/task-usage.js';
 import { defineChannel } from './channel.js';
 export const accountChannels = {
   get: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
@@ -15,6 +16,10 @@ export const accountChannels = {
   usage: defineChannel({
     request: accountUsageRequestSchema,
     response: accountUsagePageSchema.nullable(),
+  }),
+  taskUsage: defineChannel({
+    request: taskUsageRequestSchema,
+    response: taskUsageSchema.nullable(),
   }),
   signIn: defineChannel({ request: z.undefined(), response: accountSessionSchema }),
   signOut: defineChannel({ request: z.undefined(), response: accountSessionSchema }),

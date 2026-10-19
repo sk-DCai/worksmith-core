@@ -118,10 +118,21 @@ describe('dedicated bounded shadow credit contract', () => {
     expect(
       accountUsageAttemptSchema.safeParse({ ...row(), modelId: 'another-model' }).success
     ).toBe(false);
-    expect(accountUsageAttemptSchema.safeParse({ ...row(), state: 'unknown' }).success).toBe(false);
+    // A failed download/stream can still carry the provider's final bill.
+    expect(accountUsageAttemptSchema.safeParse({ ...row(), state: 'unknown' }).success).toBe(true);
+    expect(
+      accountUsageAttemptSchema.safeParse({
+        ...row(),
+        state: 'unknown',
+        accountingStatus: 'outcome-unknown',
+      }).success
+    ).toBe(false);
   });
   it('requires unique ordered IDs, advancing cursor and the exact requested interval', () => {
     expect(accountUsagePageSchema.parse(page()).attempts).toHaveLength(1);
+    expect(
+      accountUsageReadSchema.safeParse({ request: { includeTotals: true }, page: page() }).success
+    ).toBe(false);
     expect(
       accountUsagePageSchema.safeParse({ ...page(), attempts: [row('b'), row('a')] }).success
     ).toBe(false);

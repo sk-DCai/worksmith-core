@@ -3,6 +3,7 @@ import { runtimeIdSchema } from '../runtime/limits.js';
 import { isoTimestampSchema } from './common.js';
 import { tokenPriceScopeSchema } from './managed-catalogue.js';
 import { gatewayPricingSchema, managedModelKindSchema } from './managed-kinds.js';
+import { creditUsageTotalsSchema } from './task-usage.js';
 
 const money = z.number().int().nonnegative().safe();
 // Runtime IDs are ASCII: this matches SQLite BINARY order without browser/Node APIs.
@@ -153,9 +154,11 @@ export const accountUsageAttemptSchema = z
               row.accountingStatus !== 'refused' ||
               row.chargedMicrocents !== 0
             : row.state === 'unknown'
-              ? row.costBasis !== 'reserve' ||
-                row.accountingStatus !== 'outcome-unknown' ||
-                row.chargedMicrocents !== row.reserveMicrocents
+              ? row.costBasis === 'measured'
+                ? row.accountingStatus !== 'measured'
+                : row.costBasis !== 'reserve' ||
+                  !['outcome-unknown', 'accounting-unavailable'].includes(row.accountingStatus) ||
+                  row.chargedMicrocents !== row.reserveMicrocents
               : row.costBasis === 'measured'
                 ? row.accountingStatus !== 'measured'
                 : row.costBasis !== 'reserve' ||
@@ -178,6 +181,8 @@ export const accountUsageRequestSchema = z
     until: isoTimestampSchema.optional(),
     limit: z.number().int().min(1).max(200).optional(),
     cursor: runtimeIdSchema.optional(),
+    /** Opt in so older strict v1 consumers continue to receive their original envelope. */
+    includeTotals: z.literal(true).optional(),
   })
   .strict()
   .superRefine((query, context) => {
@@ -202,6 +207,8 @@ export const accountUsagePageSchema = z
     until: isoTimestampSchema,
     nextCursor: runtimeIdSchema.nullable(),
     attempts: z.array(accountUsageAttemptSchema).max(200),
+    /** All metered attempts in this interval, independent of the page cursor. */
+    totals: creditUsageTotalsSchema.optional(),
   })
   .strict()
   .superRefine((page, context) => {
@@ -232,6 +239,7 @@ export const accountUsageReadSchema = z
     if (
       (request.since && request.since !== page.since) ||
       (request.until && request.until !== page.until) ||
+      (request.includeTotals === true && page.totals === undefined) ||
       page.attempts.length > (request.limit ?? 100) ||
       (request.cursor &&
         page.attempts.some((row) => !after(row.attemptId, request.cursor as string)))

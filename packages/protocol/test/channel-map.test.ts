@@ -121,9 +121,18 @@ describe('channelMap.models', () => {
 });
 
 describe('channelMap.account', () => {
-  it('preserves session/catalogue methods and registers the two dedicated credit reads', () => {
+  it('preserves session/catalogue methods and registers the dedicated credit reads', () => {
     expect(Object.keys(channelMap.account).sort()).toEqual(
-      ['get', 'catalogue', 'signIn', 'signOut', 'withdrawSignIn', 'credit', 'usage'].sort()
+      [
+        'get',
+        'catalogue',
+        'signIn',
+        'signOut',
+        'withdrawSignIn',
+        'credit',
+        'usage',
+        'taskUsage',
+      ].sort()
     );
     for (const channel of Object.values(channelMap.account)) expect(channel.kind).toBe('invoke');
   });
