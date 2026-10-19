@@ -18,19 +18,13 @@ import {
  * say *why* it cannot show a file, and `internal_boundary_error` says nothing.
  */
 
-/**
- * The preview ceiling: 256 KiB of FILE bytes.
- *
- * Chosen against the transport, not invented: a public response is capped at
- * `RUNTIME_LIMITS.responseBytes` (512 KiB) after JSON encoding. 256 KiB of raw
- * bytes is ~350 KB once base64-encoded, which still leaves headroom for the
- * envelope; it is also comfortably more than any spreadsheet a run writes
- * through `fs.write` (whose own tool input caps at 1 MB of text). A file past
- * the ceiling is REFUSED with `too_large` and its real size, never streamed
- * into the renderer and never silently truncated into a half-sheet the user
- * would read as the whole file.
+/** Inline text/base64 ceiling, sized to fit the 512 KiB JSON transport cap.
+ * Production bitmap, audio and video previews use URLs with independent limits.
  */
 export const ARTIFACT_PREVIEW_MAX_BYTES = 256 * 1024;
+/** Media travels over a range-capable URL, never as large IPC/base64 payloads. */
+export const ARTIFACT_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+export const ARTIFACT_MEDIA_MAX_BYTES = 512 * 1024 * 1024;
 
 /**
  * Base64 grows 3 bytes into 4 characters, so this is the widest `content` a
@@ -58,13 +52,16 @@ export const artifactReadRequestSchema = z
  * bytes, used only for the image kinds the panel renders as a `data:` URL
  * (index.html's CSP allows `img-src data:`). Nothing is ever executed.
  *
- * `document` is the third family and it carries NO bytes at all — the file is
+ * `url` is a main-issued, range-capable worksmith-attachment: URL for bitmap,
+ * audio and video players. It carries no file bytes over IPC.
+ *
+ * `document` is the parsed family and it carries NO bytes at all — the file is
  * parsed in main and only the bounded projection in `artifact-document.ts`
  * crosses. It appears here so one policy table can answer "how is this path
  * read" for every extension the panel understands; the `ready` arm below is not
  * where a document lands.
  */
-export const artifactPreviewEncodingSchema = z.enum(['utf8', 'base64', 'document']);
+export const artifactPreviewEncodingSchema = z.enum(['utf8', 'base64', 'document', 'url']);
 export type ArtifactPreviewEncoding = z.infer<typeof artifactPreviewEncodingSchema>;
 
 /**
@@ -109,10 +106,10 @@ export const artifactContentSchema = z.discriminatedUnion('status', [
       /** The footprint target, verbatim — never the canonical on-disk path. */
       target: artifactTargetSchema,
       encoding: artifactPreviewEncodingSchema,
-      /** Best-known MIME type, for the `data:` URL an image preview builds. */
+      /** MIME type for a bitmap or audio/video player. */
       mediaType: z.string().min(1).max(255).nullable(),
       /** Size of the FILE in bytes (not of `content`). */
-      byteLength: nonnegativeSafeIntegerSchema.max(ARTIFACT_PREVIEW_MAX_BYTES),
+      byteLength: nonnegativeSafeIntegerSchema.max(ARTIFACT_MEDIA_MAX_BYTES),
       content: z.string().max(ARTIFACT_PREVIEW_MAX_CONTENT_CHARS),
       /**
        * The identity of these exact bytes, as the write precondition compares
@@ -322,21 +319,33 @@ export function artifactPreviewMediaFor(path: string): ArtifactPreviewMedia | nu
   if (text !== undefined) return { encoding: 'utf8', mediaType: text };
   const image = IMAGE_MEDIA_TYPES[extension];
   if (image !== undefined) return { encoding: 'base64', mediaType: image };
+  const playable: Readonly<Record<string, string>> = {
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    m4a: 'audio/mp4',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+  };
+  if (playable[extension]) return { encoding: 'url', mediaType: playable[extension] as string };
   const document = DOCUMENT_MEDIA_TYPES[extension];
   if (document !== undefined) return { encoding: 'document', mediaType: document };
   return null;
 }
 
 /**
- * The byte ceiling that applies to THIS path — the document ceiling for a
- * parsed format, the transport ceiling for everything else.
+ * The file ceiling for this format: bounded projections for documents, small
+ * inline text, and larger streamed media with no increase to the IPC cap.
  *
  * Exported so the relay and its tests read the same number the schema does. A
  * second copy of "how big may this be" is how a channel ends up refusing a file
  * its own schema would have accepted.
  */
 export function artifactReadLimitFor(path: string): number {
-  return artifactPreviewMediaFor(path)?.encoding === 'document'
-    ? ARTIFACT_DOCUMENT_MAX_BYTES
-    : ARTIFACT_PREVIEW_MAX_BYTES;
+  const media = artifactPreviewMediaFor(path);
+  if (media?.encoding === 'document') return ARTIFACT_DOCUMENT_MAX_BYTES;
+  if (media?.encoding === 'base64') return ARTIFACT_IMAGE_MAX_BYTES;
+  if (media?.encoding === 'url') return ARTIFACT_MEDIA_MAX_BYTES;
+  return ARTIFACT_PREVIEW_MAX_BYTES;
 }

@@ -51,7 +51,6 @@ type MediaEditResult =
   | {
       readonly ok: true;
       readonly artifactId: string;
-      readonly messageId: string;
       readonly mimeType: 'video/mp4' | 'audio/mpeg';
       readonly path: string;
     }
@@ -81,12 +80,12 @@ export function buildMediaEditingTools(port: MediaEditingPort): ToolSet {
     [
       'trim_media',
       trimMediaSchema,
-      'Trim an owned audio or video attachment to startSeconds and durationSeconds. Saves a new MP3 or MP4 attachment. Local and free.',
+      'Trim an owned audio or video attachment to startSeconds and durationSeconds. Saves a new MP3 or MP4 output. Local and free.',
     ],
     [
       'join_media',
       joinMediaSchema,
-      'Join owned clips in order. All must be audio, or all video. Video is fitted to 1280×720 with sound preserved (silent clips get silence). Saves a new attachment. Local and free.',
+      'Join owned clips in order. All must be audio, or all video. Video is fitted to 1280×720 with sound preserved (silent clips get silence). Saves a new output. Local and free.',
     ],
     [
       'images_to_video',
