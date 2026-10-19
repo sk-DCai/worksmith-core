@@ -90,7 +90,7 @@ export function buildDurableDelegationTools(ctx: DurableDelegationToolContext): 
         const preview =
           (parsed.success ? echoToolArgument(parsed.data.brief, 160) : null) ?? 'Delegated work';
         return {
-          question: 'Allow the agent to start a task agent?',
+          question: 'Allow the bot to start a task bot?',
           redactedArgs: { task: preview },
           riskProfile: 'medium',
           target: DELEGATION_PERMISSION_TARGET,

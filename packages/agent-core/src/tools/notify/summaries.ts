@@ -40,7 +40,7 @@ export function summarizeUserNotification(input: unknown): ToolSummary {
   const source = coerceUserNotificationInput(input);
   const body = echoToolArgument(source.body, MAX_ECHOED_BODY_CHARS);
   return {
-    question: 'Let this agent show you a system notification?',
+    question: 'Let this bot show you a system notification?',
     redactedArgs: body === null ? {} : { body },
     riskProfile: 'low',
     target: NOTIFY_USER_TARGET,

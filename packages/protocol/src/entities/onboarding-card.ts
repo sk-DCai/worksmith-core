@@ -348,12 +348,12 @@ export const ONBOARDING_REFUSAL_TEXT: Readonly<
   Record<OnboardingRefusalReason | 'not_saved', string>
 > = {
   unknown_action: "That choice isn't available any more.",
-  agent_not_found: "This agent isn't here any more, so nothing was changed.",
+  agent_not_found: "This bot isn't here any more, so nothing was changed.",
   card_not_open: "This question isn't open any more, so nothing was changed.",
   card_answered: 'This question was already answered another way.',
   instructions_full:
-    "Its instructions are at their 2,000-character limit, so the tone wasn't added. Shorten them in the agent's settings, or choose Skip.",
-  not_offered: "Full access isn't offered for this agent, so nothing was changed.",
+    "Its instructions are at their 2,000-character limit, so the tone wasn't added. Shorten them in the bot's settings, or choose Skip.",
+  not_offered: "Full access isn't offered for this bot, so nothing was changed.",
   kind_unavailable:
     "That kind couldn't be set up just now, so nothing was changed. Try again, or choose Something else.",
   not_saved: "That didn't save. Try again.",

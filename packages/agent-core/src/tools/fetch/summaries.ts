@@ -82,7 +82,7 @@ export function summarizeWebFetch(input: unknown): ToolSummary {
   const attempted = echoToolArgument(attemptedUrl(source), MAX_ECHOED_URL_CHARS);
   const subject = attemptedSite(attempted);
   return {
-    question: `The agent tried to open ${subject}, which is not one this agent may open. Let it keep going?`,
+    question: `The bot tried to open ${subject}, which is not one this bot may open. Let it keep going?`,
     redactedArgs: attempted === null ? {} : { url: attempted },
     riskProfile: 'high' as RiskProfile,
     target: attempted ?? UNKNOWN_SITE,

@@ -93,8 +93,8 @@ export function summarizeAgentMessage(input: unknown): ToolSummary {
   const recipient = echoedRecipient(source.toAgent);
   const question =
     recipient === null
-      ? 'Let this agent send a message to another agent? The other agent will start working on it.'
-      : `Let this agent send a message to “${recipient}”? ${recipient} will start working on it.`;
+      ? 'Let this bot send a message to another bot? The other bot will start working on it.'
+      : `Let this bot send a message to “${recipient}”? ${recipient} will start working on it.`;
   return {
     question,
     // The recipient, never the body. See the head-of-file note.

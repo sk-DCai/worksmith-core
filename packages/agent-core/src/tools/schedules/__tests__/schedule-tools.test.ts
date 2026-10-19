@@ -532,7 +532,7 @@ describe('one-off routines', () => {
     });
 
     expect(summary?.question).toBe(
-      'Let this agent set a one-time reminder, “Drink water”, for 7:45 PM today?'
+      'Let this bot set a one-time reminder, “Drink water”, for 7:45 PM today?'
     );
     expect(summary?.redactedArgs).toMatchObject({ when: '7:45 PM today' });
   });
@@ -580,7 +580,7 @@ describe('one-off routines', () => {
     // "One of its own routines" left the reader approving a deletion they had
     // no way to identify.
     expect(summary?.question).toBe(
-      'Let this agent delete its routine “Water reminder”? The routine stops for good; past results are kept.'
+      'Let this bot delete its routine “Water reminder”? The routine stops for good; past results are kept.'
     );
     // The question is the whole card: a row repeating the name would be noise
     // and a row carrying the id would be a hash nobody can act on.
@@ -594,16 +594,16 @@ describe('one-off routines', () => {
       getGatedToolMetadata(tools.set_schedule_enabled)?.summarize(input);
 
     expect(card({ scheduleId: 'schedule-water', enabled: false })?.question).toBe(
-      'Let this agent pause its routine “Water reminder”?'
+      'Let this bot pause its routine “Water reminder”?'
     );
     expect(card({ scheduleId: 'schedule-water', enabled: true })?.question).toBe(
-      'Let this agent resume its routine “Water reminder”?'
+      'Let this bot resume its routine “Water reminder”?'
     );
     expect(card({ scheduleId: 'schedule-water', enabled: false })?.redactedArgs).toEqual({});
     // A routine this agent does not own has no name to show, and the card falls
     // back to the sentence it always had rather than to the id.
     expect(card({ scheduleId: 'schedule-nope', enabled: false })?.question).toBe(
-      'Let this agent pause one of its own routines?'
+      'Let this bot pause one of its own routines?'
     );
   });
 });

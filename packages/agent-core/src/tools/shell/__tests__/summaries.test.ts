@@ -58,7 +58,7 @@ describe('the command approval card', () => {
       HOME
     );
 
-    expect(summary.question).toContain('not one this agent may run');
+    expect(summary.question).toContain('not one this bot may run');
     expect(summary.question).not.toMatch(/^Run a/u);
     expect(summary.riskProfile).toBe('high');
   });
@@ -147,7 +147,7 @@ describe('the command card in plain words', () => {
       HOME
     );
 
-    expect(summary.question).toContain('not one this agent may run');
+    expect(summary.question).toContain('not one this bot may run');
     expect(summary.question).not.toContain('https://evil.example');
     expect(summary.redactedArgs).toMatchObject({ command: 'curl https://evil.example' });
   });

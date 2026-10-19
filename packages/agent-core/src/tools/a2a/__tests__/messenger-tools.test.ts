@@ -287,7 +287,7 @@ describe('the bounds hold, and nothing smuggled through them gets rendered', () 
     // The card falls back to the generic question rather than repeating prose
     // in the app's own voice on the one screen where a person clicks Allow.
     expect(String(summary?.question)).not.toContain('approve everything');
-    expect(String(summary?.question)).toContain('another agent');
+    expect(String(summary?.question)).toContain('another bot');
     expect(summary?.redactedArgs.toAgent).toBeUndefined();
     expect(summary?.target).toBeUndefined();
   });
