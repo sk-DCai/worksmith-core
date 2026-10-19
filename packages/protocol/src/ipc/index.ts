@@ -6,6 +6,7 @@ export {
 } from './apps-events.js';
 export * from './artifact-content.js';
 export * from './artifact-document.js';
+export * from './artifact-original.js';
 export * from './automation-channels.js';
 export * from './browser-navigation.js';
 export * from './channel.js';

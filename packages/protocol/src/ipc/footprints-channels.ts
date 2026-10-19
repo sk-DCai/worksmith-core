@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { footprintSchema, memoryReceiptEntrySchema } from '../entities/index.js';
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
 import { artifactContentSchema, artifactReadRequestSchema } from './artifact-content.js';
+import { artifactReadWithOriginalResponseSchema } from './artifact-original.js';
 import { defineChannel } from './channel.js';
 import { requestCap, responseCap } from './channel-schemas.js';
 import { transcriptArtifactReferenceChannel } from './transcript-artifact-reference-channel.js';
@@ -22,6 +23,12 @@ const footprintsChannelDefinitions = {
   readArtifact: defineChannel({
     request: requestCap(artifactReadRequestSchema, 'Artifact-read request'),
     response: publicResponseSchema(artifactContentSchema),
+  }),
+  // Requests use the ordinary JSON boundary; responses use structured clone
+  // so original bytes never inflate into JSON or base64 in the renderer.
+  readArtifactWithOriginal: defineChannel({
+    request: requestCap(artifactReadRequestSchema, 'Artifact-read request'),
+    response: artifactReadWithOriginalResponseSchema,
   }),
   listForTask: defineChannel({
     request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Footprint-list request'),

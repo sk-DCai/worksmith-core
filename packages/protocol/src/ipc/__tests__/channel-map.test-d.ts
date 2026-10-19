@@ -94,6 +94,7 @@ import {
   handedOverContentSchema,
 } from '../artifact-content.js';
 import { type artifactChannels, withArtifactChannels } from '../artifact-document.js';
+import { artifactReadWithOriginalResponseSchema } from '../artifact-original.js';
 import { automationChannels } from '../automation-channels.js';
 import { browserChannels } from '../browser-channels.js';
 import { defineChannel, defineStreamChannel } from '../channel.js';
@@ -925,6 +926,10 @@ const channelMapBase = {
     readArtifact: defineChannel({
       request: requestCap(artifactReadRequestSchema, 'Artifact-read request'),
       response: publicResponseSchema(artifactContentSchema),
+    }),
+    readArtifactWithOriginal: defineChannel({
+      request: requestCap(artifactReadRequestSchema, 'Artifact-read request'),
+      response: artifactReadWithOriginalResponseSchema,
     }),
     listForTask: defineChannel({
       request: requestCap(z.object({ taskId: runtimeIdSchema }).strict(), 'Footprint-list request'),
