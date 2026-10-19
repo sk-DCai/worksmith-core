@@ -26,7 +26,12 @@ export interface MediaGenerationArtifact {
 }
 
 export type MediaGenerationOutcome =
-  | { readonly ok: true; readonly artifacts: readonly MediaGenerationArtifact[] }
+  | {
+      readonly ok: true;
+      readonly artifacts: readonly MediaGenerationArtifact[];
+      /** Verified speech-to-text output; present only for transcription. */
+      readonly text?: string;
+    }
   | {
       readonly ok: false;
       readonly refusal: MediaGenerationRefusal;
@@ -45,6 +50,13 @@ export interface MediaExecutionContext {
 }
 
 export interface MediaGenerationPort {
+  /** False suppresses an unsupported music capability from the bot's tools. */
+  readonly musicAvailable?: boolean;
+  readonly musicUnavailableReason?: string;
+  transcribeAudio?(
+    input: { readonly path: string },
+    context: MediaExecutionContext
+  ): Promise<MediaGenerationOutcome>;
   generateVideo?(
     input: {
       readonly prompt: string;
@@ -54,7 +66,7 @@ export interface MediaGenerationPort {
     },
     context?: MediaExecutionContext
   ): Promise<MediaGenerationOutcome>;
-  /** Always offered by desktop; missing sources return connection guidance. */
+  /** Missing sources return a normal, non-retryable capability refusal. */
   generateMusic?(
     input: MusicGenerationInput,
     context: MediaExecutionContext

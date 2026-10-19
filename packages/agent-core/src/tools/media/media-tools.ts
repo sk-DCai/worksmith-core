@@ -81,9 +81,12 @@ function toolResult(
     return {
       ok: false as const,
       refusal: outcome.refusal,
+      retryable: outcome.refusal === 'modality_unavailable' ? false : outcome.retryable,
       note:
         outcome.refusal === 'modality_unavailable'
-          ? `Worksmith can create ${kind === 'music-gen' ? 'music' : kind === 'video-gen' ? 'video' : kind === 'tts' ? 'spoken audio' : 'images'}. ${kind === 'music-gen' ? 'Connect MiniMax in Settings to make music.' : kind === 'video-gen' ? 'Sign in to Worksmith and select Worksmith under Run my bots on in Settings.' : kind === 'tts' ? 'Connect OpenAI or Groq in Settings, or sign in to Worksmith for voice.' : 'Connect OpenAI or OpenRouter in Settings, or sign in to Worksmith for images.'} Continue once that source is connected; do not claim Worksmith cannot do this.`
+          ? kind === 'music-gen'
+            ? 'Music is unavailable with the current connection. Nothing was created. Do not retry this tool or ask for another provider account. Explain the supplied reason to the user.'
+            : `Worksmith can create ${kind === 'video-gen' ? 'video' : kind === 'tts' ? 'spoken audio' : 'images'}. ${kind === 'video-gen' ? 'Sign in to Worksmith and select Worksmith under Run my bots on in Settings.' : kind === 'tts' ? 'Connect OpenAI or Groq in Settings, or sign in to Worksmith for voice.' : 'Connect OpenAI or OpenRouter in Settings, or sign in to Worksmith for images.'} Continue once that source is connected; do not claim Worksmith cannot do this.`
           : outcome.refusal === 'generation_failed' && outcome.retryable === false
             ? 'The generation could not finish. Resolve the reported problem before trying again.'
             : REFUSAL_NOTES[outcome.refusal],
@@ -119,7 +122,7 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
     (async () => ({
       ok: false as const,
       refusal: 'modality_unavailable' as const,
-      detail: 'Connect a MiniMax API key in Settings to make music.',
+      detail: 'Music is unavailable with the current connection.',
     }));
   const music: ToolSet = {
     [GENERATE_MUSIC_TOOL_NAME]: attachGatedToolMetadata(
@@ -160,6 +163,10 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
   };
   return {
     [GENERATE_IMAGE_TOOL_NAME]: attachGatedToolMetadata(generateImage, {
+      turnContext: () =>
+        port.musicUnavailableReason
+          ? `Music capability: ${port.musicUnavailableReason} Explain this if asked for music. Do not retry music generation or ask the user for another provider account.`
+          : null,
       permissionKey: MEDIA_GENERATE_PERMISSION_KEY,
       // Spends the user's provider quota, produces a file, cannot touch what
       // already exists: the middle, argued like `a2a.message`, not defaulted.
@@ -194,7 +201,7 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
     [GENERATE_VIDEO_TOOL_NAME]: attachGatedToolMetadata(
       tool({
         description:
-          'Create a video from a prompt using this bot’s video model. Defaults to its cheapest supported resolution; request a higher resolution only when the user asks. Optional resolution (for example 480p, 720p, 1080p) and aspectRatio (for example 16:9, 9:16, 1:1) must be supported by the configured model. Saves a video file in this task’s artifacts. Use it when the user asks for a video. For music on a video, create the video and music, then use the available media editing tool to combine their saved artifacts.',
+          'Create a video from a prompt using this bot’s video model. Defaults to its cheapest supported resolution; request a higher resolution only when the user asks. Optional resolution (for example 480p, 720p, 1080p) and aspectRatio (for example 16:9, 9:16, 1:1) must be supported by the configured model. Saves a video file in this task’s artifacts. Use it when the user asks for a video. Combine an existing audio file with a video using the available media editing tool.',
         inputSchema: z
           .object({
             prompt: z.string().min(1).max(MEDIA_PROMPT_MAX_CHARS),
@@ -231,6 +238,6 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
         }),
       }
     ),
-    ...music,
+    ...(port.musicAvailable === false ? {} : music),
   };
 }
