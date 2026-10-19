@@ -66,6 +66,23 @@ describe('createSafeToolError', () => {
     );
   });
 
+  it('calls the product persona a bot in every authored refusal', () => {
+    expect(
+      Object.values(SAFE_TOOL_ERROR_DEFINITIONS)
+        .map((entry) => entry.message)
+        .join(' ')
+    ).not.toMatch(/\bagent\b/iu);
+    expect(createSafeToolError('out_of_grant').message).toContain('this bot');
+  });
+
+  it('normalizes the exact older wording in saved checkpoints without accepting arbitrary copy', () => {
+    const current = createSafeToolError('out_of_grant');
+    const legacy = { ...current, message: current.message.replace('this bot', 'this agent') };
+    expect(readSafeToolError(legacy)).toEqual(current);
+    expect(readSafeToolError({ ...legacy, message: `${legacy.message} Extra advice.` })).toBeNull();
+    expect(readSafeToolError({ ...legacy, code: 'io_error' })).toBeNull();
+  });
+
   it('round-trips every catalog entry through the validator', () => {
     for (const reason of Object.keys(
       SAFE_TOOL_ERROR_DEFINITIONS

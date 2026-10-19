@@ -87,7 +87,7 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   out_of_grant: {
     code: 'out_of_grant',
     message:
-      'That location is outside the folders this agent may use. Add the folder under Access to allow it.',
+      'That location is outside the folders this bot may use. Add the folder under Access to allow it.',
   },
   not_found: { code: 'not_found', message: 'No such file.' },
   not_a_file: { code: 'not_a_file', message: 'That path is not a file.' },
@@ -134,7 +134,7 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   // model is told what it MAY run without the message going stale.
   command_not_allowed: {
     code: 'invalid_input',
-    message: 'That program is not one this agent may run.',
+    message: 'That program is not one this bot may run.',
   },
   command_arguments_not_allowed: {
     code: 'invalid_input',
@@ -248,11 +248,11 @@ export const SAFE_TOOL_ERROR_DEFINITIONS = {
   fetch_address_not_allowed: {
     code: 'refused_by_policy',
     message:
-      'That address is on this computer or a private network, and this agent only opens public websites.',
+      'That address is on this computer or a private network, and this bot only opens public websites.',
   },
   fetch_redirect_not_allowed: {
     code: 'refused_by_policy',
-    message: 'That website redirected somewhere this agent may not open, so nothing was read.',
+    message: 'That website redirected somewhere this bot may not open, so nothing was read.',
   },
   fetch_too_many_redirects: {
     code: 'refused_by_policy',
@@ -415,21 +415,32 @@ const safeToolErrorObjectSchema = z
   })
   .strict();
 
-const CANONICAL_PAIRS: ReadonlySet<string> = new Set(
-  Object.values(SAFE_TOOL_ERROR_DEFINITIONS).map(
-    (definition) => `${definition.code}\u0000${definition.message}`
-  )
+// Old checkpoints carry the previous persona noun. Recognize only those exact
+// authored pairs and normalize them, so replay retains the refusal's meaning.
+const CANONICAL_MESSAGES: ReadonlyMap<string, string> = new Map(
+  Object.values(SAFE_TOOL_ERROR_DEFINITIONS).flatMap(({ code, message }) => {
+    const legacy = message.replaceAll('this bot', 'this agent');
+    return [
+      [`${code}\u0000${message}`, message],
+      ...(legacy === message ? [] : [[`${code}\u0000${legacy}`, message]]),
+    ] as [string, string][];
+  })
 );
 
 /** Only canonical, non-reflective authored messages are allowed to survive. */
-export const safeToolErrorSchema = safeToolErrorObjectSchema.superRefine((value, context) => {
-  if (!CANONICAL_PAIRS.has(`${value.code}\u0000${value.message}`)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'Safe tool errors must use a canonical catalog definition',
-    });
-  }
-});
+export const safeToolErrorSchema = safeToolErrorObjectSchema
+  .superRefine((value, context) => {
+    if (!CANONICAL_MESSAGES.has(`${value.code}\u0000${value.message}`)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Safe tool errors must use a canonical catalog definition',
+      });
+    }
+  })
+  .transform((value) => ({
+    ...value,
+    message: CANONICAL_MESSAGES.get(`${value.code}\u0000${value.message}`) ?? value.message,
+  }));
 
 /** Build the marked, canonical failure a tool returns as `{ ok: false, error }`. */
 export function createSafeToolError(reason: SafeToolErrorReason): SafeToolError {

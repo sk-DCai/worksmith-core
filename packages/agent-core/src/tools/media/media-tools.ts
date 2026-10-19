@@ -130,7 +130,7 @@ export function buildMediaTools(port: MediaGenerationPort): ToolSet {
     [GENERATE_MUSIC_TOOL_NAME]: attachGatedToolMetadata(
       tool({
         description:
-          'Make a song from a description and lyrics, or instrumental music, using this bot’s music model. Saves an MP3 audio file in the chat. Costs provider quota. Only use when the user asks for music. Supply lyrics for vocals, or instrumental:true without lyrics. MiniMax requires an existing paying account with music API access.',
+          'Make a song from a description and lyrics, or instrumental music, using this bot’s music model. Saves an MP3 audio file in the chat. Uses your connected provider’s quota. Only use when the user asks for music. Supply lyrics for vocals, or instrumental:true without lyrics. Music requires a connected provider with music support; Worksmith credit has no music model.',
         inputSchema: musicInputSchema,
         async execute(input, context) {
           return toolResult(

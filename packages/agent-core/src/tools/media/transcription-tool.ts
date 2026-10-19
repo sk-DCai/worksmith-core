@@ -4,7 +4,7 @@ import { attachGatedToolMetadata } from '../tool-metadata.js';
 import type { MediaGenerationPort } from './generation-port.js';
 import { MEDIA_GENERATE_PERMISSION_KEY } from './permission-keys.js';
 
-export const TRANSCRIBE_AUDIO_TOOL_NAME = 'transcribe_audio';
+const TRANSCRIBE_AUDIO_TOOL_NAME = 'transcribe_audio';
 const inputSchema = z.object({ path: z.string().min(1).max(4096) }).strict();
 
 export function buildTranscriptionTool(port: MediaGenerationPort): ToolSet {

@@ -279,7 +279,7 @@ describe('sanitizeDurableModelValue app-authored tool errors', () => {
       'No such file.',
       'That path is not a file.',
       'The file could not be saved.',
-      'That location is outside the folders this agent may use. Add the folder under Access to allow it.',
+      'That location is outside the folders this bot may use. Add the folder under Access to allow it.',
     ]);
     expect(messages).not.toContain(SAFE_DURABLE_MODEL_ERROR_TEXT);
   });
@@ -292,7 +292,7 @@ describe('sanitizeDurableModelValue app-authored tool errors', () => {
     }) as { readonly output: { readonly error: { readonly message: string } } };
 
     expect(sanitized.output.error.message).toBe(
-      'That location is outside the folders this agent may use. Add the folder under Access to allow it.'
+      'That location is outside the folders this bot may use. Add the folder under Access to allow it.'
     );
   });
 

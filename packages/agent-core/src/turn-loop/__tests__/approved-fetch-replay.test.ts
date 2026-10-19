@@ -313,7 +313,7 @@ describe('a refused URL reaches the tool with its own reason intact', () => {
     ['http://localhost:8080/admin', 'Only the standard web ports can be opened.'],
     [
       'http://127.0.0.1/admin',
-      'That address is on this computer or a private network, and this agent only opens public websites.',
+      'That address is on this computer or a private network, and this bot only opens public websites.',
     ],
   ])('answers %s with its own reason, not the generic one', async (url, message) => {
     const result = await callFetch(url);
