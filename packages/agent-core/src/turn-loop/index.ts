@@ -139,6 +139,7 @@ export {
   type ProviderStreamDiagnostic,
 } from './model-failure-log.js';
 export { DEFAULT_MAX_OUTPUT_TOKENS, resolveMaxOutputTokens } from './model-output-limits.js';
+export { ModelPreGenerationError } from './model-pre-generation-error.js';
 export {
   SAFE_DURABLE_MODEL_ERROR_TEXT,
   sanitizeDurableModelValue,

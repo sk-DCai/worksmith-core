@@ -105,14 +105,10 @@ describe('model price table', () => {
       // A subscription seat is a flat fee, so its "rate" is a DECLARED zero
       // (D-52) — an absence would mean "we cannot price this", which the ledger
       // reads as a refusal rather than as free.
-      'openai-chatgpt/gpt-5.3-codex',
-      'openai-chatgpt/gpt-5.3-codex-spark',
-      'openai-chatgpt/gpt-5.4',
-      'openai-chatgpt/gpt-5.4-mini',
-      'openai-chatgpt/gpt-5.5',
-      'openai-chatgpt/gpt-5.6-luna',
-      'openai-chatgpt/gpt-5.6-sol',
-      'openai-chatgpt/gpt-5.6-terra',
+      'openai-chatgpt/gpt-6-astra',
+      'openai-chatgpt/gpt-6-luna',
+      'openai-chatgpt/gpt-6-sol',
+      'openai-chatgpt/gpt-6.1-sol',
       'openrouter/anthropic/claude-opus-5',
       'openrouter/anthropic/claude-sonnet-4.5',
       'openrouter/openai/gpt-5',
@@ -125,7 +121,7 @@ describe('model price table', () => {
     const seatModelIds = MODEL_CATALOG.filter((entry) => entry.providerId === 'openai-chatgpt').map(
       (entry) => entry.modelId
     );
-    expect(seatModelIds).toHaveLength(8);
+    expect(seatModelIds).toHaveLength(4);
     for (const modelId of seatModelIds) {
       const price = modelPrice('openai-chatgpt', modelId);
       expect(price?.inputMicrocentsPerMillionTokens).toBe(0);

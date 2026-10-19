@@ -10,6 +10,12 @@ const TURN_ERROR_MESSAGES = {
   model_outcome_unknown: 'The model result could not be confirmed.',
   waiting_for_credit: 'This task is waiting for Worksmith credit.',
   model_stream_failed: 'The model stream did not complete.',
+  model_dispatch_failed:
+    'Worksmith could not prepare the selected model. No model request was sent.',
+  model_connection_unavailable: 'The selected model connection could not authorize this request.',
+  model_source_refused: 'The selected model connection cannot be used for this work.',
+  model_request_rejected: 'The model service rejected this request before generating a reply.',
+  model_rate_limited: 'The model connection has reached its usage limit. Try again later.',
   model_unreachable: "Couldn't reach the model.",
   model_usage_fragment_limit: `Model usage supports at most ${MODEL_USAGE_FRAGMENT_LIMIT} total fragments, including tools.`,
   tool_calls_unresolved: 'A tool call did not return a settled result.',

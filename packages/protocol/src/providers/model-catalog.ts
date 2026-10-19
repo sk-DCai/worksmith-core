@@ -241,35 +241,36 @@ const modelCatalogData = [
   },
   {
     /**
-     * THE CHATGPT-SUBSCRIPTION SEAT (D-52; models re-read for R18a, D-10).
-     * Suffixed per the catalog convention for the same reason the Bedrock
-     * entries are: the agent Configure "Main" select is a flat list of
-     * `displayName`, and an unsuffixed "GPT-5.6 Sol" would be indistinguishable
-     * from a metered entry of the same name — which is exactly the distinction
-     * that decides whether a run spends money or plan quota.
+     * THE CHATGPT-SUBSCRIPTION SEAT (D-52).
+     * Curated from the owner's backend `/models` answer on 2026-10-19
+     * (Codex CLI 0.162.1 cache), in backend priority order. The ids and windows
+     * are mirrored by `CHATGPT_SEED_MODELS` in `@worksmith/inference`.
+     * Main merges the plan's live catalogue over these rows: unavailable rows
+     * are dropped, and live context windows replace these fallback limits.
      *
-     * THESE ARE THE SLUGS THE CODEX OAUTH BACKEND ACCEPTS, per Hermes's curated
-     * `DEFAULT_CODEX_MODELS` (head 98f758ae): the L3b pair `gpt-5.1-codex` /
-     * `gpt-5.1-codex-mini` answers HTTP 400 there now. The order and ids are
-     * mirrored by `CHATGPT_SEED_MODELS` in `@worksmith/inference` (a test
-     * asserts the two agree), and main merges the plan's LIVE catalogue over
-     * these rows before the picker sees them: a row the plan cannot run is
-     * dropped, and a live context window replaces `contextLimit`. The 272K
-     * windows are the vendor's advertised figures; Spark is 128K.
+     * Names keep the (ChatGPT) suffix so the flat model picker distinguishes
+     * plan quota from metered routes. The backend supports higher reasoning
+     * levels, but the product continues to offer only light and medium.
      *
-     * Hermes's live-verified table has every family taking light to extra-high
-     * and gpt-5.6 `max` (our `ultra`) too; the product offers light and medium.
-     *
-     * `image: false` ON EVERY ROW, for two reasons. The seat's multimodal leg
-     * has never been proven live (R18b owns that; flip the flag when it is).
-     * And `gpt-5.6-sol` is ALSO the managed catalogue's public model name, and
-     * routing's capability map is keyed by model id alone — so the two rows
-     * that share the id must declare the same flags, or whichever is parsed
-     * last silently wins for both (the catalogue test guards this).
+     * All multimodal flags stay false until the seat's multimodal transport
+     * is proven. Routing's capability map is keyed by model id alone, so any
+     * other provider sharing an id must declare identical flags.
      */
     providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.6-sol',
-    displayName: 'GPT-5.6 Sol (ChatGPT)',
+    modelId: 'gpt-6.1-sol',
+    displayName: 'GPT-6.1 Sol (ChatGPT)',
+    contextLimit: 500_000,
+    maxOutputTokens: 128_000,
+    reasoningControl: 'openai-effort',
+    allowedEfforts: PRODUCT_EFFORTS,
+    image: false,
+    file: false,
+    audio: false,
+  },
+  {
+    providerId: 'openai-chatgpt',
+    modelId: 'gpt-6-astra',
+    displayName: 'GPT-6 Astra (ChatGPT)',
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
@@ -280,8 +281,8 @@ const modelCatalogData = [
   },
   {
     providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.6-terra',
-    displayName: 'GPT-5.6 Terra (ChatGPT)',
+    modelId: 'gpt-6-sol',
+    displayName: 'GPT-6 Sol (ChatGPT)',
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
     reasoningControl: 'openai-effort',
@@ -292,70 +293,10 @@ const modelCatalogData = [
   },
   {
     providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.6-luna',
-    displayName: 'GPT-5.6 Luna (ChatGPT)',
+    modelId: 'gpt-6-luna',
+    displayName: 'GPT-6 Luna (ChatGPT)',
     contextLimit: 272_000,
     maxOutputTokens: 128_000,
-    reasoningControl: 'openai-effort',
-    allowedEfforts: PRODUCT_EFFORTS,
-    image: false,
-    file: false,
-    audio: false,
-  },
-  {
-    providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.5',
-    displayName: 'GPT-5.5 (ChatGPT)',
-    contextLimit: 272_000,
-    maxOutputTokens: 128_000,
-    reasoningControl: 'openai-effort',
-    allowedEfforts: PRODUCT_EFFORTS,
-    image: false,
-    file: false,
-    audio: false,
-  },
-  {
-    providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.4',
-    displayName: 'GPT-5.4 (ChatGPT)',
-    contextLimit: 272_000,
-    maxOutputTokens: 128_000,
-    reasoningControl: 'openai-effort',
-    allowedEfforts: PRODUCT_EFFORTS,
-    image: false,
-    file: false,
-    audio: false,
-  },
-  {
-    providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.4-mini',
-    displayName: 'GPT-5.4 mini (ChatGPT)',
-    contextLimit: 272_000,
-    maxOutputTokens: 128_000,
-    reasoningControl: 'openai-effort',
-    allowedEfforts: PRODUCT_EFFORTS,
-    image: false,
-    file: false,
-    audio: false,
-  },
-  {
-    providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.3-codex',
-    displayName: 'GPT-5.3 Codex (ChatGPT)',
-    contextLimit: 272_000,
-    maxOutputTokens: 128_000,
-    reasoningControl: 'openai-effort',
-    allowedEfforts: PRODUCT_EFFORTS,
-    image: false,
-    file: false,
-    audio: false,
-  },
-  {
-    providerId: 'openai-chatgpt',
-    modelId: 'gpt-5.3-codex-spark',
-    displayName: 'GPT-5.3 Codex Spark (ChatGPT)',
-    contextLimit: 128_000,
-    maxOutputTokens: 64_000,
     reasoningControl: 'openai-effort',
     allowedEfforts: PRODUCT_EFFORTS,
     image: false,
@@ -445,7 +386,7 @@ const modelCatalogData = [
     providerId: 'worksmith-managed',
     // A stable public name, separate from the route: Worksmith owns it, and the
     // managed service maps it to GPT-6.1 Sol without exposing that provider ID
-    // (MANAGED-MODEL-1). The ChatGPT seat row of the same id keeps its own name.
+    // (MANAGED-MODEL-1). This public alias is separate from the ChatGPT seat.
     modelId: 'gpt-5.6-sol',
     displayName: 'GPT-6.1 Sol',
     contextLimit: 1_000_000,

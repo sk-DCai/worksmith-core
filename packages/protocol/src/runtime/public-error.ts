@@ -24,6 +24,12 @@ export const publicErrorCodeSchema = z.enum([
   'tools_changed',
   'runtime_unavailable',
   'model_unreachable',
+  'model_dispatch_failed',
+  'model_connection_unavailable',
+  'model_source_refused',
+  'model_request_rejected',
+  'model_unavailable',
+  'model_rate_limited',
   'stream_gap',
   'outcome_unknown',
   'effect_unresolved',
@@ -203,6 +209,36 @@ export const PUBLIC_ERROR_DEFINITIONS = {
    */
   model_unreachable: {
     message: "Couldn't reach the model. Check your connection and try again.",
+    retryable: true,
+    action: 'retry',
+  },
+  model_dispatch_failed: {
+    message: 'Worksmith could not prepare the selected model. No model request was sent.',
+    retryable: true,
+    action: 'retry',
+  },
+  model_connection_unavailable: {
+    message:
+      'The selected model connection could not authorize this request. Check it in Settings → Providers.',
+    retryable: false,
+    action: 'unlock_credentials',
+  },
+  model_source_refused: {
+    message:
+      'The selected model connection cannot be used for this work. Choose another connection.',
+    retryable: false,
+  },
+  model_request_rejected: {
+    message:
+      'The model service rejected this request before generating a reply. Try another model.',
+    retryable: false,
+  },
+  model_unavailable: {
+    message: 'The selected model is unavailable. Choose another model.',
+    retryable: false,
+  },
+  model_rate_limited: {
+    message: 'The model connection has reached its usage limit. Try again later.',
     retryable: true,
     action: 'retry',
   },

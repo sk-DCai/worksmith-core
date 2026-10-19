@@ -301,6 +301,8 @@ export interface ModelStepRunner {
  */
 export interface ModelResolutionRequest {
   readonly descriptor: ProviderDescriptor;
+  /** This runner produces the agent's reply; helper calls declare `fast` separately. */
+  readonly capability: 'reasoning';
   readonly abortSignal: AbortSignal;
   readonly attempt: {
     readonly runId: string;

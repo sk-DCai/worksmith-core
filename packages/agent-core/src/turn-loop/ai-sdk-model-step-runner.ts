@@ -530,7 +530,6 @@ export function createAiSdkModelStepRunner(
 
 /**
  * One provider generation, from credential lease to collected step.
- *
  * Split out of {@link createAiSdkModelStepRunner} so the spend reservation can
  * BRACKET it: every exit from this function, normal or thrown, is a settlement
  * in the caller. Nothing in here knows the ledger exists.
@@ -550,6 +549,7 @@ async function dispatchModelStep(
     dispatchSignal.throwIfAborted();
     model = await options.resolveModel({
       descriptor: input.provider,
+      capability: 'reasoning',
       abortSignal: dispatchSignal,
       attempt: { runId: input.runId, attemptId: input.attemptId, stepIndex: input.stepIndex },
       conversationId: input.runtimeContext.conversationId,

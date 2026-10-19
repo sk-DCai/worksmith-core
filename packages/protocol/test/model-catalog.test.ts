@@ -65,6 +65,28 @@ describe('MODEL_CATALOG', () => {
     );
   });
 
+  it('offers only the four ChatGPT models with conservative capabilities and the product effort ceiling', () => {
+    const seat = MODEL_CATALOG.filter((entry) => entry.providerId === 'openai-chatgpt');
+    expect(
+      seat.map(({ modelId, displayName, contextLimit }) => ({ modelId, displayName, contextLimit }))
+    ).toEqual([
+      { modelId: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol (ChatGPT)', contextLimit: 500_000 },
+      { modelId: 'gpt-6-astra', displayName: 'GPT-6 Astra (ChatGPT)', contextLimit: 272_000 },
+      { modelId: 'gpt-6-sol', displayName: 'GPT-6 Sol (ChatGPT)', contextLimit: 272_000 },
+      { modelId: 'gpt-6-luna', displayName: 'GPT-6 Luna (ChatGPT)', contextLimit: 272_000 },
+    ]);
+    for (const row of seat) {
+      expect(row).toMatchObject({
+        maxOutputTokens: 128_000,
+        reasoningControl: 'openai-effort',
+        allowedEfforts: ['light', 'medium'],
+        image: false,
+        file: false,
+        audio: false,
+      });
+    }
+  });
+
   it('feeds capabilitiesByModelId with three booleans per model', () => {
     for (const entry of MODEL_CATALOG) {
       expect(typeof entry.image).toBe('boolean');
@@ -82,8 +104,7 @@ describe('MODEL_CATALOG', () => {
     for (const entry of cloud) {
       const flags = JSON.stringify([entry.image, entry.file, entry.audio]);
       // `capabilitiesByModelId` is keyed by model id alone (W2), so a second
-      // provider carrying the same id — the ChatGPT seat's `gpt-5.6-sol` beside
-      // the managed row's public name — must declare the same three booleans,
+      // provider carrying the same id must declare the same three booleans,
       // otherwise whichever row is parsed last decides for both.
       expect(flagsById.get(entry.modelId) ?? flags).toBe(flags);
       flagsById.set(entry.modelId, flags);
@@ -91,7 +112,7 @@ describe('MODEL_CATALOG', () => {
     const shared = cloud
       .map((entry) => entry.modelId)
       .filter((id, index, ids) => ids.indexOf(id) !== index);
-    expect(shared).toEqual(['gpt-5.6-sol']);
+    expect(shared).toEqual([]);
   });
 
   it('offers GPT-6 Sol on Bedrock and OpenRouter, keeping OpenRouter’s previous model', () => {
@@ -126,7 +147,7 @@ describe('MODEL_CATALOG', () => {
 
   // MODEL-NO-HIGH-1: GPT-5.6 Sol on Bedrock only ever ran at high effort, so it
   // has no row (nothing can select, pin or admit it) and the transport refuses it
-  // by name. The ChatGPT and OpenRouter GPT-5.6 Sol rows are other routes.
+  // by name. The OpenRouter and managed GPT-5.6 Sol ids are other routes.
   it('carries no Bedrock GPT-5.6 Sol row and names it as the one retired route', () => {
     expect(
       MODEL_CATALOG.some(
@@ -136,7 +157,7 @@ describe('MODEL_CATALOG', () => {
     expect(isRetiredRoute({ providerId: 'bedrock', modelId: 'us.openai.gpt-5.6-sol' })).toBe(true);
     for (const [providerId, modelId] of [
       ['bedrock', 'us.openai.gpt-6-sol'],
-      ['openai-chatgpt', 'gpt-5.6-sol'],
+      ['openai-chatgpt', 'gpt-6.1-sol'],
       ['openrouter', 'openai/gpt-5.6-sol'],
       ['worksmith-managed', 'gpt-5.6-sol'],
     ] as const) {

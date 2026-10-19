@@ -32,6 +32,7 @@
  */
 
 import { dispatchError, isModelStreamStallError, isSafeToRetry } from './model-dispatch-error.js';
+import { modelPreGenerationError } from './model-pre-generation-error.js';
 import { classifyPreAcceptanceRejection } from './pre-acceptance-rejection.js';
 import type { RateLimitObservation } from './rate-limit-observation.js';
 import type { ModelAttemptBilling, ModelDispatchCertainty } from './types.js';
@@ -294,6 +295,12 @@ const AUTH_CODES = new Set([
  * the allowlist are read; the strings never leave this module.
  */
 function categorize(cause: unknown, certainty: ModelDispatchCertainty): RecoveryCategory {
+  const preparation = modelPreGenerationError(cause);
+  if (preparation) {
+    if (preparation.kind === 'model_connection_unavailable') return 'auth';
+    if (preparation.kind === 'model_rate_limited') return 'quota_exhausted';
+    return preparation.retryable ? 'network' : 'invalid_request';
+  }
   if (isModelStreamStallError(cause)) return 'timeout';
   const name = errorName(cause);
   if (name === 'AbortError') return 'cancelled';

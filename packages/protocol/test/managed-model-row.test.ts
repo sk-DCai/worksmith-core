@@ -26,16 +26,13 @@ describe('the managed catalogue row', () => {
     expect(managed[0]?.allowedEfforts).toEqual(['light', 'medium']);
   });
 
-  it('keeps the ChatGPT seat row that shares its id apart: own name, same capability flags', () => {
-    const seat = MODEL_CATALOG.find(
-      (entry) =>
-        entry.providerId === 'openai-chatgpt' && entry.modelId === CANONICAL_MANAGED_MODEL_ID
-    );
-    expect(seat?.displayName).toBe('GPT-5.6 Sol (ChatGPT)');
-    expect({ image: seat?.image, file: seat?.file, audio: seat?.audio }).toEqual({
-      image: managed[0]?.image,
-      file: managed[0]?.file,
-      audio: managed[0]?.audio,
+  it('keeps the managed alias capability entry after the ChatGPT row with that id is removed', () => {
+    const aliasRows = MODEL_CATALOG.filter((entry) => entry.modelId === CANONICAL_MANAGED_MODEL_ID);
+    expect(aliasRows).toEqual([managed[0]]);
+    expect(aliasRows[0]).toMatchObject({
+      image: false,
+      file: false,
+      audio: false,
     });
   });
 });

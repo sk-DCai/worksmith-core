@@ -26,6 +26,7 @@ import {
 import { isModelStreamStallError, isSafeToRetry } from './model-dispatch-error.js';
 import { reportModelInterruption, reportProviderStreamFailure } from './model-failure-log.js';
 import { resolveMaxOutputTokens } from './model-output-limits.js';
+import { preGenerationTurnErrorKind } from './model-pre-generation-error.js';
 import { sanitizeModelStepResult } from './model-step-sanitizer.js';
 import { failedDispatchDisposition } from './next-after-step.js';
 import { createOpenMessageSeal } from './open-message-seal.js';
@@ -592,18 +593,13 @@ export async function runAgentTurn(
           });
           return err(safeTurnError('model_outcome_unknown'));
         }
-        // §3.2-6b — THE OVERFLOW ARM, and the ONE signal that authorizes it.
-        //
-        // `classifyRecovery` has classified `context_overflow` as `compress`
-        // since W0b, and this is the wiring its own comment said was deferred to
-        // W1. The remedy for "the request does not fit" is never "send it
-        // again": it is to make it smaller and then send it. So the recovery
-        // runs the compaction pass with the threshold bypassed, and the retry is
-        // authorized IF AND ONLY IF the monotonic `replaceGeneration` moved —
-        // that is, the context really did shrink. A compaction that changed
-        // nothing cannot loop, which is exactly what the donor's generation
-        // counter is for; it fails visibly here instead of billing the same
-        // oversized request until an attempt budget runs out.
+        const terminalFailure = preGenerationTurnErrorKind(
+          dispatchProvider.providerId,
+          modelFailure,
+          modelContentStreamed,
+          cause
+        );
+        // Overflow retries require a strictly smaller compacted surface.
         //
         // Its budget is its OWN (`maxOverflowRetries`), because a compressed
         // retry is a different request rather than another try at this one —
@@ -616,7 +612,7 @@ export async function runAgentTurn(
               runId,
               ...safeLogContext('context_overflow_retries_exhausted'),
             });
-            return err(safeTurnError('model_stream_failed'));
+            return err(safeTurnError(terminalFailure));
           }
           const before = compaction.surface.replaceGeneration;
           const compressed = await compactForOverflow({
@@ -632,7 +628,7 @@ export async function runAgentTurn(
               runId,
               ...safeLogContext('context_overflow_not_shrunk'),
             });
-            return err(safeTurnError('model_stream_failed'));
+            return err(safeTurnError(terminalFailure));
           }
           currentCheckpoint = compressed;
           overflowRetries += 1;
@@ -640,7 +636,7 @@ export async function runAgentTurn(
           break;
         }
         if (dispatch + 1 >= maxAttempts.value) {
-          return err(safeTurnError('model_stream_failed'));
+          return err(safeTurnError(terminalFailure));
         }
         if (recovery.action !== 'backoff-with-jitter') {
           // Visible rather than silent: the category is a closed vocabulary, so
@@ -649,7 +645,7 @@ export async function runAgentTurn(
             runId,
             ...safeLogContext(recovery.refusedRetryBecause ?? recovery.category),
           });
-          return err(safeTurnError('model_stream_failed'));
+          return err(safeTurnError(terminalFailure));
         }
         await waitForBackoff(recovery.delayMs, ports.cancellation.abortSignal);
         currentCheckpoint = await ports.turnDurability.advanceGenerationAndReset({
