@@ -6,6 +6,7 @@ import {
   appConnectResultSchema,
   appToolMatrixSchema,
   setAppToolPolicyRequestSchema,
+  transcriptConnectorCardPartSchema,
 } from '../entities/index.js';
 import { publicResponseSchema, runtimeIdSchema } from '../runtime/index.js';
 import { defineChannel } from './channel.js';
@@ -21,6 +22,34 @@ import { workspaceAppPolicyChannels } from './workspace-app-policy-channels.js';
  */
 const appsChannelDefinitions = {
   ...workspaceAppPolicyChannels,
+  getConnectionCards: defineChannel({
+    request: requestCap(
+      z.object({ agentId: runtimeIdSchema, toolkitSlug: runtimeIdSchema }).strict(),
+      'Bot app cards request'
+    ),
+    response: publicResponseSchema(
+      z
+        .object({ cards: z.array(transcriptConnectorCardPartSchema).max(APP_LIMITS.connections) })
+        .strict()
+    ),
+  }),
+  grantConnectionAccess: defineChannel({
+    request: requestCap(
+      z
+        .object({
+          agentId: runtimeIdSchema,
+          toolkitSlug: runtimeIdSchema,
+          connectionId: connectionIdSchema,
+        })
+        .strict(),
+      'Bot app access request'
+    ),
+    response: publicResponseSchema(
+      z
+        .object({ cards: z.array(transcriptConnectorCardPartSchema).max(APP_LIMITS.connections) })
+        .strict()
+    ),
+  }),
   listConnections: defineChannel({
     request: z.undefined(),
     response: publicResponseSchema(

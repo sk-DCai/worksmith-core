@@ -58,6 +58,7 @@ import {
   taskStepPageSchema,
   taskTurnSchema,
   taskUncertainEffectSchema,
+  transcriptConnectorCardPartSchema,
 } from '../../entities/index.js';
 import { verifiedSkillSchema } from '../../entities/skill-definition.js';
 import {
@@ -653,6 +654,34 @@ const channelMapBase = {
    */
   apps: {
     ...workspaceAppPolicyChannels,
+    getConnectionCards: defineChannel({
+      request: requestCap(
+        z.object({ agentId: runtimeIdSchema, toolkitSlug: runtimeIdSchema }).strict(),
+        'Bot app cards request'
+      ),
+      response: publicResponseSchema(
+        z
+          .object({ cards: z.array(transcriptConnectorCardPartSchema).max(APP_LIMITS.connections) })
+          .strict()
+      ),
+    }),
+    grantConnectionAccess: defineChannel({
+      request: requestCap(
+        z
+          .object({
+            agentId: runtimeIdSchema,
+            toolkitSlug: runtimeIdSchema,
+            connectionId: connectionIdSchema,
+          })
+          .strict(),
+        'Bot app access request'
+      ),
+      response: publicResponseSchema(
+        z
+          .object({ cards: z.array(transcriptConnectorCardPartSchema).max(APP_LIMITS.connections) })
+          .strict()
+      ),
+    }),
     listConnections: defineChannel({
       request: z.undefined(),
       response: publicResponseSchema(

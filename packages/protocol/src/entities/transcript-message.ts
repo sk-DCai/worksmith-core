@@ -5,6 +5,7 @@ import {
   runtimeIdSchema,
   utf8ByteLength,
 } from '../runtime/limits.js';
+import { capabilityGrantsSchema } from './agent-key.js';
 import { channelPlatformSchema } from './channel.js';
 import { isoTimestampSchema, nonnegativeSafeIntegerSchema } from './common.js';
 
@@ -193,6 +194,15 @@ export const transcriptConnectorCardPartSchema = z
     name: transcriptCardTextSchema,
     description: transcriptCardTextSchema.optional(),
     status: z.enum(['connect', 'authorize', 'connected', 'review-access']).default('connect'),
+    /** Present on trusted bot-access cards; absent on legacy navigation cards. */
+    agentId: runtimeIdSchema.optional(),
+    connectionId: runtimeIdSchema.optional(),
+    access: z.enum(['not-connected', 'not-granted', 'granted']).optional(),
+    accountLabel: transcriptCardTextSchema.optional(),
+    capabilities: capabilityGrantsSchema.optional(),
+    workspaceCapabilities: capabilityGrantsSchema.optional(),
+    readOnlyMode: z.boolean().optional(),
+    grantSource: z.enum(['bot', 'workspace']).optional(),
   })
   .strict();
 export type TranscriptConnectorCardPart = z.infer<typeof transcriptConnectorCardPartSchema>;
@@ -213,10 +223,16 @@ export type TranscriptInteractivePart = z.infer<typeof transcriptInteractivePart
 export const ASK_USER_TOOL_NAME = 'ask_user';
 export const ASK_USER_TOOL_UI_PART_TYPE = `tool-${ASK_USER_TOOL_NAME}` as const;
 
+/** Bounded card output fits a durable message; live reads can list all accounts. */
+export const APP_CONNECTION_CARDS_PER_SUGGESTION = 12;
+export const SUGGEST_APP_CONNECTION_TOOL_NAME = 'suggest_app_connection';
+export const SUGGEST_APP_CONNECTION_TOOL_UI_PART_TYPE =
+  `tool-${SUGGEST_APP_CONNECTION_TOOL_NAME}` as const;
+
 /**
  * The only AI-SDK UI parts the transcript projection may promote to cards:
- * the closed `data-*` vocabulary, plus the settled output of the one tool that
- * exists to produce a card (`ask_user`). The input wrappers are deliberately
+ * the closed `data-*` vocabulary, plus settled question and connection-card
+ * tool outputs. The input wrappers are deliberately
  * strict and the durable schemas strip no fields: unknown tool/provider values
  * are omitted rather than persisted.
  */
@@ -271,6 +287,20 @@ export function transcriptInteractivePartsFromUiParts(
   parts: readonly unknown[]
 ): readonly TranscriptInteractivePart[] {
   return parts.flatMap((part) => {
+    if (
+      part !== null &&
+      typeof part === 'object' &&
+      'type' in part &&
+      part.type === SUGGEST_APP_CONNECTION_TOOL_UI_PART_TYPE
+    ) {
+      const result = part as { state?: unknown; output?: { cards?: unknown } };
+      if (result.state !== 'output-available') return [];
+      const cards = z
+        .array(transcriptConnectorCardPartSchema)
+        .max(APP_CONNECTION_CARDS_PER_SUGGESTION)
+        .safeParse(result.output?.cards);
+      return cards.success ? cards.data : [];
+    }
     const normalized = transcriptInteractivePartFromUiPart(part);
     return normalized === null ? [] : [normalized];
   });
