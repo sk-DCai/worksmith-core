@@ -1,0 +1,18 @@
+{
+  "name": "worksmith-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.5.1",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "test": "pnpm --filter @worksmith/protocol test && pnpm --filter @worksmith/agent-core test",
+    "typecheck": "pnpm --filter @worksmith/protocol typecheck && pnpm --filter @worksmith/agent-core typecheck"
+  },
+  "devDependencies": {
+    "vitest": "4.1.10",
+    "typescript": "5.9.3"
+  }
+}
